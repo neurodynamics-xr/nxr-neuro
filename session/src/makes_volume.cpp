@@ -1,10 +1,14 @@
 // nxr::session — the makes of a volume cell complex (makes_volume.h).
 #include "makes_volume.h"
 
+#include <cmath>
+#include <cstdio>
 #include <cstring>
+#include <limits>
 #include <stdexcept>
 
 #include "nxr/exterior_calculus/volume_complex.h"
+#include "nxr/exterior_calculus/volume_conduction.h"
 #include "nxr/io/classes/made_objects.h"
 #include "nxr/io/identity.h"
 
@@ -51,28 +55,226 @@ std::vector<double> doubles(const cl::ArraySource& a) {
   return out;
 }
 
+// ── the volume conductor on a tetrahedral mesh (compute's nxr/exterior_calculus/volume_conduction.h)
+const char* kExpand = "expand_labelling";
+const char* kConduction = "volume_conduction";
+const char* kReadPoints = "volume_read_points";
+const char* kBiotSavart = "volume_biot_savart";
+namespace vcd = geometry::volume_conduction;
+
+std::vector<double> numbers_of(const Json& a, const char* key, const std::string& operation, std::size_t count, const char* meaning) {
+  if (!a.contains(key) || !a[key].is_array() || a[key].empty() || (count > 0 && a[key].size() != count)) refuse(operation, std::string("`") + key + "` is a list of numbers (no default): " + meaning);
+  std::vector<double> out;
+  for (const auto& x : a[key]) {
+    if (!x.is_number()) refuse(operation, std::string("`") + key + "` holds numbers: " + meaning);
+    out.push_back(x.get<double>());
+  }
+  return out;
+}
+double number_of(const Json& a, const char* key, const std::string& operation, const char* meaning) {
+  if (!a.contains(key) || !a[key].is_number()) refuse(operation, std::string("`") + key + "` is a number (no default): " + meaning);
+  return a[key].get<double>();
+}
+std::shared_ptr<cl::Field> field_of(const Object& object, const Json& a, const char* key, const std::string& operation) {
+  const auto f = std::dynamic_pointer_cast<cl::Field>(object(text_of(a, key, operation)));
+  if (!f || !f->array("values")) refuse(operation, std::string("`") + key + "` is a field with values");
+  return f;
+}
+std::shared_ptr<cl::Manifold> manifold_under(const std::shared_ptr<cl::Field>& field) {
+  const cl::Related related = field->relation("manifold");
+  const auto on = std::get_if<std::shared_ptr<cl::Manifold>>(&related);
+  return on ? *on : nullptr;
+}
+int rank_of(const std::shared_ptr<cl::Field>& field) {
+  const Json cells = field->property("cells");
+  if (cells.is_object() && cells.contains("parts") && cells["parts"].is_array() && !cells["parts"].empty()) return cells["parts"][0].value("rank", 0);
+  return 0;
+}
+// a tetrahedral mesh: its positions [n x 3] and tetrahedra [m x 4]
+struct Tetrahedra {
+  std::shared_ptr<cl::Manifold> manifold;
+  std::vector<double> positions;
+  std::vector<std::int32_t> tetrahedra;
+};
+Tetrahedra tetrahedra_of(const std::shared_ptr<cl::Instance>& object, const std::string& operation, const char* role) {
+  Tetrahedra t;
+  t.manifold = std::dynamic_pointer_cast<cl::Manifold>(object);
+  if (!t.manifold || t.manifold->kind() != std::optional<std::string>("volume") || t.manifold->property("topology_kind") != Json("simplicial"))
+    refuse(operation, std::string("`") + role + "` is a tetrahedral mesh (a volume of topology simplicial)");
+  const auto positions = t.manifold->array("positions"), tetrahedra = t.manifold->array("volumes");
+  if (!positions || !tetrahedra) refuse(operation, "`" + std::string(role) + "` (" + t.manifold->name() + ") holds no positions or tetrahedra");
+  t.positions = doubles(*positions);
+  const std::vector<double> T = doubles(*tetrahedra);
+  t.tetrahedra.assign(T.begin(), T.end());
+  return t;
+}
+Json expand_parameters(const Json& a) {
+  Json p{{"values", numbers_of(a, "values", kExpand, 0, "one value a code of the labelling, code 0 first")}};
+  if (!a.contains("unit") || !a["unit"].is_string()) refuse(kExpand, "`unit` is the values' unit (a text; no default)");
+  p["unit"] = a["unit"];
+  return p;
+}
+Json conduction_parameters(const Json& a) {
+  return Json{{"dipole_position", numbers_of(a, "dipole_position", kConduction, 3, "the dipole's position, mm")},
+              {"dipole_moment", numbers_of(a, "dipole_moment", kConduction, 3, "the dipole's moment, A.m")},
+              {"tolerance", number_of(a, "tolerance", kConduction, "the relative residual the conjugate gradients stop at")},
+              {"max_iterations", number_of(a, "max_iterations", kConduction, "the most conjugate-gradient iterations")}};
+}
+Json biot_savart_parameters(const Json& a) {
+  Json p{{"permeability", number_of(a, "permeability", kBiotSavart, "mu_0, T.m/A")}};
+  if (a.contains("dipole_position") || a.contains("dipole_moment")) {   // the primary current's own element, added
+    p["dipole_position"] = numbers_of(a, "dipole_position", kBiotSavart, 3, "the primary dipole's position, mm (with dipole_moment)");
+    p["dipole_moment"] = numbers_of(a, "dipole_moment", kBiotSavart, 3, "the primary dipole's moment, A.m (with dipole_position)");
+  }
+  return p;
+}
+
+Made expand_make(const Object& object, const Json& a, const Json& ids) {
+  const Json p = expand_parameters(a);
+  const auto labelling = field_of(object, a, "labelling", kExpand);
+  const auto on = manifold_under(labelling);
+  if (!on) refuse(kExpand, "`labelling` lies on no manifold");
+  const std::vector<double> codes = doubles(*labelling->array("values"));
+  const auto values = p["values"].get<std::vector<double>>();
+  std::vector<double> out(codes.size());
+  for (std::size_t k = 0; k < codes.size(); ++k) {
+    const auto c = static_cast<std::int64_t>(codes[k]);
+    if (c >= static_cast<std::int64_t>(values.size())) refuse(kExpand, "`values` has " + std::to_string(values.size()) + " values; the labelling has the code " + std::to_string(c));
+    out[k] = c < 0 ? std::numeric_limits<double>::quiet_NaN() : values[static_cast<std::size_t>(c)];
+  }
+  const auto n = static_cast<std::int64_t>(out.size());
+  return {cl::Field::made(on, cl::memory_source(std::move(out), {n}), labelling->name() + " expanded", "scalar", p["unit"].get<std::string>(), ids["values"].get<std::string>(),
+                          rank_of(labelling))};
+}
+
+// the conductivity on the mesh's tetrahedra (a field of one value a tetrahedron)
+std::vector<double> conductivity_of(const Object& object, const Json& a, const std::string& operation, const Tetrahedra& mesh) {
+  const auto field = field_of(object, a, "conductivity", operation);
+  const auto on = manifold_under(field);
+  if (!on || on->id() != mesh.manifold->id()) refuse(operation, "`conductivity` (" + field->name() + ") lies on another manifold than the mesh");
+  std::vector<double> sigma = doubles(*field->array("values"));
+  if (sigma.size() != mesh.tetrahedra.size() / 4) refuse(operation, "`conductivity` has one value a tetrahedron (" + std::to_string(mesh.tetrahedra.size() / 4) + ")");
+  for (auto& x : sigma) if (std::isnan(x)) x = 0;
+  return sigma;
+}
+
+Made conduction_make(const Object& object, const Json& a, const Json& ids) {
+  const Json p = conduction_parameters(a);
+  const Tetrahedra mesh = tetrahedra_of(object(text_of(a, "manifold", kConduction)), kConduction, "manifold");
+  const std::vector<double> sigma = conductivity_of(object, a, kConduction, mesh);
+  const auto n0 = static_cast<std::int64_t>(mesh.positions.size() / 3), n3 = static_cast<std::int64_t>(mesh.tetrahedra.size() / 4);
+  const auto position = p["dipole_position"].get<std::vector<double>>(), moment = p["dipole_moment"].get<std::vector<double>>();
+  std::vector<double> rhs, current;
+  vcd::ConductionSolution solved;
+  try {
+    const Eigen::SparseMatrix<double> K = vcd::stiffness(mesh.positions, mesh.tetrahedra, sigma);
+    const vcd::Locator locator(mesh.positions, mesh.tetrahedra);
+    rhs = vcd::dipoleSource(locator, mesh.tetrahedra, n0, {position[0], position[1], position[2]}, {moment[0], moment[1], moment[2]});
+    solved = vcd::solveStiffness(K, rhs, p["tolerance"].get<double>(), p["max_iterations"].get<int>());
+  } catch (const std::invalid_argument& e) {
+    refuse(kConduction, e.what());
+  }
+  current = vcd::cellCurrents(mesh.positions, mesh.tetrahedra, sigma, solved.potential);
+  char solve[200];
+  std::snprintf(solve, sizeof solve, "potential (conjugate gradients: %d iterations, relative residual %.2e, %lld conductor vertices)", solved.iterations, solved.relativeResidual,
+                static_cast<long long>(solved.conductorVertices));
+  const auto& on = mesh.manifold;
+  Made made;
+  made.push_back(cl::Field::made(on, cl::memory_source(std::move(rhs), {n0}), "source density", "scalar", "A", ids["source_density"].get<std::string>(), 0));
+  made.push_back(cl::Field::made(on, cl::memory_source(std::move(solved.potential), {n0}), solve, "scalar", "V", ids["potential"].get<std::string>(), 0));
+  made.push_back(cl::Field::made(on, cl::memory_source(std::move(current), {n3, 3}), "volume current", "vector3", "A/m^2", ids["volume_current"].get<std::string>(), 3));
+  return made;
+}
+
+std::vector<double> positions_of(const std::shared_ptr<cl::Instance>& object, const std::string& operation, const char* role) {
+  const auto m = std::dynamic_pointer_cast<cl::Manifold>(object);
+  if (!m || !m->array("positions")) refuse(operation, std::string("`") + role + "` is a manifold with positions");
+  return doubles(*m->array("positions"));
+}
+
+Made read_points_make(const Object& object, const Json& a, const Json& ids) {
+  const auto field = field_of(object, a, "field", kReadPoints);
+  const Tetrahedra mesh = tetrahedra_of(manifold_under(field), kReadPoints, "field's manifold");
+  if (rank_of(field) != 0) refuse(kReadPoints, "`field` lies on the mesh's vertices (a 0-form)");
+  const std::vector<double> values = doubles(*field->array("values"));
+  if (values.size() != mesh.positions.size() / 3) refuse(kReadPoints, "`field` has one value a vertex of the mesh");
+  const auto target = std::dynamic_pointer_cast<cl::Manifold>(object(text_of(a, "points", kReadPoints)));
+  const std::vector<double> at = positions_of(target, kReadPoints, "points");
+  const vcd::Locator locator(mesh.positions, mesh.tetrahedra);
+  std::vector<double> read = vcd::readAtPoints(locator, mesh.tetrahedra, values, at);
+  const std::string unit = field->property("unit").is_string() ? field->property("unit").get<std::string>() : std::string();
+  const auto n = static_cast<std::int64_t>(at.size() / 3);
+  return {cl::Field::made(target, cl::memory_source(std::move(read), {n}), field->name() + " at points", "scalar", unit, ids["values"].get<std::string>())};
+}
+
+Made biot_savart_make(const Object& object, const Json& a, const Json& ids) {
+  const Json p = biot_savart_parameters(a);
+  const auto current = field_of(object, a, "current", kBiotSavart);
+  const Tetrahedra mesh = tetrahedra_of(manifold_under(current), kBiotSavart, "current's manifold");
+  const std::vector<double> values = doubles(*current->array("values"));
+  if (rank_of(current) != 3 || values.size() != 3 * (mesh.tetrahedra.size() / 4)) refuse(kBiotSavart, "`current` is a current density on the mesh's tetrahedra ([m x 3], A/m^2)");
+  const auto target = std::dynamic_pointer_cast<cl::Manifold>(object(text_of(a, "points", kBiotSavart)));
+  const std::vector<double> at = positions_of(target, kBiotSavart, "points");
+  std::vector<double> B = vcd::cellCurrentField(mesh.positions, mesh.tetrahedra, values, at, p["permeability"].get<double>());
+  if (p.contains("dipole_position")) {   // the primary dipole: a current element Q at its position (L-M30's free-space field)
+    const auto r0 = p["dipole_position"].get<std::vector<double>>(), Q = p["dipole_moment"].get<std::vector<double>>();
+    const double scale = p["permeability"].get<double>() / (4 * 3.14159265358979323846);
+    for (std::size_t q = 0; q < at.size() / 3; ++q) {
+      const double d[3] = {(at[3 * q] - r0[0]) * 1e-3, (at[3 * q + 1] - r0[1]) * 1e-3, (at[3 * q + 2] - r0[2]) * 1e-3};
+      const double n2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2], inv3 = scale / (n2 * std::sqrt(n2));
+      B[3 * q] += (Q[1] * d[2] - Q[2] * d[1]) * inv3;
+      B[3 * q + 1] += (Q[2] * d[0] - Q[0] * d[2]) * inv3;
+      B[3 * q + 2] += (Q[0] * d[1] - Q[1] * d[0]) * inv3;
+    }
+  }
+  const auto n = static_cast<std::int64_t>(at.size() / 3);
+  return {cl::Field::made(target, cl::memory_source(std::move(B), {n, 3}), "magnetic field", "vector3", "T", ids["magnetic"].get<std::string>())};
+}
 }  // namespace
 
-bool is_volume_make(const std::string& name) { return name == kCalculus; }
+bool is_volume_make(const std::string& name) { return name == kCalculus || name == kExpand || name == kConduction || name == kReadPoints || name == kBiotSavart; }
 
-std::vector<std::string> volume_make_names() { return {kCalculus}; }
+std::vector<std::string> volume_make_names() { return {kCalculus, kExpand, kConduction, kReadPoints, kBiotSavart}; }
 
 std::string volume_library_row(const std::string& name) {
   if (name == kCalculus) return "L-H04";
+  if (name == kExpand) return "L-M15";
+  if (name == kConduction) return "L-E09";
+  if (name == kReadPoints) return "L-M25";
+  if (name == kBiotSavart) return "L-M33";
   throw std::invalid_argument(name + " is no volume make");
 }
 
 std::vector<std::string> volume_roles(const std::string& name, const Json&) {
   if (name == kCalculus) return {"d0", "d1", "d2", "metric0", "metric1", "metric2", "metric3"};
+  if (name == kExpand || name == kReadPoints) return {"values"};
+  if (name == kConduction) return {"source_density", "potential", "volume_current"};
+  if (name == kBiotSavart) return {"magnetic"};
   return {};
 }
 
 Json volume_ids(const std::string& name, const Json& a) {
-  if (name != kCalculus) throw std::invalid_argument(name + " is no volume make");
+  if (!is_volume_make(name)) throw std::invalid_argument(name + " is no volume make");
   io::Inputs inputs;
-  inputs["manifold"] = {text_of(a, "manifold", name)};
-  if (has(a, "conductivity")) inputs["conductivity"] = {a["conductivity"].get<std::string>()};
-  const std::string derivation = io::derivation_id(volume_library_row(name), inputs, Json{{"metric", metric_of(a)}}, name + " 1");
+  Json parameters = Json::object();
+  auto input = [&](const char* key) { inputs[key] = {text_of(a, key, name)}; };
+  if (name == kCalculus) {
+    input("manifold");
+    if (has(a, "conductivity")) inputs["conductivity"] = {a["conductivity"].get<std::string>()};
+    parameters = Json{{"metric", metric_of(a)}};
+  } else if (name == kExpand) {
+    input("labelling");
+    parameters = expand_parameters(a);
+  } else if (name == kConduction) {
+    input("manifold"); input("conductivity");
+    parameters = conduction_parameters(a);
+  } else if (name == kReadPoints) {
+    input("field"); input("points");
+  } else {
+    input("current"); input("points");
+    parameters = biot_savart_parameters(a);
+  }
+  const std::string derivation = io::derivation_id(volume_library_row(name), inputs, parameters, name + " 1");
   Json made = Json::object();
   for (const auto& role : volume_roles(name, a)) made[role] = io::made_id(derivation, role);
   if (a.contains("made") && a["made"].is_object()) {   // a pipeline names the ids itself
@@ -85,6 +287,10 @@ Json volume_ids(const std::string& name, const Json& a) {
 
 Made volume_make(const std::string& name, const Object& object, const Json& a) {
   const Json ids = volume_ids(name, a);
+  if (name == kExpand) return expand_make(object, a, ids);
+  if (name == kConduction) return conduction_make(object, a, ids);
+  if (name == kReadPoints) return read_points_make(object, a, ids);
+  if (name == kBiotSavart) return biot_savart_make(object, a, ids);
   const std::string metric = metric_of(a);
   const auto mesh = std::dynamic_pointer_cast<cl::Manifold>(object(text_of(a, "manifold", name)));
   if (!mesh || mesh->kind() != std::optional<std::string>("volume") || mesh->property("topology_kind") != Json("simplicial"))
