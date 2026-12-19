@@ -152,6 +152,43 @@ describe('the TSL engine runs a described composition as its plan states', () =>
     expect(most[2]).toBe(high2)
   })
 
+  it('steps of one kind at different shapes share one program (sizes and thread counts are set a step), each with its own values: channel maps from 2, 4 and 9 channels on 1,000 and 300 cells, reductions over each', async () => {
+    const big = points('big', 1000), small = points('small', 300), one = points('one', 1)
+    const maps: [string, string, number, number, ReturnType<typeof points>][] = [['m1', 'x', 2, 4, big], ['m2', 'c1', 4, 4, big], ['m3', 'z', 9, 4, small]]
+    const doc: CompositionDocument = {
+      kind: 'description', version: 1,
+      arrays: maps.map(([id, , ci, co]) => ({ id: `${id}/weights`, dtype: 'float32', shape: [co, ci] })),
+      fields: [field('x', big, 2), field('z', small, 9), field('c1', big, 4), field('c2', big, 4), field('c3', small, 4),
+        field('r1', one, 4), field('r2', one, 4), field('r3', one, 4)],
+      operators: [
+        op('m1', 'channel_map', { x: 'x', weights: 'm1/weights' }, 'c1', { relu: false }),
+        op('m2', 'channel_map', { x: 'c1', weights: 'm2/weights' }, 'c2', { relu: false }),
+        op('m3', 'channel_map', { x: 'z', weights: 'm3/weights' }, 'c3', { relu: false }),
+        op('r1', 'reduce', { x: 'c1' }, 'r1', { rule: 'maximum' }), op('r2', 'reduce', { x: 'c2' }, 'r2', { rule: 'maximum' }), op('r3', 'reduce', { x: 'c3' }, 'r3', { rule: 'maximum' }),
+      ],
+      held: ['c1', 'c2', 'c3', 'r1', 'r2', 'r3'],
+    }
+    const arrays: Record<string, Float32Array> = {}
+    for (const [id, , ci, co] of maps) arrays[`${id}/weights`] = values(co * ci)
+    const given: Record<string, Float32Array> = { x: values(1000 * 2), z: values(300 * 9) }
+    const engine = new DescribedComposition(h.renderer, doc, { arrays, inputs: given })
+    expect(engine.plan.steps).toHaveLength(6)
+    expect(engine.programs).toBe(2)   // one channel map program (2, 4 and 9 input channels; 1,000 and 300 cells) and one reduction program
+    engine.run()
+    const host: Record<string, Float64Array> = {}
+    for (const [id, input, ci, co, m] of maps) {
+      const x = host[input] ?? Float64Array.from(given[input]!), W = arrays[`${id}/weights`]!, n = m.count, y = new Float64Array(n * co)
+      for (let c = 0; c < n; c++) for (let o = 0; o < co; o++) for (let i = 0; i < ci; i++) y[c * co + o] += W[o * ci + i]! * x[c * ci + i]!
+      host[`c${id.slice(1)}`] = y
+    }
+    for (const k of [1, 2, 3]) {
+      const y = host[`c${k}`]!, n = y.length / 4, most = [0, 1, 2, 3].map((o) => { let v = -Infinity; for (let c = 0; c < n; c++) v = Math.max(v, y[c * 4 + o]!); return v })
+      expect(relative(await engine.read(`c${k}`), y), `c${k}`).toBeLessThan(1e-5)
+      expect(relative(await engine.read(`r${k}`), most), `r${k}`).toBeLessThan(1e-5)
+    }
+    engine.dispose()
+  })
+
   /** a graph convolution layer with `Co` channels out of inputs of `ci` channels, on n cells: fused, unfused and the host's value (in double) agree */
   async function graphLayerAgrees(n: number, K: number, Co: number, ci: [number, number]) {
     const d = graphLayer(n, K, Co, ci)
