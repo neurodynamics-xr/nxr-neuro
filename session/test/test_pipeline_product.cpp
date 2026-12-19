@@ -154,6 +154,32 @@ outputs:
       for (std::int64_t y = 0; y < n; ++y) asymmetry = std::max(asymmetry, std::abs(values[static_cast<std::size_t>(x * n + y)] - std::conj(values[static_cast<std::size_t>(y * n + x)])));
     CHECK(values.size() == static_cast<std::size_t>(n * n) && asymmetry < 1e-12);
   }
+  // #427: a cross-spectrum a LATER run finds by its derivation reads back as a field on a product, and the step after it accepts it. One definition, run twice: its outputs first name only
+  // the spectrum (the gain is computed from the spectrum made in memory, and not kept), then the gain too (the spectrum is found, the gain is computed from the spectrum as the store gives it back)
+  {
+    const std::vector<double> gain_again(static_cast<std::size_t>(n), 3.0);
+    add("gain again", "scalar", "float64", {n}, gain_again.data(), gain_again.size() * sizeof(double));
+    const fs::path later_yaml = root / "later_gain.yaml";
+    const auto definition = [&](bool with_gain) {
+      std::ofstream(later_yaml, std::ios::trunc) << "pipeline: later_gain\nversion: 1\ndescription: a gain of a cross-spectrum\nscope: subject\ninputs:\n"
+                                << "  draws: {field: any, where: {name: draws}}\n  gain: {field: any, where: {name: \"gain again\"}}\n"
+                                << "steps:\n  before:\n    - {node: geometry.product_cross_spectrum, in: {draws: draws}, out: [spectrum]}\n"
+                                << "    - {node: geometry.product_gain, in: {spectrum: spectrum, left_gain: gain, right_gain: gain}, out: [gained]}\n"
+                                << "outputs:\n  spectrum: {kind: field, name: later spectrum}\n" << (with_gain ? "  gained: {kind: field, name: later gained}\n" : "");
+    };
+    definition(false);
+    const auto first_later = nxr::session::run_pipeline(cl::Dataset::open(folder)->subject("S1"), later_yaml.string(), Json::object());
+    CHECK(first_later.computed.size() == 2 && first_later.names.count("spectrum") == 1);
+    definition(true);
+    nxr::session::PipelineRun later;
+    try { later = nxr::session::run_pipeline(cl::Dataset::open(folder)->subject("S1"), later_yaml.string(), Json::object()); }
+    catch (const std::exception& e) { std::printf("  refused: %s\n", e.what()); CHECK(false); }
+    CHECK(later.found.size() == 1 && later.computed.size() == 1);   // the spectrum found, the gain computed
+    if (later.names.count("gained")) {
+      const auto gained = values_of<cd>(cl::Dataset::open(folder)->subject("S1")->field(later.names.at("gained")));
+      CHECK(gained.size() == static_cast<std::size_t>(n * n) && std::abs(gained[0] - cd(9 * 2.25, 0)) < 1e-9);   // 3 x 3 x |1.5|^2 on the first cell (0, 0)
+    }
+  }
   // refused: draws that are not complex
   CHECK(refused([&] { nxr::session::run_pipeline(cl::Dataset::open(folder)->subject("S1"), yaml.string(), Json{{"draws", "gain"}}); }));
   std::printf(failures ? "FAIL test_pipeline_product (%d)\n" : "PASS test_pipeline_product\n", failures);

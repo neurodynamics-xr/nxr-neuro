@@ -965,6 +965,11 @@ std::shared_ptr<T> from_store(const Subject::Impl& i, const std::string& id, con
     return m;
   } else if constexpr (std::is_same_v<T, Field>) {
     if (kept->factors.size() == 1) row["manifold_id"] = kept->factors.front().value("manifold_id", Json());
+    if (kept->factors.size() > 1) {   // a field on a product: its factors' manifolds in order, whose product its manifold is (Field::relation)
+      Json factors = Json::array();
+      for (const auto& f : kept->factors) factors.push_back(f.value("manifold_id", Json()));
+      row["factor_manifolds"] = factors;
+    }
     if (const auto v = paths.find("values"); v != paths.end()) {
       row["layout"] = "dense";
       row["path"] = v->second;
@@ -1238,6 +1243,16 @@ Related Node::relation(const std::string& name) const {
 
 Related Field::relation(const std::string& name) const {
   if (on_ && name == "manifold") return on_;
+  if (name == "manifold" && subject_ && row().contains("factor_manifolds") && row()["factor_manifolds"].is_array()) {   // a stored field on a product: the product of its factors' manifolds, as it was made
+    std::vector<std::shared_ptr<Manifold>> factors;
+    for (const auto& id : row()["factor_manifolds"]) {
+      const Related r = subject_->resolve("manifold", id.get<std::string>());
+      const auto* factor = std::get_if<std::shared_ptr<Manifold>>(&r);
+      if (!factor) return std::monostate{};
+      factors.push_back(*factor);
+    }
+    return product(factors);
+  }
   return Node::relation(name);
 }
 
