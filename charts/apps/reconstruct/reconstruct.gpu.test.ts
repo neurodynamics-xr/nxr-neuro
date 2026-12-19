@@ -4,6 +4,7 @@ import { ChartSession, loadColormapLibrary } from '../../src/index'
 import { assertWebGPU, hasWebGPU } from '../../src/testing/gpu'
 import { ReconstructApp } from './app'
 import { NativeSession } from './nativeSession'
+import { runStoredOnPage } from './nativePipelines'
 import { viewsFor, type AppContext } from './viewTable'
 import { WindowArea } from './windows'
 import { RuntimeSource, MAKERS } from './runtime'
@@ -92,6 +93,27 @@ describe('the reconstruction app', () => {
     expect(manifolds).toEqual(['lattice', 'pial', 'white'])
     expect((await subject.fields_io()).map((f: any) => f.name).sort()).toEqual(['intensity', 'lattice placement', 'thickness'])   // the volume's placement is kept with it
     app.close()
+  }, 100000)
+
+  // THE PAGE ENGINE: a stored composition of the synthetic subject (synthetic_subject.py) described by the core in the native session, run by the TSL engine on the
+  // chart's renderer, against the C++ engine's result stored beside it (a channel map of 3 to 64 channels takes the tiled kernel); the result made a field there
+  it.runIf(__NXR_NATIVE__)('runs a stored composition the core describes on the TSL engine, as the C++ engine does, and gives the result back to the native session', async () => {
+    const native = new NativeSession()
+    await native.open('S1')
+    const objects = await native.objects('S1'), named = (n: string) => objects.fields.find((f) => f.name === n)!
+    const run = await runStoredOnPage(chart.renderer, native, { subject: 'S1', composition: 'tiny composition', inputs: { image: named('tiny image').id }, bindings: { floor: 0.5 } },
+      ['total'], ['total'])
+    console.log('page run', JSON.stringify(run.record))
+    const want = (await native.array(named('tiny expected').id, 'values')).values as Float32Array, got = run.values.total!
+    expect(got.length).toBe(want.length)
+    let peak = 0, err = 0
+    for (let k = 0; k < want.length; k++) { peak = Math.max(peak, Math.abs(want[k]!)); err = Math.max(err, Math.abs(got[k]! - want[k]!)) }
+    expect(err / peak).toBeLessThan(2e-5)
+    expect(run.record.reads).toBe(1)
+    expect(run.held.total!.channels).toBe(2)
+    const back = (await native.fieldFromValues(run.held.total!.manifold, 'tiny total from the page', got, 2, 'vector2')).made[0]!
+    expect(Array.from((await native.array(back.id, 'values')).values as Float32Array)).toEqual(Array.from(got))
+    await expect(native.describeStored({ subject: 'S1', composition: 'tiny composition', inputs: { image: named('tiny image').id } })).rejects.toThrow(/floor/)   // a binding not given
   }, 100000)
 
   // THE NATIVE HALF: a synthetic subject served by the app's server (native.setup.ts); the fit runs in the native core, the page shows its surfaces

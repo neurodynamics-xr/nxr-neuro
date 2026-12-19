@@ -62,6 +62,11 @@ export class NativeSession implements ObjectSource {
 
   object(id: string): Promise<Described> { return this.#call(`/api/object?id=${encodeURIComponent(id)}`) }
 
+  /** one object of an open container by its class and name, from its row (the container's other objects are not listed) */
+  named(container: string, cls: 'manifold' | 'field' | 'operator' | 'selection', name: string): Promise<Described> {
+    return this.#call(`/api/named?container=${encodeURIComponent(container)}&class=${cls}&name=${encodeURIComponent(name)}`)
+  }
+
   /** a session operation (propose, resolve, apply); refused with the core's reason */
   async do(operation: string, args: Record<string, unknown>): Promise<{ applied: any; made: Described[]; seconds: number }> {
     const out = await this.#call('/api/do', { operation, arguments: args })
@@ -89,13 +94,39 @@ export class NativeSession implements ObjectSource {
 
   store(id: string, name: string, subject: string): Promise<{ applied: any }> { return this.#call('/api/store', { id, name, subject }) }
 
+  /** A STORED COMPOSITION DESCRIBED BY THE CORE for an engine in the page: the definition read, the bindings made from the registration's transition (`moving`, `transition`)
+   *  and the run's own `bindings`, the composition made, checked and described. The arrays and input fields it names are read by id with `described`, then released */
+  describeStored(args: { subject: string; composition: string; inputs: Record<string, string>; moving?: string; transition?: string; bindings?: Record<string, unknown> }):
+    Promise<{ key: string; description: any; arrays: { id: string; dtype: string; shape: number[] }[]; inputs: { id: string; dtype: string; shape: number[] }[]; seconds: number }> {
+    return this.#call('/api/describe', args)
+  }
+
+  /** an array or input field of a description, by the id the description names it with */
+  described(key: string, id: string): Promise<NativeArray> { return this.#bytes(`/api/described?key=${encodeURIComponent(key)}&id=${encodeURIComponent(id)}`, `${id} of ${key}`) }
+
+  /** a description's values let go in the native session */
+  release(key: string): Promise<{ released: string }> { return this.#call('/api/release', { key }) }
+
+  /** a MADE field on the manifold `manifold` (in play in the native session) from values an engine in the page computed, [cells x channels] float32 */
+  async fieldFromValues(manifold: string, name: string, values: Float32Array, channels: number, valueType: string): Promise<{ made: Described[] }> {
+    const q = `/api/fieldvalues?manifold=${encodeURIComponent(manifold)}&name=${encodeURIComponent(name)}&channels=${channels}&value_type=${encodeURIComponent(valueType)}`
+    const response = await fetch(this.base + q, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: values as Float32Array<ArrayBuffer> })
+    const answer = await response.json()
+    if (!response.ok) throw new Error(answer.error ?? `fieldvalues: ${response.status}`)
+    return answer
+  }
+
   async array(id: string, name: string, region?: [number, number]): Promise<NativeArray> {
     const q = `/api/array?id=${encodeURIComponent(id)}&name=${encodeURIComponent(name)}${region ? `&start=${region[0]}&stop=${region[1]}` : ''}`
+    return this.#bytes(q, `array ${name} of ${id}`)
+  }
+
+  async #bytes(q: string, what: string): Promise<NativeArray> {
     const response = await fetch(this.base + q)
     if (!response.ok) throw new Error((await response.json()).error)
     const dtype = response.headers.get('X-Dtype')!, shape = JSON.parse(response.headers.get('X-Shape')!) as number[]
     const Typed = TYPED[dtype]
-    if (!Typed) throw new Error(`array ${name} of ${id}: dtype ${dtype} is not read by the page`)
+    if (!Typed) throw new Error(`${what}: dtype ${dtype} is not read by the page`)
     return { values: new Typed(await response.arrayBuffer()), shape, dtype }
   }
 }

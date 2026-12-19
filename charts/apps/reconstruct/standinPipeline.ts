@@ -14,7 +14,7 @@ import { runOnDevice } from '../../src/engine/tsl/compositionObjects'
 import type { Step } from '../../src/views/pipelineRunner'
 import { madeSurface, type SessionWorker, type SurfaceArrays } from '../../src/views/sessionWorker'
 import type { Described, NativeSession } from './nativeSession'
-import { fitOnlySteps, networkSteps, type NativeOptions } from './nativePipelines'
+import { fitOnlySteps, networkSteps, type NativeOptions, type PageRun } from './nativePipelines'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export interface ReconstructionContext {
@@ -35,6 +35,10 @@ export interface ReconstructionContext {
   /** the native session's objects the steps pass on (described, by id) */
   packageName?: string
   vertices?: Described
+  /** the page engine's path: the image's field and the registration's transition in the native session; the network's run on the page (held fields, values read back) */
+  image?: Described
+  transition?: Described
+  pageRun?: PageRun
   nativeSurfaces?: Described[]
   nativeThickness?: Described[]
   /** each native step's record (the steps computed and found, seconds) */

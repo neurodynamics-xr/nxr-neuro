@@ -83,8 +83,15 @@ The reconstruction is a list of named steps (`nativePipelines.ts`), each shown w
   surfaces and their level curves on the slices, the space-time views' makes (selection by heat distance, the local chart, restriction to a path, the
   seed map).
 
-`serve.py` is a face: it forwards session operations, runs named pipelines and serves objects' attributes and arrays by region; it computes nothing of
-its own. `standinPipeline.ts` keeps a pipeline that runs entirely in the page (no native session) for the check.
+**The network's engine** (the Reconstruct action's second choice): `native` (the default) runs the package's stored composition in the core's C++ engine by
+the pipeline `reconstruct_cortex`; `page` runs the registration as the session operation `register_affine` (with the values the pipeline states), has the core
+describe the stored composition (`POST /api/describe`: the definition read, the bindings made from the transition, the composition made, checked and described),
+reads its arrays and input fields by id (`GET /api/described`), runs the description on the TSL engine on the charts' renderer, reads the held vertices back
+once, and makes them a field in the native session (`POST /api/fieldvalues`), so the steps after it are the native path's. The description's check without a
+browser: `python -m pytest apps/reconstruct/test_serve_describe.py`.
+
+`serve.py` is a face: it forwards session operations, runs named pipelines, has the core describe a stored composition, and serves objects' attributes and
+arrays by region; it computes nothing of its own. `standinPipeline.ts` keeps a pipeline that runs entirely in the page (no native session) for the check.
 
 ## The check
 
