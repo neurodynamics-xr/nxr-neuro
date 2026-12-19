@@ -163,6 +163,21 @@ void require_healthy(const MeshHealth& h, const std::string& surface, bool prima
 }
 }  // namespace
 
+namespace {
+// the surface's edges: the distinct vertex pairs its faces span (the count a stored surface states beside its faces, as the eigensolve's triangulation does)
+std::int64_t distinct_edges(const std::vector<std::int32_t>& faces) {
+  std::vector<std::pair<std::int32_t, std::int32_t>> e;
+  e.reserve(faces.size());
+  for (std::size_t i = 0; i + 2 < faces.size(); i += 3)
+    for (int k = 0; k < 3; ++k) {
+      const std::int32_t a = faces[i + static_cast<std::size_t>(k)], b = faces[i + static_cast<std::size_t>((k + 1) % 3)];
+      e.emplace_back(std::min(a, b), std::max(a, b));
+    }
+  std::sort(e.begin(), e.end());
+  return static_cast<std::int64_t>(std::unique(e.begin(), e.end()) - e.begin());
+}
+}  // namespace
+
 SurfaceInfo add_surface(SubjectWriter& sub, const SurfaceOptions& opt, const std::vector<double>& vertices, const std::vector<std::int32_t>& faces_in) {
   const std::string& name = opt.name;
   const std::string folder = folder_for("surface", name);
@@ -196,7 +211,7 @@ SurfaceInfo add_surface(SubjectWriter& sub, const SurfaceOptions& opt, const std
   if (opt.producer) for (auto it = opt.producer->begin(); it != opt.producer->end(); ++it) producer[it.key()] = it.value();
   const std::optional<ManifoldGrid> grid = grid_for("surface", vertices, faces, name, path, producer);   // THE GRID belongs to the manifold: made with it
   const bool primary = opt.primary && folder == folder_for("surface", "cortex") && !has_primary(sub);
-  m.cols.set("n_faces", nf).set("is_primary", primary ? 1 : 0);
+  m.cols.set("n_faces", nf).set("n_edges", distinct_edges(faces)).set("is_primary", primary ? 1 : 0);   // its f-vector, so an operator on its 1-forms or 2-forms is checked against its counts (#400)
   if (opt.comment) m.cols.set("comment", *opt.comment); else m.cols.null("comment");
   if (opt.source) m.cols.set("source", *opt.source); else m.cols.null("source");
   m.cols.json("producer_json", producer);
