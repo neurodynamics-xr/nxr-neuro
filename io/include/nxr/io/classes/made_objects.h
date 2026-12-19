@@ -59,6 +59,8 @@ std::string keep_lookup(const std::vector<std::string>& names);
 void keep_labelling(const std::string& id, const std::vector<Json>& factors, const std::string& lookup_id, const MadeArray& codes);
 // a selection: `kind` cells (a pick of `cells` on its manifold), spans (on a line); its array's description
 void keep_selection(const std::string& id, const std::string& kind, const std::string& manifold_id, std::int64_t degree, const MadeArray& array);
+// a selection of a product's cells of a bidegree: one factor row a factor of the product (`manifold_id`, `degree`), as a field's
+void keep_selection(const std::string& id, const std::string& kind, const std::vector<Json>& factors, const MadeArray& array);
 // an operator between two manifolds: `form` (dense, sparse, or a declared form), linearity and library id from its declaration (empty: none);
 // its ends' cells (degree, dual) and value structures; its arrays
 void keep_operator(const std::string& id, const std::string& form, const std::string& library_id, const std::string& linearity, const std::string& in_manifold,

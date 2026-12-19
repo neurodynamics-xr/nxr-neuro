@@ -2232,23 +2232,50 @@ std::optional<Json> Field::own_property(const std::string& name) const {
   return ch ? ch->property("n_vertices") : Json(1);
 }
 
+// the cell key of cells named by a rank (0 .. 3) or, for a product, by a bidegree (cells.h: its ranks joined by ','; `rank` is then 0 or their sum); the checks of Field::made's
+static std::string cell_key_of(int rank, const std::vector<int>& bidegree) {
+  if (bidegree.empty()) {
+    if (rank < 0 || rank > 3) throw Error(code::invalid_argument, "a cell's rank is 0, 1, 2 or 3 (got " + std::to_string(rank) + "; a product's cells above: name their bidegree)");
+    return std::to_string(rank);
+  }
+  int sum = 0;
+  std::string key;
+  for (std::size_t k = 0; k < bidegree.size(); ++k) {
+    sum += bidegree[k];
+    key += (k ? "," : "") + std::to_string(bidegree[k]);
+  }
+  if (rank != 0 && rank != sum) throw Error(code::invalid_argument, "the rank of cells is their bidegree's sum (" + std::to_string(sum) + "), not " + std::to_string(rank));
+  return key;
+}
+
 // ── Selection: made from its manifold and its one array ──
-std::shared_ptr<Selection> Selection::cells(std::shared_ptr<Manifold> on, std::shared_ptr<const ArraySource> cells, int rank, const std::string& name, const std::string& id) {
+std::shared_ptr<Selection> Selection::cells(std::shared_ptr<Manifold> on, std::shared_ptr<const ArraySource> cells, int rank, const std::string& name, const std::string& id,
+                                            std::vector<int> bidegree) {
   if (!on || !cells) throw Error(code::invalid_argument, "a selection of cells is made from its manifold and the cells");
-  if (rank < 0 || rank > 3) throw Error(code::invalid_argument, "a cell's rank is 0, 1, 2 or 3 (got " + std::to_string(rank) + ")");
+  const std::string key = cell_key_of(rank, bidegree);   // checks the rank, or the bidegree against the product
   if (cells->shape().size() != 1) throw Error(code::invalid_argument, "the cells picked are [k]");
   const auto picks = integers(*cells, "the cells picked");
-  const auto n = on->cells(rank);
+  const auto n = bidegree.empty() ? on->cells(rank) : on->cells(bidegree);
+  const std::string of = bidegree.empty() ? "rank " + std::to_string(rank) : "bidegree " + key;
   std::set<std::int64_t> seen;
   for (const auto c : picks) {
-    if (c < 0 || (n && c >= *n)) throw Error(code::invalid_argument, "cell " + std::to_string(c) + " is not one of the " + (n ? std::to_string(*n) : std::string("")) + " cells of rank " + std::to_string(rank) + " of '" + on->name() + "'");
+    if (c < 0 || (n && c >= *n)) throw Error(code::invalid_argument, "cell " + std::to_string(c) + " is not one of the " + (n ? std::to_string(*n) : std::string("")) + " cells of " + of + " of '" + on->name() + "'");
     if (!seen.insert(c).second) throw Error(code::invalid_argument, "cell " + std::to_string(c) + " is picked twice");
   }
   const auto k = static_cast<std::int64_t>(picks.size());
   Json row{{"id", id.empty() ? uuid7() : id}, {"name", name}, {"type", "indices"}, {"manifold_id", on->id()}, {"subject_id", subject_id(on->holder())},
-           {"cell", std::to_string(rank)}, {"n_elements", k}, {"n_members", k}};
+           {"cell", key}, {"n_elements", k}, {"n_members", k}};
   auto s = std::make_shared<Selection>(std::move(row), Json::array(), on->holder());
-  if (const auto m = in_memory(on)) keep_selection(s->id(), "cells", *m, rank, made_array("values", *cells));
+  if (!bidegree.empty()) {   // one factor row a factor, each with its degree (a field's)
+    if (const auto factors = factors_in_memory(on)) {
+      if (factors->size() != bidegree.size()) throw Error(code::invalid_argument, "a selection of a bidegree lies on a product of as many factors");
+      std::vector<Json> rows;
+      for (std::size_t j = 0; j < factors->size(); ++j) rows.push_back(Json{{"manifold_id", (*factors)[j]}, {"degree", bidegree[j]}});
+      keep_selection(s->id(), "cells", rows, made_array("values", *cells));
+    }
+  } else if (const auto m = in_memory(on)) {
+    keep_selection(s->id(), "cells", *m, rank, made_array("values", *cells));
+  }
   s->on_ = std::move(on);
   s->sources_["values"] = std::move(cells);
   s->stored_ = false;
@@ -2256,12 +2283,13 @@ std::shared_ptr<Selection> Selection::cells(std::shared_ptr<Manifold> on, std::s
 }
 
 std::shared_ptr<Field> Field::labelling(std::shared_ptr<Manifold> on, std::shared_ptr<const ArraySource> codes, std::vector<std::string> names, int rank,
-                                        const std::string& name, const std::string& id) {
+                                        const std::string& name, const std::string& id, std::vector<int> bidegree) {
   if (!on || !codes) throw Error(code::invalid_argument, "a labelling is made from its manifold and a code a cell");
-  if (rank < 0 || rank > 3) throw Error(code::invalid_argument, "a cell's rank is 0, 1, 2 or 3 (got " + std::to_string(rank) + ")");
-  const auto n = on->cells(rank);
+  const std::string key = cell_key_of(rank, bidegree);   // checks the rank, or the bidegree against the product
+  const auto n = bidegree.empty() ? on->cells(rank) : on->cells(bidegree);
   if (codes->shape().size() != 1 || (n && codes->shape()[0] != *n))
-    throw Error(code::invalid_argument, "a labelling has a code for each of the " + (n ? std::to_string(*n) + " " : std::string()) + "cells of rank " + std::to_string(rank) + " of '" + on->name() + "'");
+    throw Error(code::invalid_argument, "a labelling has a code for each of the " + (n ? std::to_string(*n) + " " : std::string()) + "cells of " +
+                                            (bidegree.empty() ? "rank " + std::to_string(rank) : "bidegree " + key) + " of '" + on->name() + "'");
   std::set<std::int64_t> distinct;
   for (const auto c : integers(*codes, "a labelling's codes")) {
     if (c < -1) throw Error(code::invalid_argument, "a labelling's code is 0 or more (-1: no label), not " + std::to_string(c));
@@ -2272,12 +2300,13 @@ std::shared_ptr<Field> Field::labelling(std::shared_ptr<Manifold> on, std::share
   std::vector<std::string> table = names;   // its lookup table: the names given, else each code's number
   if (table.empty() && !distinct.empty())
     for (std::int64_t k = 0; k <= *distinct.rbegin(); ++k) table.push_back(std::to_string(k));
-  Json row{{"id", id.empty() ? uuid7() : id}, {"name", name}, {"kind", "made"}, {"cell", std::to_string(rank)}, {"value_type", "integer"}, {"n_components", 1},
+  Json row{{"id", id.empty() ? uuid7() : id}, {"name", name}, {"kind", "made"}, {"cell", key}, {"value_type", "integer"}, {"n_components", 1},
            {"data_type", codes->dtype()}, {"layout", "dense"}, {"manifold_id", on->id()}, {"subject_id", subject_id(on->holder())}};
   auto f = std::make_shared<Field>(std::move(row), on->holder());
   if (const auto factors = factors_in_memory(on)) {
     std::vector<Json> rows;
-    for (const auto& m : *factors) rows.push_back(Json{{"manifold_id", m}, {"degree", rows.empty() ? rank : 0}});
+    if (!bidegree.empty() && factors->size() != bidegree.size()) throw Error(code::invalid_argument, "a labelling of a bidegree lies on a product of as many factors");
+    for (const auto& m : *factors) rows.push_back(Json{{"manifold_id", m}, {"degree", bidegree.empty() ? (rows.empty() ? rank : 0) : bidegree[rows.size()]}});
     keep_labelling(f->id(), rows, keep_lookup(table), made_array("values", *codes));
   }
   f->on_ = std::move(on);

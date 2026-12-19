@@ -59,7 +59,8 @@ int main() {
   CHECK_EQ(product({pts, line})->id(), on);              // and a made product is that one
   CHECK_EQ(attributes(on).value("n_vertices", Json()), Json(15));
 
-  // a PRODUCT ABOVE RANK 3 (a volume x a line: rank 4): its rows and its class say the same, its Betti numbers are its factors' by Kunneth to the full rank (#404)
+  // a PRODUCT ABOVE RANK 3 (a volume x a line: rank 4): its rows and its class say the same, its Betti numbers are its factors' by Kunneth to the full rank (#404), and its
+  // cells above rank 3 are picked and labelled by bidegree (#403)
   {
     const auto box = Manifold::volume({3, 4, 5});
     const auto clock = Manifold::line(6, 0.001, "s", 0, "clock", "time");
@@ -80,6 +81,42 @@ int main() {
     bool refused_homology = false;
     try { spacetime->keep_homology({1, 1, 0, 0, 0}); } catch (const Error&) { refused_homology = true; }
     CHECK(refused_homology);
+
+    // the tesseract cells: cubes x steps (24 x 5 = 120)
+    const auto pick = Selection::cells(spacetime, memory_source(std::vector<std::int32_t>{0, 5, 119}, {3}), 0, "tesseracts", "", {3, 1});
+    const Json kr = attributes(pick->id());
+    CHECK_EQ(kr.value("n_elements", Json()), Json(3));
+    CHECK_EQ(kr.value("cell", Json()), Json("3,1"));
+    CHECK_EQ(kr.value("degree", Json()), Json(4));   // its cells' total rank
+    CHECK_EQ(kr.value("factors", Json()), Json::array({box->id(), clock->id()}));
+    const Related on_which = pick->relation("manifold");   // the product itself, not its first factor
+    CHECK(std::get_if<std::shared_ptr<Manifold>>(&on_which) && std::get<std::shared_ptr<Manifold>>(on_which)->id() == spacetime->id());
+    CHECK_EQ(pick->property("cell"), Json("3,1"));
+    bool refused_pick = false;
+    try { Selection::cells(spacetime, memory_source(std::vector<std::int32_t>{120}, {1}), 0, "past the end", "", {3, 1}); } catch (const Error&) { refused_pick = true; }
+    CHECK(refused_pick);   // 120 cells of that bidegree: 0 .. 119
+    refused_pick = false;
+    try { Selection::cells(spacetime, memory_source(std::vector<std::int32_t>{0}, {1}), 4); } catch (const Error&) { refused_pick = true; }
+    CHECK(refused_pick);   // rank 4 by its total alone: name the bidegree
+    refused_pick = false;
+    try { Selection::cells(spacetime, memory_source(std::vector<std::int32_t>{0}, {1}), 0, "x", "", {4, 0}); } catch (const Error&) { refused_pick = true; }
+    CHECK(refused_pick);   // a rank outside its factor's
+    refused_pick = false;
+    try { Selection::cells(spacetime, memory_source(std::vector<std::int32_t>{0}, {1}), 3, "x", "", {3, 1}); } catch (const Error&) { refused_pick = true; }
+    CHECK(refused_pick);   // a rank that is not their sum
+    const auto below = Selection::cells(spacetime, memory_source(std::vector<std::int32_t>{0, 1}, {2}), 0, "vertices");   // the cells of rank 0 as before
+    CHECK_EQ(attributes(below->id()).value("cell", Json()), Json("0"));
+
+    std::vector<std::int32_t> codes(120, 0);
+    codes[7] = 1;
+    codes[119] = -1;
+    const auto regions = Field::labelling(spacetime, memory_source(std::move(codes), {120}), {"quiet", "burst"}, 0, "regions", "", {3, 1});
+    CHECK_EQ(regions->property("cells")["key"], Json("3,1"));
+    CHECK_EQ(regions->property("n_values"), Json(120));
+    CHECK_EQ(attributes(regions->id()).value("degree", Json()), Json(4));   // its cells' total rank: one degree a factor
+    bool refused_labelling = false;
+    try { Field::labelling(spacetime, memory_source(std::vector<std::int32_t>(60, 0), {60}), {}, 0, "short", "", {3, 1}); } catch (const Error&) { refused_labelling = true; }
+    CHECK(refused_labelling);   // a code for each of the 120 cells of that bidegree
   }
 
   // a pick of cells, and an operator

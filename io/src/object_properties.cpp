@@ -350,11 +350,18 @@ Json selection_properties(const Database& db, const orm::Object& object) {
   p["kind"] = members ? "cells" : (spans || !centres.is_null()) ? "centres" : made ? "values" : "selection";
   p["code"] = or_null(s->code);
   p["lookup"] = or_null(s->lookup);
-  p["manifold"] = first ? Json(first->manifold_id) : Json();
-  p["degree"] = first ? Json(first->degree) : Json();
-  p["dual"] = first ? Json(first->dual) : Json();
-  p["level"] = first ? or_null(first->level) : Json();
-  p["cell"] = first ? cell_of(first->degree, first->dual != 0) : std::string("0");
+  const bool product = factors.size() > 1;   // a product's cells of a bidegree: a factor row each; the product itself has no row here
+  std::int64_t degree = 0;
+  std::string cell;
+  for (const auto& x : factors) {
+    degree += x.degree;
+    cell += (cell.empty() ? "" : ",") + cell_of(x.degree, x.dual != 0);
+  }
+  p["manifold"] = first && !product ? Json(first->manifold_id) : Json();
+  p["degree"] = first ? Json(degree) : Json();
+  p["dual"] = first && !product ? Json(first->dual) : Json();
+  p["level"] = first && !product ? or_null(first->level) : Json();
+  p["cell"] = first ? (product ? cell : cell_of(first->degree, first->dual != 0)) : std::string("0");
   p["factors"] = manifolds_of(factors);
   p["n_elements"] = first_extent(members);
   p["n_centres"] = n_centres;
