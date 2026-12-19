@@ -139,6 +139,21 @@ outputs:
     try { nxr::session::run_pipeline(cl::Dataset::open(folder)->subject("S1"), edge_yaml.string(), Json::object()); } catch (const std::exception& e) { std::printf("  refused: %s\n", e.what()); named = std::string(e.what()).find("names no edges") != std::string::npos; }
     CHECK(named);
   }
+  // an optional input named by a parameter that is null binds nothing (#399): `right_draws` is absent, the spectrum Hermitian; the subject holds fields it could wrongly bind
+  {
+    const fs::path optional_yaml = root / "optional_right.yaml";
+    std::ofstream(optional_yaml) << "pipeline: optional_right\nversion: 1\ndescription: an optional input named by a parameter that defaults to null\nscope: subject\ninputs:\n"
+                                 << "  draws: {field: any, where: {name: draws}}\n  right_draws: {field: any, where: {name: $right}, required: false}\n"
+                                 << "parameters:\n  right: {default: null, meaning: \"the second draws, by name; none: the first alone\", unit: \"-\"}\n"
+                                 << "steps:\n  before:\n    - {node: geometry.product_cross_spectrum, in: {draws: draws, right_draws: right_draws}, out: [spectrum]}\n"
+                                 << "outputs:\n  spectrum: {kind: field, name: optional spectrum}\n";
+    const auto run = nxr::session::run_pipeline(cl::Dataset::open(folder)->subject("S1"), optional_yaml.string(), Json::object());
+    const auto values = values_of<cd>(cl::Dataset::open(folder)->subject("S1")->field(run.names.at("spectrum")));
+    double asymmetry = 0;
+    for (std::int64_t x = 0; x < n; ++x)
+      for (std::int64_t y = 0; y < n; ++y) asymmetry = std::max(asymmetry, std::abs(values[static_cast<std::size_t>(x * n + y)] - std::conj(values[static_cast<std::size_t>(y * n + x)])));
+    CHECK(values.size() == static_cast<std::size_t>(n * n) && asymmetry < 1e-12);
+  }
   // refused: draws that are not complex
   CHECK(refused([&] { nxr::session::run_pipeline(cl::Dataset::open(folder)->subject("S1"), yaml.string(), Json{{"draws", "gain"}}); }));
   std::printf(failures ? "FAIL test_pipeline_product (%d)\n" : "PASS test_pipeline_product\n", failures);
