@@ -74,6 +74,10 @@ Eigen::MatrixXd flat(const IntrinsicComplex& c, const Eigen::MatrixXd& J);
 /** THE SHARP: a 1-form [nE x m] → the vertex tangent vectors [3V x m] (least squares over each vertex's own edges: x_v = A_v⁻¹ Σ_e t_e (w_e / L_e) in the
  *  vertex's tangent basis, A_v = Σ_e t_e t_eᵀ). Linear in w, so it is one sparse operator [3V x nE] (at most 3 entries an edge end), built once and applied. */
 Eigen::SparseMatrix<double> sharpOperator(const IntrinsicComplex& c);
+/** THE SAME SHARP ON ANY EDGES: `edges` [nE x 2] (tail, tip) of `nV` vertices, their `length` [nE], `tangent` [2 nE] the unit direction of edge e at its tail (entry 2 e) and at its tip (2 e + 1), both pointing
+ *  ALONG the edge (tail to tip; the intrinsic complex's are its signposts', a surface's own chords are the same at both ends), and `normals` [nV x 3] the vertex normals that give each tangent plane (a zero normal:
+ *  the xy plane). An edge of no length is left out; a vertex whose edges do not span its plane (the determinant of A_v below 1e-12) gets no vector. `sharpOperator(c)` is this on the complex's own. */
+Eigen::SparseMatrix<double> sharpOperator(int nV, const std::int32_t* edges, int nE, const double* length, const std::vector<Eigen::Vector3d>& tangent, const Eigen::MatrixXd& normals);
 /** sharpOperator(c) w. */
 Eigen::MatrixXd sharp(const IntrinsicComplex& c, const Eigen::MatrixXd& w);
 
