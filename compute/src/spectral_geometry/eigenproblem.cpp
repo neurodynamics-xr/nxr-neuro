@@ -19,6 +19,7 @@
 #include "nxr/exterior_calculus/assembled.h"
 #include "nxr/spectral_geometry/fields.h"
 #include "nxr/spectral_geometry/registry/operator_registry.h"
+#include "nxr/signal/graphtransforms.h"
 
 #include "geometrycentral/surface/manifold_surface_mesh.h"
 #include "geometrycentral/surface/vertex_position_geometry.h"
@@ -245,16 +246,16 @@ EigenResult denseEigen(const EigenProblem& p, int k) {
             "operatorEigensolve(dense): k=" + std::to_string(k) + " out of range [1, " +
             std::to_string(n) + "].");
 
-    Eigen::MatrixXd Kd = Eigen::MatrixXd(p.K);
-    Eigen::MatrixXd Md = Eigen::MatrixXd(p.M);
-    Eigen::GeneralizedSelfAdjointEigenSolver<Eigen::MatrixXd> ges(Kd, Md);
-    if (ges.info() != Eigen::Success)
+    // the library's one dense generalized eigensolve (nxr/signal/graphtransforms.h); the pencil's eigenvalues are kept as solved (a Dirac pencil is signed)
+    spectral::graphtransforms::EigenTransform all;
+    try { all = spectral::graphtransforms::denseEigenTransform(p.K, p.M, kDenseSizeCap, false); }
+    catch (const std::runtime_error&) {
         throw Error(ErrorCode::EigensolveNotConverged,
             "operatorEigensolve(dense): GeneralizedSelfAdjointEigenSolver failed.");
-
+    }
     EigenResult r;
-    r.eigenvalues  = ges.eigenvalues().head(k);             // ascending
-    r.eigenvectors = ges.eigenvectors().leftCols(k);        // MᵀMV = I by construction
+    r.eigenvalues  = all.lambda.head(k);                    // ascending
+    r.eigenvectors = all.phi.leftCols(k);                   // MᵀMV = I by construction
     r.k = k;
     r.nConverged = k;
     return r;
