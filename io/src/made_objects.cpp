@@ -424,7 +424,16 @@ void copy_in(const ObjectStore& from, const std::string& id, const std::string& 
     if (from.object(named)) copy_in(from, named, home);
   r.home = home.empty() ? std::string("elsewhere") : home;
   if (r.id() != id) throw Error(code::invalid_argument, "object " + id + " read back as " + r.id() + ": its record does not give its id");
+  const bool manifold = r.cls == "manifold";
   keep(r);
+  // A MANIFOLD's own positions and placement (the torsor fields on its vertices) come with it: they name the manifold, the manifold does not name them, and
+  // what it is (a lattice volume placed by its voxel-to-mm transform, the frame and unit of its points) is read from them (manifold_properties). Without them
+  // its rows here, which are read before the package's, said another thing: a placed volume read as a tetrahedral mesh once a field had been made on it.
+  if (manifold)
+    for (const auto& row : from.database().all("SELECT x.object_id AS id FROM factor x JOIN field p ON p.object_id = x.object_id "
+                                               "WHERE x.manifold_id = ? AND x.degree = 0 AND p.value_structure = 'torsor'",
+                                               {Value(id)}))
+      copy_in(from, std::get<std::string>(row.at("id")), home);
 }
 
 }  // namespace nxr::io::classes
