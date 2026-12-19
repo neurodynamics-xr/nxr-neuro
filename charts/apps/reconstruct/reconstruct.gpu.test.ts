@@ -134,6 +134,59 @@ describe('the reconstruction app', () => {
     app.close()
   }, 100000)
 
+  // OBJECT FILES: folders of them are containers like a package; the tree, icons, association table and views treat them alike (synthetic_objects.py)
+  it.runIf(__NXR_NATIVE__)('opens a folder of object files as a container: its tree, its views, and what it names but lacks', async () => {
+    const native = new NativeSession(), state = await native.state()
+    expect(state.files).toEqual(['files: objects', 'files: orphans'])
+    const area = new WindowArea(grid)
+    const objects = await native.objects('files: objects')
+    const context: AppContext = { nxr, chart, native, source: native, runtime: new RuntimeSource(nxr), container: 'files: objects', objects, area, moduleUrl: __NXR_NEURO__ + '/web.mjs', statedUnit: () => '', say: () => {} }
+    // listed from the files' attributes alone: classes, kinds, shapes, and where each object is (a manifold only embedded in a file says so)
+    expect(objects.manifolds.map((m) => [m.name, m.properties.kind, m.embedded]).sort()).toEqual([['lattice', 'volume', true], ['sphere', 'surface', false], ['three points', 'points', true], ['time', 'line', true]])
+    expect(objects.fields.map((f) => f.name).sort()).toEqual(['height', 'intensity', 'trace'])
+    expect(objects.selections.map((s) => s.name)).toEqual(['cap'])
+    expect(objects.operators.map((o) => o.name)).toEqual(['shift'])
+    const named = (n: string) => [...objects.manifolds, ...objects.fields, ...objects.selections, ...objects.operators].find((o) => o.name === n)!
+    expect(named('height').arrays).toEqual([{ name: 'values', shape: [642], dtype: 'float32' }])
+    expect(named('height').manifold).toBe(named('sphere').id)   // embedded in its file: the one sphere, found beside it too
+    expect(named('cap').manifold).toBe(named('sphere').id)       // only named: found in the folder
+    const first = Object.fromEntries(['sphere', 'height', 'cap', 'intensity', 'lattice', 'trace', 'shift'].map((n) => [n, viewsFor(named(n), context)[0]!.view]))
+    expect(first).toEqual({
+      sphere: 'surface (3-D, its card, its fields as layers)', height: 'surface coloured by it (a layer of its surface)', cap: 'its members on its surface',
+      intensity: 'slices and 3-D, with the reconstruction', lattice: 'slices of a field on it', trace: 'trace (a field on a line)', shift: 'card (from, to, kind, family; its spectrum)',
+    })
+    for (const n of ['sphere', 'height', 'cap', 'intensity', 'trace', 'shift']) await viewsFor(named(n), context)[0]!.open(named(n), context)
+    expect(area.windows.size).toBe(6)
+    for (let frame = 0; frame < 15; frame++) await new Promise((r) => requestAnimationFrame(() => r(null)))
+    if (__NXR_SCREENSHOT__) {
+      const opened = [...area.windows]
+      for (const [k, name] of ['sphere', 'height', 'cap', 'intensity', 'trace', 'shift'].entries()) {
+        const frame = opened[k]!.body.parentElement!; frame.style.cssText = 'width:640px;height:420px;display:flex;flex-direction:column'; opened[k]!.body.style.cssText = 'flex:1;position:relative'
+        await new Promise((r) => requestAnimationFrame(() => r(null)))
+        await page.screenshot({ path: `${__NXR_SCREENSHOT__}/files-${name}.png`, element: frame })
+      }
+    }
+    area.closeAll()
+    // a field whose manifold is neither embedded nor beside it says so, and only its card opens
+    const orphans = await native.objects('files: orphans')
+    const lone = orphans.fields[0]!
+    expect(lone.name).toBe('lone')
+    expect(lone.missing).toMatch(/not in this folder: manifold [0-9a-f]+ \(sha256:[0-9a-f]+\)/)
+    const orphanContext: AppContext = { ...context, container: 'files: orphans', objects: orphans }
+    expect(viewsFor(lone, orphanContext).map((r) => r.view)).toEqual(['card (its attributes and arrays)'])
+    await viewsFor(lone, orphanContext)[0]!.open(lone, orphanContext)
+    expect([...area.windows][0]!.body.textContent).toContain('cannot open')
+    area.closeAll()
+    // save a field to an object file by the core, then open that folder: the same field on its embedded sphere
+    const saved = await native.saveObject(named('height').id, `${state.data}/../files/saved/height.field.zarr`, { replace: true })
+    expect(saved.content_hash).toMatch(/^sha256:/)
+    const name = await native.openFolder(`${state.data}/../files/saved`)
+    const again = await native.objects(name)
+    expect(again.fields.map((f) => f.name)).toEqual(['height'])
+    expect(again.manifolds.map((m) => m.name)).toEqual(['sphere'])
+    expect((await native.array(again.fields[0]!.id, 'values')).shape).toEqual([642])
+  }, 100000)
+
   // THE RUNTIME CONTAINER: one synthetic case a kind, made in the page's session by its maker; each is listed with its class and opens in its view
   it('makes every kind in the runtime container and opens each in its view', async () => {
     const runtime = new RuntimeSource(nxr), area = new WindowArea(grid)

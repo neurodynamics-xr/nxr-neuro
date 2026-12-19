@@ -21,6 +21,7 @@ from . import _commands
 from ._commands import Handle, Result, open, run  # noqa: A004  (nxr_neuro.open: a handle on a dataset, for the commands)
 from ._core import ApplyOverTime, Dataset, Eigenmodes, Field, Manifold, Operator, Subject, factor, open_dataset, product   # the classes
 from ._core import ChannelGrid, FactorGrid, GraphGrid, GridMode, GridOrder, JointCell, LatticeGrid, LineGrid, PointGrid, ProductGrid, SurfaceGrid, TreeGrid   # the grid of a manifold (Manifold.grid())
+from ._core import ObjectFolder, open_object, open_object_folder, save_object   # object files: each of the four classes saved to and opened from a file of its own
 from ._core import Filterbank   # a manifold's filterbank (Manifold.filterbank(), made or stored)
 from .grid import InGridOrder   # the grid's order at the manifold: Manifold.to_grid / from_grid / in_grid_order
 from .session import Loopback, Replica, Session, Transport   # the session: its state and the operations that change it; its copies kept identical
@@ -69,6 +70,10 @@ __all__ = [
     "open",
     "Handle",
     "open_dataset",
+    "save_object",
+    "open_object",
+    "open_object_folder",
+    "ObjectFolder",
     "Dataset",
     "Subject",
     "Manifold",

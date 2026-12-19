@@ -20,11 +20,30 @@ const chart = new ChartSession({ backgroundColor: 0xffffff }); await chart.init(
 await loadColormapLibrary('default', '/colormaps/default')
 
 const native = new NativeSession()
-const state = await native.state().catch(() => null)
+let state = await native.state().catch(() => null)
 $('native-state').textContent = state ? `data: ${state.data}${state.package ? `; model package ${state.package.name}@${state.package.version}` : ''}` : 'no native session: the runtime container only'
 const runtime = new RuntimeSource(nxr)
-$('container').innerHTML = [RUNTIME, ...(state?.containers ?? [])].map((s) => `<option>${s}</option>`).join('')
-if (state?.containers.length) $<HTMLSelectElement>('container').value = state.containers[0]!
+const containers = () => [RUNTIME, ...(state?.containers ?? []), ...(state?.files ?? [])]
+const listContainers = () => { $('container').innerHTML = containers().map((s) => `<option>${s}</option>`).join('') }
+listContainers()
+const first = state?.containers[0] ?? state?.files[0]
+if (first) $<HTMLSelectElement>('container').value = first
+$('open-folder-box').style.display = state ? '' : 'none'
+/** a folder of object files (a path on the machine of the native session) opened as a container, like a package */
+async function openFolder(path: string) {
+  const name = await native.openFolder(path)
+  state = await native.state()
+  listContainers()
+  await load(name)
+  return name
+}
+$('open-folder').onclick = () => openFolder($<HTMLInputElement>('folder-path').value.trim()).catch((e) => { console.error(e); say(String(e)) })
+/** the object saved to an object file by the core (a thin call to its `save_object`): the objects of the native session only, the runtime's are in the page */
+async function saveObject(object: Described, path: string, replace = false) {
+  const saved = await native.saveObject(object.id, path, { replace })
+  say(`${object.name} saved to ${saved.saved} (${saved.content_hash.slice(0, 19)}...)`)
+  return saved
+}
 
 const area = new WindowArea($('area'))
 let context: AppContext
@@ -51,10 +70,18 @@ function tree(objects: ContainerObjects) {
       item.insertAdjacentHTML('beforeend', iconOf(object, objects.manifolds))
       const link = document.createElement('a'); link.textContent = object.name
       const kind = object.properties.kind ?? object.properties.value_type ?? ''
-      link.title = `${object.class}${kind ? ', ' + kind : ''}${views.length ? `; opens in: ${views[0]!.view}` : '; no view accepts it yet'}`
+      link.title = object.missing ? `${object.class}: ${object.missing}` : `${object.class}${kind ? ', ' + kind : ''}${views.length ? `; opens in: ${views[0]!.view}` : '; no view accepts it yet'}`
       if (views.length) link.onclick = () => open(object, views[0])
       else link.className = 'none'
       item.appendChild(link)
+      if (context.native && context.container !== RUNTIME) {   // save as object file: a thin call to the core's save_object
+        const save = document.createElement('button'); save.textContent = '\u2913'; save.title = 'Save as object file'; save.className = 'save'
+        save.onclick = () => {
+          const path = prompt('Save as an object file (a path on the machine of the native session)', `${object.name.replace(/[^\w.-]+/g, '_')}.${object.class}.zarr`)
+          if (path) saveObject(object, path).catch((e) => { console.error(e); say(String(e)) })
+        }
+        item.appendChild(save)
+      }
       if (views.length > 1) {   // open with: the other views that accept it
         const other = document.createElement('select'); other.title = 'open with'
         other.innerHTML = '<option value="">open with</option>' + views.map((v, k) => `<option value="${k}">${v.view} (${v.tool})</option>`).join('')
@@ -71,7 +98,7 @@ async function load(container: string, keepWindows = false) {
   say(`listing ${container}`)
   if (!keepWindows) area.closeAll()
   $<HTMLSelectElement>('container').value = container
-  const source = container === RUNTIME ? runtime : native
+  const source = container === RUNTIME ? runtime : native   // a package or a folder of object files: the native session
   const objects = await source.objects(container)
   context = { nxr, chart, native: state ? native : null, source, runtime, container, objects, area, moduleUrl, statedUnit: () => $<HTMLSelectElement>('unit').value, say }
   tree(objects)
@@ -124,4 +151,4 @@ setInterval(() => {
   const s = (globalThis as any).spacetime
   if (s) { const c = s.cursor(); $('cursor').textContent = `t = ${(c.seconds * 1000).toFixed(1)} ms (sample ${c.sample}); rate ${s.options.rate} s/s` }
 }, 100)
-;(window as any).nxrApp = { get context() { return context }, open, area, runtime, load, makers: MAKERS, make: (name: string, values: Record<string, string>) => { const m = MAKERS.find((x) => x.name.startsWith(name))!; form(m); return make(m, values) }, viewsFor: (o: Described) => viewsFor(o, context).map((r) => r.view) }   // a check drives the app through it
+;(window as any).nxrApp = { get context() { return context }, open, openFolder, saveObject, area, runtime, load, makers: MAKERS, make: (name: string, values: Record<string, string>) => { const m = MAKERS.find((x) => x.name.startsWith(name))!; form(m); return make(m, values) }, viewsFor: (o: Described) => viewsFor(o, context).map((r) => r.view) }   // a check drives the app through it

@@ -14,6 +14,11 @@ export interface Described {
   manifold?: string
   from_manifold?: string
   to_manifold?: string
+  /** an object of a folder of object files: the file it is in (relative to the folder), and whether it is embedded in another object's file */
+  file?: string | null
+  embedded?: boolean
+  /** why the object cannot be opened (its file names an object that is not in the folder); no view opens it */
+  missing?: string
 }
 
 /** a container's objects, listed from their rows (no array read) */
@@ -40,7 +45,15 @@ export class NativeSession implements ObjectSource {
     return answer
   }
 
-  state(): Promise<{ data: string; containers: string[]; templates: string[]; package: { name: string; version: string; content_hash: string } | null }> { return this.#call('/api/state') }
+  state(): Promise<{ data: string; containers: string[]; files: string[]; templates: string[]; package: { name: string; version: string; content_hash: string } | null }> { return this.#call('/api/state') }
+
+  /** a folder of object files (a path on the machine of the native session) opened as a container; its name */
+  async openFolder(path: string): Promise<string> { return (await this.#call('/api/objectfolder', { path })).container }
+
+  /** an object in play saved to an object file by the core (`save_object`); refused with the core's reason */
+  saveObject(id: string, path: string, options: { embed?: boolean; replace?: boolean; labels?: Record<string, string> } = {}): Promise<{ saved: string; content_hash: string; id: string }> {
+    return this.#call('/api/saveobject', { id, path, ...options })
+  }
 
   /** the objects of a container (a package of the dataset), listed from their rows */
   objects(container: string): Promise<ContainerObjects> {
@@ -56,9 +69,10 @@ export class NativeSession implements ObjectSource {
     return out
   }
 
-  /** a container opened in the native session (one already open is kept as it is) */
+  /** a container opened in the native session (one already open is kept as it is; a folder of object files is open once listed) */
   async open(container: string): Promise<void> {
     const state = await this.state()
+    if (state.files.includes(container)) return
     try { await this.do('open_subject', { dataset: state.data, subject: container }) } catch (e) { if (!/open already/.test(String(e))) throw e }
   }
 

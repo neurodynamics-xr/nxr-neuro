@@ -10,13 +10,31 @@ one chart session (its clock and renderer), so views with time move together.
 One command starts the core's native session (a small local server over the core's Python binding) and the page's server, then prints the address
 to open in a Chromium with WebGPU:
 
-    python apps/reconstruct/launch.py --data <dataset folder> --wasm <built WebAssembly face: the folder holding web.mjs> \
+    python apps/reconstruct/launch.py [--data <dataset folder>] [--objects <folder of object files> ...] --wasm <built WebAssembly face: the folder holding web.mjs> \
         [--templates <folder of released packages> ...] [--package name@version#content_hash] [--container <package name> ...] \
         [--port 8765] [--page-port 5173]
 
 The Python is one with the core's binding installed (`bindings/python`). `--package` names the released model package the reconstruction opens by
 reference; `--templates` the folder it is found in. `--container` limits the packages offered (default: every one of the dataset). Then open
 `http://localhost:5173/`.
+
+## Object files as containers
+
+A folder of object files (`nxr_neuro.save_object` writes one object to a file of its own: a Zarr group, the object's rows in its `zarr.json`) is a container like a
+package: `--objects <folder>` (repeatable) at launch, or "Open folder" in the side panel (a path on the machine of the native session). The server lists it
+with `nxr_neuro.open_object_folder`: one small `zarr.json` a file, no array read (`test_serve_objects.py` makes every chunk file unreadable and lists the folder
+all the same). Each object is put in the native session as a made object, so the tree, the icons, the association table and the views treat it as any other:
+arrays are read by region from the file only when a view asks. A field whose manifold is embedded in its file, or beside it in the folder, is listed on it
+(the embedded manifold is listed too, marked embedded); one whose manifold is in neither is listed with "cannot open" and the class, id and content hash of
+the object it names, and opens as its card only. A field on a lattice volume opens its slices; the reconstruction action is offered only on a subject's package.
+
+Why the native server and not the WebAssembly face: the page's WebAssembly module does not expose `open_object` or `ObjectFolder`, a browser-picked folder
+reaches it only through a copy into its private file system, and the native server already is the session's pass-through for packages. It adds two routes
+(`/api/objectfolder`, `/api/saveobject`) and no parser of the format: the format is read once, by the core.
+
+"Save as object file" (the arrow beside each object of a native container) calls the core's `save_object` on the object in the native session and refuses with
+the core's reason (an object whose rows are only in a package's database is refused: export it from the package). It is not offered for the runtime
+container's objects: they live in the page's own session, whose WebAssembly face has no `save_object`.
 
 ## The association table (`viewTable.ts`)
 
@@ -74,3 +92,8 @@ Headless Chrome; makes its own synthetic package in the page's private file syst
 synthetic dataset (`synthetic_subject.py`) served by `serve.py`, on which the fit runs in the native core:
 
     NXR_NEURO_PACKAGE=... NXR_PYTHON=... [NXR_SCREENSHOT=<folder>] npx vitest run -c apps/reconstruct/vitest.config.ts
+
+With `NXR_PYTHON` the check also writes synthetic object files (`synthetic_objects.py`: a surface, a field on it embedding it, a selection naming it, a lattice
+field, a trace on a line, a dense operator, and in a second folder a field whose manifold is nowhere), opens both folders as containers, asserts the tree, the
+default view of each object and the missing manifold's message, opens the views, and saves a field to a new object file and opens that folder. The listing's
+check without a browser: `python -m pytest apps/reconstruct/test_serve_objects.py`.
