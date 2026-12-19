@@ -203,7 +203,7 @@ StepSpec intrinsic_step() {
     const std::int64_t nE = t.n_edges(), nF = t.n_faces();
     const std::string iname = S.name + "_intrinsic";
     const Json rec = triangulation_record(t);
-    const Json producer = Json{{"intrinsic_of", S.name}, {"mesh", mesh_key(S.faces)}, {"delaunay", rec}};
+    const Json producer = Json{{"intrinsic_of", S.name}, {"intrinsic", true}, {"mesh", mesh_key(S.faces)}, {"delaunay", rec}};
     Arrays out;
     // THE TRIANGULATION: the surface's positions (shared: no vertices of its own), its own edges and faces (two edges may join one pair of vertices: read the incidence from face_edges, d0, d1)
     {

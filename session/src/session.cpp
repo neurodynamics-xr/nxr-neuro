@@ -2005,6 +2005,12 @@ void Session::store_made(const std::shared_ptr<cl::Instance>& made, const std::s
         producer["sphere"] = sphere;
         rq.producer = producer.dump();
       }
+      if (m->property("intrinsic") == Json(true)) {   // an intrinsic triangulation, kept in the producer (read back as `intrinsic`)
+        Json producer = rq.producer ? Json::parse(*rq.producer, nullptr, false) : Json::object();
+        if (!producer.is_object()) throw Refused("the producer of '" + m->name() + "' is a JSON object ({...})");
+        producer["intrinsic"] = true;
+        rq.producer = producer.dump();
+      }
       if (!following()) io::task::add_surface(rq);
     } else if (m->kind() == std::optional<std::string>("points")) {
       io::task::AddPointsRequest rq;

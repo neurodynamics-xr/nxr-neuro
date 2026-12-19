@@ -107,7 +107,7 @@ Objects intrinsic(const Objects& in, const Json& with, const std::map<std::strin
 
   Objects out;
   const auto triangulation = cl::Manifold::surface(positions, cl::memory_source(cx.faces, {nF, 3}), name, nullptr, Json(),
-                                                   cs.is_object() && cs.contains("name") ? cs : Json(), ids.at("triangulation"), cl::memory_source(cx.edges, {nE, 2}));
+                                                   cs.is_object() && cs.contains("name") ? cs : Json(), ids.at("triangulation"), cl::memory_source(cx.edges, {nE, 2}), Json(), true);
   out["triangulation"] = triangulation;
   out["d0"] = sparse(triangulation, hd.d0, name + "_d0", "0", "1", ids.at("d0"));
   out["d1"] = sparse(triangulation, hd.d1, name + "_d1", "1", "2", ids.at("d1"));

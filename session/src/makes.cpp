@@ -243,7 +243,7 @@ Made eigensolve(const std::shared_ptr<cl::Manifold>& surface, const std::shared_
   std::shared_ptr<cl::Manifold> to = intrinsic;
   if (!to) {   // the triangulation: the surface's positions (the same array), the solve's own faces
     to = cl::Manifold::surface(positions, cl::memory_source(h.faces, {nF, 3}), surface->name() + "_intrinsic", nullptr, Json(),
-                               cs.is_object() && cs.contains("name") ? cs : Json(), id_of(a, "triangulation"), cl::memory_source(h.edges, {nE, 2}));
+                               cs.is_object() && cs.contains("name") ? cs : Json(), id_of(a, "triangulation"), cl::memory_source(h.edges, {nE, 2}), Json(), true);
     made.push_back(to);
   }
   // each mode's mixed form, rows 0-forms [0, V) · 1-forms [V, V+E) · 2-forms [V+E, N), one column a mode (row-major [N x K], as the solve gives each part)
@@ -359,7 +359,7 @@ Made exterior_calculus(const std::shared_ptr<cl::Manifold>& surface, const Json&
   Made made;
   auto triangulation = cl::Manifold::surface(positions, cl::memory_source(std::move(faces), {nF, 3}), surface->name() + (options.intrinsic ? "_intrinsic" : "_mesh"), nullptr,
                                              Json(), cs.is_object() && cs.contains("name") ? cs : Json(), id_of(a, "triangulation"),
-                                             cl::memory_source(std::move(edges), {nE, 2}));
+                                             cl::memory_source(std::move(edges), {nE, 2}), Json(), options.intrinsic);
   made.push_back(triangulation);
   auto sparse = [&](const Eigen::SparseMatrix<double>& m, const std::string& role, const char* from_cell, const char* to_cell) {
     Eigen::SparseMatrix<double, Eigen::RowMajor> r = m;   // [to cells x from cells], CSR
@@ -1247,9 +1247,11 @@ Betti homology_of(const std::shared_ptr<cl::Manifold>& manifold, const std::shar
       return {n > 0 ? 1 : 0, 0, 0, 0};   // a lattice of paths: one piece, no cycle, no cavity
     }
     if (*kind == "surface") {
+      // the surface says what it is: `intrinsic` (its edges are named, two may join one pair of vertices, so the faces cannot say them) or not (its edges, when stored, are its faces' own)
+      const bool intrinsic = manifold->property("intrinsic") == Json(true);
       auto edges = array_if(manifold, "edges");
-      if (edges && !boundary) {   // edges that are exactly the distinct vertex pairs of the faces, in lexicographic order, are the faces' own: an ordinary triangulation (what the store writes), not an intrinsic one
-        const auto faces_of = array_if(manifold, "faces");
+      if (edges && !boundary && !intrinsic) {   // an ordinary triangulation: its stored edges must be exactly the distinct vertex pairs of the faces, in lexicographic order; a surface whose edges are not is
+        const auto faces_of = array_if(manifold, "faces");   // refused, never guessed to be intrinsic (state `intrinsic` where it is)
         if (faces_of && edges->shape().size() == 2 && edges->shape()[1] == 2) {
           const std::vector<std::int32_t> f = ints_of(*faces_of), e = ints_of(*edges);
           std::set<std::pair<std::int32_t, std::int32_t>> pairs;
@@ -1258,9 +1260,11 @@ Betti homology_of(const std::shared_ptr<cl::Manifold>& manifold, const std::shar
           bool same = pairs.size() * 2 == e.size();
           std::size_t at = 0;
           for (auto it = pairs.begin(); same && it != pairs.end(); ++it, at += 2) same = e[at] == it->first && e[at + 1] == it->second;
-          if (same) edges = nullptr;
+          if (!same) throw std::invalid_argument(who + " names edges that are not its faces' own and is not stated intrinsic (its attribute `intrinsic` is false): state it an intrinsic triangulation, or drop its edges");
+          edges = nullptr;
         }
       }
+      if (!intrinsic && edges) edges = nullptr;   // not intrinsic: its faces name its edges (a boundary given is then refused below)
       if (boundary && !edges) throw std::invalid_argument(who + " has no named edges: its edges are those of its faces, so no boundary operator is given");
       if (edges && !boundary)
         throw std::invalid_argument(who + " names its edges (an intrinsic triangulation: two may join one pair of vertices, so its faces cannot say which): give `boundary`, its operator of cells 1 to 2");

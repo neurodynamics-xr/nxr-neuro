@@ -107,6 +107,7 @@ const std::vector<std::string>& Instance::own_property_names(Class c) {
                                                     "lookup",   // a lookup table (from its rows in the store; false without)
                                                     "betti", "euler_characteristic",
                                                     "sphere",   // a round sphere's {radius, centre}, as its maker recorded it; null otherwise
+                                                    "intrinsic",   // a surface that is an intrinsic triangulation (boolean; false for every other manifold)
                                                     "cell_type", "signature", "bidegree", "basis",
                                                     "factor_units", "f_vector"};   // derived: the unit of each factor's coordinates (a product keeps no conversion between them)   // derived: what it is, how it is meshed, its spectral basis (Manifold::kind's note)   // its Betti numbers by rank and their alternating sum (from its homology rows in the store; null when not computed)
   static const std::vector<std::string> field = {"rate", "n_samples", "n_channels", "cells", "n_values", "names", "values_in", "factors"};
@@ -876,6 +877,7 @@ std::shared_ptr<Manifold> make_manifold(const Records& rec, const std::string& i
   own["measure"] = extent.is_object() ? extent.value("measure", Json()) : Json();
   // a round SPHERE, as its maker recorded it in the producer (Manifold::surface's `sphere`); null otherwise (a malformed record: none)
   try { own["sphere"] = sphere_record(producer.is_object() ? producer.value("sphere", Json()) : Json()); } catch (const Error&) { own["sphere"] = Json(); }
+  own["intrinsic"] = producer.is_object() && producer.value("intrinsic", Json()) == Json(true);   // an intrinsic triangulation, as its maker recorded it (false without a record)
   own["bounding_box"] = extent.is_object() ? extent.value("bounding_box", Json()) : Json();
   // ITS GRID (a surface's, a graph manifold's): the record from its row, the two arrays in its node (writer.h, ManifoldGrid); a manifold stored before grids
   // were stored with it has none (Unit::grid adds it), and its measure from the grid's record when the row has no extent
@@ -1560,6 +1562,7 @@ std::optional<Json> Manifold::own_property(const std::string& name) const {
     return units;
   }
   if (name == "sphere") return own_.value("sphere", Json());
+  if (name == "intrinsic") return own_.value("intrinsic", Json(false));   // the maker's statement; false when it states none
   if (name == "grid_record") return own_.value("grid_record", Json());   // a made manifold's: none (its grid is made from its properties)
   if (name == "lookup") return Json(false);   // without rows in the store (Instance::property reads them first)
   if (name == "betti" || name == "euler_characteristic") return Json();   // without homology rows in the store: not computed
@@ -1737,7 +1740,7 @@ std::vector<T> as_vector(const ArraySource& a, const char* what) {   // a small 
 
 std::shared_ptr<Manifold> Manifold::surface(std::shared_ptr<const ArraySource> positions, std::shared_ptr<const ArraySource> faces, const std::string& name,
                                             std::shared_ptr<const ArraySource> grid_tree, Json grid_tree_record, Json coordinate_system, const std::string& id, std::shared_ptr<const ArraySource> edges,
-                                            Json sphere) {
+                                            Json sphere, bool intrinsic) {
   if (!positions || !faces) throw Error(code::invalid_argument, "a surface is made from its positions and faces");
   sphere = sphere_record(sphere);
   const auto ps = positions->shape(), fs_ = faces->shape();
@@ -1757,7 +1760,7 @@ std::shared_ptr<Manifold> Manifold::surface(std::shared_ptr<const ArraySource> p
   Json own{{"kind", "surface"}, {"topology_kind", "simplicial"}, {"rank", 2}, {"n_components", 1}, {"closed", no_value()}, {"orientable", no_value()},
            {"winding", no_value()}, {"form", "stored"}, {"coordinate_system", made_coordinate_system(coordinate_system)}, {"origin", no_value()}, {"spacing", no_value()}, {"unit", no_value()},
            {"measure", extent.value("measure", Json())}, {"bounding_box", extent.value("bounding_box", Json())}, {"dimensions", no_value()}, {"factors_", Json::array()},
-           {"sphere", sphere}};
+           {"sphere", sphere}, {"intrinsic", intrinsic}};
   if (edges) {
     const auto es = edges->shape();
     if (es.size() != 2 || es[1] != 2 || (edges->dtype() != "int32" && edges->dtype() != "int64")) throw Error(code::invalid_argument, "a surface's edges are [n x 2] (tail, tip), int32 or int64");
@@ -2446,7 +2449,7 @@ void check_rows_cols(const Manifold& from, const Manifold& to, const std::string
 }  // namespace
 
 std::shared_ptr<Operator> Operator::made(std::shared_ptr<Manifold> from, std::shared_ptr<Manifold> to, std::shared_ptr<const ArraySource> values, const std::string& name,
-                                         const std::string& from_cell, const std::string& to_cell, const std::string& to_value_type, const std::string& id) {
+                                         const std::string& from_cell, const std::string& to_cell, const std::string& to_value_type, const std::string& id, Json producer) {
   if (!from || !to || !values) throw Error(code::invalid_argument, "an operator is made from its two manifolds and its matrix");
   const auto sh = values->shape();
   if (sh.size() != 2) throw Error(code::invalid_argument, "a dense operator's values are [target rows x source columns]");
@@ -2457,10 +2460,10 @@ std::shared_ptr<Operator> Operator::made(std::shared_ptr<Manifold> from, std::sh
   Json row{{"id", id.empty() ? uuid7() : id}, {"name", name}, {"kind", "made"}, {"layout", "dense"}, {"n_rows", sh[0]}, {"n_cols", sh[1]}, {"data_type", dt}, {"from_cell", from_cell}, {"to_cell", to_cell},
            {"from_value_type", cx ? "complex" : "scalar"}, {"to_value_type", cx && to_value_type == "scalar" ? std::string("complex") : to_value_type},
            {"from_manifold_id", from->id()}, {"to_manifold_id", to->id()}, {"subject_id", subject_id(holder_of(from, to))}};
+  if (producer.is_object() && !producer.empty()) row["producer_json"] = std::move(producer);   // what the maker records of the numbers (the eigensolve: eigenvalue_range)
   return assemble(std::move(row), from, to, {{"values", std::move(values)}});
 }
 
-  if (producer.is_object() && !producer.empty()) row["producer_json"] = std::move(producer);   // what the maker records of the numbers (the eigensolve: eigenvalue_range)
 std::shared_ptr<Operator> Operator::csr(std::shared_ptr<Manifold> from, std::shared_ptr<Manifold> to, std::shared_ptr<const ArraySource> data, std::shared_ptr<const ArraySource> indices,
                                         std::shared_ptr<const ArraySource> indptr, const std::string& name, const std::string& from_cell, const std::string& to_cell,
                                         const std::string& to_value_type, const std::string& id) {
@@ -2792,13 +2795,13 @@ Json Eigenmodes::properties() const {
 }
 
 double Eigenmodes::largest_eigenvalue() const {
-  const auto mu = line()->array("positions");   // mu ascending: its two ends, two values read
-  const auto n = mu->shape()[0];
-  const auto ends = [&](std::int64_t k) {
   // the eigensolve's record when it states one (the session's and the pipeline's both do): rows only; else the line's two ends
   const Json producer = eigenvectors_->property("producer");
   const Json range = producer.is_object() ? producer.value("eigenvalue_range", Json()) : Json();
   if (range.is_object() && range.contains("largest") && range["largest"].is_number()) return range["largest"].get<double>();
+  const auto mu = line()->array("positions");   // mu ascending: its two ends, two values read
+  const auto n = mu->shape()[0];
+  const auto ends = [&](std::int64_t k) {
     const auto b = mu->read({k}, {k + 1});
     if (mu->dtype() == "float32") { float f; std::memcpy(&f, b.data(), 4); return static_cast<double>(f); }
     double d;

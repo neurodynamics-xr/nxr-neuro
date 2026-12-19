@@ -317,9 +317,13 @@ class Manifold : public Node, public std::enable_shared_from_this<Manifold> {
   // pair of vertices, so the count is not read from the faces): `n_edges` is then their count and `edges` an array of it.
   // Its SPHERE may be given, {radius, centre: [x, y, z]}, when its maker made it a round sphere (the parametric make's icosahedral subdivision, L-M27, whose
   // positions it found on one sphere with every face outward): what makes its spectral basis closed form (`basis`). Without one it has none.
+  // Its INTRINSIC attribute (boolean, false unless the maker says): the triangulation is an intrinsic one (the surface's geometry with its own topology: two edges may join
+  // one pair of vertices, so its edges are named and its faces cannot say them); homology and every reader that needs to know keys on it, never on whether the edges
+  // differ from the faces' vertex pairs. A stored surface keeps it in its producer record (`intrinsic`).
   static std::shared_ptr<Manifold> surface(std::shared_ptr<const ArraySource> positions, std::shared_ptr<const ArraySource> faces, const std::string& name = "surface",
                                            std::shared_ptr<const ArraySource> grid_tree = nullptr, Json grid_tree_record = Json(), Json coordinate_system = Json(),
-                                           const std::string& id = "", std::shared_ptr<const ArraySource> edges = nullptr, Json sphere = Json());
+                                           const std::string& id = "", std::shared_ptr<const ArraySource> edges = nullptr, Json sphere = Json(),
+                                           bool intrinsic = false);
   // a made surface's given grid tree (its codes and record; null and an empty record when none was given)
   std::shared_ptr<const ArraySource> made_grid_tree() const { return grid_tree_; }
   const Json& made_grid_tree_record() const { return grid_tree_record_; }
