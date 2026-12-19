@@ -125,3 +125,23 @@ def test_made_manifold_coordinate_system(demo):
         nn.Manifold.surface(P, F, coordinate_system={"unit": "mm"})
     with pytest.raises((ValueError, RuntimeError)):
         nn.Manifold.points(P[:3], coordinate_system=nn.Manifold.surface(P, F))
+
+
+def test_cells_above_rank_three_by_bidegree():
+    """A product's cells above rank 3 are named by their bidegree (one rank a factor), through every face: a volume x a line's tesseract cells, (3, 1)."""
+    box = nn.Manifold.volume([3, 4, 5])
+    clock = nn.Manifold.line(6, 0.001, "s", name="clock")
+    spacetime = nn.product(box, clock)                                  # 24 cubes x 5 steps = 120 cells of bidegree (3, 1)
+    picked = nn.StoredSelection.cells(spacetime, np.array([0, 5, 119], np.int32), name="tesseracts", bidegree=[3, 1])
+    assert picked.cell_parts["key"] == "3,1" and picked.n_elements == 3
+    with pytest.raises(nn.InvalidArgumentError):
+        nn.StoredSelection.cells(spacetime, np.array([120], np.int32), bidegree=[3, 1])    # past the 120 cells of that bidegree
+    regions = nn.Field.labelling(spacetime, np.zeros(120, np.int32), ["quiet"], bidegree=[3, 1])
+    assert regions.cells["key"] == "3,1" and regions.n_values == 120
+    density = nn.Field.made(spacetime, np.ones(120, np.float32), name="density", bidegree=[3, 1])
+    assert density.cells["key"] == "3,1"
+    s = nn.Session()
+    s.put_made(spacetime)
+    made = s.make_selection(spacetime, [0, 5, 119], name="tesseracts", bidegree=[3, 1])
+    assert made["result"] == "applied" and s.object(made["arguments"]["id"]).cell_parts["key"] == "3,1"
+    assert s.make_selection(spacetime, [120], bidegree=[3, 1])["result"] != "applied"
