@@ -779,6 +779,7 @@ CommandResult add_points(const AddPointsRequest& rq, const Progress& progress) {
   need_real(v, "--positions", rq.positions);
   const bool xyz = v.shape.size() == 2 && v.shape[1] == 3;
   if (v.shape.size() != 1 && !xyz) throw Refused("--positions " + file_name(rq.positions) + " is " + shape_text(v.shape) + ": positions [n x 3] or one coordinate each [n]");
+  if (xyz && rq.require_coordinate_system && !rq.coordinate_system) throw Refused("--coordinate-system is required: the positions [n x 3] lie in one frame, and none is assumed for them (the subject's reference frame may count in another unit): state it (scs, mni, ...)");
   Json inputs = Json{{"positions", file_name(rq.positions)}};
   return in_unit(rq.dataset, rq.subject, author_of(rq), producer_of("add points", rq.created_by, inputs, rq.description), progress, [&](const Subject& ts, Unit& u) {
     PointsOut p;

@@ -74,6 +74,10 @@ void erase_chunks(Store& store, const std::string& at);
 Shape default_chunks(const Shape& shape, std::size_t itemsize);
 // The shard the default policy gives an array of `shape` with inner chunk `chunks`: nullopt when it stays plain (the array is not over 4 MiB, or has no more rows than a chunk).
 std::optional<Shape> default_shards(const Shape& shape, const Shape& chunks, std::size_t itemsize);
+// THE RAW RECORDING LAYOUT [channels x samples]: an inner chunk is a whole time tile (every channel, up to 2^15 samples: a recording is read a tile at a time, so a tile is one
+// contiguous read), a shard of up to 2^17 samples (the block a recording is written in), uncompressed, the index at the end. One layout for every recording: the importers' and a field of
+// kind `recording` written by `add field` (one shot or in pieces), so a reader that transforms the raw recording in its pass reads either.
+ArrayOptions recording_array_options(std::int64_t n_channels, std::int64_t n_samples);
 ArrayMeta array_meta(DType dtype, const Shape& shape, const ArrayOptions& opt = {});
 
 // LAY OUT an array at key `at` from its row: the canonical zarr.json (its attributes the view's text when the node has a row).

@@ -565,6 +565,41 @@ struct RowDigests {
 };
 }  // namespace
 
+namespace {
+// THE OBJECT STORE'S ROWS ARE CONTENT (an operator of a declared form lives only there: its parameters, its form, its ends and the names it is found by). Every table of
+// store.sqlite but its meta and the transitional schema-56 maps is hashed as the subject's rows are: by what a row says and what it points at, never by its id or by when it was written (the same digests, in a set of
+// their own: the store's ids are its own). Only for the hash, which is made on request; a close never hashes.
+void hash_object_store_rows(const fs::path& file, Sha256& h) {
+  if (!fs::is_regular_file(file)) return;
+  const Database store = Database::open_plain(file, false, true);
+  RowDigests rd;
+  for (const auto& tr : store.all("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('meta', 'from_56', 'from_56_name') ORDER BY name")) {   // (from_56: the transitional map from schema-56 row ids and content keys, which hold the build's own ids)
+    const std::string table = text(tr, "name");
+    RowDigests::Table t;
+    for (const auto& c : store.all("SELECT name FROM pragma_table_info(?) ORDER BY cid", {V(table)})) t.cols.push_back(text(c, "name"));
+    for (const auto& f : store.all("SELECT \"from\" AS f FROM pragma_foreign_key_list(?)", {V(table)})) t.fk.insert(text(f, "f"));
+    t.has_id = std::find(t.cols.begin(), t.cols.end(), "id") != t.cols.end() && integer(*store.one("SELECT count(*) AS n FROM pragma_table_info(?) WHERE pk > 0", {V(table)}), "n") == 1 &&
+               integer(*store.one("SELECT pk FROM pragma_table_info(?) WHERE name = 'id'", {V(table)}), "pk") == 1;
+    std::string list;
+    for (const auto& c : t.cols) list += (list.empty() ? "" : ", ") + std::string("\"") + c + "\"";
+    if (list.empty()) continue;
+    t.rows = store.all("SELECT " + list + " FROM \"" + table + "\"");
+    if (table == "object")   // an imported object's source says when its array was written (the version of the store it was kept in) and the source's modification time: not content
+      for (auto& r : t.rows)
+        if (auto it = r.find("import_source"); it != r.end() && std::holds_alternative<std::string>(it->second)) {
+          Json src = Json::parse(std::get<std::string>(it->second), nullptr, false);
+          if (!src.is_object()) continue;
+          src.erase("importer_version");
+          src.erase("mtime_ns");
+          it->second = jdump(src);
+        }
+    rd.tables[table] = std::move(t);
+  }
+  h.update(std::string("object store\n"));
+  for (const auto& l : rd.digests()) h.update(l + "\n");
+}
+}  // namespace
+
 std::string package_content_hash(const Database& db) {
   Sha256 h;
   // the arrays' bytes: every key but the nodes' own texts (`zarr.json`: written from the rows, with their ids and times, so they say nothing the rows do not)
@@ -588,6 +623,7 @@ std::string package_content_hash(const Database& db) {
     rd.tables[table] = std::move(t);
   }
   for (const auto& l : rd.digests()) h.update(l + "\n");
+  hash_object_store_rows(db.path().parent_path() / "store.sqlite", h);
   return h.hex();
 }
 

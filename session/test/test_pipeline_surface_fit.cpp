@@ -214,13 +214,13 @@ int main() {
         {"white_left_fit", &whites[0]}, {"pial_left_fit", &pials[0]}, {"white_right_fit", &whites[1]}, {"pial_right_fit", &pials[1]}};
     for (const auto& [output, truth] : checks) {
       CHECK(again->manifold(first.names.at(output)) != nullptr);   // kept under its name
-      std::vector<double> mm = doubles(first.outputs.at(output), "positions");   // the made surface (a store-only manifold's arrays are not read back by name yet)
+      std::vector<double> mm = doubles(first.outputs.at(output), "positions");   // the made surface
       for (double& x : mm) x *= 1e3;
       const double d = mean_distance(*truth, F, mm);
       std::printf("  %s: mean distance to the truth %.4f mm\n", output, d);
       CHECK(d < 0.05);
     }
-    const auto gap = doubles(first.outputs.at("gap_left"), "values");   // the made field (its surface is store-only: #397)
+    const auto gap = doubles(first.outputs.at("gap_left"), "values");   // the made field
     CHECK(gap.size() == U.size() / 3);
     CHECK(again->field(first.names.at("gap_left")) != nullptr);
   }
@@ -232,6 +232,13 @@ int main() {
       const auto stored = again->manifold(first.names.at(output));
       CHECK(stored != nullptr);
       CHECK(doubles(stored, "positions") == doubles(first.outputs.at(output), "positions"));
+      // #397: a surface kept in the object store reads its faces from its record and its positions through its placement
+      CHECK(stored->array("faces")->shape() == std::dynamic_pointer_cast<cl::Manifold>(first.outputs.at(output))->array("faces")->shape());   // (the made one's)
+    }
+    // #398: surfaces stored from arrays state the length unit of their coordinate system (metres here), read from the package: no caller states it again
+    for (const char* input : {"lh_white", "lh_pial", "rh_white", "rh_pial"}) {
+      const auto frame = again->manifold(input)->property("coordinate_system");
+      CHECK(frame.is_object() && frame["unit"] == "m");
     }
     nxr::session::Session session;
     CHECK(session.run("open_subject", {{"dataset", folder}, {"subject", "S1"}}).applied());
@@ -244,7 +251,7 @@ int main() {
   bad["no_such"] = 1;
   CHECK(refused([&] { nxr::session::run_pipeline(cl::Dataset::open(folder)->subject("S1"), "surface_fit", bad); }));
   bad = given;
-  bad.erase("surface_unit");   // the stored surfaces' frame states no unit: the run is refused, naming the parameter
+  bad["surface_unit"] = "mm";   // the stored surfaces' frame states its unit (metres): a parameter that disagrees is refused, and none is needed (#398)
   CHECK(refused([&] { nxr::session::run_pipeline(cl::Dataset::open(folder)->subject("S1"), "surface_fit", bad); }));
   bad = given;
   bad["regrow_strategy"] = "sideways";

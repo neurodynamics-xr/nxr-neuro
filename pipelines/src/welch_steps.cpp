@@ -224,6 +224,19 @@ struct PsdState {
   std::int64_t first = -1, samples = 0, bad = 0;
 };
 
+// THE PSD'S TYPE (#344): a statistic of Welch on the recording's channels x a frequency line made from the recording's time line (its rate; the unit Hz), OF the recording's quantity,
+// its unit the recording's squared (per Hz for a density). Typed only when the recording is (its factors are the stored ones the rows describe); else left to the checker as before.
+static void type_psd(ng::PortType& t, const ng::PortType& x, const Resolved& r) {
+  if (!x.typed || x.domain.factors.size() < 2) return;
+  t.typed = true;
+  t.cls = ng::PortClass::statistic;
+  t.quantity = "welch";
+  t.value = ng::ValueType::real;
+  t.domain.factors = {x.domain.factors.front(), ng::made_line("frequency", "psd.frequency", "Hz", 0.0, x.sfreq, x.domain.factors.back(), "segment_transform")};   // not a "transform": a statistic is no value a chunk makes once per block
+  t.of = ng::OfType{x.quantity, x.res, x.domain};
+  t.unit = (x.unit.empty() ? std::string("channel unit") : x.unit) + kSq + (r.wo.scaling == nw::Scaling::Density ? "/Hz" : "");
+}
+
 static ng::NodeSpec real_psd() {
   ng::NodeSpec n;
   n.name = "spectral.psd";
@@ -242,6 +255,7 @@ static ng::NodeSpec real_psd() {
     ng::Planned out;
     out.out["psd"] = statistic_port();
     out.out["psd"].rows = x.rows;
+    type_psd(out.out["psd"], x, r);
     out.align = r.level > 0 ? (std::int64_t(1) << r.level) : 0;   // a tile segment starts on the line's grid: the span snaps to level k
     out.halo = static_cast<std::int64_t>(r.wo.segmentSamples) - 1;   // a segment family reads n - 1 samples past its block (the right halo)
     return out;

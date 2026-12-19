@@ -156,6 +156,13 @@ int main() {
   for (const auto& e : c["edges"]) recording_to_x = recording_to_x || (e["from"].value("input", "") == "recording" && e["to"]["port"] == "x" && e["to"]["node"] == pr);
   CHECK(recording_to_x);                                                               // the recording as recorded goes into the projection, and only there
   CHECK(c["outputs"][0]["name"] == "psd");
+  {   // the PSD is typed (#344): a statistic of Welch on the recording's channels x a frequency line, in the recording's unit squared per Hz, of the recording
+    const Json& psd = c["values"]["psd"];
+    CHECK(psd["class"] == "statistic" && psd["typed"] == true);
+    const std::string text = psd.value("text", std::string());
+    CHECK(text.find("welch") != std::string::npos && text.find("frequency") != std::string::npos && text.find("of recording") != std::string::npos);
+    std::printf("  the psd's type: %s\n", text.c_str());
+  }
   CHECK(r["plans"][0]["streams"].size() == 1 && r["plans"][0]["streams"][0]["input"] == "recording");
   bool bad_bound = false;
   for (const auto& b : r["plans"][0]["bind"]) bad_bound = bad_bound || (b["input"] == "bad" && b["name"] == "rest_bad_segments");

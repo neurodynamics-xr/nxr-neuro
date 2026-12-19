@@ -1377,8 +1377,11 @@ Json own_basis(const Manifold& m) {
     if (m.stored() && m.holder()) {
       try {
         const auto modes = m.eigenmodes();
+        // the solved spectrum's largest eigenvalue, from its producer's record (written by the eigensolve); null for modes stored without one
+        const Json producer = modes->eigenvectors()->property("producer");
+        const Json range = producer.is_object() ? producer.value("eigenvalue_range", Json()) : Json();
         return Json{{"form", "stored"}, {"modes", "hodge_dirac"}, {"eigenvectors", modes->eigenvectors()->id()}, {"eigenvalue_line", modes->line()->id()},
-                    {"count", modes->eigenvectors()->property("n_cols")}, {"transform", "L-B05"}};
+                    {"count", modes->eigenvectors()->property("n_cols")}, {"largest_eigenvalue", range.is_object() ? range.value("largest", Json()) : Json()}, {"transform", "L-B05"}};
       } catch (const Error& e) {
         if (e.code() != code::not_found) throw;
       }
@@ -2541,6 +2544,16 @@ std::string Operator::form() const {
   return {};
 }
 
+namespace {
+// A FORM'S LINEARITY FROM ITS PARAMETERS (#374): the declaration's, except the form channel_map (L-O02), whose map y = W x + bias is linear only without a
+// bias (with one it is affine) and without the rectifier (max(y, 0) is not linear).
+bool linear_of(const nxr::operators::OperationDeclaration& declared, const std::string& form, const Json& params, const std::vector<std::string>& arrays) {
+  if (!declared.linear || form != "channel_map") return declared.linear;
+  const bool relu = params.is_object() && params.contains("relu") && params["relu"] == Json(true);
+  return !relu && std::find(arrays.begin(), arrays.end(), "bias") == arrays.end();
+}
+}  // namespace
+
 std::shared_ptr<Operator> Operator::assemble(Json row, std::shared_ptr<Manifold> from, std::shared_ptr<Manifold> to,
                                              std::map<std::string, std::shared_ptr<const ArraySource>> sources) {
   auto op = std::make_shared<Operator>(std::move(row), holder_of(from, to));
@@ -2567,7 +2580,9 @@ std::shared_ptr<Operator> Operator::assemble(Json row, std::shared_ptr<Manifold>
       }
       arrays.push_back(std::move(a));
     }
-    keep_operator(op->id(), form, declared ? declared->id : std::string(), declared ? (declared->linear ? "linear" : "general") : "linear", *in, in_degree, in_dual,
+    std::vector<std::string> array_roles;
+    for (const auto& [part, src] : sources) if (src) array_roles.push_back(part);
+    keep_operator(op->id(), form, declared ? declared->id : std::string(), declared ? (linear_of(*declared, form, op->row().value("params_json", Json()), array_roles) ? "linear" : "general") : "linear", *in, in_degree, in_dual,
                   "", *out, out_degree, out_dual, "", arrays, op->row().value("params_json", Json()));
   }
   op->from_ = std::move(from);
@@ -2587,7 +2602,11 @@ std::optional<Json> Operator::own_property(const std::string& name) const {
     const std::string f = form();
     const auto* d = f.empty() ? nullptr : nxr::operators::findOperationOfForm(f);
     if (!d) return Json();
-    return name == "form" ? Json(f) : name == "library" ? Json(d->id) : Json(d->linear);
+    if (name == "linear") {
+      const Json params = row().contains("params_json") ? row()["params_json"] : row().value("params", Json());
+      return Json(linear_of(*d, f, params, array_names()));
+    }
+    return name == "form" ? Json(f) : Json(d->id);
   }
   const bool from = name == "from_cells" || name == "n_from_values";
   if (!from && name != "to_cells" && name != "n_to_values") return std::nullopt;

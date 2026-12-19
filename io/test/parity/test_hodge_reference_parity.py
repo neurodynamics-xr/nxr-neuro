@@ -55,7 +55,7 @@ def make(root, name, fmt):
         write_obj(root / "sphere.obj", V, F)
     assert io("dataset", "create", "--datastore", store, "--name", "d", "--store-format", fmt)[0].returncode == 0
     assert io("subject", "create", "--dataset", store / "d", "--name", "S1")[0].returncode == 0
-    p = io("surface", "add", "--dataset", store / "d", "--subject", "S1", root / "sphere.obj", "--name", "cortex")[0]
+    p = io("surface", "add", "--coordinate-system", "scs", "--dataset", store / "d", "--subject", "S1", root / "sphere.obj", "--name", "cortex")[0]
     assert p.returncode == 0, p.stdout + p.stderr
     return store / "d"
 

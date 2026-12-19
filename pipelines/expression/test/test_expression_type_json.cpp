@@ -209,6 +209,11 @@ int main() {
                   "(and bump kTypeSchemaVersion when the types changed)\n");
       CHECK(false);
     }
+    {   // THE DESCRIPTION'S FORMS (#369): every form the engine runs and `describe` emits is one a document may hold
+      const Json& forms = schema["$defs"]["description"]["properties"]["operators"]["items"]["properties"]["form"]["enum"];
+      for (const char* form : {"expression", "threshold", "laplacian", "dense", "sparse", "convolution", "sample_at_points", "channel_map", "reduce", "neighbour_sum", "restriction", "add", "multiply", "maximum"})
+        CHECK(std::find(forms.begin(), forms.end(), Json(form)) != forms.end());
+    }
     CHECK(schema["version"] == ng::kTypeSchemaVersion);
     const Json& defs = schema["$defs"];
     CHECK(defs["value_type"]["oneOf"].size() == 7 && defs["class"]["oneOf"].size() == 8 && defs["manifold_form"]["oneOf"].size() == 7 && defs["topology"]["oneOf"].size() == 3);

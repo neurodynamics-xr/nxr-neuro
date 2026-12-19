@@ -606,7 +606,10 @@ Json check(const Written& w) {
       if (inputs.contains("y")) {
         const std::string y = inputs["y"];
         if (fields.count(y)) {
-          if (size_of(fields.at(y)) != size_of(x)) fail("y is not x's shape");
+          // x's shape, or a ONE-CELL field (a reduction's result) of x's channels or of one channel, broadcast over every cell (and channel) of x (#372)
+          const Json& other = fields.at(y);
+          const bool broadcast = cells_of(other) == 1 && (other.at("channels") == x.at("channels") || other.at("channels") == 1);
+          if (size_of(other) != size_of(x) && !broadcast) fail("y is not x's shape (nor one cell of x's channels, or of one channel, to broadcast)");
         } else {
           const std::int64_t length = product(array("y").at("shape")), ch = x["channels"], cells = cells_of(x);
           const std::map<std::string, std::int64_t> ways{{"channels", ch}, {"cells", cells}, {"elements", ch * cells}};

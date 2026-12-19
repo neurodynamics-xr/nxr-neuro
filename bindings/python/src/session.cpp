@@ -2,6 +2,7 @@
 // nxr_neuro/session.py makes them dictionaries and gives each operation its method). A face: arguments and results converted, the library called.
 #include <nanobind/eigen/dense.h>
 #include <nanobind/nanobind.h>
+#include <nanobind/stl/filesystem.h>
 #include <nanobind/stl/function.h>
 #include <nanobind/stl/optional.h>
 #include <nanobind/stl/pair.h>
@@ -78,6 +79,7 @@ void bind_session(nb::module_& m) {
       .def("put_array", &ss::Session::put_array, "id"_a, "values"_a)
       .def_prop_rw("history_limit", &ss::Session::history_limit, &ss::Session::set_history_limit)
       .def("put_made", &ss::Session::put_made, "made"_a)
+      .def("open_file", [](ss::Session& s, const std::filesystem::path& path) { return s.open_file(path); }, "path"_a)
       .def("set_device_budget", &ss::Session::set_device_budget, "device"_a, "bytes"_a.none())
       .def("device_plan", [](const ss::Session& s) { return s.device_plan().dump(); })
       .def("admit_run", [](const ss::Session& s, const std::string& device, const std::string& description) { return s.admit_run(device, nxr::io::Json::parse(description)).dump(); },

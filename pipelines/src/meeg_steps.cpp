@@ -690,6 +690,9 @@ ng::NodeSpec spherical_head_model() {
     auto take = [&](const char* k) -> std::optional<ng::Array> { const auto it = c.find(k); if (it == c.end() || it->second.meta.value("placeholder", false)) return std::nullopt; return it->second; };
     const auto ch = take("channels"), src = take("sources");
     if (!ch || !src) ng::refuse("meeg.spherical_head_model: the channels and the source surface were not handed over");
+    // the channels are sorted into MEG and EEG by their `type` labelling: without one (or with one that does not cover them) there is nothing to sort by (#355)
+    if (ch->meta.value("types", std::vector<std::string>()).size() != static_cast<std::size_t>(ch->rows))
+      ng::refuse("meeg.spherical_head_model: the channels have no 'type' labelling (a selection of type set on the channels manifold, one level a channel): MEG and EEG channels cannot be told apart");
     pr.channels = *ch; pr.sources = *src;
     pr.meg_surface = take("meg_surface"); pr.eeg_surface = take("eeg_surface");
     pr.meg = p.value("meg", std::string("overlapping_spheres"));
@@ -1822,7 +1825,7 @@ const ng::Array& handed(const ng::Arrays& constants, const char* port, const cha
   return it->second;
 }
 // the unit vertex normals of a surface handed as a constant (vertices [n x 3], faces in meta): the orientation of each source of a fixed-orientation model. `normals`: brainstorm (the
-// reference's VertNormals, nxr::geometry::vertexNormalsPatch) | corner_angle (nxr::geometry::vertexNormals)
+// reference's VertNormals, nxr::geometry::VertexNormalWeight::brainstorm) | corner_angle (nxr::geometry::vertexNormals)
 std::string normals_choice(const Json& p, const char* who) {
   const std::string c = p.value("normals", std::string("brainstorm"));
   if (c != "brainstorm" && c != "corner_angle") ng::refuse(std::string(who) + ": normals is brainstorm or corner_angle (not " + c + ")");
@@ -1832,7 +1835,7 @@ Eigen::MatrixXd surface_normals(const ng::Array& S, const char* who, const std::
   const std::vector<std::int32_t> faces = S.meta.value("faces", std::vector<std::int32_t>());
   if (S.cols != 3 || faces.empty() || faces.size() % 3) ng::refuse(std::string(who) + ": the source surface (" + S.meta.value("name", std::string()) + ") has no faces to orient its vertices");
   const int nV = static_cast<int>(S.rows), nF = static_cast<int>(faces.size() / 3);
-  const nxr::geometry::Mat3 n = choice == "corner_angle" ? nxr::geometry::vertexNormals(S.data.data(), nV, faces.data(), nF) : nxr::geometry::vertexNormalsPatch(S.data.data(), nV, faces.data(), nF);
+  const nxr::geometry::Mat3 n = choice == "corner_angle" ? nxr::geometry::vertexNormals(S.data.data(), nV, faces.data(), nF) : nxr::geometry::vertexNormals(S.data.data(), nV, faces.data(), nF, nxr::geometry::VertexNormalWeight::brainstorm);
   Eigen::MatrixXd out(n.rows(), 3);
   for (Eigen::Index i = 0; i < n.rows(); ++i) {
     const Eigen::Vector3d v(n(i, 0), n(i, 1), n(i, 2));

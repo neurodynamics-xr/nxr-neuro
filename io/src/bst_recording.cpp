@@ -45,19 +45,13 @@ using nxr::io::SubjectWriter;
 using nxr::io::view;
 
 namespace {
-constexpr std::int64_t kRawChunk = 1 << 15, kBlock = 1 << 17, kWindow = 1 << 5, kEnvChunk = kBlock / kWindow;
+constexpr std::int64_t kBlock = 1 << 17, kWindow = 1 << 5, kEnvChunk = kBlock / kWindow;
 
 [[noreturn]] void value_error(const std::string& m) { throw nxr::io::Error(code::invalid_argument, m); }
 std::string i2s(std::int64_t x) { return std::to_string(x); }
 
 ArrayMeta recording_meta(std::int64_t n_chan, std::int64_t n_samples) {
-  const std::int64_t c = std::min(kRawChunk, std::max<std::int64_t>(1, n_samples));
-  const std::int64_t s = n_samples >= kRawChunk ? kBlock : c;
-  ArrayOptions o;   // an inner chunk is a whole time tile (every channel): a recording is read a tile at a time, so a tile is ONE contiguous read
-  o.chunks = nxr::io::Shape{std::max<std::int64_t>(1, n_chan), c};   // (a chunk a channel put a tile's 328 pieces across the shard: 5-27 s a tile from a disk)
-  o.shards = nxr::io::Shape{std::max<std::int64_t>(1, n_chan), s};
-  o.compress = false;
-  return nxr::io::array_meta(nxr::io::DType::Float32, {n_chan, n_samples}, o);
+  return nxr::io::array_meta(nxr::io::DType::Float32, {n_chan, n_samples}, nxr::io::recording_array_options(n_chan, n_samples));   // the shared raw recording layout
 }
 
 // the array at key `at` laid out (its zarr.json written): `at` back

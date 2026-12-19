@@ -346,7 +346,7 @@ R"TBL(--recipe	NAME	Name of the recipe (the recorded set of choices) the measure
 --scale-filters	N	Number of members of the per-scale graph filterbank (method perscale); 0 derives it from the voices	0	members
 --scale-voices	N	Per-scale flow method: voices per octave of the graph filter bank.	3	voices/octave
 --scale@add surface	X	Factor multiplied into every vertex coordinate of the mesh file to bring it to metres.	1	-
---coordinate-system@add surface	KEY	The coordinate system the positions are in (scs, mri, ...).	scs	-
+--coordinate-system@add surface	KEY	The coordinate system the positions are in (scs, mri, ...).	required	-
 --left-vertices@add surface	N	The surface is two hemispheres: the first N vertices the left, the rest the right (no face joining them), stored as its components <name>_1 and <name>_2, as the template importer stores them.	none	-
 --sphere@add surface	FILE.npy	The registration sphere [n x 3], vertex i of the sphere vertex i of the surface, stored as the sibling <name>_sphere (coordinate system freesurfer-sphere).	none	-
 --atlas-codes@add surface	FILE.npy	The parcellations' level numbers [atlases x n], one row an atlas (with --atlases).	none	-
@@ -1433,7 +1433,7 @@ R"TBL(--templates@add points	DIR	A folder of released templates to look in (repe
 --name@add points	NAME	Name the manifold of points is stored under in the subject; a name already used is refused unless --replace.	required	-
 --description@add points	TEXT	A sentence on what the values are and how they were made, kept with the node and in its producer record.	none	-
 --positions@add points	FILE.npy	The points: positions [n x 3], or one coordinate each [n]; stored in float64.	required	-
---coordinate-system@add points	KEY	The coordinate system the positions are in (scs, mni, ...).	scs for [n x 3]; a system of the points' own name for [n]	-
+--coordinate-system@add points	KEY	The coordinate system the positions are in (scs, mni, ...).	required for [n x 3]; a system of the points' own name for [n]	-
 )TBL",
 R"TBL(--templates@add line	DIR	A folder of released templates to look in (repeatable) for the template the subject's package is registered to, before NXR_TEMPLATE_PATH and the user setting template_path; read only when this command uses an array of the template.	none (the environment variable and the user setting only)	-
 --name@add line	NAME	Name the line is stored under in the subject; a name already used is refused unless --replace.	required	-

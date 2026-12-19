@@ -10,10 +10,12 @@
 #include <Eigen/Dense>
 
 #include "nxr/geometry/charts.h"
+#include "nxr/geometry/frames.h"
 #include "nxr/geometry/geodesics.h"
 #include "nxr/geometry/surface_arrays.h"
 #include "nxr/io/classes/made_objects.h"
 #include "nxr/io/identity.h"
+#include "nxr/spectral_geometry/intrinsic_forms.h"
 
 namespace nxr::session::makes {
 
@@ -367,44 +369,21 @@ Made sharp_make(const Object& object, const Json& a) {
   const std::vector<double> P = doubles_whole(*surface->array("positions"));
   const std::vector<std::int32_t> F = ints_whole(*surface->array("faces"));
   const std::int64_t n = static_cast<std::int64_t>(P.size() / 3);
-  using V3 = Eigen::Vector3d;
-  std::vector<V3> normal(static_cast<std::size_t>(n), V3::Zero());
-  for (std::size_t f = 0; f + 2 < F.size(); f += 3) {
-    const V3 p0(&P[3 * F[f]]), p1(&P[3 * F[f + 1]]), p2(&P[3 * F[f + 2]]);
-    const V3 c = (p1 - p0).cross(p2 - p0);
-    for (int k = 0; k < 3; ++k) normal[static_cast<std::size_t>(F[f + k])] += c;
-  }
-  std::vector<Eigen::Matrix2d> A(static_cast<std::size_t>(n), Eigen::Matrix2d::Zero());
-  std::vector<Eigen::Vector2d> b(static_cast<std::size_t>(n), Eigen::Vector2d::Zero());
-  std::vector<V3> e1(static_cast<std::size_t>(n)), e2(static_cast<std::size_t>(n));
-  for (std::int64_t v = 0; v < n; ++v) {
-    V3 nv = normal[static_cast<std::size_t>(v)];
-    if (nv.norm() > 0) nv.normalize(); else nv = V3(0, 0, 1);
-    const V3 pick = std::abs(nv.x()) < 0.9 ? V3(1, 0, 0) : V3(0, 1, 0);
-    e1[static_cast<std::size_t>(v)] = (pick - pick.dot(nv) * nv).normalized();
-    e2[static_cast<std::size_t>(v)] = nv.cross(e1[static_cast<std::size_t>(v)]);
-  }
+  // the surface's own chords are the edges' directions at both ends; the sharp operator and the area-weighted vertex normals are the shared ones (compute)
+  std::vector<double> lengths(static_cast<std::size_t>(E));
+  std::vector<Eigen::Vector3d> tangent(static_cast<std::size_t>(2 * E), Eigen::Vector3d::Zero());
   for (std::int64_t e = 0; e < E; ++e) {
     const std::int32_t tail = edges[static_cast<std::size_t>(2 * e)], tip = edges[static_cast<std::size_t>(2 * e + 1)];
-    const V3 along = V3(&P[3 * tip]) - V3(&P[3 * tail]);
-    const double length = along.norm();
-    if (!(length > 0)) continue;
-    const V3 t = along / length;
-    for (const std::int32_t v : {tail, tip}) {
-      const auto k = static_cast<std::size_t>(v);
-      const Eigen::Vector2d local(t.dot(e1[k]), t.dot(e2[k]));
-      A[k] += local * local.transpose();
-      b[k] += local * (w[static_cast<std::size_t>(e)].real() / length);
-    }
+    const Eigen::Vector3d along = Eigen::Vector3d(&P[3 * tip]) - Eigen::Vector3d(&P[3 * tail]);
+    lengths[static_cast<std::size_t>(e)] = along.norm();
+    if (lengths[static_cast<std::size_t>(e)] > 0) tangent[static_cast<std::size_t>(2 * e)] = tangent[static_cast<std::size_t>(2 * e + 1)] = along / lengths[static_cast<std::size_t>(e)];
   }
-  std::vector<double> out(static_cast<std::size_t>(3 * n), 0.0);
-  for (std::int64_t v = 0; v < n; ++v) {
-    const auto k = static_cast<std::size_t>(v);
-    if (std::abs(A[k].determinant()) < 1e-12) continue;
-    const Eigen::Vector2d x = A[k].inverse() * b[k];
-    const V3 vec = x(0) * e1[k] + x(1) * e2[k];
-    for (int c = 0; c < 3; ++c) out[3 * k + static_cast<std::size_t>(c)] = vec(c);
-  }
+  const Eigen::MatrixXd normals = geometry::vertexNormals(P.data(), static_cast<int>(n), F.data(), static_cast<int>(F.size() / 3), geometry::VertexNormalWeight::area);
+  const Eigen::SparseMatrix<double> sharp = spectral::sharpOperator(static_cast<int>(n), edges.data(), static_cast<int>(E), lengths.data(), tangent, normals);
+  Eigen::VectorXd flow(E);
+  for (std::int64_t e = 0; e < E; ++e) flow[e] = w[static_cast<std::size_t>(e)].real();
+  const Eigen::VectorXd vectors = sharp * flow;
+  std::vector<double> out(vectors.data(), vectors.data() + vectors.size());
   Made made;
   made.push_back(cl::Field::made(surface, cl::memory_source(std::move(out), {n, 3}), current->name() + " at the vertices", "vector3", unit_of(current), ids["vectors"].get<std::string>()));
   return made;

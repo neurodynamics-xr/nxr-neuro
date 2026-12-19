@@ -158,7 +158,7 @@ Operation Session::propose(std::string name, Json arguments) const {
       catch (const std::invalid_argument&) {}   // refused when applied, with the reason
     }
     if (op.name == "register_affine") {   // the same inputs and options make the same objects: ids from the derivation (the inputs' ids and the options with their defaults stated)
-      try { op.arguments["made"] = makes::register_affine_ids(op.arguments); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
+      try { Json given = op.arguments; given.erase("made"); op.arguments["made"] = makes::register_affine_ids(given); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
     }
     if (op.name == "carry_by_transition") {
       try { op.arguments["made"] = makes::carry_by_transition_ids(op.arguments); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
@@ -683,7 +683,8 @@ bool Session::dispatch(const Operation& op, State& s) {
       if (!f) throw Refused(n + ": no field " + text_of(a, key) + " (`" + key + "`) in this copy");
       return f;
     };
-    for (auto& m : makes::register_affine(field("moving"), field("template"), field("brain"), a)) put_made(std::move(m));
+    // the image may be stored in another subject than the template (a released package opened by reference): read as made, as the pipeline node reads it
+    for (auto& m : makes::register_affine(detached_field(field("moving")), field("template"), field("brain"), a)) put_made(std::move(m));
     return false;
   }
   if (n == "carry_by_transition") {

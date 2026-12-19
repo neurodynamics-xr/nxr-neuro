@@ -36,8 +36,6 @@ namespace nxr::session::makes {
 
 namespace cl = io::classes;
 
-namespace {
-
 // an array source's values widened to double / narrowed to int32 (a mesh's positions and faces; both read whole, once)
 std::vector<double> doubles_of(const cl::ArraySource& src) {
   const auto bytes = src.read();
@@ -64,6 +62,9 @@ std::vector<std::int32_t> ints_of(const cl::ArraySource& src) {
   }
   return out;
 }
+
+namespace {
+
 std::string id_of(const Json& arguments, const std::string& role) {
   const Json made = arguments.value("made", Json::object());
   if (!made.contains(role) || !made[role].is_string()) throw std::invalid_argument("the made object '" + role + "' has no id (propose the operation first)");
@@ -229,7 +230,8 @@ Made eigensolve(const std::shared_ptr<cl::Manifold>& surface, const std::shared_
   const std::string unit = cs.is_object() && cs.contains("unit") && cs["unit"].is_string() ? cs["unit"].get<std::string>() : std::string();
 
   Made made;
-  auto line = cl::Manifold::points(cl::memory_source(h.mu, {K}), stem, Json(), id_of(a, "line"));
+  // the eigenvalue line states its own coordinate system (the pipeline's: `eigenvalue:<stem>`), mu = sqrt(lambda), no length unit: a made line that states none is refused when stored (#400)
+  auto line = cl::Manifold::points(cl::memory_source(h.mu, {K}), stem, Json{{"name", "eigenvalue:" + stem}}, id_of(a, "line"));
   made.push_back(line);
   std::vector<double> lambda(h.mu.size());
   for (std::size_t i = 0; i < lambda.size(); ++i) lambda[i] = h.mu[i] * h.mu[i];
@@ -738,7 +740,13 @@ Json register_affine_parameters(const Json& a) {
 Json register_affine_ids(const Json& a) {
   const std::string op = "register_affine";
   const io::Inputs inputs{{"moving", {text_argument(a, "moving", op)}}, {"template", {text_argument(a, "template", op)}}, {"brain", {text_argument(a, "brain", op)}}};
-  return derived_ids("L-M28", inputs, register_affine_parameters(a), "register_affine 1", op);
+  const Json derived = derived_ids("L-M28", inputs, register_affine_parameters(a), "register_affine 1", op);
+  if (a.contains("made") && a["made"].is_object()) {   // a pipeline names the ids itself (the ids its step's derivation gives), as the lattice and product makes do
+    bool every = true;
+    for (const auto& [role, id] : derived.items()) every = every && a["made"].contains(role) && a["made"][role].is_string();
+    if (every) return a["made"];
+  }
+  return derived;
 }
 
 Json run_stored_composition_ids(const Json& a) {

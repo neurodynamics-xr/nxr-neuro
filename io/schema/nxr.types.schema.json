@@ -2356,7 +2356,10 @@
                   "restriction",
                   "add",
                   "multiply",
-                  "maximum"
+                  "maximum",
+                  "expression",
+                  "threshold",
+                  "laplacian"
                 ],
                 "description": "the declared form an engine runs"
               },
@@ -2389,7 +2392,7 @@
               },
               "params": {
                 "type": "object",
-                "description": "its numbers, every one stated (a dense one's over: channels or cells; a convolution's kernel, stride, pad, transpose, relu; a channel map's relu; a reduction's rule; a sample's outside and coordinates or affine)"
+                "description": "its numbers, every one stated (a dense one's over: channels or cells; a convolution's kernel, stride, pad, transpose, relu; a channel map's relu; a reduction's rule; a sample's outside and coordinates or affine; an expression's formulas and unit; a threshold's interval (low, high) or codes; the grid Laplacian's none)"
               },
               "output": {
                 "type": "string"

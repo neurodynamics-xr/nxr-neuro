@@ -8,6 +8,14 @@
  *   2. open the subject    the subject holding the image                                                                    (session: open_subject)
  *   3. register + network  the named pipeline `reconstruct_cortex`: the affine registration (L-M28) and the package's
  *                          stored composition (L-C05); held: the cortical surfaces' vertices in the image's millimetres     (session: run_pipeline)
+ *      with `engine: 'page'`, step 3 is four:
+ *      3a. register        the session operation register_affine (L-M28), with the values `reconstruct_cortex` states      (session: register_affine)
+ *      3b. describe        the core reads the package's definition, makes the bindings from the transition, the composition,
+ *                          checks and describes it; the page reads its arrays and input fields by id                          (core: describe)
+ *      3c. run             the description run by the TSL engine on the charts' renderer (WebGPU); the held vertices read back
+ *                          once (counted)                                                                                     (page: DescribedComposition)
+ *      3d. vertices back   the vertices made a field in the native session on the manifold the description names, so the
+ *                          steps after it are the native path's                                                               (object construction)
  *   4. the four surfaces   the vertices' blocks placed on the package's template meshes, in the order the package's network
  *                          writes them (`meshes`: a stated option; the package does not label its blocks yet)               (object construction)
  *   5. repair              each hemisphere's white and pial pair repaired (L-M29)                                           (session: repair_white_pial)
@@ -17,12 +25,26 @@
  * `fit`: steps 6 and 7 from start surfaces already in the subject (named by the options).
  * After either, the surfaces' arrays are read back by region and made in the page's own session, for the overlay.
  */
+import { DescribedComposition } from '../../src/engine/tsl/describedComposition'
 import type { Step } from '../../src/views/pipelineRunner'
 import { madeSurface } from '../../src/views/sessionWorker'
+import type { WebGPURenderer } from 'three/webgpu'
 import type { Described, NativeSession } from './nativeSession'
 import type { ReconstructionContext } from './standinPipeline'
 
+/** the affine registration's values (L-M28), as the pipeline `reconstruct_cortex` states them: the page engine's path runs the registration as a session operation */
+export interface RegistrationOptions {
+  levels: number[]; iterations: number[]; learning_rate: number; foreground: number; start_pitches: number[]; start_rises: number[]; head_level: number; max_cut: number
+}
+
 export interface NativeOptions {
+  /** where the package's stored composition runs: 'native' (the core's C++ engine in the native session, by the pipeline `reconstruct_cortex`) or 'page' (the core
+   *  describes it, the TSL engine runs the description on the charts' renderer) */
+  engine: 'native' | 'page'
+  /** the registration's values on the page engine's path (the native path takes the pipeline's) */
+  registration: RegistrationOptions
+  /** the roles of the definition's held outputs, in order (the network's final field, the vertices) */
+  outputs: [string, string]
   /** the image's stored field, by name (one channel on a volume) */
   image: string
   /** the package's template meshes, in the order of the network's blocks of vertices */
@@ -48,6 +70,10 @@ export interface NativeOptions {
 }
 
 export const NATIVE_DEFAULTS: NativeOptions = {
+  engine: 'native',
+  registration: { levels: [4, 2, 1], iterations: [200, 100, 50], learning_rate: 0.01, foreground: 0.05, start_pitches: [-30, -15, 0, 15, 30], start_rises: [0, 20, 40],
+    head_level: 0.05, max_cut: 0.01 },   // reconstruct_cortex.yaml's values
+  outputs: ['network', 'vertices'],
   image: 'T1 in right-anterior-superior mm',
   meshes: ['v2c_template_lh_white', 'v2c_template_rh_white', 'v2c_template_lh_pial', 'v2c_template_rh_pial'],
   composition: 'v2c composition',
@@ -128,14 +154,14 @@ export function networkSteps(options: Partial<NativeOptions> = {}): Step<Reconst
     { name: 'open the package', engine: 'native', async run(c) {
       await need(c.native, 'the native session').open(need(c.subject, 'the subject'))
     } },
-    { name: 'register and run the network (pipeline reconstruct_cortex)', engine: 'native', async run(c) {
+    ...(o.engine === 'page' ? pageNetworkSteps(o) : [{ name: 'register and run the network (pipeline reconstruct_cortex)', engine: 'native', async run(c: ReconstructionContext) {
       const native = need(c.native, 'the native session')
       const run = await native.pipeline(need(c.subject, 'the subject'), 'reconstruct_cortex', {
         t1: o.image, composition: o.composition, registration_target: o.registrationTarget, registration_brain: o.registrationBrain, moving_input: o.movingInput,
       }, [need(c.packageName, 'the package')])
       c.vertices = need(run.outputs.vertices, "the pipeline's vertices")
       c.record = { ...(c.record ?? {}), reconstruct_cortex: { computed: run.computed, found: run.found, seconds: run.seconds } }
-    } },
+    } } as Step<ReconstructionContext>]),
     { name: 'the four surfaces on the template meshes', engine: 'native', async run(c) {
       const native = need(c.native, 'the native session'), vertices = need(c.vertices, 'the vertices')
       const pkg = await native.objects(need(c.packageName, 'the package'))
@@ -165,6 +191,73 @@ export function networkSteps(options: Partial<NativeOptions> = {}): Step<Reconst
       for (let k = 0; k < 4; k++) await native.store(surfaces[k]!.id, o.startNames[k]!, need(c.subject, 'the subject'))
     } },
     ...fitSteps(o),
+  ]
+}
+
+/** a stored composition described by the core and run by the TSL engine in the page: held fields by role, read back once each (`read`) */
+export interface PageRun {
+  /** each role's held field: its id in the description, its manifold's id, its channels and value type */
+  held: Record<string, { id: string; manifold: string; channels: number; valueType: string }>
+  values: Record<string, Float32Array>
+  record: Record<string, unknown>
+}
+
+/** THE STORED COMPOSITION ON THE PAGE'S ENGINE: the native session's description (`describeStored`), its arrays and input fields read by id, run by the TSL engine on
+ *  `renderer`; the held fields of the roles `read` are read back to the host (counted), the engine disposed. `roles` names the held outputs in order. */
+export async function runStoredOnPage(renderer: WebGPURenderer, native: NativeSession, args: Parameters<NativeSession['describeStored']>[0], roles: string[], read: string[]): Promise<PageRun> {
+  const clock = performance.now()
+  const d = await native.describeStored(args)
+  const record: Record<string, unknown> = { describeSeconds: d.seconds }
+  try {
+    const held: string[] = d.description.held
+    if (held.length !== roles.length) throw new Error(`the definition holds ${held.length} outputs, the roles name ${roles.length}`)
+    const fetched = performance.now()
+    const [arrays, inputs] = await Promise.all([d.arrays, d.inputs].map(async (list) =>
+      Object.fromEntries(await Promise.all(list.map(async (a) => [a.id, (await native.described(d.key, a.id)).values] as const)))))
+    record.transferMs = +(performance.now() - fetched).toFixed(1)
+    record.bytes = [...d.arrays, ...d.inputs].reduce((n, a) => n + 4 * a.shape.reduce((x, y) => x * y, 1), 0)
+    const engine = new DescribedComposition(renderer, d.description, { arrays: arrays as any, inputs: inputs as any })
+    try {
+      const started = performance.now()
+      engine.run()
+      await (renderer as any).backend.device.queue.onSubmittedWorkDone()
+      record.runMs = +(performance.now() - started).toFixed(1)
+      const fields = new Map<string, any>(d.description.fields.map((f: any) => [f.id, f]))
+      const roleOf = Object.fromEntries(roles.map((r, k) => {
+        const f = fields.get(held[k]!), planned = engine.plan.fields.get(held[k]!)!
+        return [r, { id: held[k]!, manifold: f.manifold.id as string, channels: planned.channels, valueType: (f.value_type as string | null) ?? 'scalar' }]
+      }))
+      const values: Record<string, Float32Array> = {}
+      for (const r of read) values[r] = await engine.read(need(roleOf[r], `the held output '${r}'`).id)
+      Object.assign(record, { steps: engine.plan.steps.length, programs: engine.programs, dispatches: engine.dispatches, reads: engine.reads, buildMs: +engine.buildMs.toFixed(1),
+        peakBytes: engine.plan.bytes.peak, totalMs: +(performance.now() - clock).toFixed(1) })
+      return { held: roleOf, values, record }
+    } finally { engine.dispose() }
+  } finally { await native.release(d.key) }
+}
+
+function pageNetworkSteps(o: NativeOptions): Step<ReconstructionContext>[] {
+  return [
+    { name: 'register the image (register_affine)', engine: 'native', async run(c) {
+      const native = need(c.native, 'the native session'), subject = need(c.subject, 'the subject'), pkg = need(c.packageName, 'the package')
+      const [image, target, brain] = await Promise.all([native.named(subject, 'field', o.image), native.named(pkg, 'field', o.registrationTarget), native.named(pkg, 'field', o.registrationBrain)])
+      c.image = image
+      const made = await native.do('register_affine', { moving: image.id, template: target.id, brain: brain.id, ...o.registration })
+      c.transition = need(made.made.find((m) => m.role === 'transition'), 'the transition')
+    } },
+    { name: 'the network on the TSL engine (the core describes it)', engine: 'page', async run(c) {
+      const native = need(c.native, 'the native session'), transition = need(c.transition, 'the transition'), image = need(c.image, 'the image')
+      const run = await runStoredOnPage(c.renderer, native, { subject: need(c.packageName, 'the package'), composition: o.composition, inputs: { [o.movingInput]: image.id },
+        moving: o.movingInput, transition: transition.id }, o.outputs, ['vertices'])
+      c.record = { ...(c.record ?? {}), network_on_page: run.record }
+      c.pageRun = run
+    } },
+    { name: 'the vertices to the native session', engine: 'native', async run(c) {
+      const native = need(c.native, 'the native session'), run = need(c.pageRun, 'the run on the page'), vertices = need(run.held.vertices, 'the held vertices')
+      c.vertices = (await native.fieldFromValues(vertices.manifold, `${o.image} cortex vertices (page engine)`, need(run.values.vertices, 'the vertices'),
+        vertices.channels, vertices.valueType)).made[0]!
+      c.pageRun = undefined   // the host copy of the vertices is let go
+    } },
   ]
 }
 
