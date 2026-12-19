@@ -215,24 +215,6 @@ double millimetres_per(const std::string& unit) {
   if (unit == "um") return 1e-3;
   return 0.0;
 }
-std::vector<double> doubles_of(const cl::ArraySource& a) {
-  const auto bytes = a.read();
-  std::vector<double> out(static_cast<std::size_t>(a.size()));
-  for (std::size_t k = 0; k < out.size(); ++k) {
-    if (a.dtype() == "float64") std::memcpy(&out[k], bytes.data() + 8 * k, 8);
-    else { float f; std::memcpy(&f, bytes.data() + 4 * k, 4); out[k] = f; }
-  }
-  return out;
-}
-std::vector<std::int32_t> ints_of(const cl::ArraySource& a) {
-  const auto bytes = a.read();
-  std::vector<std::int32_t> out(static_cast<std::size_t>(a.size()));
-  for (std::size_t k = 0; k < out.size(); ++k) {
-    if (a.dtype() == "int64") { std::int64_t v; std::memcpy(&v, bytes.data() + 8 * k, 8); out[k] = static_cast<std::int32_t>(v); }
-    else std::memcpy(&out[k], bytes.data() + 4 * k, 4);
-  }
-  return out;
-}
 // the length unit of a surface's positions: its frame's, as stored; `surface_unit` (a parameter) only when the frame states none, and refused when the two disagree
 Surface surface_of(const std::shared_ptr<cl::Instance>& object, const std::string& operation, const std::string& role, const Json& parameters) {
   Surface s;

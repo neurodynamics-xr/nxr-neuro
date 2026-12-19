@@ -49,20 +49,6 @@ std::int64_t whole_of(const Json& a, const char* key, const std::string& operati
   return a[key].get<std::int64_t>();
 }
 
-std::vector<double> doubles_of(const cl::ArraySource& src) {
-  const auto bytes = src.read();
-  std::vector<double> out(static_cast<std::size_t>(src.size()));
-  const std::string dt = src.dtype();
-  for (std::size_t k = 0; k < out.size(); ++k) {
-    if (dt == "float64") std::memcpy(&out[k], bytes.data() + 8 * k, 8);
-    else if (dt == "float32") { float f; std::memcpy(&f, bytes.data() + 4 * k, 4); out[k] = f; }
-    else if (dt == "int32") { std::int32_t v; std::memcpy(&v, bytes.data() + 4 * k, 4); out[k] = v; }
-    else if (dt == "int64") { std::int64_t v; std::memcpy(&v, bytes.data() + 8 * k, 8); out[k] = static_cast<double>(v); }
-    else throw std::invalid_argument("values of dtype " + dt + " where float32, float64, int32 or int64 are read");
-  }
-  return out;
-}
-
 std::shared_ptr<cl::Manifold> manifold_under(const std::shared_ptr<cl::Field>& field) {
   const cl::Related related = field->relation("manifold");
   const auto on = std::get_if<std::shared_ptr<cl::Manifold>>(&related);

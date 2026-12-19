@@ -36,8 +36,6 @@ namespace nxr::session::makes {
 
 namespace cl = io::classes;
 
-namespace {
-
 // an array source's values widened to double / narrowed to int32 (a mesh's positions and faces; both read whole, once)
 std::vector<double> doubles_of(const cl::ArraySource& src) {
   const auto bytes = src.read();
@@ -64,6 +62,9 @@ std::vector<std::int32_t> ints_of(const cl::ArraySource& src) {
   }
   return out;
 }
+
+namespace {
+
 std::string id_of(const Json& arguments, const std::string& role) {
   const Json made = arguments.value("made", Json::object());
   if (!made.contains(role) || !made[role].is_string()) throw std::invalid_argument("the made object '" + role + "' has no id (propose the operation first)");
