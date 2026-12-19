@@ -175,6 +175,7 @@ void the_fit_recovers_the_phantom() {
   o.smoothing_times = {4, 2, 1};
   o.huber = 0;
   o.tangential = 0.1;
+  o.energy_tolerance = 0;   // off: every iteration runs (the cap is the rule)
   const auto r = sf::fit(volume, {start}, {}, o);
   for (const auto& it : r.log)
     std::printf("  iteration %2d: E %.6g tau %g %s step white %.4f pial %.4f, %.2f s\n", it.index, it.energy, it.smoothing_time, it.rejected ? "rejected" : "", it.mean_step_white,
@@ -188,7 +189,16 @@ void the_fit_recovers_the_phantom() {
   CHECK(end_pial < 0.1 * start_pial);
   for (int a = 0; a < 3; ++a) CHECK(std::abs(r.levels[static_cast<std::size_t>(a)] * r.normalisation - levels[a]) < 0.02);
   CHECK(r.crop_counts[0] % 8 == 0 && r.crop_counts[1] % 8 == 0 && r.crop_counts[2] % 8 == 0);
-  CHECK(r.log.size() == 30);
+  CHECK(r.log.size() == 30 && !r.converged);
+
+  // THE STOPPING RULE: a stage whose energy changed by less than the tolerance ends and the next starts, the last stage ends the fit. With a tolerance of 1 (every change
+  // is below it) each of the 3 stages ends at its second iteration (the first has nothing to compare with): 6 iterations, converged; the surfaces still move toward the truth
+  sf::Options settled = o;
+  settled.energy_tolerance = 1.0;
+  const auto q = sf::fit(volume, {start}, {}, settled);
+  CHECK(q.converged && q.log.size() == 6);
+  CHECK(q.log.size() >= 3 && q.log[0].smoothing_time == 4 && q.log[2].smoothing_time == 2 && q.log[4].smoothing_time == 1);
+  CHECK(mean_distance(white, F, q.pairs[0].white) < start_white);
 }
 
 void regrowth_and_refusals() {
@@ -253,8 +263,79 @@ void regrowth_and_refusals() {
 }
 }  // namespace
 
+// THE MASK: the weights counted by `weighted_voxels` (no iteration is run). A sphere's interior grown by a margin is the sphere of the radius plus the margin: the count
+// matches the sphere's volume within a few percent for two margins (the voxels of a shell beyond the margin are out); the given weights grown by a margin are the voxels
+// within it of the region, counted directly; and the intensity quantile measured inside the weights is that of the region's values, not of the whole crop
+void the_mask_follows_the_pial_and_the_given_weights() {
+  std::vector<double> U;
+  std::vector<std::int32_t> F;
+  icosphere(3, U, F);
+  const double radius = 8.0;
+  const ls::Counts counts{48, 48, 48};
+  const std::array<double, 16> m{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};   // 1 mm, the lattice's own frame
+  std::vector<double> pial(U), white(U);
+  for (std::size_t v = 0; v < U.size() / 3; ++v)
+    for (int x = 0; x < 3; ++x) {
+      pial[3 * v + static_cast<std::size_t>(x)] = 24.3 + radius * U[3 * v + static_cast<std::size_t>(x)];
+      white[3 * v + static_cast<std::size_t>(x)] = 24.3 + 0.6 * radius * U[3 * v + static_cast<std::size_t>(x)];
+    }
+  sf::Volume volume;
+  volume.counts = counts;
+  volume.voxel_to_length = m;
+  volume.values.assign(static_cast<std::size_t>(counts[0] * counts[1] * counts[2]), 1.0);
+  sf::Options o;
+  o.iterations = 0;
+  o.mask_from_pial = true;
+  const sf::Pair pair{white, pial, F};
+  const double pi = 3.14159265358979323846;
+  for (const double margin : {0.0, 3.0}) {
+    o.pial_mask_margin = margin;
+    const auto r = sf::fit(volume, {pair}, {}, o);
+    const double expected = 4.0 / 3.0 * pi * std::pow(radius + margin, 3);
+    std::printf("  the pial's interior grown by %.1f mm: %lld voxels, the sphere of radius %.1f has %.0f\n", margin, static_cast<long long>(r.weighted_voxels), radius + margin, expected);
+    CHECK(std::abs(static_cast<double>(r.weighted_voxels) - expected) < 0.04 * expected);   // the icosphere's faces cut a little off the sphere
+  }
+  // the given weights: a box of voxels 20..27 (every axis), grown by 2 mm; the voxels within 2 mm of the box, counted directly
+  std::vector<double> box(volume.values.size(), 0.0);
+  const std::int64_t lo = 20, hi = 27;
+  for (std::int64_t i = lo; i <= hi; ++i)
+    for (std::int64_t j = lo; j <= hi; ++j)
+      for (std::int64_t k = lo; k <= hi; ++k) box[static_cast<std::size_t>((i * counts[1] + j) * counts[2] + k)] = 1.0;
+  sf::Options g;
+  g.iterations = 0;
+  const auto plain = sf::fit(volume, {pair}, box, g);
+  CHECK_EQ(plain.weighted_voxels, 8 * 8 * 8);
+  g.weights_margin = 2.0;
+  const auto grown = sf::fit(volume, {pair}, box, g);
+  std::int64_t direct = 0;
+  for (std::int64_t i = 0; i < counts[0]; ++i)
+    for (std::int64_t j = 0; j < counts[1]; ++j)
+      for (std::int64_t k = 0; k < counts[2]; ++k) {
+        double d2 = 0;
+        for (const std::int64_t c : {i, j, k}) {
+          const double d = std::max({0.0, static_cast<double>(lo - c), static_cast<double>(c - hi)});
+          d2 += d * d;
+        }
+        if (d2 <= 4.0 + 1e-9) ++direct;
+      }
+  CHECK_EQ(grown.weighted_voxels, direct);
+  // the statistics inside the weights: an image of 1 inside the box and 10 elsewhere: the quantile of the box alone is 1, of the whole crop 10
+  std::vector<double> two(volume.values.size(), 10.0);
+  for (std::size_t j = 0; j < two.size(); ++j)
+    if (box[j] > 0) two[j] = 1.0;
+  volume.values = two;
+  sf::Options t;
+  t.iterations = 0;
+  t.intensity_quantile = 0.5;
+  const auto whole = sf::fit(volume, {pair}, box, t);
+  t.statistics_in_weights = true;
+  const auto inside = sf::fit(volume, {pair}, box, t);
+  CHECK(whole.normalisation == 10.0 && inside.normalisation == 1.0);
+}
+
 int main() {
   the_fit_recovers_the_phantom();
   regrowth_and_refusals();
+  the_mask_follows_the_pial_and_the_given_weights();
   return nxrtest::finish("test_surface_fit");
 }

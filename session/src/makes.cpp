@@ -968,14 +968,20 @@ Json repair_white_pial_parameters(const Json& a) {
   if (!(tolerance > 0)) throw std::invalid_argument(op + "`tolerance` is above 0");
   if (!(move_tolerance > 0)) throw std::invalid_argument(op + "`move_tolerance` is above 0");
   if (!(least >= 0) || !std::isfinite(least)) throw std::invalid_argument(op + "`least` is a distance of 0 or more (0: a thousandth of the mean edge)");
+  std::int64_t stall_steps = flow.stallSteps;
+  if (a.contains("stall_steps") && !a["stall_steps"].is_null()) {
+    if (!a["stall_steps"].is_number_integer() || a["stall_steps"].get<std::int64_t>() < 0)
+      throw std::invalid_argument(op + "`stall_steps` is a whole number of 0 or more (0: off), not " + a["stall_steps"].dump());
+    stall_steps = a["stall_steps"].get<std::int64_t>();
+  }
   return Json{{"gap", gap}, {"max_rounds", whole_argument(a, "max_rounds", op, 100)}, {"smoothing_times", times}, {"smoothing_rings", rings},
-              {"share", share}, {"least", least}, {"step_share", step_share}, {"tolerance", tolerance}, {"move_tolerance", move_tolerance}, {"max_steps", whole_argument(a, "max_steps", op, flow.maxSteps)}};
+              {"share", share}, {"least", least}, {"step_share", step_share}, {"tolerance", tolerance}, {"move_tolerance", move_tolerance}, {"max_steps", whole_argument(a, "max_steps", op, flow.maxSteps)}, {"stall_steps", stall_steps}};
 }
 
 Json repair_white_pial_ids(const Json& a) {
   const std::string op = "repair_white_pial";
   const io::Inputs inputs{{"white", {text_argument(a, "white", op)}}, {"pial", {text_argument(a, "pial", op)}}};
-  return derived_ids("L-M29", inputs, repair_white_pial_parameters(a), "repair_white_pial 3", op);
+  return derived_ids("L-M29", inputs, repair_white_pial_parameters(a), "repair_white_pial 4", op);
 }
 
 Made repair_white_pial(const std::shared_ptr<cl::Manifold>& white, const std::shared_ptr<cl::Manifold>& pial, const Json& a) {
@@ -994,6 +1000,7 @@ Made repair_white_pial(const std::shared_ptr<cl::Manifold>& white, const std::sh
     flow.tolerance = parameters["tolerance"].get<double>();
     flow.moveTolerance = parameters["move_tolerance"].get<double>();
     flow.maxSteps = parameters["max_steps"].get<std::int64_t>();
+    flow.stallSteps = parameters["stall_steps"].get<std::int64_t>();
     repaired = geometry::surface_repair::repairWhitePial(pair.white, pair.pial, pair.faces, parameters["gap"].get<double>(), parameters["max_rounds"].get<std::int64_t>(),
                                                          smoothing, flow);
   } catch (const std::invalid_argument& e) {

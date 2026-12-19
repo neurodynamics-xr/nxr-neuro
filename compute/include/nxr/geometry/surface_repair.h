@@ -37,6 +37,7 @@ struct RepairedPair {
   std::int64_t foldVertices = 0;        // the vertices of the patch it acted on (all of them: the whole surface)
   double offset = 0;                    // the smallest offset of a pial vertex at its start off the white (0: the pair was given repaired and returned as it was)
   std::int64_t steps = 0, held = 0;     // the flow's steps, and the vertices held still in its last one
+  bool stalled = false;                 // the flow stopped because the count of vertices on their inputs had not improved over `stallSteps` steps
   bool settled = false;                 // the flow stopped by its rule (the last step moved no vertex further than `moveTolerance`, or every vertex is on its input), not by `maxSteps`
   double lastLargestMove = 0;           // the furthest a vertex moved in the flow's last step (the positions' unit)
   double gridSeconds = 0, pairSeconds = 0, roundSeconds = 0;   // the flow's wall time in the barrier's three phases (the grid, the pair search, the rounds)
@@ -61,6 +62,7 @@ struct RepairFlow {
   double tolerance = 1e-3;         // a share of the mean edge: a vertex this near its input is on it (counted in `reached`)
   double moveTolerance = 1e-3;     // THE STOPPING RULE, a share of the mean edge: the flow ends after the first step in which no vertex moved further than this (or when every vertex is on its input), or after `maxSteps`
   std::int64_t maxSteps = 500;
+  std::int64_t stallSteps = 0;     // STALL STOP (0: off): the flow also ends when the count of vertices on their inputs has not improved over this many steps
 };
 
 /** a white and pial pair of one topology (`faces`) put in order with no crossing: a pair with nothing to repair (no face crossing its own surface or the other, no

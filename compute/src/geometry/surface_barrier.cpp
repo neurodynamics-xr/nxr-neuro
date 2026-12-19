@@ -416,6 +416,7 @@ Flowed flowToward(const std::vector<double>& positions, const std::vector<std::i
   if (!(flow.tolerance > 0) || !std::isfinite(flow.tolerance)) throw std::invalid_argument("flowToward: `tolerance` is above 0");
   if (!(flow.moveTolerance > 0) || !std::isfinite(flow.moveTolerance)) throw std::invalid_argument("flowToward: `moveTolerance` is above 0");
   if (flow.maxSteps < 0) throw std::invalid_argument("flowToward: `maxSteps` is 0 or more");
+  if (flow.stallSteps < 0) throw std::invalid_argument("flowToward: `stallSteps` is 0 or more (0: off)");
   const Topology top = topology(positions, faces);
   const std::size_t n = positions.size() / 3;
   const double cap = flow.stepShare * top.meanEdge, near = flow.tolerance * top.meanEdge, still = flow.moveTolerance * top.meanEdge;
@@ -427,16 +428,21 @@ Flowed flowToward(const std::vector<double>& positions, const std::vector<std::i
   const auto left = [&](std::size_t v) {
     return norm({target[3 * v] - x[3 * v], target[3 * v + 1] - x[3 * v + 1], target[3 * v + 2] - x[3 * v + 2]});
   };
+  std::int64_t bestReached = -1, lastBest = 0;
   for (; out.steps < flow.maxSteps; ++out.steps) {
     double largest = 0;
+    std::int64_t atInput = 0;
     for (std::size_t v = 0; v < n; ++v) {
       const double l = left(v);
       largest = std::max(largest, l);
+      if (l <= near) ++atInput;
       const double factor = l > cap ? cap / l : 1.0;
       whole[v] = l <= cap;
       for (std::size_t a = 0; a < 3; ++a) step[3 * v + a] = factor * (target[3 * v + a] - x[3 * v + a]);
     }
     if (largest <= near) { out.settled = true; break; }
+    if (atInput > bestReached) { bestReached = atInput; lastBest = out.steps; }
+    else if (flow.stallSteps > 0 && out.steps - lastBest >= flow.stallSteps) { out.stalled = true; break; }
     const Limited allowed = limit(x, faces, top, step, flow.barrier);
     out.held = allowed.held;
     out.gridSeconds += allowed.gridSeconds;

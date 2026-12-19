@@ -12,7 +12,8 @@
 namespace nxr::session::makes {
 
 /** whether `name` is one of the lattice makes: lattice_fourier, lattice_bank, lattice_symmetric_eigen, lattice_argmax_levels, lattice_monogenic , lattice_clip, sheet_position, sheet_width,
- *  and the volume conductor: lattice_fill, lattice_conduction, lattice_biot_savart, lattice_read_points, lattice_streamlines */
+ *  and the volume conductor: lattice_fill, lattice_conduction, lattice_biot_savart, lattice_read_points, lattice_streamlines; and the conforming tetrahedral mesh
+ *  cut from the lattice at nested surfaces: lattice_tetrahedra (L-M45) */
 bool is_lattice_make(const std::string& name);
 /** every make of this file, by name (the check that the type schema lists them all) */
 std::vector<std::string> lattice_make_names();
