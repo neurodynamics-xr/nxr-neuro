@@ -15,6 +15,11 @@ VectorXd PcgPreconditioner::solve(const VectorXd& r) const {
     return kind_ == PcgOptions::Preconditioner::Ldlt ? VectorXd(ldlt_.solve(r)) : VectorXd(ic_.solve(r));
 }
 
+std::int64_t PcgPreconditioner::nonZeros() const {
+    if (!built_) return 0;
+    return kind_ == PcgOptions::Preconditioner::Ldlt ? static_cast<std::int64_t>(ldlt_.matrixL().nestedExpression().nonZeros()) : static_cast<std::int64_t>(ic_.matrixL().nonZeros());
+}
+
 VectorXd pcg(const Eigen::SparseMatrix<double>& A, const VectorXd& b, const VectorXd& x0, const PcgPreconditioner& precond, const PcgOptions& o, PcgInfo* info) {
     VectorXd x = x0.size() == b.size() ? x0 : VectorXd::Zero(b.size());
     const double bn = b.norm();

@@ -245,6 +245,20 @@ int main() {
         for (Eigen::Index v = 0; v < onBall.size(); ++v) within += onBall[v] <= 4.0;
         CHECK(std::dynamic_pointer_cast<cl::Selection>(s.object(onSurface.arguments["id"].get<std::string>()))->array("values")->size() == within);
       }
+      // the iterative solve (conjugate gradients, incomplete Cholesky): the same ball; its tolerance and iterations are stated, an unknown method refused
+      Json iterative = bare;
+      iterative.update(Json{{"solve", "iterative"}, {"tolerance", 1e-12}, {"max_iterations", 2000}});
+      const Operation byIteration = s.run("make_selection", {{"manifold", ball->id()}, {"distance", iterative}});
+      CHECK(byIteration.applied());
+      if (byIteration.applied() && onSurface.applied()) {
+        const auto sizeOf = [&](const Operation& o) { return std::dynamic_pointer_cast<cl::Selection>(s.object(o.arguments["id"].get<std::string>()))->array("values")->size(); };
+        CHECK(sizeOf(byIteration) == sizeOf(onSurface));
+      }
+      Json unstated = bare;
+      unstated["solve"] = "iterative";
+      CHECK(!s.run("make_selection", {{"manifold", ball->id()}, {"distance", unstated}}).applied());   // the iterative solve states its tolerance and iterations
+      unstated["solve"] = "cholmod";
+      CHECK(!s.run("make_selection", {{"manifold", ball->id()}, {"distance", unstated}}).applied());
     }
   }
 

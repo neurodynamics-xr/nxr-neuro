@@ -193,9 +193,18 @@ class Session:
     def close_subject(self, subject: str) -> dict:
         return self.do("close_subject", subject=subject)
 
-    def make_selection(self, manifold, cells, name: str | None = None, gesture: str = "") -> dict:
-        op = self.propose("make_selection", gesture=gesture, manifold=_id(manifold), **({} if name is None else {"name": name}))
-        self.put_array(op["arguments"]["id"], cells)
+    def make_selection(self, manifold, cells=None, name: str | None = None, gesture: str = "", *, distance: dict | None = None) -> dict:
+        """A selection of `manifold`'s elements: the given `cells`, or a DISTANCE BALL, `distance={"centre": element, "radius": r, "unit": ...}` found by the manifold's own
+        metric (a lattice or a line: closed form; a surface or a tetrahedral mesh: the heat method, which states `time_coefficient`, `boundary`, `mass` and, on a tetrahedral
+        mesh, `metric`; a product: the factors' distances composed, with `placements`). The heat method's `solve` is "factor" (the default: sparse Cholesky factors) or
+        "iterative" (preconditioned conjugate gradients with an incomplete Cholesky preconditioner: no fill, a small memory, a cost per source; it states `tolerance`, the relative
+        residual, and `max_iterations`, and is refused when it misses the tolerance; the distances far from the centre differ from the factored ones by more than the tolerance (the
+        heat solution there is below it), so use it for a ball, not for the whole manifold's distances)"""
+        if (cells is None) == (distance is None):
+            raise ValueError("make_selection takes the cells or a distance, one of the two")
+        op = self.propose("make_selection", gesture=gesture, manifold=_id(manifold), **({} if name is None else {"name": name}), **({} if distance is None else {"distance": distance}))
+        if cells is not None:
+            self.put_array(op["arguments"]["id"], cells)
         return self.apply(op)
 
     def eigensolve(self, surface, intrinsic=None, **options) -> dict:

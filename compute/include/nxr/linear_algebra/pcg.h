@@ -23,6 +23,8 @@ public:
     void build(const Eigen::SparseMatrix<double>& matrix, PcgOptions::Preconditioner kind);
     bool built() const { return built_; }
     Eigen::VectorXd solve(const Eigen::VectorXd& r) const;
+    /** the nonzeros of the factor's L (its memory: about 12 bytes each) */
+    std::int64_t nonZeros() const;
 private:
     Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>> ldlt_;
     Eigen::IncompleteCholesky<double> ic_;
