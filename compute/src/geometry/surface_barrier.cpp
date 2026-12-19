@@ -25,6 +25,7 @@ using V3 = std::array<double, 3>;
 
 constexpr std::int64_t kMaxCells = std::int64_t(1) << 22;   // the grid's cells at most (a count and a start each)
 constexpr std::int64_t kItemUnit = 64;                      // moving items of the pair search a worker takes at a time
+constexpr std::int64_t kCellUnit = 64;                      // cells of the pair search a worker takes at a time (when most items move)
 constexpr std::int64_t kPairUnit = 256;                     // pairs of a round a worker takes at a time
 constexpr double kStopBack = 0.1;                           // a pair stopped short is stopped this share of its room above the floor before it
 
@@ -143,7 +144,8 @@ Floors floorsOf(double d0, const Options& o, double separation, double reach, do
 //   the grid      O(m) boxes and O(m c) memberships, c the cells a box covers (a box: the item swept by its whole step, inflated by half the floor a pair of it can have, at most r / 4 on each side, so two items
 //                 that can come within r / 2 of each other, the largest floor, share a cell); one counting sort, cells of side r
 //   the pairs     per MOVING item, the members of its cells of the partner kind (a point the faces, an edge the edges, a face the points), each pair tested once (in
-//                 the first cell both boxes share; two moving items from one of them), so the cost follows the moving items, not every cell's members against each other:
+//                 the first cell both boxes share; two moving items from one of them), so the cost follows the moving items, not every cell's members against each other
+//                 (when more than half the items move, per cell, its points against its faces and its edges against its later edges, the same pairs):
 //                 the box overlap, then the start distance; kept when it can come within its floor under ANY shares of the steps in [0, 1] (its distance less
 //                 the largest fall of it, the most of max(|u_i|, |u_j|, |u_i - u_j|) over a vertex i of one side and j of the other); a pair whose four
 //                 vertices do not move falls by nothing and is never kept
@@ -320,10 +322,13 @@ std::vector<Item> inUnits(std::int64_t n, std::int64_t unit, const std::function
 // (a point against the faces, an edge against the edges, a face against the points); a pair of two moving items is taken from one of them (the point of a point and a face,
 // the lower of two edges). A pair of two items that do not move is never kept, so the items that do not move are only looked at as partners: the work is that of the moving
 // items' cells, not of every cell's members against each other.
+// When most items move, each cell's members against each other instead (cellPairs): a pair of two moving items is then visited once, not from both.
+std::vector<Pair> cellPairs(const Grid& g, const std::vector<std::int32_t>& F, const Topology& top, const Consider& consider);
 std::vector<Pair> allPairs(const Grid& g, const std::vector<std::int32_t>& F, const Topology& top, const Consider& consider) {
   std::vector<std::int32_t> moving;
   for (std::size_t i = 0; i < g.moves.size(); ++i)
     if (g.moves[i]) moving.push_back(static_cast<std::int32_t>(i));
+  if (2 * moving.size() > g.moves.size()) return cellPairs(g, F, top, consider);
   const std::int32_t edges = g.n, faces = g.n + g.ne, items = g.n + g.ne + g.nf;
   return inUnits<Pair>(static_cast<std::int64_t>(moving.size()), kItemUnit, [&](std::int64_t k, std::int64_t worker, std::vector<Pair>& mine) {
     const std::int32_t a = moving[static_cast<std::size_t>(k)];
@@ -347,6 +352,29 @@ std::vector<Pair> allPairs(const Grid& g, const std::vector<std::int32_t>& F, co
             consider(kind, q, worker, mine);
           }
         }
+  });
+}
+
+// every pair of the grid, each in the first cell both boxes share: per cell, its points against its faces and its edges against its later edges
+std::vector<Pair> cellPairs(const Grid& g, const std::vector<std::int32_t>& F, const Topology& top, const Consider& consider) {
+  return inUnits<Pair>(static_cast<std::int64_t>(g.start.size()) - 1, kCellUnit, [&](std::int64_t c, std::int64_t worker, std::vector<Pair>& mine) {
+    const std::int64_t s0 = g.start[static_cast<std::size_t>(c)], e0 = g.start[static_cast<std::size_t>(c) + 1];
+    // the members of a cell are in increasing item order: its points, then its edges, then its faces
+    const auto first = g.member.begin();
+    const std::int64_t edgesFrom = std::lower_bound(first + s0, first + e0, g.n) - first;
+    const std::int64_t facesFrom = std::lower_bound(first + edgesFrom, first + e0, g.n + g.ne) - first;
+    const auto test = [&](std::int32_t a, std::int32_t b) {
+      if (!(g.moves[static_cast<std::size_t>(a)] | g.moves[static_cast<std::size_t>(b)])) return;
+      if (!formPair(g, F, top, a, b) || !g.overlap(a, b) || g.firstShared(a, b) != c) return;
+      std::uint8_t kind = 0;
+      const std::array<std::int32_t, 4> q = pairOf(g, F, top, a, b, kind);
+      ++consider.counts[static_cast<std::size_t>(worker)].candidates;
+      consider(kind, q, worker, mine);
+    };
+    for (std::int64_t i = s0; i < edgesFrom; ++i)          // a point against the faces
+      for (std::int64_t j = facesFrom; j < e0; ++j) test(g.member[static_cast<std::size_t>(i)], g.member[static_cast<std::size_t>(j)]);
+    for (std::int64_t i = edgesFrom; i < facesFrom; ++i)   // an edge against the later edges
+      for (std::int64_t j = i + 1; j < facesFrom; ++j) test(g.member[static_cast<std::size_t>(i)], g.member[static_cast<std::size_t>(j)]);
   });
 }
 
