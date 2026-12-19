@@ -1,6 +1,6 @@
 """THE APP'S NATIVE SIDE: one session of the core (the Python face, `nxr_neuro`) behind a small local HTTP server, for the steps a browser cannot run yet
-(the released network's stored composition, the affine registration, the white and pial repair, the surface fit: no browser engine runs a network's
-layers today, and they need more memory than a WebAssembly module has). It is a FACE: no maths, no logic of its own. It forwards session operations
+(the affine registration, the white and pial repair, the surface fit; the released network's stored composition when the page does not run it on its
+own engine: the core then DESCRIBES it here and the page's TSL engine runs the description). It is a FACE: no maths, no logic of its own. It forwards session operations
 (propose, resolve, apply), runs named pipelines, and serves objects' attributes and arrays (by region) so the page can draw them. The page chooses the
 pipeline; this server only carries out the operations the page names.
 
@@ -28,6 +28,15 @@ Routes (JSON unless stated):
     POST /api/objectfolder {path}                                       a folder of object files opened as a container (its name returned)
     POST /api/saveobject {id, path, embed, labels, replace}             an object in play saved to an object file (nxr_neuro.save_object); refused with
                                                                          the core's reason (e.g. an object whose rows are in a package's store only)
+    POST /api/describe   {subject, composition, inputs, moving, transition, bindings}   A STORED COMPOSITION DESCRIBED BY THE CORE for an engine in the page: the
+                                                                         definition read, the bindings made from the registration's transition (when `moving`
+                                                                         and `transition` are given) and the run's own `bindings`, the composition made, checked
+                                                                         (check_fits) and described (describe). Returns the document, a `key`, the arrays and
+                                                                         input fields it names (id, dtype, shape); their values are kept here under the key
+    GET  /api/described?key=K&id=I           the bytes of an array or input field of a description (float32 or int32, C order); headers X-Shape, X-Dtype
+    POST /api/release    {key}                                          a description's values let go
+    POST /api/fieldvalues?manifold=M&name=N&channels=C&value_type=T   (body: float32 bytes, C order)  a MADE field on the manifold M (in play) from values
+                                                                         an engine in the page computed (object construction, nothing computed here)
 """
 from __future__ import annotations
 
@@ -43,7 +52,7 @@ from urllib.parse import parse_qs, urlparse
 
 import numpy as np
 import nxr_neuro as nn
-from nxr_neuro import operations
+from nxr_neuro import compositions, operations
 
 LOCK = threading.Lock()   # one session: its operations one at a time
 
@@ -56,6 +65,8 @@ class App:
         self.session = nn.Session()
         self.dataset = nn.open_dataset(str(data)) if data else None
         self.folders: dict = {}
+        self.described: dict = {}   # a description's arrays and input fields by id, under its key (POST /api/describe), until released
+        self.described_count = 0
         for folder in object_folders:
             self.add_folder(folder)
 
@@ -145,6 +156,63 @@ class App:
         except Exception:   # not open in the session
             return False
 
+    # ── a stored composition described for an engine in the page ─────────────────────────────────────────────────────────────────────────────────────
+    def describe_stored(self, body: dict) -> dict:
+        """the core reads the definition, makes the bindings, the composition, checks and describes it (run_stored_composition's steps, without executing); the
+        description's arrays and input fields are kept under a key for the page to read by id"""
+        package = self.session.subject(body["subject"])
+        definition = compositions.read_definition(package, body.get("composition") or "composition")
+        inputs = {}
+        for name, ident in (body.get("inputs") or {}).items():
+            field = self.session.object(ident)
+            if field is None:
+                raise KeyError(f"no field {ident} (input '{name}') in play")
+            inputs[name] = field
+        bindings = {}
+        if body.get("moving") is not None and body.get("transition") is not None:
+            transition = self.session.object(body["transition"])
+            if transition is None:
+                raise KeyError(f"no transition {body['transition']} in play")
+            bindings.update(compositions.registered_bindings(package, definition, inputs[body["moving"]].manifold, transition))
+        bindings.update(body.get("bindings") or {})
+        composition = compositions.stored_composition(package, definition, inputs, bindings)
+        operations.check_fits(composition)
+        document, arrays = operations.describe(composition)
+        produced = {o["output"] for o in document["operators"]}
+        fields = {f.id: f for f in composition["fields"]}
+        values = {k: np.ascontiguousarray(v) for k, v in arrays.items()}
+        given = []
+        for f in document["fields"]:
+            if f["id"] not in produced and f["id"] in fields:
+                values[f["id"]] = np.ascontiguousarray(np.asarray(fields[f["id"]].array("values")).reshape(-1))
+                given.append(f["id"])
+        for k, v in values.items():   # the dtypes the page's engine reads: float32, int32
+            values[k] = v.astype(np.int32) if v.dtype.kind in "iu" else v.astype(np.float32)
+        self.described_count += 1
+        key = f"description {self.described_count}"
+        self.described[key] = values
+        return {"key": key, "description": document, "arrays": [{"id": k, "dtype": str(v.dtype), "shape": list(v.shape)} for k, v in values.items() if k not in given],
+                "inputs": [{"id": k, "dtype": str(values[k].dtype), "shape": list(values[k].shape)} for k in given]}
+
+    def described_values(self, key: str, ident: str) -> np.ndarray:
+        if key not in self.described:
+            raise KeyError(f"no description {key} (released, or never made)")
+        if ident not in self.described[key]:
+            raise KeyError(f"the description {key} names no array or input field {ident}")
+        return self.described[key][ident]
+
+    def field_from_values(self, manifold: str, name: str, channels: int, value_type: str, data: bytes):
+        """a MADE field on a manifold in play, from values an engine in the page computed; put in the session"""
+        where = self.session.object(manifold)
+        if where is None:
+            raise KeyError(f"no manifold {manifold} in play")
+        values = np.frombuffer(data, np.float32)
+        if channels < 1 or values.size % channels:
+            raise ValueError(f"{values.size} values are not a whole number of rows of {channels} channels")
+        made = nn.Field.made(where, np.ascontiguousarray(values.reshape(-1, channels) if channels > 1 else values), name, value_type, "")
+        self.session.put_made(made)
+        return made
+
     def made_of(self, applied: dict) -> list[dict]:
         made = (applied.get("arguments") or {}).get("made") or {}
         out = []
@@ -195,12 +263,15 @@ class Handler(BaseHTTPRequestHandler):
                     if obj is None:
                         raise KeyError(f"no object {q['id']} in play")
                     return self._json(200, self.app.describe(obj))
-                if url.path == "/api/array":
-                    obj = self.app.session.object(q["id"])
-                    if obj is None:
-                        raise KeyError(f"no object {q['id']} in play")
-                    start, stop = (int(q["start"]), int(q["stop"])) if "start" in q else (None, None)
-                    values = np.ascontiguousarray(obj.array(q["name"], start, stop))
+                if url.path in ("/api/array", "/api/described"):
+                    if url.path == "/api/described":
+                        values = self.app.described_values(q["key"], q["id"])
+                    else:
+                        obj = self.app.session.object(q["id"])
+                        if obj is None:
+                            raise KeyError(f"no object {q['id']} in play")
+                        start, stop = (int(q["start"]), int(q["stop"])) if "start" in q else (None, None)
+                        values = np.ascontiguousarray(obj.array(q["name"], start, stop))
                     data = values.tobytes()
                     self.send_response(200)
                     self.send_header("Content-Type", "application/octet-stream")
@@ -217,6 +288,12 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         url = urlparse(self.path)
         try:
+            if url.path == "/api/fieldvalues":   # the body is the values' bytes
+                q = {k: v[0] for k, v in parse_qs(url.query).items()}
+                data = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                with LOCK:
+                    made = self.app.field_from_values(q["manifold"], q["name"], int(q.get("channels", 1)), q.get("value_type", "scalar"), data)
+                    return self._json(200, {"made": [self.app.describe(made)]})
             body = self._body()
             with LOCK:
                 clock = time.perf_counter()
@@ -252,6 +329,11 @@ class Handler(BaseHTTPRequestHandler):
                     attributes = nn.save_object(obj, str(target), embed=bool(body.get("embed", True)), labels=body.get("labels"),
                                                 replace=bool(body.get("replace", False)))
                     out = {"saved": body["path"], "content_hash": attributes.get("content_hash"), "id": attributes.get("id")}
+                elif url.path == "/api/describe":
+                    out = self.app.describe_stored(body)
+                elif url.path == "/api/release":
+                    self.app.described.pop(body["key"], None)
+                    out = {"released": body["key"]}
                 elif url.path == "/api/store":
                     obj = self.app.session.object(body["id"])
                     out = {"applied": self.app.session.store(obj, name=body["name"], subject=body["subject"])}
