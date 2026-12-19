@@ -32,3 +32,24 @@ def test_save_open_and_folder(tmp_path):
     assert alone.properties()["value_type"] == "scalar"
     with pytest.raises(Exception):
         nn.save_object(height, str(tmp_path / "height.field.zarr"))   # an existing file is refused without replace
+
+
+def test_folder_find_and_session_open_file(tmp_path):
+    ball = _surface()
+    cap = nn.StoredSelection.cells(ball, np.array([0, 1, 2], np.int32), 0, "cap")
+    nn.save_object(ball, str(tmp_path / "ball.manifold.zarr"))
+    nn.save_object(cap, str(tmp_path / "cap.selection.zarr"), embed=False)
+
+    folder = nn.open_object_folder(str(tmp_path))
+    by_name = folder.find("cap")
+    assert by_name["class"] == "selection" and by_name["name"] == "cap"
+    assert folder.find(by_name["id"]) == by_name                  # by id: the same row
+    assert folder.find("no such object") is None
+
+    session = nn.Session()
+    with pytest.raises(Exception):
+        session.open_file(tmp_path / "cap.selection.zarr")        # one file whose manifold is only named: refused, saying so
+    opened = session.open_file(tmp_path)                          # a folder: every object file of it, what each relates to found beside it
+    assert sorted(o.name for o in opened) == ["ball", "cap"]
+    cap_opened = next(o for o in opened if o.name == "cap")
+    assert session.object(cap_opened.id).manifold.id == ball.id
