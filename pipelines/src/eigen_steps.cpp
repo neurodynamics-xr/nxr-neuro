@@ -364,7 +364,12 @@ StepSpec hodge_dirac_step() {
                       {"requested", st.modes}, {"exact", h.n_exact}, {"coexact", h.n_coexact}, {"seconds", std::round(h.seconds * 10) / 10},
                       {"options", method}, {"lambda_top", h.top}, {"star1_clamped", h.star1_clamped}, {"intrinsic", st.intrinsic},
                       {"tolerance", so.slice == 0 && so.shift == hs::HodgeShift::Absolute ? Json(so.tol) : Json()}};
-    const Json prov = Json{{"mesh", solved_mesh}, {"gluing", glue_record}, {"solve", solve}, {"mixing_max", 0.0}};
+    Json prov = Json{{"mesh", solved_mesh}, {"gluing", glue_record}, {"solve", solve}, {"mixing_max", 0.0}};
+    // the solved spectrum's ends, in lambda = mu^2 (what a manifold's `basis` and a gain's coverage check read from the rows, never from the eigenvalue line's positions) (#402)
+    if (!h.mu.empty()) {
+      const auto ends = std::minmax_element(h.mu.begin(), h.mu.end());
+      prov["eigenvalue_range"] = Json{{"smallest", *ends.first * *ends.first}, {"largest", *ends.second * *ends.second}};
+    }
 
     Arrays out;
     // THE EIGENVALUE LINE (points; coordinate mu = sqrt(lambda), ascending) and what lies on it

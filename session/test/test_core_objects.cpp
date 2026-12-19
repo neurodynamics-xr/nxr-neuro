@@ -215,11 +215,13 @@ int main() {
     const Json basis = fresh->manifold(sphere->id())->property("basis");
     CHECK(basis["form"] == "stored" && basis["modes"] == "hodge_dirac" && basis["eigenvectors"] == modes->eigenvectors()->id() &&
           basis["eigenvalue_line"] == modes->line()->id() && basis["count"] == p["modes"] && basis["transform"] == "L-B05");
+    CHECK(basis["largest_eigenvalue"].is_number());   // #402: the largest solved eigenvalue, from the rows (the eigensolve's record)
     CHECK(fresh->manifold(sensors->id())->property("basis") == (Json{{"form", "none"}}));
     CHECK(nxr::io::arrays_opened() == before);
   }
   CHECK(refused([&] { fresh->manifold(sensors->id())->eigenmodes(); }));
   CHECK(modes->largest_eigenvalue() > 1);
+  CHECK(std::abs(fresh->manifold(sphere->id())->property("basis")["largest_eigenvalue"].get<double>() - modes->largest_eigenvalue()) <= 1e-9 * modes->largest_eigenvalue());   // the same as the line's positions give (#402)
   const auto syn = ss::linear(*modes->synthesis()), ana = ss::linear(*modes->analysis());
   {   // the basis is read once for these modes: a second form opens no array
     const std::uint64_t opened = nxr::io::arrays_opened();

@@ -1377,8 +1377,11 @@ Json own_basis(const Manifold& m) {
     if (m.stored() && m.holder()) {
       try {
         const auto modes = m.eigenmodes();
+        // the solved spectrum's largest eigenvalue, from its producer's record (written by the eigensolve); null for modes stored without one
+        const Json producer = modes->eigenvectors()->property("producer");
+        const Json range = producer.is_object() ? producer.value("eigenvalue_range", Json()) : Json();
         return Json{{"form", "stored"}, {"modes", "hodge_dirac"}, {"eigenvectors", modes->eigenvectors()->id()}, {"eigenvalue_line", modes->line()->id()},
-                    {"count", modes->eigenvectors()->property("n_cols")}, {"transform", "L-B05"}};
+                    {"count", modes->eigenvectors()->property("n_cols")}, {"largest_eigenvalue", range.is_object() ? range.value("largest", Json()) : Json()}, {"transform", "L-B05"}};
       } catch (const Error& e) {
         if (e.code() != code::not_found) throw;
       }
