@@ -55,5 +55,34 @@ int main() {
     std::memcpy(v.data(), bytes.data(), 96);
     CHECK(v[0] == 1 && v[11] == 12);
   }
+
+  // a recording on sensors x time saves as ONE file: the field's file embeds its product, and the product's file embeds its factors (sensors, time line)
+  const auto time = cl::Manifold::line(5, 0.5, "s", 0, "clock", "time");
+  const auto grid = cl::product({points, time});
+  const auto recording = cl::Field::made(grid, cl::memory_source(std::vector<double>(20, 1.0), {20}), "recording");
+  const fs::path one = dir / "recording.field.zarr";
+  const Json saved = cl::save_object(*recording, one);
+  const auto embedded = [](const Json& attributes, const std::string& relation) {
+    const Json& r = attributes["references"][relation];
+    return r.contains("embedded") && r["embedded"].is_string() ? r["embedded"].get<std::string>() : std::string();
+  };
+  const std::string product_key = embedded(saved, "manifold");
+  CHECK(!product_key.empty());
+  if (!product_key.empty()) {
+    const Json product_attributes = cl::read_object_attributes(one / product_key);
+    const Json& refs = product_attributes["references"];
+    CHECK_EQ(refs.size(), std::size_t(2));
+    for (const char* factor : {"factor0", "factor1"}) {
+      CHECK(refs.contains(factor) && refs[factor]["embedded"].is_string());
+      if (refs.contains(factor) && refs[factor]["embedded"].is_string()) CHECK(fs::exists(one / product_key / refs[factor]["embedded"].get<std::string>() / "zarr.json"));
+    }
+  }
+  const auto reopened = std::dynamic_pointer_cast<cl::Field>(cl::open_object(one));
+  CHECK(reopened != nullptr);
+  if (reopened) {
+    const auto on = std::get<std::shared_ptr<cl::Manifold>>(reopened->relation("manifold"));
+    CHECK_EQ(on->id(), grid->id());
+    CHECK_EQ(on->property("n_vertices"), Json(20));
+  }
   return nxrtest::finish("test_open_object_files");
 }
