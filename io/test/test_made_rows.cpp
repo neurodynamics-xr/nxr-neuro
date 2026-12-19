@@ -59,6 +59,29 @@ int main() {
   CHECK_EQ(product({pts, line})->id(), on);              // and a made product is that one
   CHECK_EQ(attributes(on).value("n_vertices", Json()), Json(15));
 
+  // a PRODUCT ABOVE RANK 3 (a volume x a line: rank 4): its rows and its class say the same, its Betti numbers are its factors' by Kunneth to the full rank (#404)
+  {
+    const auto box = Manifold::volume({3, 4, 5});
+    const auto clock = Manifold::line(6, 0.001, "s", 0, "clock", "time");
+    const auto spacetime = product({box, clock});
+    const Json cp = spacetime->properties(), cr = attributes(spacetime->id());
+    CHECK_EQ(cp.value("rank", Json()), Json(4));
+    CHECK(same(cp, cr, "rank"));   // the rows too: not capped at 3
+    CHECK_EQ(cp.value("betti", Json()), Json::array({1, 0, 0, 0, 0}));
+    CHECK(same(cp, cr, "betti") && same(cp, cr, "euler_characteristic"));
+    CHECK_EQ(cr.value("euler_characteristic", Json()), Json(1));
+    const auto sensors = Manifold::points(memory_source(std::vector<double>{0, 0, 0, 1, 0, 0, 0, 1, 0}, {3, 3}), "channels");
+    const auto sensors_in_time = product({sensors, box, clock});   // three points x a box x a line: three separate copies
+    CHECK_EQ(sensors_in_time->property("betti"), Json::array({3, 0, 0, 0, 0}));
+    CHECK_EQ(attributes(sensors_in_time->id()).value("betti", Json()), Json::array({3, 0, 0, 0, 0}));
+    CHECK_EQ(product_betti({{1, 1}, {1, 1}}), (std::vector<std::int64_t>{1, 2, 1}));   // a torus: the circle's twice
+    CHECK_EQ(product_betti({{2, 1}, {}}), (std::vector<std::int64_t>{0}));            // a factor with no cell: nothing
+    spacetime->keep_homology({1, 0, 0, 0, 0});   // the same numbers: nothing to keep, nothing refused
+    bool refused_homology = false;
+    try { spacetime->keep_homology({1, 1, 0, 0, 0}); } catch (const Error&) { refused_homology = true; }
+    CHECK(refused_homology);
+  }
+
   // a pick of cells, and an operator
   const auto pick = Selection::cells(pts, memory_source(std::vector<std::int32_t>{0, 2}, {2}), 0, "two");
   const Json kr = attributes(pick->id());

@@ -41,6 +41,19 @@ std::vector<orm::Factor> factors_in_order(const Database& db, const std::string&
   std::sort(f.begin(), f.end(), [](const auto& a, const auto& b) { return a.position < b.position; });
   return f;
 }
+}  // namespace
+std::vector<std::int64_t> product_betti(const std::vector<std::vector<std::int64_t>>& factors) {
+  std::vector<std::int64_t> out{1};
+  for (const auto& f : factors) {
+    if (f.empty()) return {0};
+    std::vector<std::int64_t> next(out.size() + f.size() - 1, 0);
+    for (std::size_t a = 0; a < out.size(); ++a)
+      for (std::size_t b = 0; b < f.size(); ++b) next[a + b] += out[a] * f[b];
+    out.swap(next);
+  }
+  return out;
+}
+namespace {
 Json manifolds_of(const std::vector<orm::Factor>& factors) {
   Json out = Json::array();
   for (const auto& x : factors) out.push_back(x.manifold_id);
@@ -120,13 +133,34 @@ std::optional<Json> manifold_properties(const Database& db, const std::string& i
   p["kind"] = product ? Json() : Json(kind);
   // how it is meshed: a lattice (a placed volume), simplicial (a surface, a tetrahedral mesh), a product, none (points); a line or graph states none here
   p["topology_kind"] = product ? Json("product") : placed ? Json("lattice") : (kind == "volume" || kind == "surface") ? Json("simplicial") : kind == "points" ? Json("none") : Json();
-  p["rank"] = m->rank;
+  // a PRODUCT has no row of its own above rank 3 (the cells table's degrees are a factor's): its rank is its factors' added, its Betti numbers theirs by Kunneth
+  std::int64_t rank = m->rank;
+  std::vector<std::int64_t> derived_betti;
+  if (output == std::optional<std::string>("product")) {
+    auto inputs = orm::input_key(db, id, "factors");
+    std::sort(inputs.begin(), inputs.end(), [](const auto& a, const auto& b) { return a.position < b.position; });
+    std::int64_t sum = 0;
+    std::vector<std::vector<std::int64_t>> betti_of_factors;
+    bool all = !inputs.empty(), all_betti = true;
+    for (const auto& in : inputs) {
+      const auto k = manifold_properties(db, in.input_id);
+      if (!k || !(*k)["rank"].is_number_integer()) { all = false; break; }
+      sum += (*k)["rank"].get<std::int64_t>();
+      if ((*k)["betti"].is_array()) betti_of_factors.push_back((*k)["betti"].get<std::vector<std::int64_t>>());
+      else all_betti = false;
+    }
+    if (all) {
+      rank = sum;
+      if (all_betti) derived_betti = product_betti(betti_of_factors);
+    }
+  }
+  p["rank"] = rank;
   p["n_vertices"] = n[0];
   p["n_edges"] = n[1];
   p["n_faces"] = n[2];
   p["n_volumes"] = n[3];
   // its Betti numbers by rank and the Euler characteristic they give, from the homology rows; null when they were not computed (never read from an array)
-  const auto betti = kept_homology(db, id);
+  const auto betti = derived_betti.empty() ? kept_homology(db, id) : derived_betti;
   p["betti"] = Json();
   p["euler_characteristic"] = Json();
   if (!betti.empty()) {

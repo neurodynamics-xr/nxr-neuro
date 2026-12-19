@@ -1404,23 +1404,37 @@ std::optional<std::string> Manifold::kind() const {
 }
 
 std::optional<Json> Manifold::derived_property(const std::string& name) const {
-  if (name != "rank" && name != "euler_characteristic") return std::nullopt;
+  if (name != "rank" && name != "euler_characteristic" && name != "betti") return std::nullopt;
   const auto by = made_by();
   if (!by) return std::nullopt;
+  if (name == "betti") {   // a product's: its factors' by Kunneth, to its full rank (nothing read; none when a factor's are not known: its rows, when kept, answer)
+    std::vector<std::vector<std::int64_t>> factors;
+    for (const auto& f : by->of) {
+      const Json b = f->property("betti");
+      if (!b.is_array()) return std::nullopt;
+      factors.push_back(b.get<std::vector<std::int64_t>>());
+    }
+    return Json(product_betti(factors));
+  }
   if (name == "rank") {   // its factors' ranks added (above 3 for a volume x a line)
     int rank = 0;
     for (const int r : factor_ranks(*by)) rank += r;
     return Json(rank);
   }
   const Json f = property("f_vector");   // the alternating sum of its f-vector, from its factors' counts (a topological invariant), when known
-  if (!f.is_object()) return std::nullopt;   // not known: its homology rows, when kept, answer
-  std::int64_t chi = 0, sign = 1;
-  for (const auto& n : f["by_rank"]) {
-    if (!n.is_number_integer()) return std::nullopt;
-    chi += sign * n.get<std::int64_t>();
-    sign = -sign;
-  }
-  return Json(chi);
+  const auto alternating = [](const Json& numbers) -> std::optional<Json> {
+    std::int64_t chi = 0, sign = 1;
+    for (const auto& n : numbers) {
+      if (!n.is_number_integer()) return std::nullopt;
+      chi += sign * n.get<std::int64_t>();
+      sign = -sign;
+    }
+    return Json(chi);
+  };
+  if (f.is_object())
+    if (const auto chi = alternating(f["by_rank"])) return chi;
+  if (const auto betti = derived_property("betti"); betti && betti->is_array()) return alternating(*betti);   // else from its factors' Betti numbers (Kunneth), when kept
+  return std::nullopt;   // not known: its homology rows, when kept, answer
 }
 
 std::optional<Json> Manifold::own_property(const std::string& name) const {
@@ -1562,6 +1576,16 @@ std::optional<MadeBy<Manifold>> Manifold::made_by() const {
 }
 
 void Manifold::keep_homology(const std::vector<std::int64_t>& betti) {
+  if (made_by()) {   // a product's numbers are its factors' by Kunneth, to its full rank, when its factors' are kept: no rows of its own (the store's rows stop at rank 3); numbers that differ are an error
+    const Json have = property("betti");
+    if (have.is_array()) {
+      if (have.get<std::vector<std::int64_t>>() != betti)
+        throw Error(code::invalid_argument, "'" + name() + "' is a product: its Betti numbers are its factors' (Kunneth) and differ from those given");
+      return;
+    }
+    if (property("rank").is_number_integer() && property("rank").get<int>() > 3)
+      throw Error(code::invalid_argument, "'" + name() + "' is a product of rank above 3: its Betti numbers come from its factors' (keep theirs first), the store's rows stop at rank 3");
+  }
   if (stored()) throw Error(code::invalid_argument, "'" + name() + "' is stored: its Betti numbers are kept with its package, not in the memory store");
   classes::keep_homology(id(), betti);
   attributes_.reset();   // read again, with the rows
