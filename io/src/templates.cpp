@@ -184,6 +184,43 @@ OriginCompletion complete_origins(const fs::path& package, const std::map<std::s
   return out;
 }
 
+void record_vertex_blocks(const fs::path& package, const std::string& manifold, const std::vector<VertexBlock>& blocks) {
+  DatasetWriter w = open_package_writer(package);
+  PackageRecord rec = read_package_record(w.db());
+  auto vertices_of = [&](const std::string& name) -> std::int64_t {
+    const auto row = w.db().one("SELECT n_vertices, type FROM manifold WHERE name = ? AND status = 'complete'", {V(name)});
+    if (!row) throw refuse(package.string() + ": no manifold '" + name + "' in the package");
+    return integer(*row, "n_vertices");
+  };
+  const std::int64_t total = vertices_of(manifold);
+  if (blocks.empty()) throw refuse("the vertex blocks of '" + manifold + "' are empty: name each mesh whose vertices it holds");
+  std::int64_t next = 0;
+  std::set<std::string> seen;
+  for (const auto& b : blocks) {
+    const auto row = w.db().one("SELECT type FROM manifold WHERE name = ? AND status = 'complete'", {V(b.mesh)});
+    if (!row || text(*row, "type") != "surface") throw refuse("vertex block '" + b.mesh + "' names no surface of the package");
+    if (!seen.insert(b.mesh).second) throw refuse("vertex block '" + b.mesh + "' is stated twice");
+    if (b.first != next) throw refuse("vertex block '" + b.mesh + "' starts at row " + std::to_string(b.first) + " where the blocks must follow one another from row " + std::to_string(next));
+    if (b.count != vertices_of(b.mesh)) throw refuse("vertex block '" + b.mesh + "' counts " + std::to_string(b.count) + " rows, its mesh has " + std::to_string(vertices_of(b.mesh)) + " vertices");
+    next += b.count;
+  }
+  if (next != total) throw refuse("the vertex blocks of '" + manifold + "' hold " + std::to_string(next) + " rows, the manifold has " + std::to_string(total) + ": together they cover every vertex once");
+  if (!rec.description.is_object()) rec.description = Json::object();
+  if (!rec.description["vertex_blocks"].is_object()) rec.description["vertex_blocks"] = Json::object();
+  Json rows = Json::array();
+  for (const auto& b : blocks) rows.push_back(Json{{"mesh", b.mesh}, {"first", b.first}, {"count", b.count}});
+  rec.description["vertex_blocks"][manifold] = rows;
+  write_package_record(w.db(), rec);
+  w.close();
+}
+
+std::vector<VertexBlock> vertex_blocks_of(const PackageRecord& record, const std::string& manifold) {
+  std::vector<VertexBlock> out;
+  if (!record.description.is_object() || !record.description.contains("vertex_blocks") || !record.description["vertex_blocks"].contains(manifold)) return out;
+  for (const auto& r : record.description["vertex_blocks"][manifold]) out.push_back({r.value("mesh", std::string()), r.value("first", std::int64_t(0)), r.value("count", std::int64_t(0))});
+  return out;
+}
+
 Json TemplateRef::to_json() const {
   Json j = Json{{"name", name}, {"edition", edition}, {"version", version}, {"content_hash", content_hash}};
   if (location_hint) j["location_hint"] = *location_hint;
