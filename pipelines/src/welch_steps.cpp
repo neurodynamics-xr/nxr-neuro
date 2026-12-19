@@ -981,7 +981,7 @@ ng::NodeSpec welch_source_tensor() {
 
 // ── welch.cross_spectrum ────────────────────────────────────────────────────────────────────────────────────────
 // THE SENSOR CROSS-SPECTRUM PER BAND (the hand-wired `crossspectrum` it replaces): C[a, b] = <X_a conj(X_b)> over the segments, the mean over the band's bins, on the channels of
-// an operator (channels_of: a kernel's) or the good channels of the imaging types. One statistic, band x channel x channel (complex); with resolve bins also every bin of each
+// the channels it is handed (a selection) or an operator's (channels_of: a kernel's). One statistic, band x channel x channel (complex); with resolve bins also every bin of each
 // band, frequency x channel x channel, its frequency axis naming each band's bins (the band statistic is the mean of them).
 struct CrossPrepared {
   Resolved r;
@@ -993,19 +993,14 @@ struct CrossPrepared {
   std::string unit;
 };
 
-std::vector<std::int32_t> picked_channels(const ng::PortType& x, const ng::Arrays& constants, const Json& p, const char* who) {
-  if (const auto it = constants.find("channels_of"); it != constants.end() && !it->second.meta.value("placeholder", false))
-    return it->second.meta.value("channels", std::vector<std::int32_t>());
-  if (!x.facts.contains("channels")) ng::refuse(std::string(who) + ": the recording's channels (types, quality) were not handed over");
-  const Json& c = x.facts["channels"];
-  std::set<std::string> want;
-  for (const auto& t : p.value("channel_types", Json::array())) want.insert(t.get<std::string>());
+// the channels covered: the selection handed over (`channels`: meeg.good_channels makes it) or an operator's (`channels_of`: a kernel's); exactly one is given, never chosen here
+std::vector<std::int32_t> picked_channels(const ng::Arrays& constants, const char* who) {
+  const auto given = [&](const char* port) { const auto it = constants.find(port); return it != constants.end() && !it->second.meta.value("placeholder", false); };
+  if (given("channels") == given("channels_of")) ng::refuse(std::string(who) + ": exactly one of `channels` (an indices selection of the recording's channels) and `channels_of` (an operator's channels) is given");
+  if (given("channels_of")) return constants.at("channels_of").meta.value("channels", std::vector<std::int32_t>());
   std::vector<std::int32_t> out;
-  if (!want.empty() && !c.contains("types")) ng::refuse(std::string(who) + ": its channels of the types asked cannot be told: the recording's channels have no 'type' labelling");
-  const std::size_t n = static_cast<std::size_t>(c.value("n_channels", std::int64_t(0)));
-  for (std::size_t i = 0; i < n; ++i)
-    if ((want.empty() || want.count(c["types"][i].get<std::string>())) && (i >= c["quality"].size() || c["quality"][i].get<std::string>() == "good")) out.push_back(static_cast<std::int32_t>(i));
-  if (out.empty()) ng::refuse(std::string(who) + ": no good channel of the types asked");
+  for (const double k : constants.at("channels").data) out.push_back(static_cast<std::int32_t>(k));
+  if (out.empty()) ng::refuse(std::string(who) + ": no channel to cover");
   return out;
 }
 
@@ -1013,21 +1008,22 @@ ng::NodeSpec welch_cross_spectrum() {
   ng::NodeSpec n;
   n.name = "spectral.xpsd";
   n.kind = ng::Kind::accumulate;
-  n.inputs = {{"x", "the recording: channels x samples (streamed); its channels' types and quality are the port's facts", false},
-              {"channels_of", "an operator whose channels (its from_selection) are the ones covered, in order (a kernel's); absent: the good channels of channel_types", true},
+  n.inputs = {{"x", "the recording: channels x samples (streamed)", false},
+              {"channels", "the channels covered, in order: an indices selection of the recording's channels (meeg.good_channels makes it); absent when channels_of is given", true},
+              {"channels_of", "an operator whose channels (its from_selection) are the ones covered, in order (a kernel's); absent when channels is given", true},
               {"exclude", "the recording's bad segments (spans): a segment touching one is left out when bad_segments is exclude", true}};
   n.outputs = {{"channels", "the channels covered, in order (indices of the recording's channels)", false},
                {"spectrum", "the cross-spectrum per band, band x channel x channel (complex), a statistic over the segment partition", false},
                {"bins", "resolve bins: every bin of each band, frequency x channel x channel (complex)", true}};
   n.parameters = welch_parameters();
   n.parameters.push_back({"bands", Json::array(), "the bands: a list of {name, lo, hi} in Hz (a band holds the bins from lo to hi inclusive)", "Hz", {}, false});
-  n.parameters.push_back({"channel_types", Json::array({"MEG", "MEG MAG", "MEG GRAD", "EEG", "SEEG", "ECOG"}), "the channel types covered when channels_of is absent (good channels only)", "-", {}, false});
   n.parameters.push_back({"resolve", Json("band"), "band = each band one member (its bins averaged) | bins = also every bin of each band", "-", {"band", "bins"}, false});
   n.traits = ng::node_traits(ng::TimeBehaviour::stateful, ng::Precision::float64, ng::OutputPrecision::float64, "a segment belongs to the block that holds its start and reads the right halo (nothing is carried but the sums, folded in time order); the cross-spectra are accumulated in double");
   n.matches = "MNE csd_array_fourier / scipy.signal.csd (Welch, averaged over the band's bins); meeg nxr::spectral::welch::CrossWelch";
-  n.description = "the sensor cross-spectral density per band (Welch), on a kernel's channels or the good imaging channels";
+  n.description = "the sensor cross-spectral density per band (Welch), on the channels it is handed (a selection, or a kernel's)";
   n.plan = [](const ng::Types& in, const Json& p) {
     const ng::PortType& x = streamed_real(in, "x", "spectral.xpsd");
+    if (in.count("channels") == in.count("channels_of")) ng::refuse("spectral.xpsd: exactly one of `channels` (an indices selection of the recording's channels) and `channels_of` (an operator's channels) is given");
     if (!p.contains("bands") || !p["bands"].is_array() || p["bands"].empty()) ng::refuse("spectral.xpsd: at least one band");
     const Resolved r = resolve(p, *x.sfreq);
     ng::Planned out;
@@ -1043,7 +1039,7 @@ ng::NodeSpec welch_cross_spectrum() {
     CrossPrepared pr;
     const ng::PortType& x = in.at("x");
     pr.r = resolve(p, *x.sfreq);
-    pr.channels = picked_channels(x, constants, p, "spectral.xpsd");
+    pr.channels = picked_channels(constants, "spectral.xpsd");
     pr.unit = x.unit.empty() ? std::string("channel unit") : x.unit;
     const std::size_t nbins = pr.r.wo.segmentSamples / 2 + 1;
     const double df = pr.r.wo.sfreq / static_cast<double>(pr.r.wo.segmentSamples);

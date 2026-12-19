@@ -18,6 +18,9 @@ nxr-neuro run noisecov --dataset <folder> --subject sub-01 --recording emptyroom
 | input | what it is | required |
 |---|---|---|
 | `recording` | field recording, each true, where {"name": "$recording"}, project true | yes |
+| `type` | selection set, manifold recording.manifold.0, where {"name": "$type_labelling"}, required false (the channels' type labelling (the importer's montage family `type`); needed when channel_types names types) | no |
+| `quality` | selection set, manifold recording.manifold.0, where {"name": "$quality_labelling"}, required false (the channels' good/bad labelling (the montage family `quality`)) | no |
+| `flags` | selection set, manifold recording.manifold.0, where {"name": "{recording}_flags"}, required false (the recording's own channel flags: when stored they are the quality (the montage's is not read)) | no |
 
 ## Parameters
 
@@ -28,6 +31,8 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 | `recording` | `--recording` | `none` | - |  | the recording's name, or none: every recording of the subject, one run each |
 | `name` | `--name` | `{recording}_noise_cov` | - |  | the stored statistic's name; its channels are <name>_channels |
 | `channel_types` | `--channel-types` | `["MEG", "MEG MAG", "MEG GRAD", "EEG", "SEEG", "ECOG"]` | - |  | the channel types covered (only good ones: the recording's flags, else the montage's quality) |
+| `type_labelling` | `--type-labelling` | `type` | - |  | the channels' type labelling by name (the importer's montage family) |
+| `quality_labelling` | `--quality-labelling` | `quality` | - |  | the channels' good/bad labelling by name (the importer's montage family) |
 | `block_seconds` | `--block-seconds` | none | s |  | the length of a block, its own mean removed; null: the span is one block |
 | `remove_mean` | `--remove-mean` | true | - |  | remove each block's mean |
 | `divisor` | `--divisor` | `samples_minus_blocks` | - | samples_minus_blocks, samples, samples_minus_one | the divisor: samples_minus_blocks \| samples \| samples_minus_one |
@@ -36,7 +41,8 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| chunks over `recording` | [`meeg.noise_covariance`](../nodes.md) | x=recording | channel_types=$channel_types, block_seconds=$block_seconds, remove_mean=$remove_mean, divisor=$divisor | channels, covariance |
+| before | [`meeg.good_channels`](../nodes.md) | type=type, quality=quality, flags=flags | channel_types=$channel_types | channels |
+| chunks over `recording` | [`meeg.noise_covariance`](../nodes.md) | x=recording, channels=channels | block_seconds=$block_seconds, remove_mean=$remove_mean, divisor=$divisor | covariance |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
 
@@ -53,6 +59,8 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 THE NOISE COVARIANCE OF A RECORDING (a statistic): the zero-lag second moment of its good imaging channels over the span the caller states (--from/--to or --all), read one
 chunk at a time; blocks of block_seconds each have their own mean removed (null: the span is one block, one DC offset). The channels it covers are stored as a pick of the
 recording's channels; the covariance's two axes lie over that pick. The whitener derived from it is an operator, made by the inverse.
+THE GRAPH:  type, quality, flags (the channels' labellings) --[meeg.good_channels]--> channels;  recording, channels --[meeg.noise_covariance]--> covariance.
+The channels are chosen by their own step, before the chunks; the covariance runs on the channels it is handed and no others.
 
   nxr-neuro run noisecov --dataset <folder> --subject sub-01 --recording emptyroom --all [--block-seconds 10]
 ```

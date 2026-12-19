@@ -1719,6 +1719,7 @@ const std::vector<OperationDeclaration> kLibrary = {
     {"C++", "selection.run_span", "pipelines/src/select_nodes.cpp"},
     {"C++", "selection.subjects", "pipelines/src/select_nodes.cpp"},
     {"C++", "select_subjects", "pipelines/definitions/select_subjects.yaml"},
+    {"C++", "meeg.good_channels", "pipelines/src/meeg_steps.cpp"},
     {"C++", "meeg.good_channels_of_type", "pipelines/src/sensor_surface_steps.cpp"},
     {"C++", "meeg.montage_labels", "pipelines/src/montage_steps.cpp"},
     {"C++", "coneOfInfluence", "compute/include/nxr/signal/wavelet_cross.h"},
