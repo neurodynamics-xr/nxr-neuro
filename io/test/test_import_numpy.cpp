@@ -69,6 +69,29 @@ int main() {
     task::add_points(ap);
   }
 
+  // ---- the command line states a frame (#425): positions [n x 3] or a mesh with none are refused, never put in the subject's reference frame
+  {
+    const std::vector<double> pos = {1, 0, 0, -1, 0, 0, 0, 1, 0};
+    task::AddPointsRequest ap;
+    ap.dataset = D; ap.subject = "S1"; ap.name = "framed"; ap.created_by = "test";
+    ap.positions = task::ArrayInput::memory("p.npy", "float64", {3, 3}, raw(pos));
+    ap.require_coordinate_system = true;
+    CHECK(has(what_of([&] { task::add_points(ap); }), "--coordinate-system is required"));
+    ap.coordinate_system = "scs";
+    task::add_points(ap);   // stated: stored
+    task::AddPointsRequest line;   // one coordinate each [n]: its own name, no frame needed
+    line.dataset = D; line.subject = "S1"; line.name = "ticks"; line.created_by = "test";
+    line.positions = task::ArrayInput::memory("t.npy", "float64", {3}, raw(std::vector<double>{0, 1, 2}));
+    line.require_coordinate_system = true;
+    task::add_points(line);
+    task::AddSurfaceRequest as;
+    as.dataset = D; as.subject = "S1"; as.name = "tri"; as.created_by = "test";
+    as.vertices = task::ArrayInput::memory("v.npy", "float64", {3, 3}, raw(pos));
+    as.faces = task::ArrayInput::memory("f.npy", "int32", {1, 3}, raw(std::vector<std::int32_t>{0, 1, 2}));
+    as.require_coordinate_system = true;
+    CHECK(has(what_of([&] { task::add_surface(as); }), "--coordinate-system is required"));
+  }
+
   // ---- a .npy of six values: a field equal to the array, float32 kept, with its unit and kind; its origin names the file and its SHA-256
   const std::vector<float> thickness = {2.5f, 3.0f, 1.25f, 4.0f, 2.0f, 3.5f};
   const fs::path npy = root / "in" / "thickness.npy";

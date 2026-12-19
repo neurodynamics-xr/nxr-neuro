@@ -11,7 +11,7 @@ mkdir -p "$WORK"
 "$BIN" run --help > /dev/null
 "$BIN" create dataset --datastore "$WORK/store" --name smoke > /dev/null
 "$BIN" create subject --dataset "$WORK/store/smoke" --name s1 > /dev/null
-"$BIN" add surface --dataset "$WORK/store/smoke" --subject s1 --name sphere --primary "$HERE/icosphere.obj" > /dev/null
+"$BIN" add surface --dataset "$WORK/store/smoke" --subject s1 --name sphere --coordinate-system scs --primary "$HERE/icosphere.obj" > /dev/null
 OUT=$("$BIN" run eigensolve --dataset "$WORK/store/smoke" --subject s1 --surface sphere --modes 6)
 echo "$OUT" | tail -n 3
 echo "$OUT" | grep -q '"stage": *"result"' || echo "$OUT" | grep -q result || { echo "smoke: no result line from run eigensolve" >&2; exit 1; }

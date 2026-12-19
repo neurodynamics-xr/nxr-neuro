@@ -418,6 +418,7 @@ CommandResult add_surface(const AddSurfaceRequest& rq, const Progress& progress)
       if (made.contains(k)) throw Refused(std::string("--producer: the key '") + k + "' is the record's own; name the maker's facts under other keys");
     so.producer = made;
   }
+  if (rq.require_coordinate_system && !rq.coordinate_system) throw Refused("--coordinate-system is required: the surface's positions lie in one frame, and none is assumed for them (the subject's reference frame may count in another unit): state it (scs, mri, ...)");
   if (rq.coordinate_system) so.cs_key = *rq.coordinate_system;
   if (rq.left_vertices) {
     const std::int64_t n = static_cast<std::int64_t>(mesh.vertices.size() / 3), nl = *rq.left_vertices;

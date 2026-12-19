@@ -225,6 +225,7 @@ int surface_main(const std::vector<std::string>& argv) {
   rq.primary = a.flag.count("--primary") > 0;
   rq.no_primary = a.flag.count("--no-primary") > 0;
   rq.coordinate_system = a.maybe("--coordinate-system");
+  rq.require_coordinate_system = true;
   if (const auto x = a.maybe("--left-vertices")) rq.left_vertices = std::stoll(*x);
   if (const auto x = a.maybe("--sphere")) rq.sphere = *x;
   if (const auto x = a.maybe("--atlas-codes")) rq.atlas_codes = *x;
