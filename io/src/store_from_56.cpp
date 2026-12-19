@@ -1037,6 +1037,10 @@ void map_56(const Database& db, const fs::path& folder, Known& known) {
       pos.type = Json{{"value_structure", "torsor"}, {"number_system", "real"}, {"n_components", 3}};
       if (const auto frame = cs ? known.id(*cs) : std::nullopt) pos.type["coordinate_system"] = *frame;
       else if (const auto unit = cs ? unit_of(*cs) : std::nullopt; unit && !unit->empty()) pos.type["unit"] = *unit;
+      // the positions carry their frame's length unit, whether the frame is an object or only a line's coordinate: no caller states it again (#398)
+      if (cs && !pos.type.contains("unit"))
+        if (const auto c = db.one("SELECT unit FROM coordinate_system WHERE id = ?", {V(*cs)}))
+          if (const auto u = opt_text(*c, "unit"); u && !u->empty()) pos.type["unit"] = *u;
       pos.factors = {Json{{"position", 0}, {"manifold_id", id}, {"degree", 0}}};
       pos.arrays = {Json{{"part", "values"}, {"layout", "dense"}, {"dtype", zarr_dtype(folder, path)}, {"shape", {n0, 3}}, {"path", path}}};
       const std::string pos_id = known.push(pos);
