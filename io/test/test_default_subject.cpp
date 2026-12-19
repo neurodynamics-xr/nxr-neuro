@@ -166,6 +166,14 @@ int main() {
     // in SCS (x anterior, y left, z up): RAS (-20, 0, 0) mm, the left octahedron's first vertex, is (0, 0.020, 0) m, on the left (+y); the right's, (40, 0, 0) mm,
     // is (0, -0.040, 0) m
     CHECK(pos.size() == 36 && std::abs(pos[0]) < 1e-12 && std::abs(pos[1] - 0.020) < 1e-12 && std::abs(pos[18]) < 1e-12 && std::abs(pos[19] + 0.040) < 1e-12);
+    {   // a stored surface names its edges [E x 2] (#426): the distinct vertex pairs of its faces, tail the lower vertex, in lexicographic order; the count is the row's n_edges
+      const auto edges = stored<std::int32_t>(ds.store(), join_key(store, "source/cortex_pial/edges"));
+      CHECK_EQ(edges.size(), std::size_t(48));   // two octahedra: 12 edges each
+      bool ordered = edges.size() == 48 && edges[0] == 0 && edges[1] == 2;
+      for (std::size_t e = 0; e + 1 < edges.size(); e += 2) ordered = ordered && edges[e] < edges[e + 1] && (e == 0 || std::make_pair(edges[e - 2], edges[e - 1]) < std::make_pair(edges[e], edges[e + 1]));
+      CHECK(ordered);
+      CHECK_EQ(integer(*m("cortex_pial"), "n_edges"), std::int64_t(24));
+    }
     const auto cs = ds.db().one("SELECT cs.name FROM manifold m JOIN geometry g ON g.id = m.geometry_id JOIN coordinate_system cs ON cs.id = g.coordinate_system_id "
                                 "WHERE m.subject_id = ? AND m.name = 'cortex_pial'", {V(text(*subj, "id"))});
     CHECK(cs.has_value() && text(*cs, "name") == "scs");      // stored in SCS, never fsaverage's own frame
