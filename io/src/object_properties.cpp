@@ -203,6 +203,7 @@ Json value_type_of(const orm::Field& f) {
   if (vs == "group" && ns == "real" && n == 4) return "quaternion";
   if (vs == "vector_space" && ns == "real" && n == 9) return "matrix3";
   if (vs == "vector_space" && ns == "complex" && n == 9) return "hermitian3";
+  if (vs == "vector_space" && ns == "real" && n > 3) return "features";   // more than three real channels that no fixed type claims (a nine-channel field reads as matrix3)
   if (vs == "torsor") return "position";
   return Json();
 }

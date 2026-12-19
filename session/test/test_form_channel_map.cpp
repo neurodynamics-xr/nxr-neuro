@@ -193,6 +193,26 @@ int main() {
     CHECK(got.size() == want.size() && worst < 1e-5);
   }
 
+  // THE VALUE TYPE `features` (#373): a channel map to more than three channels types its output features, the document and the made field alike; to at most three it keeps the
+  // input's type; a features field is refused with up to three channels
+  {
+    const auto on = cloud(6, "cloud");
+    const auto x = cl::Field::made(on, floats(std::vector<double>(6, 1.0), {6, 1}), "x", "scalar", "1");
+    for (const std::int64_t out : {2, 3, 4, 8}) {
+      const auto op = cl::Operator::function("channel_map", on, on, Json{{"relu", false}}, {{"weights", floats(std::vector<double>(static_cast<std::size_t>(out), 0.5), {out, 1})}}, "to " + std::to_string(out));
+      const std::string held_as = "features_y" + std::to_string(out);   // an id of its own: the memory store keeps one row an id
+      const Composition composition{{x}, {{op, {{"x", x->id()}}, held_as, held_as}}, {held_as}};
+      const Json fits = check_fits(composition);
+      const Json want = out > 3 ? Json("features") : Json("scalar");
+      CHECK(fits.back()["value_type"] == want);
+      const auto made = std::dynamic_pointer_cast<cl::Field>(execute(composition).at(held_as));
+      CHECK(made && made->property("value_type") == want && made->property("n_components") == out);
+    }
+    CHECK(refused_with([&] { cl::Field::made(on, floats(std::vector<double>(18, 1.0), {6, 3}), "three", "features", "1"); }, "features are more than three channels"));
+    const auto five = cl::Field::made(on, floats(std::vector<double>(30, 1.0), {6, 5}), "five", "features", "1");
+    CHECK(five->property("value_type") == "features" && five->property("n_components") == 5);
+  }
+
   // refusals, on attributes
   {
     const auto on = cloud(4, "cloud"), elsewhere = cloud(4, "elsewhere");

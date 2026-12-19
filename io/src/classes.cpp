@@ -1881,7 +1881,9 @@ std::shared_ptr<Field> Field::made(std::shared_ptr<Manifold> on, std::shared_ptr
   const std::string dt = values->dtype();
   const bool complex_values = dt == "complex64" || dt == "complex128";
   if (complex_values && value_type != "scalar" && value_type != "complex") throw Error(code::invalid_argument, "complex values are a scalar (complex) field, not " + value_type);
-  value_element_shape(value_type);   // the store's value types only: a made field never carries a name its store would refuse
+  if (value_type == "features" && components <= 3)
+    throw Error(code::invalid_argument, "'" + name + "': features are more than three channels (the values have " + std::to_string(components) + "): a field of up to three channels is a scalar, a vector2 or a vector3");
+  if (value_type != "features") value_element_shape(value_type);   // the store's value types only: a made field never carries a name its store would refuse (features: any number of channels above three, no element shape of its own)
   std::string key = std::to_string(rank);   // the cell key: a rank, or a bidegree's ranks joined by ',' (cells.h)
   if (!bidegree.empty()) {
     key.clear();

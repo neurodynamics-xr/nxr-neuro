@@ -24,6 +24,7 @@ export interface Description {
     channels: number;
     /** the numbers a cell (the channels): a made expression's declared components, one formula each */
     components?: number;
+    /** what a cell's numbers are: scalar, integer, complex, vector2, vector3, quaternion, matrix3, hermitian3, or features (more than three channels with no geometric meaning: the output of a convolution or channel map) */
     value_type: string | null;
     /** a made expression's declared unit (the empty text: dimensionless) */
     unit?: string;

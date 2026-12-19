@@ -133,9 +133,18 @@ bool kind_fits(const std::string& document_kind, const std::string& declared) {
   return document_kind == declared;
 }
 
+// the value type of a made field of `channels` channels: a field of more than three channels is `features` (a vector2 or vector3 has two or three numbers, a convolution's or
+// a channel map's output keeps no such type); a field of at most three keeps the type its operation gives (out of features: a scalar, vector2 or vector3 by its channels)
+Json value_type_for(std::int64_t channels, const Json& value_type) {
+  if (channels > 3 && (value_type.is_null() || value_type == "scalar" || value_type == "real" || value_type == "vector" || value_type == "vector2" || value_type == "vector3" || value_type == "features"))
+    return "features";
+  if (channels <= 3 && value_type == "features") return channels == 1 ? "scalar" : channels == 2 ? "vector2" : "vector3";   // fewer channels out of features: no longer features
+  return value_type;
+}
+
 Json made_field(const std::string& id, const std::string& name, Json manifold, std::int64_t channels, const Json& value_type, int rank = 0) {
   return Json{{"id", id}, {"name", name.empty() ? id : name}, {"manifold", std::move(manifold)}, {"rank", rank}, {"channels", channels}, {"components", channels},
-              {"value_type", value_type}};
+              {"value_type", value_type_for(channels, value_type)}};
 }
 
 // the count of a manifold's cells of rank 0, which a formula is evaluated at (a volume's voxels)
