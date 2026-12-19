@@ -101,7 +101,7 @@ int main() {
   }
 
   DatasetWriter ds = create_dataset(root, "demo");
-  auto build = [&](const std::string& subject, bool with_skull) {
+  auto build = [&](const std::string& subject, bool with_skull, bool with_labels = true) {
     SubjectWriter sub = SubjectWriter::create(ds, subject);
     sub.compose([&] {
       std::vector<double> V;
@@ -134,7 +134,7 @@ int main() {
       points(cid, "sensors", p32, M);
       std::vector<std::int64_t> tcode, qcode(M, 0);
       for (const auto& t : types) tcode.push_back(t == "MEG MAG" ? 0 : t == "MEG GRAD" ? 1 : 2);
-      nxr::io::label_set(sub, "sensor/sensors_labels", {{"type", tcode, {"MEG MAG", "MEG GRAD", "EEG"}, {}}, {"quality", qcode, {"good", "bad"}, {}}}, cid, "the montage families", std::nullopt,
+      if (with_labels) nxr::io::label_set(sub, "sensor/sensors_labels", {{"type", tcode, {"MEG MAG", "MEG GRAD", "EEG"}, {}}, {"quality", qcode, {"good", "bad"}, {}}}, cid, "the montage families", std::nullopt,
                           [](const std::string& fam) { return std::make_pair(fam, std::string("app")); });
       auto vec3 = [&](const std::string& name, const std::string& manifold, const std::vector<float>& a, std::int64_t n) {
         FieldSpec f;
@@ -215,6 +215,7 @@ int main() {
   };
   build("S1", true);
   build("S2", false);          // no inner skull
+  build("S3", false, false);   // channels with no `type` labelling (#355)
 
   // ── the library's gain on the same inputs ──
   SubjectWriter sub = SubjectWriter::open(ds, "S1");
@@ -316,6 +317,16 @@ int main() {
     h2.meg_surface = "nothing";
     h2.name = "hm3";
     CHECK(!kind_of([&] { headmodel_compute(ds, s2, h2); }).empty());
+    {   // #355: channels with no `type` labelling are refused with the reason, never read past an empty vector
+      SubjectWriter s3 = SubjectWriter::open(ds, "S3");
+      HeadModelOptions h3;
+      h3.name = "hm_unlabelled";
+      h3.meg_surface = "scalp";   // a surface to model from, so the plan passes and the channels are what is refused
+      std::string said;
+      try { headmodel_compute(ds, s3, h3); } catch (const std::exception& e) { said = e.what(); }
+      std::printf("  refused: %s\n", said.c_str());
+      CHECK(said.find("type") != std::string::npos && said.find("labelling") != std::string::npos);
+    }
     HeadModelOptions none;
     none.meg = MegModel::None;
     none.eeg = false;
