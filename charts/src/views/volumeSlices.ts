@@ -16,6 +16,7 @@ import { orbitLookingFrom } from '../camera3d'
 import { fieldOnDevice, runOnDevice, type OnDevice } from '../engine/tsl/compositionObjects'
 import { invertAffine } from '../engine/tsl/compositionKernels'
 import type { Core, Field, Manifold } from '../objects/core'
+import { arrayOf, readArrays } from '../objects/fromManifold'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Nxr = Core & Record<string, any>
@@ -75,8 +76,8 @@ export class VolumeSlices {
     options: VolumeSlicesOptions = {}): Promise<VolumeSlices> {
     const { shape, voxel_to_mm } = volume.properties() as { shape: number[]; voxel_to_mm: any[] }
     const lattice = nxr.Manifold.volume(shape as any, { voxel_to_mm: voxel_to_mm.flat(), name: volume.name }) as Manifold
-    const stored = (field as any).stored && typeof (field as any).array_io === 'function'
-    const values = Float32Array.from((stored ? await (field as any).array_io('values') : field.array('values')) as ArrayLike<number>)
+    await readArrays(field, ['values'])   // through the face's async `array_io` where it has one (an object opened from a granted or HTTP folder), as the other views
+    const values = Float32Array.from(arrayOf(field, 'values') as ArrayLike<number>)
     const intensity = nxr.Field.made(lattice, values, field.name) as Field
     session.put_made(lattice)
     const viewer = new VolumeSlices(nxr, renderer, session, views, view3d, lattice, fieldOnDevice(nxr, renderer, intensity, lattice), options.clim ?? percentileRange(values), options)
