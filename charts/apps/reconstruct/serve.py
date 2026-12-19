@@ -183,18 +183,21 @@ class App:
             transition = self.session.object(body["transition"])
             if transition is None:
                 raise KeyError(f"no transition {body['transition']} in play")
+        clock = time.perf_counter()
         document, arrays, read = compositions.describe_stored(package, body.get("composition") or "composition", inputs, body.get("moving"), transition, body.get("bindings"))
+        described = time.perf_counter()
         values = {k: np.ascontiguousarray(v) for k, v in arrays.items()}
         given = []
         for k, v in read.items():
             values[k] = np.ascontiguousarray(np.asarray(v).reshape(-1))
             given.append(k)
-        for k, v in values.items():   # the dtypes the page's engine reads: float32, int32
-            values[k] = v.astype(np.int32) if v.dtype.kind in "iu" else v.astype(np.float32)
+        for k, v in values.items():   # the dtypes the page's engine reads: float32, int32 (no copy when it is one already)
+            values[k] = v.astype(np.int32, copy=False) if v.dtype.kind in "iu" else v.astype(np.float32, copy=False)
+        timings = {"describe": round(described - clock, 3), "values": round(time.perf_counter() - described, 3)}
         self.described_count += 1
         key = f"description {self.described_count}"
         self.described[key] = values
-        return {"key": key, "description": document, "arrays": [{"id": k, "dtype": str(v.dtype), "shape": list(v.shape)} for k, v in values.items() if k not in given],
+        return {"key": key, "timings": timings, "description": document, "arrays": [{"id": k, "dtype": str(v.dtype), "shape": list(v.shape)} for k, v in values.items() if k not in given],
                 "inputs": [{"id": k, "dtype": str(values[k].dtype), "shape": list(values[k].shape)} for k in given]}
 
     def described_values(self, key: str, ident: str) -> np.ndarray:
