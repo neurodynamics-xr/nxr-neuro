@@ -78,10 +78,10 @@ export interface MadeBy<T> { operation: string; of: T[]; levels?: (number | null
 export declare class Manifold extends Node {
   static line(count: number, spacing: number, unit?: string, origin?: number, name?: string, dimension?: string): Manifold;
   /** `tree`: its grid tree made elsewhere (`grid().tree()`, e.g. in a worker by the same module), so its grid is read from it, not made here */
-  static surface(positions: ArrayIn, faces: ArrayIn, name?: string, tree?: GridTree | null): Manifold;
-  static points(positions: ArrayIn, name?: string, coordinate_system?: { name: string; unit?: string } | null): Manifold;
+  static surface(positions: ArrayIn, faces: ArrayIn, name?: string, tree?: GridTree | null, coordinate_system?: { name: string; unit?: string } | Manifold | null): Manifold;
+  static points(positions: ArrayIn, name?: string, coordinate_system?: { name: string; unit?: string } | Manifold | null): Manifold;
   /** a MADE VOLUME: a lattice of voxels [i, j, k] with its voxel-to-mm transform (16 numbers, row major) and axes' names */
-  static volume(shape: [number, number, number], options?: { voxel_to_mm?: ArrayLike<number> | null; axes?: [string, string, string]; name?: string }): Manifold;
+  static volume(shape: [number, number, number], options?: { voxel_to_mm?: ArrayLike<number> | null; axes?: [string, string, string]; name?: string; coordinate_system?: { name: string; unit?: string } | Manifold | null }): Manifold;
   readonly made_by: MadeBy<Manifold> | null;
   cells(rank: number): number | null;
   /** a VOLUME's factors: the three lines whose product is its lattice (its axes in order), made from its attributes alone; the line along an axis has the id `<volume id>#<axis>` */
@@ -423,6 +423,23 @@ export interface PortLike { postMessage(message: unknown, transfer?: ArrayBuffer
 
 /** a folder mounted at `root` (/granted/<n>); `mode` 'read' when writing was refused (`reason`); `release()` gives up its Web Lock */
 export interface Grant { root: string; mode: 'read' | 'write'; reason: string | null; release(): Promise<void> }
+/** one row of an object folder's index: no array was read to make it */
+export interface ObjectIndexRow { path: string; class: string; id: string; name: string; content_hash: string; labels: Record<string, string>; kind: unknown; value_type: unknown;
+  references: Record<string, { id: string; content_hash: string }> }
+/** a folder of object files and its index (each file's attributes) */
+export declare class ObjectFolder {
+  readonly folder: string;
+  rows(): ObjectIndexRow[];
+  /** rows of a class ('' : any) carrying every one of the grouping labels */
+  list(cls?: string, labels?: Record<string, string> | null): ObjectIndexRow[];
+  /** by id, else content hash, else name; null when the folder holds none (several of one name: refused) */
+  find(key: string): ObjectIndexRow | null;
+  /** an object of the folder by id, content hash or name; what it names is found in the folder */
+  open_object(key: string): Manifold | Field | Selection | Operator;
+  /** the browser module (a granted folder, or an HTTP store): `open_object` as a Promise */
+  open_object_io?(key: string): Promise<Manifold | Field | Selection | Operator>;
+}
+export interface SaveObjectOptions { embed?: boolean; labels?: Record<string, string> | null; replace?: boolean }
 export interface DatasetHandle { _number(): number; close(): Promise<void> }
 /** why this browser cannot write a folder (null: it can): writing needs File System Access (Chromium) */
 export declare function cannotWrite(): string | null;
@@ -437,6 +454,17 @@ export interface Core {
   message_port(port: PortLike): Transport; Dataset: typeof Dataset; Subject: typeof Subject; Manifold: typeof Manifold; Field: typeof Field; Selection: typeof Selection;
   Operator: typeof Operator; Eigenmodes: typeof Eigenmodes; FactorGrid: typeof FactorGrid; ProductGrid: typeof ProductGrid; Filterbank: typeof Filterbank;
   open_dataset(folder: string): Dataset;
+  ObjectFolder: typeof ObjectFolder;
+  /** save a manifold, field, selection or operator to an object file at `path` (a Zarr group); what it relates to is embedded unless `embed` is false; an existing file
+   *  is refused unless `replace`. Rewrites the folder's `index.json`. Returns the file's attributes (`nxr_object`) */
+  save_object(object: Manifold | Field | Selection | Operator, path: string, options?: SaveObjectOptions): Record<string, unknown>;
+  /** open an object file alone: its arrays are read when first read */
+  open_object(path: string): Manifold | Field | Selection | Operator;
+  /** open a folder of object files: its index */
+  open_object_folder(folder: string): ObjectFolder;
+  save_object_io?(object: Manifold | Field | Selection | Operator, path: string, options?: SaveObjectOptions): Promise<Record<string, unknown>>;
+  open_object_io?(path: string): Promise<Manifold | Field | Selection | Operator>;
+  open_object_folder_io?(folder: string): Promise<ObjectFolder>;
   /** the browser module: a dataset in a granted folder, opened read only */
   open_dataset_io?(folder: string): Promise<Dataset>;
   /** why this browser cannot write a folder (null: it can) */

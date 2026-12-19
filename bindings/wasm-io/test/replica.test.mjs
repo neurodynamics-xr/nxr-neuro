@@ -183,7 +183,7 @@ test('a copy that reads no dataset: the rows of what comes into play, made objec
 
     // the far copy's own made objects (a page's surface, a layer's field on it) travel with the proposal that names them: the sequencer adopts them
     // under their ids, then stores the surface; the far copy adopts the store
-    const surface = far.put_made(farSide.Manifold.surface(farSide.array(P.map((x) => 2 * x), [V, 3]), farSide.array(F, [F.length / 3, 3]), 'page surface'));
+    const surface = far.put_made(farSide.Manifold.surface(farSide.array(P.map((x) => 2 * x), [V, 3]), farSide.array(F, [F.length / 3, 3]), 'page surface', null, { name: 'scs', unit: 'mm' }));
     const shown = far.put_made(farSide.Field.made(surface, Float32Array.from({ length: V }, (_, k) => k / V), 'page layer'));
     assert.equal(far.add_display_layer('field', { object: shown }).result, 'proposed');
     await settle();

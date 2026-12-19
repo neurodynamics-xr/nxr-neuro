@@ -2,6 +2,7 @@
 #include "nxr/io/classes/object_file.h"
 
 #include <algorithm>
+#include <fstream>
 #include <mutex>
 #include <set>
 
@@ -200,7 +201,7 @@ ObjectRecord object_record_from_json(const Json& j) {
   return r;
 }
 
-Json save_object(const Node& o, const fs::path& path, const SaveOptions& opt) {
+static Json save_object_file(const Node& o, const fs::path& path, const SaveOptions& opt) {
   const std::string cls = schema::table_of(o.class_of());
   if (const auto* m = dynamic_cast<const Manifold*>(&o); m && m->made_by())
     throw Error(code::invalid_argument, "'" + o.name() + "' is made by a product: its object file names its factors, which is not built yet");
@@ -226,7 +227,7 @@ Json save_object(const Node& o, const fs::path& path, const SaveOptions& opt) {
         at = known->second;
       } else {
         at = rel;
-        save_object(*target, path / at, SaveOptions{});
+        save_object_file(*target, path / at, SaveOptions{});
         embedded_at[target->id()] = at;
       }
     }
@@ -286,6 +287,29 @@ Json save_object(const Node& o, const fs::path& path, const SaveOptions& opt) {
                   {"arrays", digests}};
   store.set("zarr.json", group_document(Json{{kAttributes, attributes}}).dump(1));   // last: a reader never sees attributes naming arrays not written
   remember_hash(o.id(), attributes["content_hash"].get<std::string>());
+  return attributes;
+}
+
+std::vector<std::string> object_file_names(const fs::path& folder) {
+  std::vector<std::string> names;
+  for (const auto& e : fs::directory_iterator(folder))
+    if (e.is_directory() && fs::is_regular_file(e.path() / "zarr.json")) names.push_back(e.path().filename().string());
+  std::sort(names.begin(), names.end());
+  return names;
+}
+
+void write_folder_index(const fs::path& folder) {
+  Json entries = Json::array();
+  for (const auto& n : object_file_names(folder)) entries.push_back(Json{{"name", n}, {"kind", "directory"}});
+  const Json index{{"format", kFolderIndexFormat}, {"format_version", 1}, {"entries", entries}};
+  std::ofstream out(folder / kFolderIndexFile, std::ios::binary | std::ios::trunc);
+  if (!out) throw Error(code::io, (folder / kFolderIndexFile).string() + ": cannot be written");
+  out << index.dump(1);
+}
+
+Json save_object(const Node& object, const fs::path& path, const SaveOptions& options) {
+  Json attributes = save_object_file(object, path, options);
+  write_folder_index(path.has_parent_path() ? path.parent_path() : fs::path("."));   // the listing a read-only store over HTTP has (a static file)
   return attributes;
 }
 
