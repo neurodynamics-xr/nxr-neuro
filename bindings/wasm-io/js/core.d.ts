@@ -463,5 +463,7 @@ export interface Core {
   operations: { check_fits(composition: Composition): Description['fields']; describe(composition: Composition): Description;
     /** the composition run by the C++ engine: its held outputs by id, each a made Field (a threshold: the Selection of the cells it keeps) */
     execute(composition: Composition): Record<string, Field | Selection>;
-    compose(outer: Operator, inner: Operator, name?: string): Operator };
+    compose(outer: Operator, inner: Operator, name?: string): Operator;
+    /** a convolution's output volume (torch's shape, each output voxel placed where its window is centred): the to manifold a convolution's check_fits accepts */
+    convolution_grid(input: Manifold, kernel: number, stride?: number, pad?: number, transpose?: boolean, name?: string, id?: string): Manifold };
 }

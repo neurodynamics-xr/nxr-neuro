@@ -757,6 +757,10 @@ export function coreApi(M, NxrError) {
        *  Selection of the cells it keeps; a form the C++ engine does not run is refused */
       execute: (c) => call(() => Object.fromEntries(Object.entries(M.session_execute(compositionOf(c))).map(([id, h]) => [id, wrap(h)]))),
       compose: (outer, inner, name = '') => call(() => wrap(M.operations_compose(unwrap(outer, 'outer'), unwrap(inner, 'inner'), name))),
+      /** a convolution's output volume made from its input volume (the shape torch gives, each output voxel placed where its window is centred): the to manifold
+       *  a convolution's check_fits accepts */
+      convolution_grid: (input, kernel, stride = 1, pad = 0, transpose = false, name = '', id = '') =>
+        call(() => wrap(M.session_convolution_grid(unwrap(input, 'input'), Number(kernel), Number(stride), Number(pad), Boolean(transpose), String(name), String(id)))),
     },
     cannotWrite,
     ...(io ? granted() : {}),
