@@ -7,7 +7,7 @@
  * Values are [cells x channels], channels fastest. Forms, their cost, and the values a thread reads for the outputs it makes:
  *   expression      O(cells x components): the coordinates (a lattice's from the cell's index, points' positions once a cell) and the input fields it reads by role,
  *                  each once a cell (a one-cell field's value at every cell)
- *   threshold, add, multiply, maximum   O(size): one read an output; an array operand is read by index (channel, cell or element)
+ *   threshold, add, multiply, maximum   O(size): one read an output; an array operand is read by index (channel, cell or element), a one-cell field by channel or its one value
  *   restriction     O(output): a gather, one read an output
  *   neighbour_sum   O(cells x K x channels): a thread makes up to 8 adjacent channels of a cell, so a cell's row of the table is read once for them all
  *   convolution     O(voxels x Cout x Cin x k^3): a thread makes up to 16 output channels of 2 adjacent voxels: each input value (a tap's Cin channels, contiguous) is read once

@@ -22,7 +22,7 @@
 import { Fn, If, attributeArray, instanceIndex, int, float, round, storage, uniform } from 'three/tsl'
 import type { WebGPURenderer } from 'three/webgpu'
 import { KERNELS, UNIFORM_PARAMS, broadcastIndex, thresholdValue } from './compositionKernels'
-import { broadcastOf, planComposition, stepOperands, type CompositionDocument, type CompositionPlan, type DocumentOperator, type PlannedField, type PlannedStep } from './compositionPlan'
+import { broadcastOf, fieldBroadcastOf, planComposition, stepOperands, type CompositionDocument, type CompositionPlan, type DocumentOperator, type PlannedField, type PlannedStep } from './compositionPlan'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -238,7 +238,10 @@ export class DescribedComposition {
       const otherId = role === 'x' ? m.inputs.y : m.inputs.x
       let other: any
       if (otherId === undefined) other = float(m.params.c)
-      else if (plan.fields.has(otherId)) other = buffer(otherId).element(i)
+      else if (plan.fields.has(otherId)) {   // a field of x's shape, or a one-cell field broadcast (its channels over every cell, or its one value everywhere)
+        const how = fieldBroadcastOf(field(otherId), field(m.output))!
+        other = buffer(otherId).element(how === 'elements' ? i : how === 'channels' ? i.mod(int(field(m.output).channels)) : int(0))
+      }
       else {
         const shape = field(m.output), how = broadcastOf(plan.arrays.get(otherId)!.shape.reduce((a, b) => a * b, 1), shape.channels, shape.cells, m.params?.over)!
         other = buffer(otherId).element(broadcastIndex(how, i, shape.channels))

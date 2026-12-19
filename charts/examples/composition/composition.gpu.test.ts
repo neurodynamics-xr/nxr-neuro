@@ -112,6 +112,23 @@ describe('the TSL engine runs the description the core writes, as the C++ engine
     expect(r.engine.plan.slots).toEqual([])
   })
 
+  it('a one-cell field broadcast over every cell by add, multiply and maximum: shift a volume by its negated minimum and scale it by its inverse range (a reduction made once), the maximum with a one-cell value of one channel', async () => {
+    const volume = nxr.Manifold.volume([9, 8, 7], { voxel_to_mm: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], name: 'broadcast volume' })
+    const cells = 9 * 8 * 7, one = nxr.Manifold.points({ data: Float64Array.from([0, 0, 0]), shape: [1, 3] }, 'one point broadcast')
+    const x = nxr.Field.made(volume, { data: Float32Array.from({ length: cells * 3 }, (_, k) => Math.sin(0.13 * k) * 4 + (k % 3)), shape: [cells, 3] }, 'v3')
+    const level = nxr.Field.made(one, Float32Array.from([0.75]), 'level')
+    const lowest = nxr.Operator.function('reduce', volume, one, { rule: 'minimum' }, {}, 'lowest')
+    const negate = nxr.Operator.function('multiply', one, one, { c: -1 }, {}, 'negate')
+    const shift = nxr.Operator.function('add', volume, volume, {}, {}, 'shift')
+    const scale = nxr.Operator.function('multiply', volume, volume, {}, {}, 'scale by one value')
+    const floor = nxr.Operator.function('maximum', volume, volume, {}, {}, 'floor at one value')
+    const r = await parity('one-cell broadcast: shift by the negated minimum, scale and floor by one value', { fields: [x, level], steps: [
+      { operator: lowest, inputs: { x: x.id }, output: 'low' }, { operator: negate, inputs: { x: 'low' }, output: 'neg' },
+      { operator: shift, inputs: { x: x.id, y: 'neg' }, output: 'shifted' }, { operator: scale, inputs: { x: 'shifted', y: level.id }, output: 'scaled' },
+      { operator: floor, inputs: { x: 'scaled', y: level.id }, output: 'floored' }], held: ['floored'] }, [volume, one], [x, level])
+    expect(r.engine.plan.steps.map((s) => [s.operator.form, s.epilogue.map((e) => e.operator.form)])).toEqual([['reduce', ['multiply']], ['add', ['multiply', 'maximum']]])
+  })
+
   it('dense over the channels (a field of 3 channels to 5, bias and ReLU fused) and dense over the cells (a matrix between two point sets)', async () => {
     const m = nxr.Manifold.points({ data: Float32Array.from({ length: 3 * 50 }, (_, k) => Math.cos(k)), shape: [50, 3] }, 'points50')
     const field = nxr.Field.made(m, { data: Float32Array.from({ length: 50 * 3 }, (_, k) => Math.sin(0.37 * k) + 0.1), shape: [50, 3] }, 'three')

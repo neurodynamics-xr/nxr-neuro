@@ -186,6 +186,28 @@ describe('the plan of a described composition', () => {
     expect(() => planComposition(d({ fields: [field('x', 1000, 3), field('y', 1, 2)] }))).toThrow(/its result is one value a channel/)
     expect(() => planComposition(d({ fields: [field('x', 1000, 3, { value_type: 'complex' }), field('y', 1, 3)] }))).toThrow(/a complex field has no order/)
   })
+  it('add, multiply and maximum read a one-cell field as y, broadcast over every cell (its channels, or its one value), as the C++ engine does; a two-cell field is no broadcast', () => {
+    // shift by the negated minimum: reduce (the multiply by -1 fused into it, one cell), then add over all cells; a one-cell, one-channel scale
+    const d = doc({
+      fields: [field('x', 4, 2), field('low', 1, 2), field('neg', 1, 2), field('shifted', 4, 2), field('scale', 1, 1), field('scaled', 4, 2)],
+      operators: [op('lowest', 'reduce', { x: 'x' }, 'low', { rule: 'minimum' }), op('negate', 'multiply', { x: 'low' }, 'neg', { c: -1 }),
+        op('shift', 'add', { x: 'x', y: 'neg' }, 'shifted'), op('times', 'multiply', { x: 'shifted', y: 'scale' }, 'scaled')],
+      held: ['scaled'],
+    })
+    const plan = planComposition(d)
+    // the add makes 8 values from the reduce's 2: it is not fused into the reduce (its threads make one value a channel); the multiply by the scale is fused into the add
+    expect(plan.steps.map((s) => [s.operator.id, s.epilogue.map((e) => `${e.operator.id}:${e.role}`)])).toEqual([['lowest', ['negate:x']], ['shift', ['times:x']]])
+    expect(() => planComposition({ ...d, fields: d.fields.map((f) => (f.id === 'scale' ? field('scale', 2, 1) : f)) })).toThrow(/y is not x's shape \(nor one cell of x's channels, or of one channel, to broadcast\)/)
+    expect(() => planComposition({ ...d, fields: d.fields.map((f) => (f.id === 'scale' ? field('scale', 1, 3) : f)) })).toThrow(/y is not x's shape/)
+    // the running value as y (a one-cell value, x of all cells): not fused into the step that makes the one cell
+    const asY = doc({
+      fields: [field('x', 4, 2), field('low', 1, 2), field('out', 4, 2)],
+      operators: [op('lowest', 'reduce', { x: 'x' }, 'low', { rule: 'minimum' }), op('m', 'maximum', { x: 'x', y: 'low' }, 'out')],
+      held: ['out'],
+    })
+    expect(planComposition(asY).steps.map((s) => [s.operator.id, s.epilogue.length])).toEqual([['lowest', 0], ['m', 0]])
+  })
+
   it('stops fusing before a step binds more storage buffers than the device allows, and refuses a step over the limit on its own', () => {
     // a channel_map (x, weights, output: 3 buffers) followed by seven adds, each with a field of its own: fused whole it would bind 10
     const ys = Array.from({ length: 7 }, (_, k) => `y${k}`), chain = ['m', ...ys.map((_, k) => `s${k}`)]

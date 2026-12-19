@@ -106,6 +106,15 @@ export function broadcastOf(length: number, channels: number, cells: number, ove
   return hits[0]
 }
 
+/** how a field `other` read with a field `x` by add, multiply or maximum is read at x's element: element for element (x's shape), its one cell's channels over every
+ *  cell of x ('channels'), or its one value over every element ('value'); undefined when it is none of these. The C++ engine's rule (session/src/cpu_engine.cpp) */
+export function fieldBroadcastOf(other: PlannedField, x: PlannedField): 'elements' | 'channels' | 'value' | undefined {
+  if (other.size === x.size) return 'elements'
+  if (other.cells !== 1) return undefined
+  if (other.channels === x.channels) return 'channels'
+  return other.channels === 1 ? 'value' : undefined
+}
+
 /** the threads of a workgroup, and the workgroups a reduction over `cells` cells uses (each thread takes cells a whole grid apart; at most 256 workgroups, so 16,384 threads) */
 export const WORKGROUP_THREADS = 64
 export const reduceWorkgroups = (cells: number): number => Math.min(256, Math.max(1, Math.ceil(cells / WORKGROUP_THREADS)))
@@ -197,7 +206,10 @@ export function planComposition(doc: CompositionDocument, options: PlanOptions =
         if (x.size !== out.size) fail('the output is not the input\'s shape')
         const y = op.inputs.y
         if (y === undefined) { if (typeof p.c !== 'number') fail('neither y nor a constant c') }
-        else if (fields.has(y)) { if (fields.get(y)!.size !== x.size) fail('y is not x\'s shape') }
+        else if (fields.has(y)) {
+          // x's shape, or a ONE-CELL field (a reduction's result) of x's channels or of one channel, broadcast over every cell (and channel) of x: the C++ engine's rule
+          if (fieldBroadcastOf(fields.get(y)!, x) === undefined) fail('y is not x\'s shape (nor one cell of x\'s channels, or of one channel, to broadcast)')
+        }
         else {
           const length = product(array('y').shape)
           try { if (!broadcastOf(length, x.channels, x.cells, p.over)) fail(`the array y (${length}) is neither one a channel, one a cell nor one an element`) } catch (e) { fail((e as Error).message) }
@@ -353,6 +365,8 @@ export function planComposition(doc: CompositionDocument, options: PlanOptions =
       if (!POINTWISE_FORMS.has(m.form)) break
       const role = m.inputs.x === step.output ? 'x' : 'y', other = role === 'x' ? m.inputs.y : m.inputs.x
       if (!madeBefore(other, i)) break
+      // a one-cell value broadcast over a larger field (the running value as y) makes more elements than the step's threads do: the pointwise step runs on its own
+      if (fields.get(m.output)!.size !== fields.get(step.output)!.size) break
       const grown = { ...step, epilogue: [...step.epilogue, { operator: m, role } as const], output: m.output }
       if (buffersOf(grown) > limit) break   // the fused step would bind more buffers than the device allows: the pointwise step runs on its own
       step.epilogue = grown.epilogue; step.output = grown.output; absorbed.add(k)

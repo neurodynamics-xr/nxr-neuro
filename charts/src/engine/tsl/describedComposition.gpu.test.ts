@@ -113,6 +113,24 @@ describe('the TSL engine runs a described composition as its plan states', () =>
     expect(Array.from(await engine.read('p'))).toEqual(Array.from(intensity).flatMap((v) => [2 * v, 3 * v]))
     engine.dispose()
   })
+  it('add, multiply and maximum read a one-cell field broadcast over every cell (the C++ engine\'s cases, test_form_reduce): shift by the negated minimum, scale by one value, the maximum with a one-cell field', async () => {
+    const cloud = points('cloud', 4), one = points('one', 1)
+    const doc: CompositionDocument = {
+      kind: 'description', version: 1, arrays: [],
+      fields: [field('x', cloud, 2), field('low', one, 2), field('neg', one, 2), field('shifted', cloud, 2), field('scale', one, 1), field('scaled', cloud, 2), field('floor', cloud, 2)],
+      operators: [op('lowest', 'reduce', { x: 'x' }, 'low', { rule: 'minimum' }), op('negate', 'multiply', { x: 'low' }, 'neg', { c: -1 }),
+        op('shift', 'add', { x: 'x', y: 'neg' }, 'shifted'), op('times', 'multiply', { x: 'x', y: 'scale' }, 'scaled'), op('least', 'maximum', { x: 'x', y: 'low' }, 'floor')],
+      held: ['shifted', 'scaled', 'floor'],
+    }
+    const x = Float32Array.from([1, 5, 3, 2, 2, 9, 4, 4])
+    const engine = new DescribedComposition(h.renderer, doc, { inputs: { x, scale: Float32Array.from([0.5]) } })
+    engine.run()
+    expect(Array.from(await engine.read('shifted'))).toEqual([0, 3, 2, 0, 1, 7, 3, 2])   // x minus each channel's minimum (1 and 2)
+    expect(Array.from(await engine.read('scaled'))).toEqual([0.5, 2.5, 1.5, 1, 1, 4.5, 2, 2])
+    expect(Array.from(await engine.read('floor'))).toEqual(Array.from(x))   // nothing is below its channel's minimum
+    engine.dispose()
+  })
+
   it('reduce gives NaN in a channel with a NaN among its cells, the other channels unharmed, as the C++ engine does (test_form_reduce); in one workgroup and across many', async () => {
     const one = points('one', 1)
     const reduce = (cells: number, channels: number, rule: string): CompositionDocument => ({

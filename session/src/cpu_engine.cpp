@@ -686,7 +686,8 @@ std::map<std::string, std::shared_ptr<cl::Instance>> run(const Composition& comp
       if (field_doc.count(other)) {   // a field of the cells' shape, or a one-cell field broadcast: its channels over every cell, or its one value over every element (#372)
         const Json& od = field_doc.at(other);
         const Index other_channels = od.at("channels"), other_cells = cells_of_field(od);
-        e.over = other_cells == 1 && cells != 1 ? (other_channels == channels ? Over::channels : Over::value) : Over::elements;
+        // x's shape element for element; otherwise (one cell) its channels over every cell, or its one value: also when x itself is one cell of several channels
+        e.over = other_cells * other_channels == cells * channels ? Over::elements : other_channels == channels ? Over::channels : Over::value;
         e.other = field_values(other).data();
         return e;
       }
