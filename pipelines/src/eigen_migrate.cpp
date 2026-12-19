@@ -379,7 +379,7 @@ Json migrate_one(SubjectWriter& sub, const std::string& stem, const std::functio
   c.derived_from_id = js(*surf, "id"); c.geometry_of = js(*surf, "id");
   c.edges = edges; c.faces = faces;
   c.description = "the intrinsic (mollified) Delaunay triangulation of " + js(*surf, "name") + ": its positions, its own edges (lengths along the surface) and faces";
-  c.producer = Json{{"intrinsic_of", js(*surf, "name")}, {"delaunay", delaunay}};
+  c.producer = Json{{"intrinsic_of", js(*surf, "name")}, {"intrinsic", true}, {"delaunay", delaunay}};
   if (tri_prod.contains("mesh")) c.producer["mesh"] = tri_prod["mesh"];
   const std::string tid = u.cell_complex(c);
   const double mollify = delaunay.is_object() ? delaunay.value("mollify", 1e-6) : 1e-6, flip_eps = delaunay.is_object() ? delaunay.value("flip_eps", 1e-6) : 1e-6;

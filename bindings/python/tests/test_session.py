@@ -54,3 +54,18 @@ def test_session_store_keeps_the_id(tmp_path):
     stop()
     s.play()
     assert len(seen) == len(log) and subject["name"] == "S1"
+
+
+def test_distance_selection_solves_factored_or_iterative():
+    """A distance ball on a surface by the heat method: `solve` iterative (conjugate gradients, incomplete Cholesky) selects the same vertices as the default
+    factored solve; it states its tolerance and iterations, and a missing one is refused."""
+    s = nn.Session()
+    made = s.parametric({"icosahedral": {"subdivisions": 3}}, ["50*x", "50*y", "50*z"], {"name": "head frame", "unit": "mm"}, "ball")
+    ball = s.object(made["arguments"]["made"]["surface"])
+    heat = {"centre": 7, "radius": 40.0, "unit": "mm", "time_coefficient": 1.0, "boundary": "neumann", "mass": "lumped"}
+    factored = s.make_selection(ball, distance=heat, name="factored")
+    iterative = s.make_selection(ball, distance={**heat, "solve": "iterative", "tolerance": 1e-12, "max_iterations": 2000}, name="iterative")
+    assert factored["result"] == "applied" and iterative["result"] == "applied"
+    assert len(s.value(factored["arguments"]["id"])) > 10
+    assert s.value(iterative["arguments"]["id"]).tolist() == s.value(factored["arguments"]["id"]).tolist()
+    assert s.make_selection(ball, distance={**heat, "solve": "iterative"}, name="unstated")["result"].startswith("refused:")

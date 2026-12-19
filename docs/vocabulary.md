@@ -78,6 +78,7 @@ operator's two ends) are read from those rows; arrays are files of the subject's
 |---|---|
 | **number type** | Real, complex or quaternion. |
 | **components** | How many numbers each cell holds: 1 (a scalar), 2 (a tangent vector), 3 (a vector in a coordinate system). |
+| **features** | The value type of a field of more than three channels that are not a vector, a matrix or a tensor: the feature channels a convolution or a channel map makes (`value_type` `features`; its channels are its components, any number above three). A `vector2`, `vector3`, `quaternion`, `matrix3` or `hermitian3` keeps its geometric meaning and a fixed count of numbers; features have none. |
 | **quantity** | What the values are: power, current, phase current (the words of the flow analysis: *Phase and amplitude*, above). |
 | **unit** | The values' unit: T, nA·m, m/s. |
 | **thickness** | The cortex's thickness at a vertex: the mean of the distance from the white surface to the closest point of the pial and from the pial to the closest point of the white, capped (5 mm by default). A field on the pial, in mm. |

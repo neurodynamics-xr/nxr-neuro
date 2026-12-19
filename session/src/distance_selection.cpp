@@ -51,14 +51,38 @@ std::int64_t elements_of(const cl::Manifold& m) {
   return n.get<std::int64_t>();
 }
 
-// the heat method's options, each stated in the distance (none defaulted)
+// the heat method's options, each stated in the distance (none defaulted); `solve` (factor, the default, or iterative) chooses how its systems are solved, and
+// the iterative solve states its `tolerance` (the relative residual) and `max_iterations`
+hd::SolveOptions solve_options(const Json& distance) {
+  hd::SolveOptions o;
+  if (!distance.contains("solve")) {
+    if (distance.contains("tolerance") || distance.contains("max_iterations")) refuse("`tolerance` and `max_iterations` belong to `solve` = iterative");
+    return o;
+  }
+  if (!distance["solve"].is_string()) refuse("the heat method's `solve` is factor or iterative");
+  o.method = hd::solveMethodOf(distance["solve"].get<std::string>());
+  if (o.method == hd::SolveOptions::Method::iterative) {
+    if (!distance.contains("tolerance") || !distance["tolerance"].is_number()) refuse("the iterative solve's `tolerance` (the relative residual) is stated");
+    if (!distance.contains("max_iterations") || !distance["max_iterations"].is_number_integer()) refuse("the iterative solve's `max_iterations` is stated");
+    o.tolerance = distance["tolerance"].get<double>();
+    o.maxIterations = distance["max_iterations"].get<int>();
+  } else if (distance.contains("tolerance") || distance.contains("max_iterations")) refuse("`tolerance` and `max_iterations` belong to `solve` = iterative");
+  return o;
+}
+
+// the distance of one source from a solver; an iterative solve that misses its tolerance is a refusal
+Eigen::VectorXd one_source(const hd::Solver& solver, std::int64_t centre) {
+  try { return solver.distances({{static_cast<std::int32_t>(centre)}}).col(0); }
+  catch (const std::runtime_error& e) { refuse(e.what()); }
+}
+
 hd::Solver heat_solver(hd::HeatComplex complex, const Json& distance) {
   if (!distance.contains("time_coefficient") || !distance["time_coefficient"].is_number())
     refuse("the heat method's `time_coefficient` (t = c h^2, h the mean edge length) is stated");
   if (!distance.contains("boundary") || !distance["boundary"].is_string()) refuse("the heat method's `boundary` (neumann, dirichlet or average) is stated");
   if (!distance.contains("mass") || !distance["mass"].is_string()) refuse("the heat method's `mass` (lumped or consistent) is stated");
   return hd::Solver(std::move(complex), distance["time_coefficient"].get<double>(), hd::boundaryOf(distance["boundary"].get<std::string>()),
-                    hd::massOf(distance["mass"].get<std::string>()));
+                    hd::massOf(distance["mass"].get<std::string>()), solve_options(distance));
 }
 
 // one manifold's (not a product's) distance from its element `centre`, in its own coordinates' unit
@@ -95,7 +119,7 @@ Eigen::VectorXd own_distance(const cl::Manifold& m, std::int64_t centre, const J
     const std::vector<double> P = doubles(*positions), F = doubles(*faces);
     std::vector<std::int32_t> triangles(F.begin(), F.end());
     const auto arrays = geometry::surfaceArrays(P.data(), static_cast<int>(P.size() / 3), triangles.data(), static_cast<int>(triangles.size() / 3));
-    return heat_solver(hd::fromSurface(arrays, false), distance).distances({{static_cast<std::int32_t>(centre)}}).col(0);
+    return one_source(heat_solver(hd::fromSurface(arrays, false), distance), centre);
   }
   if (kind == "volume" && topology == "simplicial") {   // a tetrahedral mesh: the heat method on its volume complex, with the metric named
     if (!distance.contains("metric") || !distance["metric"].is_string()) refuse("on a tetrahedral mesh the heat method's `metric` (circumcentric or whitney) is stated");
@@ -106,7 +130,7 @@ Eigen::VectorXd own_distance(const cl::Manifold& m, std::int64_t centre, const J
     for (std::size_t k = 0; k < P.size(); ++k) placed(static_cast<Eigen::Index>(k / 3), static_cast<Eigen::Index>(k % 3)) = P[k];
     const std::vector<std::int32_t> cells(T.begin(), T.end());
     const auto complex = geometry::volume::tetrahedralComplex(placed, cells);
-    return heat_solver(hd::fromVolume(complex, hd::metricOf(distance["metric"].get<std::string>())), distance).distances({{static_cast<std::int32_t>(centre)}}).col(0);
+    return one_source(heat_solver(hd::fromVolume(complex, hd::metricOf(distance["metric"].get<std::string>())), distance), centre);
   }
   refuse("no distance on '" + m.name() + "' (kind " + (kind.empty() ? "unknown" : kind) + ", topology " + (topology.empty() ? "unknown" : topology) + ")");
 }

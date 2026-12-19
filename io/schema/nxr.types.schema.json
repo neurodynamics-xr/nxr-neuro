@@ -2304,7 +2304,8 @@
                 "type": [
                   "string",
                   "null"
-                ]
+                ],
+                "description": "what a cell's numbers are: scalar, integer, complex, vector2, vector3, quaternion, matrix3, hermitian3, or features (more than three channels with no geometric meaning: the output of a convolution or channel map)"
               },
               "unit": {
                 "type": "string",
