@@ -8,7 +8,7 @@
  *                           rank 0, three components  arrows (Quiver) at the vertices
  *            on a volume                            Volume
  *            on points                              point sprites coloured by the values
- *            on a product of points and a line      Traces (one line a point, along the line)
+ *            on a product of points and a line      Traces (one line a point, along the line; the values in the product's layout, its first factor fastest)
  *            on a volume's slice (a product of its two lines, `slice_of`)  an image plane in mm, one flat colour a voxel (nearest, no smoothing)
  *   Selection  on a surface or points, rank 0       a mask on the manifold's drawable (a Surface drawn from it, else a new one)
  *   Manifold   a surface (a flat colour), points (sprites)
@@ -218,7 +218,7 @@ function drawField(axes: Axes, field: Field, options: DrawOptions): Drawable {
       const [channels, samples] = [cellsOf(first, 0)!, cellsOf(second, 0)!]
       const values = valuesOf(field)
       expect(field, channels * samples, 1, values, 'the product')
-      const t = axes.traces(values.source, channels, samples, { placement: placement.factors[1] as LinePlacement, yExtent: options.clim ?? (values.array ? rangeOf(values.array) : undefined) })
+      const t = axes.traces(values.source, channels, samples, { placement: placement.factors[1] as LinePlacement, order: 'sample-major', yExtent: options.clim ?? (values.array ? rangeOf(values.array) : undefined) })
       return finish(t, options)
     }
     default:
