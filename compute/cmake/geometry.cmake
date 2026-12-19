@@ -19,6 +19,7 @@ target_sources(nxr_compute PRIVATE
   src/geometry/intrinsic_surface.cpp
   src/geometry/lattice.cpp
   src/geometry/lattice_fill.cpp
+  src/geometry/lattice_tetrahedra.cpp
   src/geometry/lattice_spectrum.cpp
   src/geometry/lattice_pointwise.cpp
   src/geometry/lattice_sheets.cpp
