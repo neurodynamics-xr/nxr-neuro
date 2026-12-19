@@ -1363,6 +1363,15 @@ ng::NodeSpec projector() {
     ng::PortType t;
     t.cls = ng::PortClass::operator_;
     t.facts["cls"] = "operator";
+    // its type from the channels' (#432): an operator from the channels to the same channels, real to real (P is applied to the samples as recorded, the type unchanged)
+    const ng::PortType& channels = in.at("channels");
+    if (channels.typed && !channels.domain.factors.empty()) {
+      t.typed = true;
+      t.domain.factors = {channels.domain.factors.front()};
+      t.target = t.domain;
+      t.value = t.from_value = ng::ValueType::real;
+      t.rows = channels.rows;
+    }
     out.out["projector"] = t;
     return out;
   };
