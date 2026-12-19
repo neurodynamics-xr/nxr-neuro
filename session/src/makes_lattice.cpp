@@ -895,6 +895,8 @@ std::string lattice_library_row(const std::string& name) {
   throw std::invalid_argument(name + " is no lattice make");
 }
 
+std::vector<std::string> lattice_make_names() { return {kFourier, kBank, kEigen, kArgmax, kMonogenic, kClip, kPosition, kWidth, kFill, kConduction, kBiotSavart, kReadPoints, kStreamlines, kGain}; }
+
 namespace {
 std::vector<std::string> lattice_roles_of(const std::string& name, const Json& a);
 }

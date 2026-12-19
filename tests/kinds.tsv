@@ -446,3 +446,4 @@ test_object_files	unit
 test_object_files_write	unit
 test_object_files_read	unit
 test_open_object_files	unit
+test_session_types_makes	unit

@@ -32,6 +32,8 @@ class FactoredSource : public io::classes::ArraySource {
 
 /** whether `name` is a product make: cross_spectrum, product_swap, diagonal_pullback, phase_current */
 bool is_product_make(const std::string& name);
+/** every make of this file, by name (the check that the type schema lists them all) */
+std::vector<std::string> product_make_names();
 /** the made objects' roles, in the order they are made; empty for an operation that is not a product make */
 std::vector<std::string> product_roles(const std::string& name, const Json& arguments);
 /** the ids the derivation gives the roles; std::invalid_argument with the reason */

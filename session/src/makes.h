@@ -55,6 +55,8 @@ Json frame_of(const std::shared_ptr<io::classes::Manifold>& surface);
  *  is named, its size read from the manifold `find` gives, attributes only) */
 using Find = std::function<std::shared_ptr<io::classes::Instance>(const std::string& id)>;
 std::vector<std::string> roles(const std::string& operation, const Json& arguments, const Find& find = {});
+/** EVERY OPERATION THAT MAKES OBJECTS, by name (the check that the type schema's operation list holds each one the session applies) */
+std::vector<std::string> make_names();
 
 /** THE HODGE-DIRAC EIGENSOLVE of a surface of one closed piece (nxr::pipelines::solve_hodge_dirac, the step geometry.hodge_dirac_eigensolve's
  *  computation) on its intrinsic triangulation: `intrinsic` the stored one (its recorded construction options; refused when the solve's is another), or

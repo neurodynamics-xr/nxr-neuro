@@ -17,6 +17,8 @@ namespace nxr::session::makes {
 
 /** whether `name` is a runtime make: eigenmode_gain, noise_field, delta_field */
 bool is_runtime_make(const std::string& name);
+/** every make of this file, by name (the check that the type schema lists them all) */
+std::vector<std::string> runtime_make_names();
 /** the made objects' roles, in the order they are made; empty for an operation that is not a runtime make */
 std::vector<std::string> runtime_roles(const std::string& name, const Json& arguments);
 /** the ids the derivation gives the roles (the inputs' ids, the options as stated with their defaults, the library row); std::invalid_argument with the reason */

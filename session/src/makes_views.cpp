@@ -111,6 +111,8 @@ std::string unit_of(const std::shared_ptr<cl::Node>& n) { const Json u = n->prop
 
 bool is_view_make(const std::string& name) { return name == kPath || name == kSeed || name == kSharp || name == kChart; }
 
+std::vector<std::string> views_make_names() { return {kPath, kSeed, kSharp, kChart}; }
+
 std::string view_library_row(const std::string& name) {
   if (name == kPath) return "L-DR01";   // the path; the read at its points is L-M14's (a restriction), named in the derivation's parameters
   if (name == kSeed) return "L-P04";

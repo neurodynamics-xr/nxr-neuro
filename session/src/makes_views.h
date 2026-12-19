@@ -15,6 +15,8 @@ namespace nxr::session::makes {
 
 /** whether `name` is a space-time view make: restrict_to_path, seed_row */
 bool is_view_make(const std::string& name);
+/** every make of this file, by name (the check that the type schema lists them all) */
+std::vector<std::string> views_make_names();
 /** the made objects' roles, in the order they are made; empty for an operation that is not a view make */
 std::vector<std::string> view_roles(const std::string& name, const Json& arguments);
 /** the ids the derivation gives the roles (the inputs' ids, the options as stated, the library row); std::invalid_argument with the reason */

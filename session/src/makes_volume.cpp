@@ -55,6 +55,8 @@ std::vector<double> doubles(const cl::ArraySource& a) {
 
 bool is_volume_make(const std::string& name) { return name == kCalculus; }
 
+std::vector<std::string> volume_make_names() { return {kCalculus}; }
+
 std::string volume_library_row(const std::string& name) {
   if (name == kCalculus) return "L-H04";
   throw std::invalid_argument(name + " is no volume make");

@@ -26,6 +26,8 @@
 namespace nxr::session::makes {
 
 bool is_surface_fit_make(const std::string& name);
+/** every make of this file, by name (the check that the type schema lists them all) */
+std::vector<std::string> surface_fit_make_names();
 std::vector<std::string> surface_fit_roles(const std::string& name, const Json& arguments);
 Json surface_fit_ids(const std::string& name, const Json& arguments);
 Made surface_fit_make(const std::string& name, const std::function<std::shared_ptr<io::classes::Instance>(const std::string& id)>& object, const Json& arguments);

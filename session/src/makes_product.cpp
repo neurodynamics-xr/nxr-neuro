@@ -154,6 +154,8 @@ bool is_product_make(const std::string& name) {
   return name == kCross || name == kSwap || name == kDiagonal || name == kCurrent || name == kNear || name == kGain || name == kLaplacian || name == kComplex;
 }
 
+std::vector<std::string> product_make_names() { return {kCross, kSwap, kDiagonal, kCurrent, kNear, kGain, kLaplacian, kComplex}; }
+
 std::string product_library_row(const std::string& name) {
   if (name == kCross) return "L-M40";
   if (name == kSwap) return "L-E14";

@@ -446,6 +446,8 @@ Made crossings_make(const Object& object, const Json& a) {
 
 bool is_surface_fit_make(const std::string& name) { return name == kFit || name == kRegrow || name == kNoncrossing || name == kGaps || name == kCrossings; }
 
+std::vector<std::string> surface_fit_make_names() { return {kFit, kRegrow, kNoncrossing, kGaps, kCrossings}; }
+
 std::vector<std::string> surface_fit_roles(const std::string& name, const Json& a) { return roles_of(name, a); }
 
 std::string surface_fit_library_row(const std::string& name) {

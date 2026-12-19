@@ -109,6 +109,16 @@ std::vector<std::int64_t> members_of(const Json& a, std::int64_t size) {
 
 }  // namespace
 
+std::vector<std::string> make_names() {
+  std::vector<std::string> names{"eigensolve", "filterbank_design", "exterior_calculus", "parametric", "slice", "register_affine", "carry_by_transition", "repair_white_pial", "repair_shells",
+                                 "check_shells", "thickness", "homology", "run_stored_composition"};
+  for (auto* part : {&lattice_make_names, &views_make_names, &product_make_names, &runtime_make_names, &volume_make_names, &surface_fit_make_names}) {
+    const auto more = (*part)();
+    names.insert(names.end(), more.begin(), more.end());
+  }
+  return names;
+}
+
 std::vector<std::string> roles(const std::string& operation, const Json& arguments, const Find& find) {
   if (is_lattice_make(operation)) return lattice_roles(operation, arguments);
   if (is_view_make(operation)) return view_roles(operation, arguments);

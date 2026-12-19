@@ -14,6 +14,8 @@ namespace nxr::session::makes {
 
 /** whether `name` is a volume make: volume_calculus */
 bool is_volume_make(const std::string& name);
+/** every make of this file, by name (the check that the type schema lists them all) */
+std::vector<std::string> volume_make_names();
 /** the made objects' roles, in the order they are made */
 std::vector<std::string> volume_roles(const std::string& name, const Json& arguments);
 /** the ids the derivation gives the roles (the inputs and the metric enter it); std::invalid_argument with the reason */

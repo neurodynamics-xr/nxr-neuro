@@ -249,6 +249,8 @@ Made delta_make(const Object& object, const Json& a) {
 
 bool is_runtime_make(const std::string& name) { return name == kGain || name == kNoise || name == kDelta; }
 
+std::vector<std::string> runtime_make_names() { return {kGain, kNoise, kDelta}; }
+
 std::string runtime_library_row(const std::string& name) {
   if (name == kGain) return "L-F02";
   if (name == kNoise || name == kDelta) return "L-C04";
