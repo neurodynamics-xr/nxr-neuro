@@ -81,16 +81,8 @@ foreach(f ${files})
     endif()
   endforeach()
 endforeach()
-# io never includes compute, except the operations library's declarations (pure data, nxr_operations): an Operator copies its declaration's attributes
-file(GLOB_RECURSE io_files ${ROOT}/io/src/*.cpp ${ROOT}/io/include/*.h)
-foreach(f ${io_files})
-  file(STRINGS ${f} includes REGEX "#include *[<\"]nxr/")
-  foreach(l IN LISTS includes)
-    if(l MATCHES "nxr/(core|linear_algebra|statistics|signal|optimisation|geometry|exterior_calculus|spectral_geometry|grids|anatomy|meeg|pipelines|session)/" AND NOT l MATCHES "nxr/core/(operation|kunneth)\\.h")
-      string(APPEND bad "  ${f}: io includes compute (only nxr/core/operation.h, the declarations, and nxr/core/kunneth.h, one integer product, are allowed): ${l}\n")
-    endif()
-  endforeach()
-endforeach()
+# io may include and call the toolbox (mathematics lives in the toolbox, never in io): no include rule here. That no maths is written in io is a review rule with no mechanical
+# check; a link cycle between io and a toolbox library is refused by CMake itself.
 if(n_span GREATER 1 OR n_source GREATER 1)
   string(APPEND bad "  the chunk service is built outside span_of/source_of (resolve_span: ${n_span}, ChunkSource: ${n_source}; one each allowed)\n")
 endif()
