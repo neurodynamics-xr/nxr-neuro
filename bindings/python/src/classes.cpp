@@ -234,6 +234,7 @@ void bind_classes(nb::module_& m) {
   generated<cl::Dataset>(dataset, cl::Class::dataset);
   dataset.def_prop_ro("folder", [](const cl::Dataset& d) { return d.folder(); })
       .def("subjects", &cl::Dataset::subjects, "the subjects (the template too), by name")
+      .def("absent_subjects", &cl::Dataset::absent_subjects, "the names of the catalogued subjects whose package is not on disk (`subjects()` lists the present ones)")
       .def("subject", &cl::Dataset::subject, nb::arg("name_or_id"), "one subject by name or id: the same instance every time");
   m.def("open_dataset", [](const std::filesystem::path& folder) { return cl::Dataset::open(folder); }, nb::arg("folder"),
         "Open a dataset read only (no lock, nothing written): a `Dataset` instance.");

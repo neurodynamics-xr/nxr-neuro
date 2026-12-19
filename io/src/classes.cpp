@@ -298,6 +298,11 @@ std::shared_ptr<Dataset> Dataset::open(const fs::path& folder) {
 
 const fs::path& Dataset::folder() const { return impl_->folder; }
 
+namespace {
+// whether a catalogued subject's package is on disk (its database file: a folder of that name alone is not a package)
+bool package_present(const Catalogue& catalogue, const CatalogueEntry& entry) { return fs::is_regular_file(catalogue.package_path(entry) / kPackageDatabaseFile); }
+}  // namespace
+
 std::shared_ptr<Subject> Dataset::subject(const std::string& name_or_id) const {
   Impl& i = *impl_;
   if (auto s = live(i.subjects, name_or_id)) return s;
@@ -320,6 +325,7 @@ std::shared_ptr<Subject> Dataset::subject(const std::string& name_or_id) const {
     const auto entry = i.catalogue->find(name_or_id);
     if (!entry || entry->status == "replaced") throw Error(code::not_found, folder().string() + ": no subject `" + name_or_id + "`");
     if (auto s = live(i.subjects, entry->subject_id)) return s;
+    if (!package_present(*i.catalogue, *entry)) throw Error(code::not_found, folder().string() + ": the subject `" + entry->name + "` is catalogued but its package is not on disk (`absent_subjects()` lists them)");
     auto package = std::make_shared<SubjectPackage>(SubjectPackage::open(i.catalogue->package_path(*entry)));
     row = row_json(package->subject_row());
     made->db = &package->db();
@@ -342,6 +348,14 @@ std::shared_ptr<Subject> Dataset::subject(const std::string& name_or_id) const {
   return s;
 }
 
+std::vector<std::string> Dataset::absent_subjects() const {
+  std::vector<std::string> out;
+  if (impl_->catalogue)
+    for (const auto& e : impl_->catalogue->entries())
+      if ((e.status == "registered" || e.status == "stale") && !package_present(*impl_->catalogue, e)) out.push_back(e.name);
+  return out;
+}
+
 std::vector<std::shared_ptr<Subject>> Dataset::subjects() const {
   std::vector<std::shared_ptr<Subject>> out;
   if (impl_->alone) return {subject(text(impl_->alone->subject_row(), "name"))};
@@ -351,7 +365,7 @@ std::vector<std::shared_ptr<Subject>> Dataset::subjects() const {
   }
   if (impl_->catalogue) {
     for (const auto& e : impl_->catalogue->entries())
-      if (e.status == "registered" || e.status == "stale") out.push_back(subject(e.subject_id));
+      if ((e.status == "registered" || e.status == "stale") && package_present(*impl_->catalogue, e)) out.push_back(subject(e.subject_id));
   } else {
     for (const Row& r : impl_->one->all("SELECT id FROM subject WHERE status = 'complete' ORDER BY name, id")) out.push_back(subject(text(r, "id")));
   }

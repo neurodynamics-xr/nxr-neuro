@@ -180,6 +180,9 @@ class Dataset : public Instance, public std::enable_shared_from_this<Dataset> {
   // The dataset's subjects (and its template, which is a subject), by name: the catalogue's members that are registered (or stale), or a one-database dataset's
   // complete subject rows.
   std::vector<std::shared_ptr<Subject>> subjects() const;
+  // The catalogued subjects whose package is not on disk, by name (registered or stale in the catalogue, the package folder gone): `subjects()` lists the present ones and
+  // never fails for these; asking for one by name is Error(not_found).
+  std::vector<std::string> absent_subjects() const;
   // One subject by name or id: Error(not_found) when there is none.
   std::shared_ptr<Subject> subject(const std::string& name_or_id) const;
   Related relation(const std::string& name) const override;
