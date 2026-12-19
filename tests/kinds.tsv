@@ -430,6 +430,7 @@ test_make_lattice_bank	unit
 test_lattice_sheets	unit
 test_pipeline_sheet	unit
 test_model_package	unit
+test_add_recording_layout	unit
 test_open_release	unit
 test_make_views	unit
 test_stored_forward_forms	unit
