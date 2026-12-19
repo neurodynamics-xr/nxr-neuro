@@ -128,6 +128,20 @@ int main() {
     const auto again = session.run("run_stored_composition", {{"subject", "tiny"}, {"composition", "nothing"}, {"inputs", {{"image", image->id()}}}, {"moving", "image"},
                                                             {"transition", registration->id()}, {"outputs", Json::array({"y2"})}});
     CHECK(!again.applied());   // no such composition: refused with its reason
+    {   // DESCRIBED, NOT RUN: one entry for an engine that is not the C++ engine: the document, and the values of the fields read (the package's `x`), by id
+      const auto d = ss::describe_stored_composition(package, "constant composition", {{"image", image}}, "image", transition);
+      CHECK(d.description.document.at("operators").size() == 1);
+      CHECK(d.description.document.at("operators")[0].at("form") == "maximum");
+      const auto x = package->field("x");
+      CHECK(d.inputs.size() == 1 && d.inputs.count(x->id()) == 1);
+      if (d.inputs.count(x->id())) CHECK(d.inputs.at(x->id())->shape() == std::vector<std::int64_t>{4});
+      // the description a run would execute: the same composition, without a registration when none is named
+      const auto bare = ss::describe_stored_composition(package, "constant composition", {}, "", {});
+      CHECK(bare.description.document.at("operators").size() == 1);
+      bool refused = false;   // a moving input the run does not give is refused naming it
+      try { ss::describe_stored_composition(package, "constant composition", {}, "image", transition); } catch (const std::invalid_argument&) { refused = true; }
+      CHECK(refused);
+    }
   }
   return 0;
 }

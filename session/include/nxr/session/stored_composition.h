@@ -18,6 +18,9 @@
 //                         patch's voxels, 16 numbers), `placement_weights` (3 x 3) and `placement_bias` (3) of a run.
 //   run_stored_composition  the whole run: read the definition, register the input volume on the package's registration target when the run gives none,
 //                         make the bindings, check_fits, execute. Returns the held outputs by label.
+//   describe_stored_composition  the same steps without executing: read the definition, make the bindings (the registration's when `moving_input` is named), check_fits,
+//                         describe. THE ONE ENTRY an engine that is not the C++ engine (the page's) takes: the document it runs, the operators' arrays by id and the
+//                         values of the fields the run reads (the inputs given and the package's), each read once.
 #include <map>
 #include <memory>
 #include <string>
@@ -53,5 +56,19 @@ struct StoredRun {
 StoredRun run_stored_composition(const std::shared_ptr<io::classes::Subject>& subject, const std::string& name,
                                  const std::map<std::string, std::shared_ptr<io::classes::Field>>& inputs, const std::string& moving_input,
                                  const std::vector<double>& transition);
+
+/** what an engine needs to run a stored composition: the description, and the values of the fields it reads that no step makes (by field id) */
+struct StoredDescription {
+  io::Json definition;
+  Composition composition;
+  Description description;   // the document ($defs.description) and the Operators' arrays by id
+  std::map<std::string, std::shared_ptr<const io::classes::ArraySource>> inputs;   // the values of the fields read, by field id
+};
+
+/** the stored composition `name` of `subject`, checked and described (not run). When `moving_input` is not empty the registration `transition` (12 numbers) of that
+ *  input gives the placement bindings; `bindings` (name -> number, list or nested list) are added over them. std::invalid_argument names what is missing. */
+StoredDescription describe_stored_composition(const std::shared_ptr<io::classes::Subject>& subject, const std::string& name,
+                                              const std::map<std::string, std::shared_ptr<io::classes::Field>>& inputs, const std::string& moving_input,
+                                              const std::vector<double>& transition, const std::map<std::string, io::Json>& bindings = {});
 
 }  // namespace nxr::session

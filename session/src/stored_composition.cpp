@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstring>
 #include <functional>
+#include <set>
 #include <stdexcept>
 
 #include "nxr/io/errors.h"
@@ -193,6 +194,27 @@ StoredRun run_stored_composition(const std::shared_ptr<cl::Subject>& subject, co
   run.outputs = execute(run.composition, &run.record);
   for (const auto& h : run.composition.held) run.held[h] = h;
   return run;
+}
+
+StoredDescription describe_stored_composition(const std::shared_ptr<cl::Subject>& subject, const std::string& name, const std::map<std::string, std::shared_ptr<cl::Field>>& inputs,
+                                              const std::string& moving_input, const std::vector<double>& transition, const std::map<std::string, Json>& bindings) {
+  StoredDescription out;
+  out.definition = read_definition(subject, name);
+  std::map<std::string, Json> given;
+  if (!moving_input.empty()) {
+    const auto it = inputs.find(moving_input);
+    if (it == inputs.end()) throw std::invalid_argument("the run gives no input '" + moving_input + "'");
+    given = registered_bindings(subject, out.definition, std::get<std::shared_ptr<cl::Manifold>>(it->second->relation("manifold")), transition);
+  }
+  for (const auto& [k, v] : bindings) given[k] = v;
+  out.composition = stored_composition(subject, out.definition, inputs, given);
+  check_fits(out.composition);
+  out.description = describe(out.composition);
+  std::set<std::string> made;
+  for (const auto& o : out.description.document.at("operators")) made.insert(o.at("output").get<std::string>());
+  for (const auto& f : out.composition.fields)
+    if (!made.count(f->id())) out.inputs[f->id()] = f->array("values");
+  return out;
 }
 
 }  // namespace nxr::session

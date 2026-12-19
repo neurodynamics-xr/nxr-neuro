@@ -130,6 +130,19 @@ nb::dict dict_of(const nxr::session::Composition& c) {
   return out;
 }
 
+// host arrays by id; an array on a device stays there (None: its engine holds it)
+nb::dict host_arrays(const std::map<std::string, std::shared_ptr<const cl::ArraySource>>& sources) {
+  nb::module_ np = nb::module_::import_("numpy");
+  nb::dict arrays;
+  for (const auto& [id, src] : sources) {
+    if (cl::device_buffer(*src)) { arrays[id.c_str()] = nb::none(); continue; }
+    const auto bytes = src->read();
+    nb::object flat = np.attr("frombuffer")(nb::bytes(reinterpret_cast<const char*>(bytes.data()), bytes.size()), src->dtype()).attr("copy")();
+    arrays[id.c_str()] = flat.attr("reshape")(nb::cast(src->shape()));
+  }
+  return arrays;
+}
+
 std::map<std::string, std::shared_ptr<cl::Field>> fields_of(const nb::dict& inputs) {
   std::map<std::string, std::shared_ptr<cl::Field>> out;
   for (auto [k, v] : inputs) out[nb::cast<std::string>(k)] = nb::cast<std::shared_ptr<cl::Field>>(v);
@@ -193,15 +206,7 @@ void bind_operations(nb::module_& m) {
         "the fields of a composition of Operators applied to Fields (inputs, then each output), checked on attributes; JSON text");
   m.def("session_describe", [](nb::dict composition) {
           const auto d = nxr::session::describe(composition_of(composition));
-          nb::module_ np = nb::module_::import_("numpy");
-          nb::dict arrays;
-          for (const auto& [id, src] : d.arrays) {   // host arrays by id; an array on a device stays there (None: its engine holds it)
-            if (cl::device_buffer(*src)) { arrays[id.c_str()] = nb::none(); continue; }
-            const auto bytes = src->read();
-            nb::object flat = np.attr("frombuffer")(nb::bytes(reinterpret_cast<const char*>(bytes.data()), bytes.size()), src->dtype()).attr("copy")();
-            arrays[id.c_str()] = flat.attr("reshape")(nb::cast(src->shape()));
-          }
-          return nb::make_tuple(d.document.dump(), arrays);
+          return nb::make_tuple(d.document.dump(), host_arrays(d.arrays));
         }, "composition"_a, "the composition, composed first, as the document an engine runs ($defs.description, version 1; JSON text) and its host arrays by id");
   m.def("session_execute", [](nb::dict composition, bool record) {
           nb::dict out;
@@ -237,6 +242,20 @@ void bind_operations(nb::module_& m) {
           return out.dump();
         }, "subject"_a, "definition"_a, "moving"_a, "transition"_a,
         "the bindings `affine`, `placement_weights`, `placement_bias` of a run from a registration's 12 numbers (JSON text)");
+  m.def("session_describe_stored_composition", [](const std::shared_ptr<cl::Subject>& subject, const std::string& name, const nb::dict& inputs, const std::string& moving,
+                                                  const std::vector<double>& transition, const std::string& bindings) {
+          const auto given_inputs = fields_of(inputs);
+          std::map<std::string, nxr::io::Json> given;
+          const nxr::io::Json parsed = nxr::io::Json::parse(bindings);   // named: items() of a temporary dangles
+          for (const auto& [k, v] : parsed.items()) given[k] = v;
+          nxr::session::StoredDescription d;
+          {
+            nb::gil_scoped_release free;
+            d = nxr::session::describe_stored_composition(subject, name, given_inputs, moving, transition, given);
+          }
+          return nb::make_tuple(d.description.document.dump(), host_arrays(d.description.arrays), host_arrays(d.inputs));
+        }, "subject"_a, "name"_a, "inputs"_a, "moving"_a, "transition"_a, "bindings"_a,
+        "a stored composition checked and described, not run: (the document an engine runs as JSON text, the Operators' arrays by id, the values of the fields it reads by id)");
   m.def("session_run_stored_composition", [](const std::shared_ptr<cl::Subject>& subject, const std::string& name, const nb::dict& inputs, const std::string& moving,
                                              const std::vector<double>& transition) {
           const auto given = fields_of(inputs);

@@ -84,7 +84,7 @@ The reconstruction is a list of named steps (`nativePipelines.ts`), each shown w
   seed map).
 
 **The network's engine** (the Reconstruct action's second choice): `native` (the default) runs the package's stored composition in the core's C++ engine by
-the pipeline `reconstruct_cortex`; `page` runs the registration as the session operation `register_affine` (with the values the pipeline states), has the core
+the pipeline `reconstruct_cortex`; `page` runs the pipeline `register_to_package` (the registration's values, stated once: `reconstruct_cortex` runs it as the input its transition is made by), has the core
 describe the stored composition (`POST /api/describe`: the definition read, the bindings made from the transition, the composition made, checked and described),
 reads its arrays and input fields by id (`GET /api/described`), runs the description on the TSL engine on the charts' renderer, reads the held vertices back
 once, and makes them a field in the native session (`POST /api/fieldvalues`), so the steps after it are the native path's. The description's check without a
