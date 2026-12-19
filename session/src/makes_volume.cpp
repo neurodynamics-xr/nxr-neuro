@@ -114,17 +114,57 @@ Json expand_parameters(const Json& a) {
   p["unit"] = a["unit"];
   return p;
 }
+// an optional number or flag with its default, stated back in the derivation
+double number_or(const Json& a, const char* key, double fallback, const char* meaning) {
+  if (!a.contains(key)) return fallback;
+  if (!a[key].is_number()) refuse(kConduction, std::string("`") + key + "` is a number: " + meaning);
+  return a[key].get<double>();
+}
+bool flag_or(const Json& a, const char* key, bool fallback, const char* meaning) {
+  if (!a.contains(key)) return fallback;
+  if (!a[key].is_boolean()) refuse(kConduction, std::string("`") + key + "` is true or false: " + meaning);
+  return a[key].get<bool>();
+}
 Json conduction_parameters(const Json& a) {
-  return Json{{"dipole_position", numbers_of(a, "dipole_position", kConduction, 3, "the dipole's position, mm")},
-              {"dipole_moment", numbers_of(a, "dipole_moment", kConduction, 3, "the dipole's moment, A.m")},
-              {"tolerance", number_of(a, "tolerance", kConduction, "the relative residual the conjugate gradients stop at")},
-              {"max_iterations", number_of(a, "max_iterations", kConduction, "the most conjugate-gradient iterations")}};
+  Json p{{"dipole_position", numbers_of(a, "dipole_position", kConduction, 3, "the dipole's position, mm")},
+         {"dipole_moment", numbers_of(a, "dipole_moment", kConduction, 3, "the dipole's moment, A.m")},
+         {"tolerance", number_of(a, "tolerance", kConduction, "the relative residual the conjugate gradients stop at")},
+         {"max_iterations", number_of(a, "max_iterations", kConduction, "the most conjugate-gradient iterations")}};
+  std::string source = "saint_venant";   // the default: the most accurate of the four over the nested-sphere comparison (volume_conduction.h)
+  if (a.contains("source")) {
+    if (!a["source"].is_string()) refuse(kConduction, "`source` is the source model: saint_venant (default), partial_integration, multipolar_venant or subtraction");
+    source = a["source"].get<std::string>();
+  }
+  try {
+    vcd::sourceOf(source);
+  } catch (const std::invalid_argument& e) {
+    refuse(kConduction, e.what());
+  }
+  p["source"] = source;
+  const vcd::VenantOptions venant;
+  if (source == "saint_venant" || source == "multipolar_venant") {
+    p["reference_length"] = number_or(a, "reference_length", venant.referenceLength, "the Venant moments' length scale, mm (default 20)");
+    p["weighting_exponent"] = number_or(a, "weighting_exponent", venant.weightingExponent, "the exponent of the monopoles' distance weights (default 1)");
+    p["relaxation"] = number_or(a, "relaxation", venant.relaxation, "the weight of the monopoles' size against the moments' misfit (default 1e-6)");
+    p["restrict"] = flag_or(a, "restrict", venant.restrict, "monopoles only on the tetrahedra of the dipole's conductivity (default true)");
+    if (source == "saint_venant") {
+      p["moments"] = number_or(a, "moments", venant.moments, "each axis's exponent below it (default 3: orders 0, 1 and 2)");
+      p["mixed_moments"] = flag_or(a, "mixed_moments", venant.mixedMoments, "moments of exponents on several axes at once (default true)");
+    }
+  } else if (source == "subtraction") {
+    p["boundary_quadrature"] = number_or(a, "boundary_quadrature", 4, "the Gauss points an axis on each boundary face (default 4)");
+  }
+  return p;
 }
 Json biot_savart_parameters(const Json& a) {
   Json p{{"permeability", number_of(a, "permeability", kBiotSavart, "mu_0, T.m/A")}};
-  if (a.contains("dipole_position") || a.contains("dipole_moment")) {   // the primary current's own element, added
+  if (a.contains("dipole_position") || a.contains("dipole_moment") || a.contains("conductivity")) {   // the primary current's own element, added
     p["dipole_position"] = numbers_of(a, "dipole_position", kBiotSavart, 3, "the primary dipole's position, mm (with dipole_moment)");
     p["dipole_moment"] = numbers_of(a, "dipole_moment", kBiotSavart, 3, "the primary dipole's moment, A.m (with dipole_position)");
+  }
+  if (a.contains("conductivity")) {   // the current is a subtraction's correction current: the unbounded dipole's currents added through the interfaces
+    if (a.contains("boundary_quadrature") && !a["boundary_quadrature"].is_number()) refuse(kBiotSavart, "`boundary_quadrature` is a number (default 4)");
+    p["boundary_quadrature"] = a.value("boundary_quadrature", 4.0);
   }
   return p;
 }
@@ -164,25 +204,55 @@ Made conduction_make(const Object& object, const Json& a, const Json& ids) {
   const std::vector<double> sigma = conductivity_of(object, a, kConduction, mesh);
   const auto n0 = static_cast<std::int64_t>(mesh.positions.size() / 3), n3 = static_cast<std::int64_t>(mesh.tetrahedra.size() / 4);
   const auto position = p["dipole_position"].get<std::vector<double>>(), moment = p["dipole_moment"].get<std::vector<double>>();
-  std::vector<double> rhs, current;
+  const vcd::Source source = vcd::sourceOf(p["source"].get<std::string>());
+  const vcd::Triple r0{position[0], position[1], position[2]}, Q{moment[0], moment[1], moment[2]};
+  std::vector<double> rhs, current, gradient_integrals;
   vcd::ConductionSolution solved;
+  double unbounded_conductivity = 0;
   try {
     const Eigen::SparseMatrix<double> K = vcd::stiffness(mesh.positions, mesh.tetrahedra, sigma);
     const vcd::Locator locator(mesh.positions, mesh.tetrahedra);
-    rhs = vcd::dipoleSource(locator, mesh.tetrahedra, n0, {position[0], position[1], position[2]}, {moment[0], moment[1], moment[2]});
+    if (source == vcd::Source::partial_integration) {
+      rhs = vcd::dipoleSource(locator, mesh.tetrahedra, n0, r0, Q);
+    } else if (source == vcd::Source::subtraction) {
+      const vcd::VertexStar star = vcd::vertexStar(mesh.tetrahedra, n0);
+      vcd::SubtractionSource made = vcd::subtractionSource(locator, mesh.positions, mesh.tetrahedra, sigma, star, r0, Q, p["boundary_quadrature"].get<int>());
+      rhs = std::move(made.rhs);
+      gradient_integrals = std::move(made.gradientIntegrals);
+      unbounded_conductivity = made.conductivity;
+    } else {
+      vcd::VenantOptions o;
+      o.referenceLength = p["reference_length"].get<double>();
+      o.weightingExponent = p["weighting_exponent"].get<int>();
+      o.relaxation = p["relaxation"].get<double>();
+      o.restrict = p["restrict"].get<bool>();
+      if (p.contains("moments")) { o.moments = p["moments"].get<int>(); o.mixedMoments = p["mixed_moments"].get<bool>(); }
+      const vcd::VertexStar star = vcd::vertexStar(mesh.tetrahedra, n0);
+      rhs = vcd::venantSource(locator, mesh.positions, mesh.tetrahedra, sigma, star, r0, Q, source == vcd::Source::multipolar_venant, o);
+    }
     solved = vcd::solveStiffness(K, rhs, p["tolerance"].get<double>(), p["max_iterations"].get<int>());
   } catch (const std::invalid_argument& e) {
     refuse(kConduction, e.what());
   }
-  current = vcd::cellCurrents(mesh.positions, mesh.tetrahedra, sigma, solved.potential);
-  char solve[200];
-  std::snprintf(solve, sizeof solve, "potential (conjugate gradients: %d iterations, relative residual %.2e, %lld conductor vertices)", solved.iterations, solved.relativeResidual,
-                static_cast<long long>(solved.conductorVertices));
+  current = vcd::cellCurrents(mesh.positions, mesh.tetrahedra, sigma, solved.potential, gradient_integrals);
+  std::vector<double> correction;   // the subtraction's correction current -sigma grad w, before u_inf is added
+  if (source == vcd::Source::subtraction) correction = vcd::cellCurrents(mesh.positions, mesh.tetrahedra, sigma, solved.potential);
+  if (source == vcd::Source::subtraction) {   // phi = u_inf + w on the conductor's vertices
+    const std::vector<double> unbounded = vcd::unboundedPotential(mesh.positions, r0, Q, unbounded_conductivity);
+    for (std::size_t v = 0; v < unbounded.size(); ++v)
+      if (!std::isnan(solved.potential[v])) solved.potential[v] += unbounded[v];
+  }
+  char solve[240];
+  std::snprintf(solve, sizeof solve, "potential (source %s; conjugate gradients: %d iterations, relative residual %.2e, %lld conductor vertices)", vcd::sourceName(source),
+                solved.iterations, solved.relativeResidual, static_cast<long long>(solved.conductorVertices));
   const auto& on = mesh.manifold;
   Made made;
   made.push_back(cl::Field::made(on, cl::memory_source(std::move(rhs), {n0}), "source density", "scalar", "A", ids["source_density"].get<std::string>(), 0));
   made.push_back(cl::Field::made(on, cl::memory_source(std::move(solved.potential), {n0}), solve, "scalar", "V", ids["potential"].get<std::string>(), 0));
   made.push_back(cl::Field::made(on, cl::memory_source(std::move(current), {n3, 3}), "volume current", "vector3", "A/m^2", ids["volume_current"].get<std::string>(), 3));
+  if (source == vcd::Source::subtraction)
+    made.push_back(cl::Field::made(on, cl::memory_source(std::move(correction), {n3, 3}), "correction current (subtraction: -sigma grad w)", "vector3", "A/m^2",
+                                   ids["correction_current"].get<std::string>(), 3));
   return made;
 }
 
@@ -216,6 +286,22 @@ Made biot_savart_make(const Object& object, const Json& a, const Json& ids) {
   const auto target = std::dynamic_pointer_cast<cl::Manifold>(object(text_of(a, "points", kBiotSavart)));
   const std::vector<double> at = positions_of(target, kBiotSavart, "points");
   std::vector<double> B = vcd::cellCurrentField(mesh.positions, mesh.tetrahedra, values, at, p["permeability"].get<double>());
+  if (a.contains("conductivity")) {   // the subtraction: + the currents -sigma grad u_inf of every tetrahedron, as surface integrals on the interfaces
+    const std::vector<double> sigma = conductivity_of(object, a, kBiotSavart, mesh);
+    const auto r0 = p["dipole_position"].get<std::vector<double>>(), Q = p["dipole_moment"].get<std::vector<double>>();
+    try {
+      const vcd::Locator locator(mesh.positions, mesh.tetrahedra);
+      const vcd::Locator::Found f = locator.locate({r0[0], r0[1], r0[2]});
+      if (f.tetrahedron < 0 || f.least < -1e-9) refuse(kBiotSavart, "no tetrahedron holds the dipole's position");
+      const vcd::VertexStar star = vcd::vertexStar(mesh.tetrahedra, static_cast<std::int64_t>(mesh.positions.size() / 3));
+      const std::vector<double> unbounded =
+          vcd::unboundedCurrentField(mesh.positions, mesh.tetrahedra, sigma, star, {r0[0], r0[1], r0[2]}, {Q[0], Q[1], Q[2]}, sigma[static_cast<std::size_t>(f.tetrahedron)], at,
+                                     p["permeability"].get<double>(), p["boundary_quadrature"].get<int>());
+      for (std::size_t k = 0; k < B.size(); ++k) B[k] += unbounded[k];
+    } catch (const std::invalid_argument& e) {
+      refuse(kBiotSavart, e.what());
+    }
+  }
   if (p.contains("dipole_position")) {   // the primary dipole: a current element Q at its position (L-M30's free-space field)
     const auto r0 = p["dipole_position"].get<std::vector<double>>(), Q = p["dipole_moment"].get<std::vector<double>>();
     const double scale = p["permeability"].get<double>() / (4 * 3.14159265358979323846);
@@ -245,10 +331,13 @@ std::string volume_library_row(const std::string& name) {
   throw std::invalid_argument(name + " is no volume make");
 }
 
-std::vector<std::string> volume_roles(const std::string& name, const Json&) {
+std::vector<std::string> volume_roles(const std::string& name, const Json& a) {
   if (name == kCalculus) return {"d0", "d1", "d2", "metric0", "metric1", "metric2", "metric3"};
   if (name == kExpand || name == kReadPoints) return {"values"};
-  if (name == kConduction) return {"source_density", "potential", "volume_current"};
+  if (name == kConduction) {
+    if (a.contains("source") && a["source"] == "subtraction") return {"source_density", "potential", "volume_current", "correction_current"};
+    return {"source_density", "potential", "volume_current"};
+  }
   if (name == kBiotSavart) return {"magnetic"};
   return {};
 }
@@ -272,6 +361,7 @@ Json volume_ids(const std::string& name, const Json& a) {
     input("field"); input("points");
   } else {
     input("current"); input("points");
+    if (has(a, "conductivity")) input("conductivity");
     parameters = biot_savart_parameters(a);
   }
   const std::string derivation = io::derivation_id(volume_library_row(name), inputs, parameters, name + " 1");

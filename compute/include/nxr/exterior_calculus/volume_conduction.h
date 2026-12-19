@@ -9,14 +9,33 @@
 //                                TETRAHEDRON before it is summed (K_T = vol_T sigma_T grad lambda_i . grad lambda_j, the lowest-order finite elements): the same
 //                                operator as the product of volume_calculus's d0 and metric1 (whitney), at 16 entries a tetrahedron instead of the
 //                                [edges x edges] mass. (The circumcentric diagonal star is a different operator on cut meshes; see the test.)
-//   source density d0^T j        per vertex, A: j the Whitney 1-form of a current dipole Q (A.m) at r0, j_e = Q . W_e(r0) in the tetrahedron holding r0; d0^T j
-//                                at vertex i is Q . grad lambda_i(r0) (the finite elements' source of a dipole)
+//   source density               per vertex, A: the right-hand side a source model gives a current dipole Q (A.m) at r0 (`Source`, a named choice; the
+//                                session's default is saint_venant: on three- and four-shell spheres at 2 and 3 mm, against the series, its EEG error was
+//                                0.07-0.32% for dipoles 3 mm or more inside the innermost surface and 0.25-1.0% at 1-2 mm, against 0.75-4.9% for
+//                                partial_integration, at every position in a cell, with the same solve time; multipolar_venant was better only 1-2 mm
+//                                from the surface of the three shells; subtraction 0.08-2.6%):
+//     partial_integration        d0^T j with j the Whitney 1-form of the dipole, j_e = Q . W_e(r0) in the tetrahedron holding r0: Q . grad lambda_i(r0) at the
+//                                four vertices of that tetrahedron (Yan et al. 1991; Weinstein et al. 2000)
+//     saint_venant               monopoles q_k at the vertex of that tetrahedron closest to r0 and its neighbours (the vertices of the tetrahedra around it),
+//                                fitted to the dipole's moments about r0 up to a stated order: min |T q - m|^2 + relaxation |W q|^2, T_jk = prod_a
+//                                (dx_ka / a)^(e_ja) over the moment exponents e_j (each axis below `moments`, mixed or not), m_j = Q_a / a for |e_j| = 1 and 0
+//                                otherwise, W = diag(|dx_k| / a)^weighting_exponent, a the reference length (Buchner et al. 1997; Wolters et al. 2007)
+//     multipolar_venant          the same monopoles fitted to the multipole expansion to second order: the monopole 0, the dipole Q / a and the five
+//                                traceless quadrupole terms 0 (3 dx_a^2 - |dx|^2 and 3 dx_a dx_(a+1)) (Vorwerk, Hanrath, Wolters and Grasedyck 2019)
+//     subtraction                phi = u_inf + w with u_inf = Q . (x - r0) / (4 pi sigma_inf |x - r0|^3) the dipole's potential in an unbounded medium of the
+//                                conductivity sigma_inf of the tetrahedron holding r0 (L-M30); the correction w solves K w = f with
+//                                f_i = sum_T (sigma_inf - sigma_T) (int_T grad u_inf) . grad lambda_i - sum over the conductor's boundary faces of
+//                                sigma_inf int_F (n . grad u_inf) lambda_i (Wolters et al. 2007; Drechsler et al. 2009); int_T grad u_inf is exact (the
+//                                faces' integrals of (x - r0) / |x - r0|^3: the solid angle and the edges' logarithms), the boundary integral by a collapsed
+//                                Gauss rule of `boundary_quadrature` points an axis
 //   potential phi                per vertex, V: K phi = d0^T j on the vertices with a conducting tetrahedron (K's diagonal above 0); one of them held at 0, the
 //                                conjugate gradients with an incomplete Cholesky preconditioner, then the mean over them removed; NaN at the other vertices
-//   volume current J_v           per tetrahedron [m x 3], A/m^2: -sigma grad phi (constant in a tetrahedron); sum_T vol_T J_v = -Q on an insulated conductor
+//   volume current J_v           per tetrahedron [m x 3], A/m^2: -sigma grad phi (constant in a tetrahedron); sum_T vol_T J_v = -Q on an insulated conductor;
+//                                for the subtraction -sigma (grad w + (int_T grad u_inf) / vol_T), u_inf's mean gradient over the tetrahedron
 //   magnetic field B             at points, T: mu_0 / (4 pi) sum_T vol_T J_v,T x (r - c_T) / |r - c_T|^3 (each tetrahedron's current at its centroid)
 #include <array>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include <Eigen/Sparse>
@@ -52,8 +71,60 @@ class Locator {
 /** the stiffness d0^T M1_sigma d0 [n x n] (S), composed on each tetrahedron; `conductivity` one value a tetrahedron (S/m) */
 Eigen::SparseMatrix<double> stiffness(const std::vector<double>& positions, const std::vector<std::int32_t>& tetrahedra, const std::vector<double>& conductivity);
 
-/** the source density d0^T j (A, per vertex) of a current dipole `moment` (A.m) at `position` (mm). std::invalid_argument when no tetrahedron holds the point */
+/** the source density d0^T j (A, per vertex) of a current dipole `moment` (A.m) at `position` (mm): the partial-integration source.
+ *  std::invalid_argument when no tetrahedron holds the point */
 std::vector<double> dipoleSource(const Locator& locator, const std::vector<std::int32_t>& tetrahedra, std::int64_t vertices, const Triple& position, const Triple& moment);
+
+/** THE SOURCE MODELS of a current dipole (see the head of this file) */
+enum class Source { partial_integration, saint_venant, multipolar_venant, subtraction };
+/** the name of a source model, and the source model of a name (std::invalid_argument for another) */
+const char* sourceName(Source source);
+Source sourceOf(const std::string& name);
+
+/** the tetrahedra around each vertex (compressed rows: tetrahedra of vertex v at items[start[v] .. start[v + 1]]) */
+struct VertexStar {
+  std::vector<std::int64_t> start;
+  std::vector<std::int32_t> items;
+};
+VertexStar vertexStar(const std::vector<std::int32_t>& tetrahedra, std::int64_t vertices);
+
+/** the Venant sources' choices; the defaults are the published ones (Wolters et al. 2007; Vorwerk et al. 2019) */
+struct VenantOptions {
+  double referenceLength = 20;   // a, mm: the moments' and the weights' length scale
+  int weightingExponent = 1;     // W = diag(|dx_k| / a)^weightingExponent
+  double relaxation = 1e-6;      // the weight of |W q|^2 against the moments' misfit
+  int moments = 3;               // saint_venant: each axis's exponent below it (3: orders 0, 1, 2)
+  bool mixedMoments = true;      // saint_venant: exponents on several axes at once
+  bool restrict = true;          // only the tetrahedra of the dipole's own conductivity around the closest vertex
+};
+/** the monopoles (A, per vertex) of a Venant source: `multipolar` false is saint_venant, true multipolar_venant. std::invalid_argument when no tetrahedron
+ *  holds the point, or for an option out of range */
+std::vector<double> venantSource(const Locator& locator, const std::vector<double>& positions, const std::vector<std::int32_t>& tetrahedra,
+                                 const std::vector<double>& conductivity, const VertexStar& star, const Triple& position, const Triple& moment, bool multipolar,
+                                 const VenantOptions& options);
+
+/** the subtraction source: the right-hand side of the correction w, the conductivity sigma_inf, and int_T grad u_inf (V.m^2, [m x 3], 0 where the
+ *  conductivity is 0) */
+struct SubtractionSource {
+  std::vector<double> rhs;
+  double conductivity = 0;
+  std::vector<double> gradientIntegrals;
+};
+SubtractionSource subtractionSource(const Locator& locator, const std::vector<double>& positions, const std::vector<std::int32_t>& tetrahedra,
+                                    const std::vector<double>& conductivity, const VertexStar& star, const Triple& position, const Triple& moment,
+                                    int boundaryQuadrature);
+/** THE MAGNETIC FIELD OF THE SUBTRACTION'S UNBOUNDED PART (T, [P x 3] at points in mm): the currents -sigma_T grad u_inf over every conducting tetrahedron,
+ *  each -sigma_T mu_0 / (4 pi) times the closed integral of n x u_inf (r - r') / |r - r'|^3 over its faces; summed, only the faces where the conductivity
+ *  jumps remain (Geselowitz's surface form, L-M34, of u_inf), each by a collapsed Gauss rule of `quadrature` points an axis (four times as many on a face
+ *  closer to the dipole than three of its longest edges). B = this + the correction's currents -sigma grad w (cellCurrentField) + the primary dipole's own (L-M30) */
+std::vector<double> unboundedCurrentField(const std::vector<double>& positions, const std::vector<std::int32_t>& tetrahedra, const std::vector<double>& conductivity,
+                                          const VertexStar& star, const Triple& position, const Triple& moment, double sigma, const std::vector<double>& points,
+                                          double permeability, int quadrature);
+/** u_inf (V) at points (mm, [P x 3]) of a dipole in an unbounded medium of conductivity `sigma` (L-M30) */
+std::vector<double> unboundedPotential(const std::vector<double>& points, const Triple& position, const Triple& moment, double sigma);
+/** int_F (x - r0) / |x - r0|^3 dS over the triangle a, b, c (m; the result in m^0: the solid angle along the normal (a, b, c counter-clockwise), the
+ *  edges' logarithms in the plane) */
+Triple triangleInverseSquareIntegral(const Triple& a, const Triple& b, const Triple& c, const Triple& r0);
 
 struct ConductionSolution {
   std::vector<double> potential;   // per vertex, V (NaN off the conductor)
@@ -65,9 +136,10 @@ struct ConductionSolution {
  *  std::invalid_argument for sizes that disagree, or a right-hand side not zero off the conductor */
 ConductionSolution solveStiffness(const Eigen::SparseMatrix<double>& stiffness, const std::vector<double>& rhs, double tolerance, int maxIterations);
 
-/** the volume current -sigma grad phi of each tetrahedron ([m x 3], A/m^2; 0 where the conductivity is 0) */
+/** the volume current -sigma grad phi of each tetrahedron ([m x 3], A/m^2; 0 where the conductivity is 0); `addedGradientIntegrals` (V.m^2, [m x 3]; empty:
+ *  none) is a gradient's integral over each tetrahedron, its mean added to grad phi (the subtraction's u_inf) */
 std::vector<double> cellCurrents(const std::vector<double>& positions, const std::vector<std::int32_t>& tetrahedra, const std::vector<double>& conductivity,
-                                 const std::vector<double>& potential);
+                                 const std::vector<double>& potential, const std::vector<double>& addedGradientIntegrals = {});
 
 /** a 0-form's values read at points (mm, [P x 3]): linear in the tetrahedron holding each point (Locator::locate; tetrahedra with a NaN value at a vertex are
  *  not used), NaN where none is near */
