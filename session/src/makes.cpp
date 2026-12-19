@@ -7,6 +7,7 @@
 #include "makes_volume.h"
 #include "makes_surface_fit.h"
 
+#include <set>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -957,19 +958,20 @@ Json repair_white_pial_parameters(const Json& a) {
   // the flow back toward the input under the non-crossing barrier
   const geometry::surface_repair::RepairFlow flow;
   const double share = number_argument(a, "share", op, flow.share), step_share = number_argument(a, "step_share", op, flow.stepShare),
-               tolerance = number_argument(a, "tolerance", op, flow.tolerance), least = number_argument(a, "least", op, flow.least);
+               tolerance = number_argument(a, "tolerance", op, flow.tolerance), move_tolerance = number_argument(a, "move_tolerance", op, flow.moveTolerance), least = number_argument(a, "least", op, flow.least);
   if (!(share > 0 && share < 1)) throw std::invalid_argument(op + "`share` is between 0 and 1");
   if (!(step_share > 0)) throw std::invalid_argument(op + "`step_share` is above 0");
   if (!(tolerance > 0)) throw std::invalid_argument(op + "`tolerance` is above 0");
+  if (!(move_tolerance > 0)) throw std::invalid_argument(op + "`move_tolerance` is above 0");
   if (!(least >= 0) || !std::isfinite(least)) throw std::invalid_argument(op + "`least` is a distance of 0 or more (0: a thousandth of the mean edge)");
   return Json{{"gap", gap}, {"max_rounds", whole_argument(a, "max_rounds", op, 100)}, {"smoothing_times", times}, {"smoothing_rings", rings},
-              {"share", share}, {"least", least}, {"step_share", step_share}, {"tolerance", tolerance}, {"max_steps", whole_argument(a, "max_steps", op, flow.maxSteps)}};
+              {"share", share}, {"least", least}, {"step_share", step_share}, {"tolerance", tolerance}, {"move_tolerance", move_tolerance}, {"max_steps", whole_argument(a, "max_steps", op, flow.maxSteps)}};
 }
 
 Json repair_white_pial_ids(const Json& a) {
   const std::string op = "repair_white_pial";
   const io::Inputs inputs{{"white", {text_argument(a, "white", op)}}, {"pial", {text_argument(a, "pial", op)}}};
-  return derived_ids("L-M29", inputs, repair_white_pial_parameters(a), "repair_white_pial 2", op);
+  return derived_ids("L-M29", inputs, repair_white_pial_parameters(a), "repair_white_pial 3", op);
 }
 
 Made repair_white_pial(const std::shared_ptr<cl::Manifold>& white, const std::shared_ptr<cl::Manifold>& pial, const Json& a) {
@@ -986,6 +988,7 @@ Made repair_white_pial(const std::shared_ptr<cl::Manifold>& white, const std::sh
     flow.least = parameters["least"].get<double>();
     flow.stepShare = parameters["step_share"].get<double>();
     flow.tolerance = parameters["tolerance"].get<double>();
+    flow.moveTolerance = parameters["move_tolerance"].get<double>();
     flow.maxSteps = parameters["max_steps"].get<std::int64_t>();
     repaired = geometry::surface_repair::repairWhitePial(pair.white, pair.pial, pair.faces, parameters["gap"].get<double>(), parameters["max_rounds"].get<std::int64_t>(),
                                                          smoothing, flow);
@@ -1241,7 +1244,20 @@ Betti homology_of(const std::shared_ptr<cl::Manifold>& manifold, const std::shar
       return {n > 0 ? 1 : 0, 0, 0, 0};   // a lattice of paths: one piece, no cycle, no cavity
     }
     if (*kind == "surface") {
-      const auto edges = array_if(manifold, "edges");
+      auto edges = array_if(manifold, "edges");
+      if (edges && !boundary) {   // edges that are exactly the distinct vertex pairs of the faces, in lexicographic order, are the faces' own: an ordinary triangulation (what the store writes), not an intrinsic one
+        const auto faces_of = array_if(manifold, "faces");
+        if (faces_of && edges->shape().size() == 2 && edges->shape()[1] == 2) {
+          const std::vector<std::int32_t> f = ints_of(*faces_of), e = ints_of(*edges);
+          std::set<std::pair<std::int32_t, std::int32_t>> pairs;
+          for (std::size_t t = 0; t + 2 < f.size(); t += 3)
+            for (int k = 0; k < 3; ++k) { const auto a = f[t + k], b = f[t + (k + 1) % 3]; pairs.insert({std::min(a, b), std::max(a, b)}); }
+          bool same = pairs.size() * 2 == e.size();
+          std::size_t at = 0;
+          for (auto it = pairs.begin(); same && it != pairs.end(); ++it, at += 2) same = e[at] == it->first && e[at + 1] == it->second;
+          if (same) edges = nullptr;
+        }
+      }
       if (boundary && !edges) throw std::invalid_argument(who + " has no named edges: its edges are those of its faces, so no boundary operator is given");
       if (edges && !boundary)
         throw std::invalid_argument(who + " names its edges (an intrinsic triangulation: two may join one pair of vertices, so its faces cannot say which): give `boundary`, its operator of cells 1 to 2");

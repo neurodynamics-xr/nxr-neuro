@@ -64,7 +64,7 @@ struct FlowForm {
     DataFit dataFit = DataFit::Auto;                    // Auto: Gauge for Connection, Triangle for Ambient
     Eigen::Vector3d frameAxis = Eigen::Vector3d::Ones();   // the tangent frames' reference axis (see rheomeTangentBasis)
 };
-/** The area-weighted unit vertex normals of a mesh (double positions). */
+/** The area-weighted unit vertex normals of a mesh (double positions): `nxr::geometry::vertexNormals` with the weight `area`. */
 spectral::RowMat3 rheomeVertexNormals(const spectral::RowMat3& positions, const spectral::FaceMat& faces);
 
 /** The embedded cotan Laplacian K (symmetrised, PSD) and the lumped Galerkin mass (row sums) of a mesh: the smoothness and the data weights of the optical flow. */

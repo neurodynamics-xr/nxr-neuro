@@ -3,6 +3,12 @@
 ## Unreleased (0.5.26 to 0.5.39)
 
 ### Added
+- THE NON-CROSSING FLOW'S STOPPING RULE (L-M29): `flowToward` and `repair_white_pial` take `move_tolerance` (a share of the mean edge, default 0.001, above 0): the flow ends after
+  the first step in which no vertex moved further than that, or when every vertex is on its target, or after `max_steps`. (`tolerance` served for this before and still says when
+  a vertex is on its target, counted in `reached`; both defaults are as before.) The result says whether the rule ended it (`settled`), the last step's largest move and the
+  barrier's wall time by phase (grid, pairs, rounds); the record is unchanged and the derivation text is `repair_white_pial 3`. The barrier's pair search and rounds take
+  their work in small units from one shared counter (an even load across threads whatever the crowding), and the rounds keep each pair's start distance instead of
+  computing it again every round.
 - THE MAKE `carry_by_transition` (L-M23, L-M25): what lies in a transition's from volume carried into its to volume: surfaces vertex by vertex through the
   affine (faces kept, in the to volume's coordinate system) and a field on the from lattice read at every voxel of the to lattice through the composed inverse
   (`interpolation` nearest or trilinear with no default, `fill`, and `level` for a mask). With register_affine's transition it carries a template's surfaces and

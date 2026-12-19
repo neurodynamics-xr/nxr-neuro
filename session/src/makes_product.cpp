@@ -68,11 +68,28 @@ MatrixXcd draws_of(const std::shared_ptr<cl::Field>& field, const std::string& o
   return out;
 }
 
-// the factored field behind a field on a product (refused when its values are not held factored)
-const pr::ProductField& factored_of(const std::shared_ptr<cl::Field>& field, const std::string& operation, const char* role) {
-  const auto source = std::dynamic_pointer_cast<const FactoredSource>(field->array("values"));
-  if (!source) refuse(operation, std::string("`") + role + "` (" + field->name() + ") is not held as the draws of a cross-spectrum (cross_spectrum makes one)");
-  return source->field();
+// the product field behind a field on a product: the draws it was made from (held factored, in this session), or, read back from the store, its stored values [n n] as a dense field
+// (the draws are not stored: the values are, as the first run wrote them; every operation reads either). The values are read whole: the field is stored whole.
+std::shared_ptr<const pr::ProductField> product_field_of(const std::shared_ptr<cl::Field>& field, const std::shared_ptr<cl::Manifold>& factor, const std::string& operation, const char* role) {
+  const auto values = field->array("values");
+  if (const auto source = std::dynamic_pointer_cast<const FactoredSource>(values)) return std::shared_ptr<const pr::ProductField>(source, &source->field());
+  const Json cells = factor->property("n_vertices");
+  const std::int64_t n = cells.is_number_integer() ? cells.get<std::int64_t>() : 0;
+  std::int64_t count = 1;
+  if (values)
+    for (const auto extent : values->shape()) count *= extent;
+  // a stored complex field's values are complex numbers, or their parts (real, imaginary) as io stores them: the same bytes
+  const std::string dtype = values ? values->dtype() : std::string();
+  const bool wide = dtype == "complex128" || dtype == "float64", parts = dtype == "float32" || dtype == "float64";
+  if (!values || !(wide || dtype == "complex64" || dtype == "float32") || n <= 0 || count != (parts ? 2 : 1) * n * n)
+    refuse(operation, std::string("`") + role + "` (" + field->name() + ") is not a cross-spectrum: complex values, one a pair of cells of its factor (cross_spectrum makes one)");
+  const auto bytes = values->read();
+  MatrixXcd dense(n, n);   // the product's cells in the first factor's fastest order: C(x, y) at x + n y
+  for (std::int64_t k = 0; k < n * n; ++k) {
+    if (wide) std::memcpy(&dense.data()[k], bytes.data() + 16 * static_cast<std::size_t>(k), 16);
+    else { std::complex<float> c; std::memcpy(&c, bytes.data() + 8 * static_cast<std::size_t>(k), 8); dense.data()[k] = std::complex<double>(c); }
+  }
+  return std::make_shared<const pr::ProductField>(pr::denseField({std::move(dense)}));
 }
 
 std::shared_ptr<cl::Field> on_product(const std::shared_ptr<cl::Field>& spectrum, const std::string& operation, std::shared_ptr<cl::Manifold>* factor) {
@@ -129,14 +146,19 @@ std::shared_ptr<cl::Field> spectrum_field(const std::shared_ptr<cl::Manifold>& o
 }  // namespace
 
 FactoredSource::FactoredSource(pr::ProductField field) : field_(std::move(field)), n_(field_.leftCells()), m_(field_.rightCells()) {
-  if (field_.storage != pr::ProductField::Storage::factored || field_.rest != 1 || field_.leftBasis.size() || field_.rightBasis.size())
-    throw std::invalid_argument("a factored source holds the draws of one cross-spectrum, on the cells themselves");
+  if (field_.rest != 1 || field_.leftBasis.size() || field_.rightBasis.size())
+    throw std::invalid_argument("a cross-spectrum source holds the draws (or the dense values) of one cross-spectrum, on the cells themselves");
 }
 
 std::vector<std::uint8_t> FactoredSource::read(const std::vector<std::int64_t>& start, const std::vector<std::int64_t>& stop) const {
   if (start.size() != 1 || stop.size() != 1) throw std::invalid_argument("a region of a cross-spectrum is a range of the product's cells");
   const std::int64_t k0 = start[0], k1 = stop[0];
   if (k0 < 0 || k1 > n_ * m_ || k1 < k0) throw std::invalid_argument("a region outside the cross-spectrum");
+  if (field_.storage == pr::ProductField::Storage::dense) {   // read back from the store: the values themselves
+    std::vector<std::uint8_t> dense(static_cast<std::size_t>(16 * (k1 - k0)));
+    for (std::int64_t k = k0; k < k1; ++k) { const std::complex<double> v = field_.values.front()(k % n_, k / n_); std::memcpy(dense.data() + 16 * static_cast<std::size_t>(k - k0), &v, 16); }
+    return dense;
+  }
   const MatrixXcd& l = field_.left;
   const MatrixXcd& r = field_.right.size() ? field_.right : field_.left;
   // the product's cells in the first factor's fastest order: cell k is (x, y) = (k mod n, k div n); C(x, y) = sum_s w_s l_s(x) conj(r_s(y)) summed for the cells asked for alone
@@ -254,7 +276,7 @@ Made swap_make(const Object& object, const Json& a) {
   std::shared_ptr<cl::Manifold> factor;
   on_product(spectrum, kSwap, &factor);
   Made made;
-  made.push_back(spectrum_field(factor, pr::swap(factored_of(spectrum, kSwap, "spectrum")), spectrum->name() + " swapped",
+  made.push_back(spectrum_field(factor, pr::swap(*product_field_of(spectrum, factor, kSwap, "spectrum")), spectrum->name() + " swapped",
                                 spectrum->property("unit").is_string() ? spectrum->property("unit").get<std::string>() : std::string(), ids["swapped"].get<std::string>()));
   return made;
 }
@@ -265,12 +287,13 @@ Made diagonal_make(const Object& object, const Json& a) {
   const auto spectrum = field_of(object(text_of(a, "spectrum", kDiagonal)), kDiagonal, "spectrum");
   std::shared_ptr<cl::Manifold> factor;
   on_product(spectrum, kDiagonal, &factor);
-  const pr::ProductField& c = factored_of(spectrum, kDiagonal, "spectrum");
+  const auto held = product_field_of(spectrum, factor, kDiagonal, "spectrum");
+  const pr::ProductField& c = *held;
   const MatrixXcd d = pr::diagonal(c);   // [n x 1]
   const std::string unit = spectrum->property("unit").is_string() ? spectrum->property("unit").get<std::string>() : std::string();
   const std::int64_t n = d.rows();
   Made made;
-  if (c.hermitian()) {
+  if (c.hermitian() || (c.storage == pr::ProductField::Storage::dense && pr::isHermitian(c, 1e-12))) {   // a dense one (read back) is Hermitian by its values
     std::vector<double> power(static_cast<std::size_t>(n));
     for (std::int64_t x = 0; x < n; ++x) power[static_cast<std::size_t>(x)] = d(x, 0).real();
     made.push_back(cl::Field::made(factor, cl::memory_source(std::move(power), {n}), spectrum->name() + " power", "scalar", unit, ids["power"].get<std::string>()));
@@ -295,7 +318,7 @@ Made current_make(const Object& object, const Json& a) {
   const std::int64_t e = static_cast<std::int64_t>(edges.size() / 2);
   Eigen::MatrixXd j;
   try {
-    j = pr::transverseDerivative(factored_of(spectrum, kCurrent, "spectrum"), edges);   // [E x 1]
+    j = pr::transverseDerivative(*product_field_of(spectrum, factor, kCurrent, "spectrum"), edges);   // [E x 1]
   } catch (const std::invalid_argument& err) {
     refuse(kCurrent, err.what());
   }
@@ -316,7 +339,8 @@ Made near_make(const Object& object, const Json& a) {
   std::shared_ptr<cl::Manifold> factor;
   on_product(spectrum, kNear, &factor);
   const std::vector<std::int32_t> edges = edges_of(factor, kNear);
-  const pr::ProductField& c = factored_of(spectrum, kNear, "spectrum");
+  const auto held = product_field_of(spectrum, factor, kNear, "spectrum");
+  const pr::ProductField& c = *held;
   std::vector<std::int32_t> list;
   try {
     list = pr::nearDiagonalPairs(c.leftCells(), edges, static_cast<int>(rings_of(a)));
@@ -348,7 +372,7 @@ Made gain_make(const Object& object, const Json& a) {
   const Eigen::VectorXd left = real_values_of(field_of(object(text_of(a, "left_gain", kGain)), kGain, "left_gain"), factor, kGain, "left_gain");
   const Eigen::VectorXd right = real_values_of(field_of(object(text_of(a, "right_gain", kGain)), kGain, "right_gain"), factor, kGain, "right_gain");
   pr::ProductField out;
-  try { out = pr::separableGain(factored_of(spectrum, kGain, "spectrum"), left, right); } catch (const std::invalid_argument& e) { refuse(kGain, e.what()); }
+  try { out = pr::separableGain(*product_field_of(spectrum, factor, kGain, "spectrum"), left, right); } catch (const std::invalid_argument& e) { refuse(kGain, e.what()); }
   Made made;
   made.push_back(spectrum_field(factor, std::move(out), spectrum->name() + " gained", spectrum->property("unit").is_string() ? spectrum->property("unit").get<std::string>() : std::string(),
                                 ids["gained"].get<std::string>()));
@@ -363,7 +387,7 @@ Made laplacian_make(const Object& object, const Json& a) {
   on_product(spectrum, kLaplacian, &factor);
   const Eigen::VectorXd lambda = real_values_of(field_of(object(text_of(a, "eigenvalues", kLaplacian)), kLaplacian, "eigenvalues"), factor, kLaplacian, "eigenvalues");
   pr::ProductField out;
-  try { out = pr::productLaplacian(factored_of(spectrum, kLaplacian, "spectrum"), lambda, lambda); } catch (const std::invalid_argument& e) { refuse(kLaplacian, e.what()); }
+  try { out = pr::productLaplacian(*product_field_of(spectrum, factor, kLaplacian, "spectrum"), lambda, lambda); } catch (const std::invalid_argument& e) { refuse(kLaplacian, e.what()); }
   Made made;
   made.push_back(spectrum_field(factor, std::move(out), spectrum->name() + " Laplacian", spectrum->property("unit").is_string() ? spectrum->property("unit").get<std::string>() : std::string(),
                                 ids["laplacian"].get<std::string>()));

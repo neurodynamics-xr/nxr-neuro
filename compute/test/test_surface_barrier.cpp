@@ -231,6 +231,24 @@ void flow_toward_targets() {
     CHECK_EQ(count(sm::outside(pialAfter, white.V, white.F)), pial.nV());
     CHECK(r.reached == white.nV());   // only the white (its own target) is reached
     CHECK(r.steps > 0 && r.steps < flow.maxSteps);
+    // THE STOPPING RULE: it ends by the rule (settled) once a step moves no vertex further than moveTolerance of the mean edge; a coarser tolerance ends it sooner, and
+    // a step limit below that leaves it unsettled at exactly that many steps
+    CHECK(r.settled);
+    sb::Flow coarse = flow;
+    coarse.moveTolerance = 0.05;
+    const auto c = sb::flowToward(start.V, start.F, target, coarse);
+    CHECK(c.settled && c.steps <= r.steps);
+    CHECK(c.largestMove <= 0.05 * meanEdge(start) || c.steps == 0);
+    sb::Flow capped = flow;
+    capped.maxSteps = 2;
+    const auto k = sb::flowToward(start.V, start.F, target, capped);
+    CHECK(!k.settled && k.steps == 2);
+    CHECK(k.gridSeconds > 0 && k.pairSeconds > 0);
+    sb::Flow bad = flow;
+    bad.moveTolerance = 0;
+    bool refused = false;
+    try { sb::flowToward(start.V, start.F, target, bad); } catch (const std::invalid_argument&) { refused = true; }
+    CHECK(refused);
   }
 }
 
@@ -271,12 +289,12 @@ void timing() {
   for (int k = 0; k < 2; ++k) {
     const auto t0 = std::chrono::steady_clock::now();
     const auto r = sb::limitStep(m.V, m.F, smooth);
-    std::printf("timing: smooth limitStep %.3f s, %lld pairs, %lld rounds, %lld held\n", std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(), (long long)r.pairs, (long long)r.rounds, (long long)r.held);
+    std::printf("timing: smooth limitStep %.3f s (grid %.3f, pairs %.3f, rounds %.3f), %lld exact distances, %lld pairs, %lld rounds, %lld held\n", std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(), r.gridSeconds, r.pairSeconds, r.roundSeconds, (long long)r.exactDistances, (long long)r.pairs, (long long)r.rounds, (long long)r.held);
   }
   for (int k = 0; k < 2; ++k) {
     const auto t0 = std::chrono::steady_clock::now();
     const auto r = sb::limitStep(m.V, m.F, step);
-    std::printf("timing: limitStep %.3f s, %lld pairs, %lld rounds\n", std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(), (long long)r.pairs, (long long)r.rounds);
+    std::printf("timing: limitStep %.3f s (grid %.3f, pairs %.3f, rounds %.3f), %lld exact distances, %lld pairs, %lld rounds\n", std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(), r.gridSeconds, r.pairSeconds, r.roundSeconds, (long long)r.exactDistances, (long long)r.pairs, (long long)r.rounds);
   }
 }
 
