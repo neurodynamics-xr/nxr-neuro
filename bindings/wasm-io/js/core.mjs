@@ -478,7 +478,7 @@ export function coreApi(M, NxrError) {
     /** the Hodge-Dirac eigensolve of a surface of one closed piece, made in the session: the made objects' ids in the result's arguments.made
      *  (line, eigenvalues, kinds, triangulation when no stored intrinsic is named, eigenvectors); options as the eigensolve definition states them */
     eigensolve(surface, options = {}) { return this.run('eigensolve', given({ surface: idOf(surface), ...options, intrinsic: options.intrinsic ? idOf(options.intrinsic) : null })); }
-    /** a parametric surface made on the CPU: the cells of `domain` ({lattice: {vertices, origin, spacing}} in coordinates u v, L-M26, or {icosahedral: {subdivisions}} on the
+    /** a parametric surface made on the CPU: the cells of `domain` ({lattice: {vertices, origin, spacing, periodic: [along u, along v]}} in coordinates u v, L-M26 (a periodic axis glues its last row to its first: both a torus, one a cylinder), or {icosahedral: {subdivisions}} on the
      *  unit sphere in coordinates x y z, L-M27) with positions given by three formulas of the domain's coordinates, evaluated once; its id in the result's arguments.made.surface */
     parametric(domain, positions, coordinate_system = null, name = null) { return this.run('parametric', given({ domain, positions, coordinate_system, name })); }
     /** a SLICE of a volume made in the session: the cells with `axis` (the name of one of the volume's axes) at voxel `index`; the made ids in the result's arguments.made:
@@ -514,6 +514,16 @@ export function coreApi(M, NxrError) {
      *  a level each, shapes of the shared gain library), `riesz_order` (0 the band, 1 the band and its Riesz parts, 2 the Riesz transform twice) and optionally `read_shape` (a finer lattice);
      *  the made ids in the result's arguments.made: band | even, odd_0..2 | h_00, h_11, h_22, h_01, h_02, h_12 (fields [voxels x levels]), levels and noise_gain */
     lattice_bank(spectrum, volume, members, riesz_order, read_shape = null) { return this.run('lattice_bank', given({ spectrum: idOf(spectrum), volume: idOf(volume), members, riesz_order, read_shape })); }
+    /** one member of the gain library applied to a field through a surface's stored eigenmodes (L-F02 through L-B05), made in the session: `field` (a scalar field on the surface's vertices,
+     *  [V] or [V x channels]), `eigenvalues`, `kinds` and `eigenvectors` (an eigensolve's made objects), `mass` (the vertex mass: exterior_calculus's hodge0 of the same triangulation), `shape`
+     *  (a real shape of lambda of the gain library) and its `parameters`; the analysis onto the exact modes and the constant, the gain at each eigenvalue and the synthesis are ONE
+     *  composed application on the coefficients; arguments.made.filtered is a field on the same surface */
+    eigenmode_gain(field, eigenvalues, kinds, eigenvectors, mass, shape, parameters = {}) { return this.run('eigenmode_gain', { field: idOf(field), eigenvalues: idOf(eigenvalues), kinds: idOf(kinds), eigenvectors: idOf(eigenvectors), mass: idOf(mass), shape, parameters }); }
+    /** a field of random values on a manifold's cells of `rank` (default 0), L-C04: `seed` (a whole number) and `distribution` ('normal' with mean 0 and standard_deviation 1, or 'uniform' with low 0 and
+     *  high 1; stated in `options`) have no default; the same seed and distribution make the same values in every copy; arguments.made.noise */
+    noise_field(manifold, seed, distribution, options = {}) { return this.run('noise_field', given({ manifold: idOf(manifold), seed, distribution, ...options })); }
+    /** a field that is `amplitude` (default 1) at the cell `cell` (no default) of the manifold's cells of `rank` (default 0) and 0 elsewhere, L-C04; arguments.made.delta */
+    delta_field(manifold, cell, options = {}) { return this.run('delta_field', given({ manifold: idOf(manifold), cell, ...options })); }
     /** the eigen-decomposition of a symmetric 3 x 3 field (L-P12) at every voxel and level: the six components as fields; arguments.made: largest, middle, smallest, direction_0..2 */
     lattice_symmetric_eigen(h_00, h_11, h_22, h_01, h_02, h_12) { return this.run('lattice_symmetric_eigen', { h_00: idOf(h_00), h_11: idOf(h_11), h_22: idOf(h_22), h_01: idOf(h_01), h_02: idOf(h_02), h_12: idOf(h_12) }); }
     /** the best level of a bank (L-P13) at every voxel: `score` [voxels x levels], `level_values`, `logarithmic` (no default); arguments.made: best, level (refined), index */

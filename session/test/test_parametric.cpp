@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <map>
 #include <set>
 #include <utility>
 
@@ -45,6 +46,12 @@ Counted counted(const std::vector<double>& p, const std::vector<std::int32_t>& f
 }
 std::shared_ptr<cl::Manifold> surface_of(Session& s, const Operation& op) {
   return std::dynamic_pointer_cast<cl::Manifold>(s.object(op.arguments["made"]["surface"].get<std::string>()));
+}
+bool refused_periodic(Session& s, const Json& arguments, const std::string& part) {
+  const Operation op = s.run("parametric", arguments);
+  const bool ok = op.result.rfind("refused", 0) == 0 && op.result.find(part) != std::string::npos;
+  if (!ok) std::printf("  wanted '%s', result: %s\n", part.c_str(), op.result.c_str());
+  return ok;
 }
 Json sphere_arguments(int subdivisions, const std::string& radius) {
   return {{"domain", {{"icosahedral", {{"subdivisions", subdivisions}}}}}, {"positions", Json::array({radius + "*x", radius + "*y", radius + "*z"})}};
@@ -140,6 +147,50 @@ int main() {
     CHECK(larger.arguments["made"]["surface"] != id && wider.arguments["made"]["surface"] != id);
     CHECK(lattice.arguments["made"]["surface"] == lattice_again.arguments["made"]["surface"] && lattice.arguments["made"]["surface"] != id);   // the defaults, stated or not
     CHECK(s.object(id) == surface_of(s, again) && surface_of(other, elsewhere)->id() == id);
+  }
+
+  // ── a periodic lattice (#419): both axes a torus with no boundary edge, one axis a cylinder with two boundary loops; not stated, the id is the unglued lattice's ──
+  {
+    const auto boundary_edges = [](const std::vector<std::int32_t>& f) {   // edges in one face only
+      std::map<std::pair<std::int32_t, std::int32_t>, int> uses;
+      for (std::size_t t = 0; t < f.size(); t += 3)
+        for (int k = 0; k < 3; ++k) ++uses[{std::min(f[t + k], f[t + (k + 1) % 3]), std::max(f[t + k], f[t + (k + 1) % 3])}];
+      std::int64_t n = 0;
+      for (const auto& e : uses) n += e.second == 1;
+      return n;
+    };
+    const double tau = 6.283185307179586;
+    const Operation torus = s.run("parametric", {{"domain", {{"lattice", {{"vertices", {8, 6}}, {"spacing", {tau / 8, tau / 6}}, {"periodic", {true, true}}}}}},
+                                                 {"positions", {"(3 + cos(v)) * cos(u)", "(3 + cos(v)) * sin(u)", "sin(v)"}}});
+    const Operation cylinder = s.run("parametric", {{"domain", {{"lattice", {{"vertices", {8, 6}}, {"spacing", {tau / 8, 1.0}}, {"periodic", {true, false}}}}}},
+                                                    {"positions", {"cos(u)", "sin(u)", "v"}}});
+    const Operation flat = s.run("parametric", {{"domain", {{"lattice", {{"vertices", {8, 6}}, {"periodic", {false, false}}}}}}, {"positions", {"u", "v", "0"}}});
+    const Operation plain = s.run("parametric", {{"domain", {{"lattice", {{"vertices", {8, 6}}}}}}, {"positions", {"u", "v", "0"}}});
+    CHECK(torus.applied() && cylinder.applied() && flat.applied() && plain.applied());
+    if (torus.applied() && cylinder.applied() && flat.applied() && plain.applied()) {
+      const auto t = surface_of(s, torus), c = surface_of(s, cylinder);
+      const auto tp = values_of<double>(*t->array("positions")), cp = values_of<double>(*c->array("positions"));
+      const auto tf = values_of<std::int32_t>(*t->array("faces")), cf = values_of<std::int32_t>(*c->array("faces"));
+      CHECK(t->property("n_vertices") == 48 && t->property("n_faces") == 96 && boundary_edges(tf) == 0 && counted(tp, tf).euler() == 0);
+      CHECK(t->property("betti") == Json::array({1, 2, 1}));
+      CHECK(c->property("n_vertices") == 48 && c->property("n_faces") == 80 && boundary_edges(cf) == 2 * 8 && counted(cp, cf).euler() == 0);   // two loops of eight edges
+      CHECK(c->property("betti") == Json::array({1, 1, 0}));
+      CHECK(flat.arguments["made"]["surface"] == plain.arguments["made"]["surface"]);   // all-false is the default: the same id
+      CHECK(torus.arguments["made"]["surface"] != cylinder.arguments["made"]["surface"]);
+      double outward = 0;   // every face still faces out of the torus's tube
+      for (std::size_t q = 0; q < tf.size(); q += 3) {
+        const double* a = &tp[3 * tf[q]];
+        const double* b = &tp[3 * tf[q + 1]];
+        const double* d = &tp[3 * tf[q + 2]];
+        const double u[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]}, w[3] = {d[0] - a[0], d[1] - a[1], d[2] - a[2]};
+        const double n[3] = {u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]};
+        const double cx = (a[0] + b[0] + d[0]) / 3, cy = (a[1] + b[1] + d[1]) / 3, rho = std::sqrt(cx * cx + cy * cy);
+        outward += (n[0] * (cx - 3 * cx / rho) + n[1] * (cy - 3 * cy / rho) + n[2] * ((a[2] + b[2] + d[2]) / 3)) <= 0;
+      }
+      CHECK(outward == 0);
+    }
+    CHECK(refused_periodic(s, {{"domain", {{"lattice", {{"vertices", {2, 6}}, {"periodic", {true, false}}}}}}, {"positions", {"u", "v", "0"}}}, "at least three vertices"));
+    CHECK(refused_periodic(s, {{"domain", {{"lattice", {{"vertices", {4, 6}}, {"periodic", {true}}}}}}, {"positions", {"u", "v", "0"}}}, "two booleans"));
   }
 
   // ── what makes no manifold is refused, with the reason ──

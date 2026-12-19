@@ -4,7 +4,7 @@
 //   triangulated lattice      a rectangle of `vertices_u` by `vertices_v` vertices in coordinates u v (vertex (i, j) at origin + (i spacing_u, j spacing_v), i
 //                             fastest); every grid square is split by its diagonal from its (i, j) corner to its (i + 1, j + 1) corner into two triangles that
 //                             face +z when the positions are (u, v, 0) and the spacings are positive. 2 (vertices_u - 1)(vertices_v - 1) triangles, Euler
-//                             characteristic 1 (a disc).
+//                             characteristic 1 (a disc); periodic along an axis (an option) the last row wraps to the first.
 //   icosahedral subdivision   an icosahedron with every triangle split in four `subdivisions` times, every vertex on the unit sphere, in coordinates x y z
 //                             (the point on the sphere): 10 * 4^subdivisions + 2 vertices, 20 * 4^subdivisions triangles, Euler characteristic 2, outward-facing
 //                             triangles. The vertices keep the order the splitting gives them: the icosahedron's twelve, then each triangle's three edge
@@ -31,6 +31,9 @@ inline constexpr int kMaxIcosahedralSubdivisions = 9;
 inline constexpr std::int64_t kMaxLatticeVertices = 100000000;
 
 TriangulatedDomain icosahedral_subdivision(int subdivisions);
-TriangulatedDomain triangulated_lattice(std::int64_t vertices_u, std::int64_t vertices_v, double origin_u, double origin_v, double spacing_u, double spacing_v);
+/** `periodic_u` / `periodic_v` (L-M26, off by default: an existing caller's cells are unchanged) glue the last vertex row of that axis to the first: the axis then has
+ *  `vertices` DISTINCT vertices (at least three), the last square of the axis wraps to vertex 0 (so the period in coordinates is vertices * spacing), and no edge
+ *  of that axis's ends is a boundary: periodic in both axes is a closed torus (Euler characteristic 0), in one a cylinder (two boundary loops). */
+TriangulatedDomain triangulated_lattice(std::int64_t vertices_u, std::int64_t vertices_v, double origin_u, double origin_v, double spacing_u, double spacing_v, bool periodic_u = false, bool periodic_v = false);
 
 }  // namespace nxr::geometry::domain

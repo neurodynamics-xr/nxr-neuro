@@ -1,6 +1,6 @@
 # session/: the session (nxr_session: the grid of a stored manifold, io's classes and task API, the pipelines' face). The grid itself is compute's (the grid grouping).
 # Above compute and io, as the command line and the bindings are (ARCHITECTURE.md, the dependency table, amended 2026-12-11).
-add_library(nxr_session STATIC src/grid_of.cpp src/filterbank_of.cpp src/session.cpp src/navigation.cpp src/objects.cpp src/replica.cpp src/description.cpp src/cpu_engine.cpp src/makes.cpp src/makes_lattice.cpp src/makes_views.cpp src/makes_product.cpp src/makes_volume.cpp src/makes_surface_fit.cpp src/distance_selection.cpp src/pipeline.cpp src/stored_composition.cpp)
+add_library(nxr_session STATIC src/grid_of.cpp src/filterbank_of.cpp src/session.cpp src/navigation.cpp src/objects.cpp src/replica.cpp src/description.cpp src/cpu_engine.cpp src/makes.cpp src/makes_lattice.cpp src/makes_views.cpp src/makes_product.cpp src/makes_runtime.cpp src/makes_volume.cpp src/makes_surface_fit.cpp src/distance_selection.cpp src/pipeline.cpp src/stored_composition.cpp)
 target_include_directories(nxr_session PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(nxr_session PUBLIC nxr_compute nxr_io_classes PRIVATE nxr_pipelines)
 
@@ -80,6 +80,9 @@ if(NXR_NEURO_BUILD_TESTS)
   add_executable(test_make_operators test/test_make_operators.cpp)
   target_link_libraries(test_make_operators PRIVATE nxr_session nxr_pipelines)
   add_test(NAME test_make_operators COMMAND test_make_operators)
+  add_executable(test_make_runtime test/test_make_runtime.cpp)
+  target_link_libraries(test_make_runtime PRIVATE nxr_session nxr_pipelines)
+  add_test(NAME test_make_runtime COMMAND test_make_runtime)
   add_executable(test_parametric test/test_parametric.cpp)
   target_link_libraries(test_parametric PRIVATE nxr_session nxr_pipelines)
   add_test(NAME test_parametric COMMAND test_parametric)

@@ -6,6 +6,7 @@
 #include "nxr/session/stored_composition.h"
 #include "makes_views.h"
 #include "makes_product.h"
+#include "makes_runtime.h"
 #include "makes_volume.h"
 #include "makes_surface_fit.h"
 
@@ -185,6 +186,9 @@ Operation Session::propose(std::string name, Json arguments) const {
     }
     if (makes::is_product_make(op.name)) {   // a field on a product M x M (makes_product.h): the same inputs make the same objects
       try { Json given = op.arguments; given.erase("made"); op.arguments["made"] = makes::product_ids(op.name, given); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
+    }
+    if (makes::is_runtime_make(op.name)) {   // a runtime field (makes_runtime.h): the same inputs and options make the same objects
+      try { Json given = op.arguments; given.erase("made"); op.arguments["made"] = makes::runtime_ids(op.name, given); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
     }
     if (makes::is_volume_make(op.name)) {   // a volume complex's calculus (makes_volume.h): the same mesh, conductivity and metric make the same objects
       try { Json given = op.arguments; given.erase("made"); op.arguments["made"] = makes::volume_ids(op.name, given); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
@@ -801,6 +805,18 @@ bool Session::dispatch(const Operation& op, State& s) {
     for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
     if (held) return false;
     for (auto& m : makes::product_make(n, [this](const std::string& id) { return object(id); }, a)) put_made(std::move(m));
+    return false;
+  }
+  if (makes::is_runtime_make(n)) {   // a runtime field: the objects it reads are found by id in this copy
+    const Json ids = a.value("made", Json::object());
+    if (ids.empty()) {
+      (void)makes::runtime_ids(n, a);   // arguments that do not fit are refused here with their reason (std::invalid_argument)
+      throw Refused(n + ": its made objects have no ids (propose it)");
+    }
+    bool held = true;   // the same inputs made them before, or the sequencer's echo brought them
+    for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
+    if (held) return false;
+    for (auto& m : makes::runtime_make(n, [this](const std::string& id) { return object(id); }, a)) put_made(std::move(m));
     return false;
   }
   if (makes::is_volume_make(n)) {   // a volume complex's calculus: the objects it reads are found by id in this copy

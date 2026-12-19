@@ -96,6 +96,7 @@ const std::vector<OperationDeclaration> kLibrary = {
     {"C++", "lattice_bank", "session/src/makes_lattice.cpp"},
     {"C++", "applyGain", "compute/include/nxr/geometry/lattice_spectrum.h"},
     {"C++", "lattice_gain", "session/src/makes_lattice.cpp"},
+    {"C++", "eigenmode_gain", "session/src/makes_runtime.cpp"},
     {"WebGPU", "LiveEffects", ""},
     {"TS CPU", "waveField / deviceWave", ""},
     {"C++", "chebyshev", "compute/include/nxr/signal/graphtransforms.h"},

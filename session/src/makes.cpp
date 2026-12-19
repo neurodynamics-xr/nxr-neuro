@@ -3,6 +3,7 @@
 #include "makes_lattice.h"
 #include "makes_views.h"
 #include "makes_product.h"
+#include "makes_runtime.h"
 #include "makes_volume.h"
 #include "makes_surface_fit.h"
 
@@ -112,6 +113,7 @@ std::vector<std::string> roles(const std::string& operation, const Json& argumen
   if (is_lattice_make(operation)) return lattice_roles(operation, arguments);
   if (is_view_make(operation)) return view_roles(operation, arguments);
   if (is_product_make(operation)) return product_roles(operation, arguments);
+  if (is_runtime_make(operation)) return runtime_roles(operation, arguments);
   if (is_volume_make(operation)) return volume_roles(operation, arguments);
   if (is_surface_fit_make(operation)) return surface_fit_roles(operation, arguments);
   if (operation == "filterbank_design") {
@@ -414,7 +416,14 @@ Domain domain_of(const Json& a) {
       throw std::invalid_argument(std::string(kParametric) + "the lattice's `vertices` is [vertices along u, vertices along v]");
     const std::int64_t nu = whole_in(d["vertices"][0], "the lattice's vertices along u"), nv = whole_in(d["vertices"][1], "the lattice's vertices along v");
     const auto origin = pair_in(d, "origin", {0.0, 0.0}), spacing = pair_in(d, "spacing", {1.0, 1.0});
-    return {kind, "L-M26", Json{{"vertices", Json::array({nu, nv})}, {"origin", Json::array({origin[0], origin[1]})}, {"spacing", Json::array({spacing[0], spacing[1]})}}};
+    Json stated{{"vertices", Json::array({nu, nv})}, {"origin", Json::array({origin[0], origin[1]})}, {"spacing", Json::array({spacing[0], spacing[1]})}};
+    if (d.contains("periodic")) {   // stated only when asked, so a lattice made without it keeps its id: [u, v] true glues that axis's last row to its first (the axis keeps `vertices` distinct vertices; the period is vertices * spacing)
+      const Json& p = d["periodic"];
+      if (!p.is_array() || p.size() != 2 || !p[0].is_boolean() || !p[1].is_boolean())
+        throw std::invalid_argument(std::string(kParametric) + "the lattice's `periodic` is two booleans [along u, along v], not " + p.dump());
+      if (p[0].get<bool>() || p[1].get<bool>()) stated["periodic"] = p;
+    }
+    return {kind, "L-M26", stated};
   }
   if (kind == "icosahedral") {
     if (!d.contains("subdivisions")) throw std::invalid_argument(std::string(kParametric) + "the icosahedral domain's `subdivisions` is required");
@@ -499,7 +508,8 @@ Made parametric(const Json& a) {
   if (d.kind == "lattice") {
     const Json& s = d.stated;
     cells = geometry::domain::triangulated_lattice(s["vertices"][0].get<std::int64_t>(), s["vertices"][1].get<std::int64_t>(), s["origin"][0].get<double>(), s["origin"][1].get<double>(),
-                                                   s["spacing"][0].get<double>(), s["spacing"][1].get<double>());
+                                                   s["spacing"][0].get<double>(), s["spacing"][1].get<double>(),
+                                                   s.contains("periodic") && s["periodic"][0].get<bool>(), s.contains("periodic") && s["periodic"][1].get<bool>());
   } else {
     const auto k = d.stated["subdivisions"].get<std::int64_t>();
     if (k < 0 || k > geometry::domain::kMaxIcosahedralSubdivisions)

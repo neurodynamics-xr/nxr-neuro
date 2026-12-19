@@ -243,7 +243,7 @@ export declare class Session {
    *  triangulated lattice (L-M26, coordinates u v; origin [0, 0] and spacing [1, 1] by default) or an icosahedral subdivision of the unit sphere (L-M27, coordinates x y z);
    *  `positions`: the formulas of x, y and z of the coordinate system (a sphere of radius 50: `['50*x', '50*y', '50*z']`). The same domain and formulas make the same
    *  id, `arguments.made.surface` */
-  parametric(domain: { lattice: { vertices: [number, number]; origin?: [number, number]; spacing?: [number, number] } } | { icosahedral: { subdivisions: number } },
+  parametric(domain: { lattice: { vertices: [number, number]; origin?: [number, number]; spacing?: [number, number]; periodic?: [boolean, boolean] } } | { icosahedral: { subdivisions: number } },
              positions: [string, string, string], coordinate_system?: string | { name: string; unit?: 'm' | 'mm' } | null, name?: string | null): Applied;
   /** a slice of a volume, made in the session: the cells with `axis` (one of the volume's axes' names) at voxel `index`. `arguments.made`: `first_line` and `second_line`
    *  (the remaining factor lines, the later axis first), `manifold` (their product placed in millimetres: its `slice_of` and `placement`) and `operator` (a `restriction`,
@@ -280,6 +280,15 @@ export declare class Session {
    *  shared gain library with its parameters and a multiplier, no default), `riesz_order` (no default: 0 the band, 1 the band and its three Riesz parts, 2 the Riesz transform twice) and
    *  optionally `read_shape` (a finer lattice). `arguments.made`: band | even, odd_0..2 | h_00, h_11, h_22, h_01, h_02, h_12 (fields of [voxels x levels]), levels, noise_gain */
   lattice_bank(spectrum: Field | string, volume: Manifold | string, members: Array<{ shape: string; parameters?: Record<string, number>; multiplier: number }>, riesz_order: 0 | 1 | 2, read_shape?: [number, number, number] | null): Applied;
+  /** one member of the gain library applied to a field through a surface's stored eigenmodes (L-F02 through L-B05): `field` (scalar, on the surface's vertices, [V] or [V x channels]), an eigensolve's
+   *  `eigenvalues`, `kinds` and `eigenvectors`, `mass` (exterior_calculus's hodge0 of the same triangulation), `shape` (a real shape of lambda) and its `parameters`; analysis, gain and synthesis are one
+   *  composed application on the coefficients. `arguments.made.filtered`: a field on the same surface */
+  eigenmode_gain(field: Field | string, eigenvalues: Field | string, kinds: Field | string, eigenvectors: Operator | string, mass: Operator | string, shape: string, parameters?: Record<string, number>): Applied;
+  /** a field of random values on a manifold's cells of `rank` (default 0), L-C04; `seed` and `distribution` have no default; the same seed and distribution make the same values in every copy.
+   *  normal: mean (0), standard_deviation (1); uniform: low (0), high (1). `arguments.made.noise` */
+  noise_field(manifold: Manifold | string, seed: number, distribution: 'normal' | 'uniform', options?: { rank?: number; mean?: number; standard_deviation?: number; low?: number; high?: number; name?: string }): Applied;
+  /** a field that is `amplitude` (default 1) at cell `cell` of the manifold's cells of `rank` (default 0) and 0 elsewhere, L-C04. `arguments.made.delta` */
+  delta_field(manifold: Manifold | string, cell: number, options?: { rank?: number; amplitude?: number; name?: string }): Applied;
   /** the eigen-decomposition of a symmetric 3 x 3 field (L-P12) at every voxel and level; `arguments.made`: largest, middle, smallest, direction_0..2 (the largest's unit eigenvector) */
   lattice_symmetric_eigen(h_00: Field | string, h_11: Field | string, h_22: Field | string, h_01: Field | string, h_02: Field | string, h_12: Field | string): Applied;
   /** the best level of a bank (L-P13) at every voxel; `arguments.made`: best, level (refined by a parabola, on the logarithm when `logarithmic`), index */

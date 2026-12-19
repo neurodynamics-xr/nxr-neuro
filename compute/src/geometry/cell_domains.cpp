@@ -51,9 +51,11 @@ TriangulatedDomain icosahedral_subdivision(int subdivisions) {
   return m;
 }
 
-TriangulatedDomain triangulated_lattice(std::int64_t vertices_u, std::int64_t vertices_v, double origin_u, double origin_v, double spacing_u, double spacing_v) {
+TriangulatedDomain triangulated_lattice(std::int64_t vertices_u, std::int64_t vertices_v, double origin_u, double origin_v, double spacing_u, double spacing_v, bool periodic_u, bool periodic_v) {
   if (vertices_u < 2 || vertices_v < 2)
     throw std::invalid_argument("triangulated lattice: at least two vertices along u and along v, not " + std::to_string(vertices_u) + " by " + std::to_string(vertices_v));
+  if ((periodic_u && vertices_u < 3) || (periodic_v && vertices_v < 3))
+    throw std::invalid_argument("triangulated lattice: a periodic axis has at least three vertices (the last square wraps to the first row), not " + std::to_string(periodic_u ? vertices_u : vertices_v));
   if (vertices_u > kMaxLatticeVertices || vertices_v > kMaxLatticeVertices || vertices_u * vertices_v > kMaxLatticeVertices)
     throw std::invalid_argument("triangulated lattice: " + std::to_string(vertices_u) + " by " + std::to_string(vertices_v) + " vertices are too many (at most " + std::to_string(kMaxLatticeVertices) + ")");
   if (!std::isfinite(origin_u) || !std::isfinite(origin_v)) throw std::invalid_argument("triangulated lattice: the origin is two finite numbers");
@@ -66,10 +68,11 @@ TriangulatedDomain triangulated_lattice(std::int64_t vertices_u, std::int64_t ve
       m.points.push_back(origin_u + static_cast<double>(i) * spacing_u);
       m.points.push_back(origin_v + static_cast<double>(j) * spacing_v);
     }
-  m.faces.reserve(6 * static_cast<std::size_t>((vertices_u - 1) * (vertices_v - 1)));
-  const auto at = [&](std::int64_t i, std::int64_t j) { return static_cast<std::int32_t>(j * vertices_u + i); };
-  for (std::int64_t j = 0; j + 1 < vertices_v; ++j)
-    for (std::int64_t i = 0; i + 1 < vertices_u; ++i)
+  const std::int64_t squares_u = periodic_u ? vertices_u : vertices_u - 1, squares_v = periodic_v ? vertices_v : vertices_v - 1;
+  m.faces.reserve(6 * static_cast<std::size_t>(squares_u * squares_v));
+  const auto at = [&](std::int64_t i, std::int64_t j) { return static_cast<std::int32_t>((j % vertices_v) * vertices_u + (i % vertices_u)); };   // a periodic axis wraps its last square to row 0
+  for (std::int64_t j = 0; j < squares_v; ++j)
+    for (std::int64_t i = 0; i < squares_u; ++i)
       for (const std::int32_t v : {at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j), at(i + 1, j + 1), at(i, j + 1)}) m.faces.push_back(v);
   return m;
 }
