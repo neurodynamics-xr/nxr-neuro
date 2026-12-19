@@ -13,7 +13,7 @@
 # (sliding both banks barely changes it); the point spread is fixed here, not fitted.
 #
 # Stored: {white_left}_fit, {pial_left}_fit, {white_right}_fit, {pial_right}_fit (surfaces), {pial_left}_fit_gap, {pial_right}_fit_gap (mm, on the fitted pials),
-# {pial_*}_fit_crossing and {pial_*}_fit_white_crossing (1 on a pial face crossing its own surface, or the white); each step's record and numbers kept with it.
+# {white_*}_fit_pass1 and _pass2, {pial_*}_fit_pass1 and _pass2 (the surfaces after the first and the second fit); {pial_*}_fit_crossing and {pial_*}_fit_white_crossing (1 on a pial face crossing its own surface, or the white); each step's record and numbers kept with it.
 #
 #   nxr-neuro run surface_fit --dataset <folder> --subject sub-01 --image T1 --white-left lh_white --pial-left lh_pial --white-right rh_white --pial-right rh_pial [--weights mask]
 pipeline: surface_fit
@@ -201,6 +201,15 @@ outputs:
   pial_left_fit:   {kind: manifold, type: surface, name: "{pial_left}_fit", derived_from: pial_left.manifold.0}
   white_right_fit: {kind: manifold, type: surface, name: "{white_right}_fit", derived_from: white_right.manifold.0}
   pial_right_fit:  {kind: manifold, type: surface, name: "{pial_right}_fit", derived_from: pial_right.manifold.0}
+  # the surfaces after the first and the second fit, kept so that what each pass moved can be read
+  white_left_1: {kind: manifold, type: surface, name: "{white_left}_fit_pass1", derived_from: white_left.manifold.0}
+  pial_left_1: {kind: manifold, type: surface, name: "{pial_left}_fit_pass1", derived_from: pial_left.manifold.0}
+  white_right_1: {kind: manifold, type: surface, name: "{white_right}_fit_pass1", derived_from: white_right.manifold.0}
+  pial_right_1: {kind: manifold, type: surface, name: "{pial_right}_fit_pass1", derived_from: pial_right.manifold.0}
+  white_left_2: {kind: manifold, type: surface, name: "{white_left}_fit_pass2", derived_from: white_left.manifold.0}
+  pial_left_2: {kind: manifold, type: surface, name: "{pial_left}_fit_pass2", derived_from: pial_left.manifold.0}
+  white_right_2: {kind: manifold, type: surface, name: "{white_right}_fit_pass2", derived_from: white_right.manifold.0}
+  pial_right_2: {kind: manifold, type: surface, name: "{pial_right}_fit_pass2", derived_from: pial_right.manifold.0}
   gap_left:        {kind: field, kind_name: facing gap, name: "{pial_left}_fit_gap", on: pial_left_fit}
   gap_right:       {kind: field, kind_name: facing gap, name: "{pial_right}_fit_gap", on: pial_right_fit}
   crossing_left:          {kind: field, kind_name: self crossing, name: "{pial_left}_fit_crossing", on: pial_left_fit}
