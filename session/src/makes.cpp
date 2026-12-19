@@ -259,7 +259,10 @@ Made eigensolve(const std::shared_ptr<cl::Manifold>& surface, const std::shared_
     for (std::vector<double>* part : {&h.eigenvectors, &h.forms1, &h.forms2}) { for (const double x : *part) stacked.push_back(static_cast<float>(x)); std::vector<double>().swap(*part); }
     values = cl::memory_source(std::move(stacked), {N, K});
   }
-  made.push_back(cl::Operator::made(line, to, std::move(values), stem + "_eigenvectors", "0", "0+1+2", "scalar", id_of(a, "eigenvectors")));
+  // the solved spectrum's ends (lambda = mu^2, as the pipeline's eigensolve records them): the made modes' basis and gain coverage read the largest from here (#402)
+  const auto ends = std::minmax_element(h.mu.begin(), h.mu.end(), [](double x, double y) { return std::abs(x) < std::abs(y); });
+  const Json producer = h.mu.empty() ? Json() : Json{{"eigenvalue_range", Json{{"smallest", *ends.first * *ends.first}, {"largest", *ends.second * *ends.second}}}};
+  made.push_back(cl::Operator::made(line, to, std::move(values), stem + "_eigenvectors", "0", "0+1+2", "scalar", id_of(a, "eigenvectors"), producer));
   return made;
 }
 

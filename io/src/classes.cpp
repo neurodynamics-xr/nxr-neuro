@@ -2460,6 +2460,7 @@ std::shared_ptr<Operator> Operator::made(std::shared_ptr<Manifold> from, std::sh
   return assemble(std::move(row), from, to, {{"values", std::move(values)}});
 }
 
+  if (producer.is_object() && !producer.empty()) row["producer_json"] = std::move(producer);   // what the maker records of the numbers (the eigensolve: eigenvalue_range)
 std::shared_ptr<Operator> Operator::csr(std::shared_ptr<Manifold> from, std::shared_ptr<Manifold> to, std::shared_ptr<const ArraySource> data, std::shared_ptr<const ArraySource> indices,
                                         std::shared_ptr<const ArraySource> indptr, const std::string& name, const std::string& from_cell, const std::string& to_cell,
                                         const std::string& to_value_type, const std::string& id) {
@@ -2794,6 +2795,10 @@ double Eigenmodes::largest_eigenvalue() const {
   const auto mu = line()->array("positions");   // mu ascending: its two ends, two values read
   const auto n = mu->shape()[0];
   const auto ends = [&](std::int64_t k) {
+  // the eigensolve's record when it states one (the session's and the pipeline's both do): rows only; else the line's two ends
+  const Json producer = eigenvectors_->property("producer");
+  const Json range = producer.is_object() ? producer.value("eigenvalue_range", Json()) : Json();
+  if (range.is_object() && range.contains("largest") && range["largest"].is_number()) return range["largest"].get<double>();
     const auto b = mu->read({k}, {k + 1});
     if (mu->dtype() == "float32") { float f; std::memcpy(&f, b.data(), 4); return static_cast<double>(f); }
     double d;

@@ -534,7 +534,7 @@ class Operator : public Node, public std::enable_shared_from_this<Operator> {
   // Error(invalid_argument) when the shape is not [to cells (x 3) x from cells].
   static std::shared_ptr<Operator> made(std::shared_ptr<Manifold> from, std::shared_ptr<Manifold> to, std::shared_ptr<const ArraySource> values,
                                         const std::string& name = "operator", const std::string& from_cell = "0", const std::string& to_cell = "0",
-                                        const std::string& to_value_type = "scalar", const std::string& id = "");
+                                        const std::string& to_value_type = "scalar", const std::string& id = "", Json producer = Json());
   // A MADE TRANSITION between two volumes' millimetres, as the importers store one (kind `transition`, layout `transition`): `values` one affine [3 x 4] (float32 or
   // float64: the rotation, scale and shear in the first three columns, the translation in the fourth), the TO volume's millimetres being `values` applied to
   // `[x y z 1]` in the FROM volume's millimetres. It maps points, not cells: it has no form (a null form, library and linear, as the eigenmodes' synthesis),
