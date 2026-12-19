@@ -76,7 +76,6 @@ struct Pair {
   std::array<std::int32_t, 4> q;
   std::uint8_t kind;
   double d0;                       // the pair's distance at the start (fixed: the rounds change the shares, not the start)
-  double floorAccept, floorStop;   // the floor every share keeps; the floor a pair stopped short is stopped at (above it)
 };
 
 double distance(std::uint8_t kind, const std::array<V3, 4>& x) {
@@ -124,6 +123,13 @@ double floorOf(double d0, const Options& o, double reach, double least) {
   return std::min(f, 0.5 * reach);
 }
 
+// the floor every share keeps, and the floor a pair stopped short is stopped at (above it), of a pair at distance d0 (computed where used: not stored in the pair list)
+struct Floors { double accept, stop; };
+Floors floorsOf(double d0, const Options& o, double reach, double least) {
+  const double accept = floorOf(d0, o, reach, least);
+  return {accept, accept + kStopBack * (d0 - accept)};
+}
+
 // THE PAIR SEARCH. Each step costs, for m points, edges and faces (about 6 a vertex) and the step's reach r:
 //   the grid      O(m) boxes and O(m c) memberships, c the cells a box covers (a box: the item swept by its whole step, inflated by half the floor a pair of it can have, at most r / 4 on each side, so two items
 //                 that can come within r / 2 of each other, the largest floor, share a cell); one counting sort, cells of side r
@@ -133,10 +139,11 @@ double floorOf(double d0, const Options& o, double reach, double least) {
 //                 vertices do not move falls by nothing and is never kept
 //   the rounds    each active pair's time on its path (conservative advancement), the shares lowered, only the pairs touching a lowered vertex tested again;
 //                 every loop over pairs and items on the process's threads, the grid's counting sort the one serial pass
-// Memory: the boxes and cell ranges (96 bytes an item), the memberships (4 bytes each) and the pairs (40 bytes each).
+// Memory: the boxes and cell ranges (96 bytes an item), the memberships (4 bytes each) and the pairs (32 bytes each).
 struct Grid {
   std::int32_t n = 0, ne = 0, nf = 0;
   std::vector<std::array<double, 6>> box;
+  std::vector<std::uint8_t> moves;   // 1 where an item has a vertex with a step: a pair of two items that do not move is never kept
   std::vector<std::array<std::int64_t, 6>> range;
   std::array<std::int64_t, 3> cells{};
   std::vector<std::int64_t> start;
@@ -160,6 +167,7 @@ Grid buildGrid(const std::vector<double>& P, const std::vector<std::int32_t>& F,
   g.ne = static_cast<std::int32_t>(top.edges.size());
   const std::int64_t items = std::int64_t(g.n) + g.ne + g.nf;
   g.box.resize(static_cast<std::size_t>(items));
+  g.moves.assign(static_cast<std::size_t>(items), 0);
   // an item's box is inflated by half of the floor any pair of it can have: a kept pair has d0 - sep < fall / share, so its floor is under
   // sep + ((1 - share) / share) fall + least, and fall (the most the pair's distance can fall) is under the sum of the two items' largest steps U; so the item takes
   // (sep + least) / 2 + ((1 - share) / share) U, and the two of a pair together cover the pair's floor. Capped at a quarter of the reach (no floor exceeds half of it).
@@ -184,6 +192,7 @@ Grid buildGrid(const std::vector<double>& P, const std::vector<std::int32_t>& F,
       else if (i < g.n + g.ne) for (const std::int32_t v : top.edges[static_cast<std::size_t>(i - g.n)]) grow(v);
       else for (std::size_t k = 0; k < 3; ++k) grow(F[3 * static_cast<std::size_t>(i - g.n - g.ne) + k]);
       const double half = std::min(0.25 * reach, 0.5 * (separation + least) + c * largest);
+      g.moves[static_cast<std::size_t>(i)] = largest > 0;
       for (std::size_t a = 0; a < 3; ++a) { b[a] -= half; b[3 + a] += half; }
     }
   });
@@ -271,9 +280,8 @@ struct Consider {
     ++counts[static_cast<std::size_t>(worker)].exact;
     const double d0 = distance(kind, x);
     if (!(d0 > 0)) return;   // touching or crossing at the start: nothing a limit on the step can keep
-    const double floorAccept = floorOf(d0, o, reach, least);
-    if (!(d0 - fall < floorAccept)) return;
-    into.push_back({q, kind, d0, floorAccept, floorAccept + kStopBack * (d0 - floorAccept)});
+    if (!(d0 - fall < floorOf(d0, o, reach, least))) return;
+    into.push_back({q, kind, d0});
   }
 };
 
@@ -307,6 +315,7 @@ std::vector<Pair> allPairs(const Grid& g, const std::vector<std::int32_t>& F, co
     const std::int64_t edgesFrom = std::lower_bound(first + s0, first + e0, g.n) - first;
     const std::int64_t facesFrom = std::lower_bound(first + edgesFrom, first + e0, g.n + g.ne) - first;
     const auto test = [&](std::int32_t a, std::int32_t b) {
+      if (!(g.moves[static_cast<std::size_t>(a)] | g.moves[static_cast<std::size_t>(b)])) return;
       if (!formPair(g, F, top, a, b) || !g.overlap(a, b) || g.firstShared(a, b) != c) return;
       std::uint8_t kind = 0;
       const std::array<std::int32_t, 4> q = pairOf(g, F, top, a, b, kind);
@@ -322,7 +331,7 @@ std::vector<Pair> allPairs(const Grid& g, const std::vector<std::int32_t>& F, co
 
 // the rounds: each active pair's time on the shares' path; the shares lowered (each vertex the least its pairs allow); the pairs touching a lowered vertex tested
 // again; after `maxRounds` the vertices of unresolved pairs held still. Returns the rounds run.
-std::int64_t rounds(const std::vector<double>& P, const std::vector<double>& step, const std::vector<Pair>& pairs, std::vector<double>& s, const Options& o) {
+std::int64_t rounds(const std::vector<double>& P, const std::vector<double>& step, const std::vector<Pair>& pairs, std::vector<double>& s, const Options& o, double reach, double least) {
   const std::size_t n = s.size();
   const int threads = nxr::core::processThreads();
   std::vector<std::uint8_t> active(pairs.size(), 1);
@@ -342,8 +351,9 @@ std::int64_t rounds(const std::vector<double>& P, const std::vector<double>& ste
           }
           const double d0 = pr.d0;
           const double bound = relativeMotion(pr.kind, u);
-          const double accepted = advance(pr.kind, x, u, bound, d0, pr.floorAccept, o.maxIterations);
-          const double t = accepted >= 1 ? 1.0 : advance(pr.kind, x, u, bound, d0, pr.floorStop, o.maxIterations);
+          const Floors floors = floorsOf(d0, o, reach, least);
+          const double accepted = advance(pr.kind, x, u, bound, d0, floors.accept, o.maxIterations);
+          const double t = accepted >= 1 ? 1.0 : advance(pr.kind, x, u, bound, d0, floors.stop, o.maxIterations);
           if (t < 1)
             for (const std::int32_t v : pr.q) mine.emplace_back(v, hold ? 0.0 : s[static_cast<std::size_t>(v)] * t);
         });
@@ -383,7 +393,7 @@ Limited limit(const std::vector<double>& P, const std::vector<std::int32_t>& F, 
   out.pairSeconds = seconds(t0);
   for (const Count& c : counts) { out.exactDistances += c.exact; out.candidates += c.candidates; }
   t0 = std::chrono::steady_clock::now();
-  out.rounds = rounds(P, step, pairs, s, o);
+  out.rounds = rounds(P, step, pairs, s, o, reach, least);
   out.roundSeconds = seconds(t0);
   out.pairs = static_cast<std::int64_t>(pairs.size());
   for (std::size_t v = 0; v < n; ++v) {
