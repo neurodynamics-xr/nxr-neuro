@@ -7,7 +7,19 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
+// vitest sets a global setup up again when its server restarts (it re-optimises its dependencies on the first run after a change): one server and one dataset
+// serve every setup, and the last teardown stops them (a second server on the port stopped on "Address already in use")
+let started: Promise<() => void> | undefined
+let users = 0
+
 export default async function setup(): Promise<() => void> {
+  users++
+  started ??= start()
+  const stop = await started
+  return () => { if (--users === 0) { started = undefined; stop() } }
+}
+
+async function start(): Promise<() => void> {
   const python = process.env.NXR_PYTHON!, port = process.env.NXR_SESSION_PORT ?? '8799'
   const folder = path.join(mkdtempSync(path.join(process.env.NXR_CHECK_FOLDER ?? tmpdir(), 'nxr-app-check-')), 'dataset')
   const made = spawnSync(python, [path.join(__dirname, 'synthetic_subject.py'), folder], { encoding: 'utf8' })
