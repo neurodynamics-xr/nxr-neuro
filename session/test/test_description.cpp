@@ -47,7 +47,7 @@ std::shared_ptr<const cl::ArraySource> floats(std::vector<std::int64_t> shape, f
 }  // namespace
 
 int main() {
-  const auto points = cl::Manifold::points(cl::memory_source(std::vector<double>{0, 0, 1, 0, 1, 0, 1, 0, 0, 0, 0, -1}, {4, 3}), "points");
+  const auto points = cl::Manifold::points(cl::memory_source(std::vector<double>{0, 0, 1, 0, 1, 0, 1, 0, 0, 0, 0, -1}, {4, 3}), "points", Json{{"name", "scs"}, {"unit", "m"}});
 
   // 1. a declared form, made with its declaration's attributes; refusals
   const auto relu = cl::Operator::function("maximum", points, points, {{"c", 0.0}}, {}, "relu");
@@ -120,7 +120,7 @@ int main() {
     const std::string ds = (root / "scratch").string();
     nxr::io::task::create_dataset({.dataset = ds, .created_by = "test_description"});
     nxr::io::task::create_subject({.dataset = ds, .name = "S1", .created_by = "test_description"});
-    const auto sensors = cl::Manifold::points(cl::memory_source(std::vector<double>{0, 0, 1, 0, 1, 0}, {2, 3}), "sensors");
+    const auto sensors = cl::Manifold::points(cl::memory_source(std::vector<double>{0, 0, 1, 0, 1, 0}, {2, 3}), "sensors", Json{{"name", "scs"}, {"unit", "m"}});
     const auto lead = cl::Operator::made(points, sensors, cl::memory_source(std::vector<double>{1, 2, 3, 4, 5, 6, 7, 8}, {2, 4}), "lead");
     CHECK(lead->form() == "dense" && lead->property("library") == "L-O01");
     const auto source = cl::Field::made(points, floats({4}), "source");

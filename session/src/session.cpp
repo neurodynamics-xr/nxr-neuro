@@ -1992,6 +1992,7 @@ void Session::store_made(const std::shared_ptr<cl::Instance>& made, const std::s
         rq.atlases = options["atlases"].is_string() ? options["atlases"].get<std::string>() : options["atlases"].dump();
       }
       if (const Json cs = m->property("coordinate_system"); cs.is_object()) rq.coordinate_system = cs.value("name", std::string());   // its frame, by name
+      else throw Refused("'" + m->name() + "' states no coordinate system: a stored surface lies in one, and none is assumed for it (the subject's reference frame may count in another unit than its positions): make it with its coordinate_system {name, unit}");   // never the reference frame, silently (#413)
       // `producer`: what the maker says of how it was made (a JSON object, as text), added to the surface's producer record, as a field's is
       if (options.contains("producer") && options["producer"].is_string()) rq.producer = options["producer"].get<std::string>();
       if (const Json sphere = m->property("sphere"); sphere.is_object()) {   // a round sphere, as its maker found it, kept in the producer (read back as `sphere`)
@@ -2006,6 +2007,7 @@ void Session::store_made(const std::shared_ptr<cl::Instance>& made, const std::s
       rq.dataset = folder; rq.subject = subject->name(); rq.name = stored_as; rq.id = m->id(); rq.created_by = "nxr-neuro session";
       rq.positions = memory_input(*m->array("positions"), "positions");
       if (const Json cs = m->property("coordinate_system"); cs.is_object()) rq.coordinate_system = cs.value("name", std::string());
+      else throw Refused("'" + m->name() + "' states no coordinate system: stored points lie in one, and none is assumed for them (the subject's reference frame may count in another unit than their positions): make them with their coordinate_system {name, unit}");   // (#413)
       if (!following()) io::task::add_points(rq);
     } else if (cl::is_lattice_volume(*m)) {
       io::task::AddVolumeRequest rq;

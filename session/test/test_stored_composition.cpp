@@ -39,7 +39,7 @@ int main() {
     CHECK(r.applied());
     if (!r.applied()) std::printf("  store %s: %s\n", name.c_str(), r.result.c_str());
   };
-  auto points = cl::Manifold::points(cl::memory_source(std::vector<double>{0, 0, 0, 1, 0, 0, 2, 0, 0, 3, 0, 0}, {4, 3}), "pts");
+  auto points = cl::Manifold::points(cl::memory_source(std::vector<double>{0, 0, 0, 1, 0, 0, 2, 0, 0, 3, 0, 0}, {4, 3}), "pts", Json{{"name", "scs"}, {"unit", "m"}});
   store(points, "pts");
   store(cl::Field::made(points, cl::memory_source(std::vector<float>{-1, 2, -3, 4}, {4}), "x", "scalar", ""), "x");
   auto patch = cl::Manifold::volume({2, 2, 2}, {1, 0, 0, 5, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}, {"i", "j", "k"}, "patch");

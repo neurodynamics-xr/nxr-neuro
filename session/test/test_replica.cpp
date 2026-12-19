@@ -217,7 +217,7 @@ int main() {
   kernel.put_made(on_product);
   CHECK(kernel.run("store", {{"id", on_product->id()}, {"name", "made on product"}}).applied());
   const auto tetra = cl::Manifold::surface(cl::memory_source(std::vector<double>{0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1}, {4, 3}),
-                                           cl::memory_source(std::vector<std::int32_t>{0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3}, {4, 3}), "made tetra");
+                                           cl::memory_source(std::vector<std::int32_t>{0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3}, {4, 3}), "made tetra", nullptr, Json(), Json{{"name", "scs"}, {"unit", "m"}});
   const auto on_tetra = cl::Field::made(tetra, cl::memory_source(std::vector<float>{1, 2, 3, 4}, {4}), "made on tetra");
   kernel.put_made(on_tetra);
   CHECK(kernel.run("store", {{"id", on_tetra->id()}}).applied());
@@ -340,7 +340,7 @@ int main() {
   // sequencer adopts them under the proposer's id, the echo applies everywhere; the sequencer then stores the follower's manifold ──
   {
     const auto page_surface = cl::Manifold::surface(cl::memory_source(std::vector<double>{0, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0, 2}, {4, 3}),
-                                                    cl::memory_source(std::vector<std::int32_t>{0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3}, {4, 3}), "page surface");
+                                                    cl::memory_source(std::vector<std::int32_t>{0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3}, {4, 3}), "page surface", nullptr, Json(), Json{{"name", "scs"}, {"unit", "m"}});
     const auto page_field = cl::Field::made(page_surface, cl::memory_source(std::vector<float>{4, 3, 2, 1}, {4}), "page layer");
     stage.put_made(page_surface);
     stage.put_made(page_field);
@@ -376,7 +376,7 @@ int main() {
   // their id, before the echo; every copy applies the layer over the same object ──
   {
     const auto made_surface = cl::Manifold::surface(cl::memory_source(std::vector<double>{0, 0, 0, 3, 0, 0, 0, 3, 0, 0, 0, 3}, {4, 3}),
-                                                    cl::memory_source(std::vector<std::int32_t>{0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3}, {4, 3}), "kernel surface");
+                                                    cl::memory_source(std::vector<std::int32_t>{0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3}, {4, 3}), "kernel surface", nullptr, Json(), Json{{"name", "scs"}, {"unit", "m"}});
     kernel.put_made(made_surface);
     const Operation shown = kernel.run("add_display_layer", {{"shows", {{"kind", "surface"}, {"manifold", made_surface->id()}}}});
     CHECK(shown.applied() && shown.arrays == std::vector<std::string>({made_surface->id()}));

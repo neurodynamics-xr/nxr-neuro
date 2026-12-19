@@ -57,10 +57,10 @@ int main() {
   std::vector<std::int32_t> F;
   icosphere(2, V, F);
   const auto nv = static_cast<std::int64_t>(V.size() / 3), nf = static_cast<std::int64_t>(F.size() / 3);
-  auto sphere = cl::Manifold::surface(cl::memory_source(V, {nv, 3}), cl::memory_source(F, {nf, 3}), "sphere");
+  auto sphere = cl::Manifold::surface(cl::memory_source(V, {nv, 3}), cl::memory_source(F, {nf, 3}), "sphere", nullptr, Json(), Json{{"name", "scs"}, {"unit", "m"}});
 
   // 1. made points, a complex field, cells, a labelling, spans; the algebra
-  auto sensors = cl::Manifold::points(cl::memory_source(std::vector<double>{0, 0, 1, 0, 1, 0, 1, 0, 0, 0, 0, -1}, {4, 3}), "sensors");
+  auto sensors = cl::Manifold::points(cl::memory_source(std::vector<double>{0, 0, 1, 0, 1, 0, 1, 0, 0, 0, 0, -1}, {4, 3}), "sensors", Json{{"name", "scs"}, {"unit", "m"}});
   CHECK(!sensors->stored() && sensors->kind() == std::optional<std::string>("points") && sensors->property("n_vertices") == 4 && sensors->cells(0) == 4);
   CHECK(refused([] { cl::Manifold::points(cl::memory_source(std::vector<double>(8), {4, 2})); }));
   std::vector<std::complex<float>> z(4);

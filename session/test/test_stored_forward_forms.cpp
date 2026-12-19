@@ -80,8 +80,8 @@ int main() {
     for (int a = 0; a < 3; ++a) sensor_positions.push_back(centre(a) + 0.09 * u(a));
     for (int a = 0; a < 3; ++a) orientations.push_back(u(a));
   }
-  const auto sources = cl::Manifold::points(cl::memory_source(source_positions, {2, 3}), "sources");
-  const auto sensors = cl::Manifold::points(cl::memory_source(sensor_positions, {4, 3}), "sensors");
+  const auto sources = cl::Manifold::points(cl::memory_source(source_positions, {2, 3}), "sources", Json{{"name", "scs"}, {"unit", "m"}});
+  const auto sensors = cl::Manifold::points(cl::memory_source(sensor_positions, {4, 3}), "sensors", Json{{"name", "scs"}, {"unit", "m"}});
   const Eigen::MatrixXd S = rows3(source_positions), P = rows3(sensor_positions);
   const Json c3 = Json::array({centre(0), centre(1), centre(2)});
   const auto weights = [] { return cl::memory_source(std::vector<double>{1, 1, 1, 1}, {4}); };

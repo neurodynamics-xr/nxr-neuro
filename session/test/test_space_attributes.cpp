@@ -59,7 +59,7 @@ std::shared_ptr<cl::Manifold> made_surface(Session& s, const Json& arguments) {
   return std::dynamic_pointer_cast<cl::Manifold>(s.object(op.arguments["made"]["surface"].get<std::string>()));
 }
 Json icosahedral(const std::string& x, const std::string& y, const std::string& z) {
-  return {{"domain", {{"icosahedral", {{"subdivisions", 2}}}}}, {"positions", Json::array({x, y, z})}};
+  return {{"domain", {{"icosahedral", {{"subdivisions", 2}}}}}, {"positions", Json::array({x, y, z})}, {"coordinate_system", {{"name", "scs"}, {"unit", "m"}}}};
 }
 Json fourier(int axes) { return Json{{"form", "closed_form"}, {"modes", "fourier"}, {"boundary", "open"}, {"axes", axes}, {"transform", "L-B01"}}; }
 const Json none{{"form", "none"}};

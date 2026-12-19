@@ -26,7 +26,7 @@ def test_made_objects_algebra_operators_and_store(demo):
     sphere = nn.open_dataset(demo).subject("S1").manifold("sphere")
     nv = sphere.n_vertices
 
-    sensors = nn.Manifold.points(np.array([[0, 0, 1], [0, 1, 0], [1, 0, 0], [0, 0, -1]], float), name="sensors")
+    sensors = nn.Manifold.points(np.array([[0, 0, 1], [0, 1, 0], [1, 0, 0], [0, 0, -1]], float), name="sensors", coordinate_system={"name": "scs", "unit": "m"})
     assert sensors.kind == "points" and not sensors.stored
     z = (np.arange(4) - 0.5j * np.arange(4)).astype(np.complex64)
     phase = nn.Field.made(sensors, z, name="phase")

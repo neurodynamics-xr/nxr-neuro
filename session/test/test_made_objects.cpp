@@ -53,7 +53,7 @@ int main() {
   std::vector<float> V32(V.begin(), V.end());
   const auto nv = static_cast<std::int64_t>(V.size() / 3), nf = static_cast<std::int64_t>(F.size() / 3);
   const float* buffer = V32.data();
-  auto sphere = cl::Manifold::surface(cl::memory_source(std::move(V32), {nv, 3}), cl::memory_source(std::move(F), {nf, 3}), "sphere");
+  auto sphere = cl::Manifold::surface(cl::memory_source(std::move(V32), {nv, 3}), cl::memory_source(std::move(F), {nf, 3}), "sphere", nullptr, Json(), Json{{"name", "scs"}, {"unit", "m"}});
   CHECK(sphere->kind() == std::optional<std::string>("surface") && sphere->cells(0) == nv && sphere->cells(2) == nf);
   CHECK(std::abs(sphere->property("measure").get<double>() - 4 * M_PI) < 0.1);   // a subdivided icosahedron's area, a little under the sphere's
   const auto positions = sphere->array("positions");
@@ -64,8 +64,8 @@ int main() {
     std::memcpy(row, bytes.data(), sizeof row);
     CHECK(bytes.size() == 12 && row[0] == buffer[3] && row[2] == buffer[5]);
   }
-  {   // its coordinate system: none by default; given, it is the property a stored one reads; a malformed one refused
-    CHECK(sphere->property("coordinate_system").is_null());
+  {   // its coordinate system: none unless given (a made object states none of its own, and a store refuses one that states none); given, it is the property a stored one reads; a malformed one refused
+    CHECK(sphere->property("coordinate_system") == (Json{{"name", "scs"}, {"unit", "m"}}));
     std::vector<double> W;
     std::vector<std::int32_t> G;
     icosphere(3, W, G);   // F was moved into the sphere

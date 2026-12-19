@@ -60,7 +60,7 @@ int main() {
                                           {{"weights", floats(3 * 2, 0.5, {3, 2})}, {"bias", floats(3, 0.2, {3})}}, "channel map");
   std::vector<double> positions(3 * 5);
   for (std::size_t k = 0; k < positions.size(); ++k) positions[k] = static_cast<double>(k);
-  const auto points = cl::Manifold::points(cl::memory_source(positions, {5, 3}), "points");
+  const auto points = cl::Manifold::points(cl::memory_source(positions, {5, 3}), "points", Json{{"name", "scs"}, {"unit", "m"}});
   const auto neighbours = cl::Operator::function("neighbour_sum", points, points, Json::object(),
                                                  {{"table", cl::memory_source(std::vector<std::int32_t>{1, -1, 0, 2, 1, 3, 2, 4, 3, -1}, {5, 2})}}, "neighbours");
   const auto image = cl::Field::made(volume, floats(4 * 5 * 6, 1.0, {120}), "image", "scalar", "1");

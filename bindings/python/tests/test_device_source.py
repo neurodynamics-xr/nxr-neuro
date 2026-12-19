@@ -86,7 +86,7 @@ def test_a_volume_field_on_a_device_is_released_through_the_session():
     gc.collect()
     assert gone() is None                                           # the session and the field hold the tensor no more
     assert s.release(vol)["result"] == "applied"
-    points = nn.Manifold.points(np.zeros((4, 3), np.float32), name="four points")
+    points = nn.Manifold.points(np.zeros((4, 3), np.float32), name="four points", coordinate_system={"name": "scs", "unit": "m"})
     x = nn.Field.made(points, np.zeros(4, np.float32), name="x")
     relu = nn.Operator.function("maximum", points, points, {"c": 0.0})
     description, _ = nn.operations.describe({"fields": [x], "steps": [{"operator": relu, "inputs": {"x": x.id}, "output": "y"}], "held": ["y"]})

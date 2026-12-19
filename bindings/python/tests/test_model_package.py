@@ -22,7 +22,7 @@ def test_a_released_model_is_opened_by_reference_and_its_stored_composition_run(
     session = nn.Session()
     assert session.open_subject(str(work), "tiny")["result"] == "applied"
 
-    points = nn.Manifold.points(np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0]], float), "p")
+    points = nn.Manifold.points(np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0]], float), "p", coordinate_system={"name": "scs", "unit": "m"})
     assert session.store(points, name="p", subject="tiny")["result"] == "applied"
     start = nn.Field.made(points, np.array([[1, -1], [2, -2], [3, -3]], np.float32), "start", "vector2", "")
     assert session.store(start, name="start", subject="tiny")["result"] == "applied"

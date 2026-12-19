@@ -306,7 +306,7 @@ def test_made_manifolds_filterbank(demo, tmp_path):
     again = nn.Manifold.surface(held, faces)   # a read-only view is held as it is, again without a copy
     assert np.shares_memory(again.array("positions"), single)
     positions = np.ascontiguousarray(helmet.array("positions"))   # the stored helmet's precision, for an equal tree
-    surface = nn.Manifold.surface(positions, faces, name="made helmet")
+    surface = nn.Manifold.surface(positions, faces, name="made helmet", coordinate_system={"name": "scs", "unit": "m"})
     joint = nn.product(surface, line)
     stored = product.filterbank()
     lam = np.linspace(0, 2 * stored.factors[0]["domain"]["top"], 101)

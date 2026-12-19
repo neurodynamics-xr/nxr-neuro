@@ -49,7 +49,7 @@ std::shared_ptr<cl::Manifold> sphere(const std::string& name, std::atomic<int>* 
   const auto V = static_cast<std::int64_t>(cells.points.size() / 3), F = static_cast<std::int64_t>(cells.faces.size() / 3);
   std::shared_ptr<const cl::ArraySource> faces = cl::memory_source(std::vector<std::int32_t>(cells.faces), {F, 3});
   if (reads) faces = std::make_shared<Counting>(faces, *reads);
-  return cl::Manifold::surface(cl::memory_source(std::vector<double>(cells.points), {V, 3}), faces, name);
+  return cl::Manifold::surface(cl::memory_source(std::vector<double>(cells.points), {V, 3}), faces, name, nullptr, Json(), Json{{"name", "scs"}, {"unit", "m"}});
 }
 
 Json betti_of(const Operation& op) { return Json::parse(op.note)["betti"]; }
