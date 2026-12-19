@@ -336,7 +336,7 @@ Types type_use(const std::string& node, const Signature& sg, const TypeUse& use,
     return found;
   };
   auto transition_hint = [&](const ManifoldRef& from, const ManifoldRef& to) {
-    return "No transition is applied by the checker: add `meeg.positions_transition` with the transition operator " + from->cs->space + ": " + from->cs->name + " -> " + to->cs->name +
+    return "No transition is applied by the checker: add `geometry.positions_transition` with the transition operator " + from->cs->space + ": " + from->cs->name + " -> " + to->cs->name +
            " (a transition is stored when the recording's device-to-head transform was imported), then run again.";
   };
   for (const auto& group : sg.position_groups) {

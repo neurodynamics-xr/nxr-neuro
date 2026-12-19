@@ -2,7 +2,8 @@
 // meeg/ (nxr::meeg): the same function a test calls directly. A node reads what it is handed (the streamed recording, stored arrays as constants, the facts of
 // its ports: a recording's channel types and quality) and describes what it made (`Array::meta["describe"]`); the definition says where it is stored.
 //
-//   meeg.noise_covariance  accumulate  x [channels x samples]  ->  channels (the good channels of the imaging types, indices), covariance [M x M] (a statistic)
+//   meeg.good_channels     array       type, quality, flags (the channels' labellings)  ->  channels (the good channels of the types asked, indices)
+//   meeg.noise_covariance  accumulate  x [channels x samples] + channels (indices)  ->  covariance [M x M] (a statistic) on those channels
 //   meeg.spherical_head_model  array   channels (sensor geometry) + sources + meg/eeg surfaces  ->  gain (an operator), grid (the source positions)
 //   meeg.minimum_norm      array       forward (a head model) + covariance (a statistic on a pick)  ->  kernel, channels, covariance, whitener
 //   meeg.lcmv              array       forward + data covariance + noise covariance + source surface  ->  kernel (fixed, scalar), channels, whitener, data whitener
@@ -44,6 +45,7 @@
 #include "nxr/signal/timefilterbank.h"
 #include "nxr/signal/wavelet.h"
 #include "nxr/meeg/kernels/inverse.h"
+#include "nxr/meeg/sensors/channels.h"
 #include "nxr/meeg/kernels/beamformer.h"
 #include "nxr/meeg/analysis/scouts.h"
 #include "nxr/geometry/frames.h"
@@ -81,20 +83,60 @@ ng::PortType constant_port(const char* cls) {
   t.facts["cls"] = cls;
   return t;
 }
-// the channels of a recording a node keeps: good ones (its flags, else the montage's quality) of the types asked; from its port's facts
-std::vector<std::int32_t> good_channels(const ng::PortType& x, const Json& types, const char* who) {
-  if (!x.facts.contains("channels")) ng::refuse(std::string(who) + ": the recording's channels (types, quality) were not handed over");
-  const Json& c = x.facts["channels"];
-  std::set<std::string> want;
-  for (const auto& t : types) want.insert(t.get<std::string>());
-  std::vector<std::int32_t> out;
-  if (!want.empty() && !c.contains("types")) ng::refuse(std::string(who) + ": its channels of the types asked cannot be told: the recording's channels have no 'type' labelling");
-  const auto& q = c["quality"];
-  const std::size_t n = static_cast<std::size_t>(c.value("n_channels", std::int64_t(0)));
-  for (std::size_t i = 0; i < n; ++i)
-    if ((want.empty() || want.count(c["types"][i].get<std::string>())) && (i >= q.size() || q[i].get<std::string>() == "good")) out.push_back(static_cast<std::int32_t>(i));
-  if (out.empty()) ng::refuse(std::string(who) + ": no good channel of the types asked");
-  return out;
+// ── meeg.good_channels ──────────────────────────────────────────────────────────────────────────────────────────
+// THE CHANNELS AN ANALYSIS COVERS, A STEP OF THE DEFINITION (never a choice an analysis makes inside itself): the good channels of the types asked, from the channels' own labellings
+// (the montage families `type` and `quality`; the recording's own flags, when stored, win over the montage's quality), as an indices selection of the channels. Runs once, before the
+// chunks: the nodes that read the recording (meeg.noise_covariance, spectral.xpsd) are handed these channels as an input.
+std::vector<std::string> labelling_names_per_channel(const ng::Array& labelling, const char* what) {
+  const Json names = labelling.meta.value("member_names", Json::array());
+  if (!names.is_array() || names.empty()) ng::refuse(std::string("meeg.good_channels: the ") + what + " labelling carries no member names");
+  std::vector<std::string> per_channel;
+  for (const double member : labelling.data) {
+    const auto k = static_cast<std::int64_t>(std::llround(member));
+    per_channel.push_back(k >= 0 && k < static_cast<std::int64_t>(names.size()) ? names[static_cast<std::size_t>(k)].get<std::string>() : std::string());
+  }
+  return per_channel;
+}
+bool handed(const ng::Arrays& c, const char* port) { const auto it = c.find(port); return it != c.end() && !it->second.meta.value("placeholder", false); }
+
+ng::NodeSpec good_channels_node() {
+  ng::NodeSpec n;
+  n.name = "meeg.good_channels";
+  n.kind = ng::Kind::array;
+  n.inputs = {{"type", "the channels' type labelling (the montage family `type`: a set, a member name per channel, e.g. MEG GRAD); needed when channel_types names types", true},
+              {"quality", "the channels' good/bad labelling (the montage family `quality`); absent with no flags: every channel good", true},
+              {"flags", "the recording's own channel flags (a good/bad labelling): when given they are the quality, the montage's is not read", true}};
+  n.outputs = {{"channels", "the good channels of the types asked, in order (an indices selection of the recording's channels)", false}};
+  n.parameters = {{"channel_types", Json::array({"MEG", "MEG MAG", "MEG GRAD", "EEG", "SEEG", "ECOG"}), "the channel types covered (only good channels of them); empty: every type", "-", {}, false}};
+  n.traits = ng::node_traits(ng::TimeBehaviour::pointwise, ng::Precision::float64, ng::OutputPrecision::float64, "indexing only: runs once on the channels' labellings");
+  n.matches = "nxr::meeg::goodChannels (Brainstorm's good channels of the modalities; MNE pick_types with exclude bads)";
+  n.description = "the good channels of the types asked, from the channels' labellings: the channels an analysis covers, made as a step of the definition";
+  n.plan = [](const ng::Types&, const Json&) {
+    ng::Planned out;
+    out.out["channels"] = constant_port("selection");
+    return out;
+  };
+  n.prepare = [](const ng::Types&, const ng::Arrays& c, const Json& p, ng::Shared&) {
+    std::vector<std::string> wanted;
+    for (const auto& t : p.value("channel_types", Json::array())) wanted.push_back(t.get<std::string>());
+    std::vector<std::string> types, quality;
+    if (handed(c, "type")) types = labelling_names_per_channel(c.at("type"), "type");
+    else if (!wanted.empty()) ng::refuse("meeg.good_channels: its channels of the types asked cannot be told: the recording's channels have no 'type' labelling");
+    if (handed(c, "flags")) quality = labelling_names_per_channel(c.at("flags"), "flags");
+    else if (handed(c, "quality")) quality = labelling_names_per_channel(c.at("quality"), "quality");
+    if (types.empty()) types.assign(quality.size(), std::string());           // no types asked and none stored: the quality alone counts the channels
+    if (types.empty()) ng::refuse("meeg.good_channels: neither the type nor the quality labelling of the channels was handed over");
+    std::vector<std::int32_t> chosen;
+    try { chosen = nxr::meeg::goodChannels(types, quality, wanted); } catch (const std::invalid_argument& e) { ng::refuse(e.what()); }
+    ng::Array ch;
+    ch.rows = static_cast<std::int64_t>(chosen.size()); ch.cols = 1;
+    for (const auto k : chosen) ch.data.push_back(k);
+    ch.meta["channel_types"] = p.value("channel_types", Json::array());
+    ch.meta["describe"] = Json{{"description", "the " + std::to_string(chosen.size()) + " good channels of the types asked, in order"}};
+    return std::any(std::move(ch));
+  };
+  n.run = [](const std::any& prepared, const ng::Arrays&) { return ng::Arrays{{"channels", std::any_cast<const ng::Array&>(prepared)}}; };
+  return n;
 }
 
 // ── meeg.noise_covariance ───────────────────────────────────────────────────────────────────────────────────────
@@ -118,11 +160,10 @@ ng::NodeSpec noise_covariance() {
   ng::NodeSpec n;
   n.name = "meeg.noise_covariance";
   n.kind = ng::Kind::accumulate;
-  n.inputs = {{"x", "the recording: channels x samples (streamed); its channels' types and quality are the port's facts", false}};
-  n.outputs = {{"channels", "the channels covered, in order: the good ones of the types asked (an indices selection of the recording's channels)", false},
-               {"covariance", "the covariance of those channels over the span, channels x channels (a statistic)", false}};
+  n.inputs = {{"x", "the recording: channels x samples (streamed)", false},
+              {"channels", "the channels covered, in order (an indices selection of the recording's channels: meeg.good_channels makes it); the covariance runs on these channels and no others", false}};
+  n.outputs = {{"covariance", "the covariance of those channels over the span, channels x channels (a statistic)", false}};
   n.parameters = {
-      {"channel_types", Json::array({"MEG", "MEG MAG", "MEG GRAD", "EEG", "SEEG", "ECOG"}), "the channel types covered (only good channels of them)", "-", {}, false},
       {"block_seconds", Json(), "the length of a block (its own mean removed); null: the span is one block", "s", {}, true},
       {"remove_mean", Json(true), "remove each block's mean", "-", {}, false},
       {"divisor", Json("samples_minus_blocks"), "the divisor: samples_minus_blocks | samples | samples_minus_one", "-", {"samples_minus_blocks", "samples", "samples_minus_one"}, false}};
@@ -130,18 +171,20 @@ ng::NodeSpec noise_covariance() {
   n.matches = "MNE compute_raw_covariance (method empirical); Brainstorm's noise covariance (remove DC offset per file); meeg nxr::statistics::CovarianceEstimate";
   n.description = "the noise covariance of a recording's good imaging channels over a span, as blocks with their own mean removed";
   n.plan = [](const ng::Types& in, const Json& p) {
-    const ng::PortType& x = streamed(in, "x", "meeg.noise_covariance");
-    good_channels(x, p.value("channel_types", Json::array()), "meeg.noise_covariance");
+    streamed(in, "x", "meeg.noise_covariance");
+    if (!in.count("channels")) ng::refuse("meeg.noise_covariance: the input `channels` (the channels covered) is not given");
     ng::Planned out;
-    out.out["channels"] = constant_port("selection");
     out.out["covariance"] = constant_port("statistic");
     return out;
   };
-  n.prepare = [](const ng::Types& in, const ng::Arrays&, const Json& p, ng::Shared&) {
+  n.prepare = [](const ng::Types& in, const ng::Arrays& constants, const Json& p, ng::Shared&) {
     const ng::PortType& x = in.at("x");
     CovPrepared pr;
-    pr.types = p.value("channel_types", Json::array());
-    pr.channels = good_channels(x, pr.types, "meeg.noise_covariance");
+    const auto picked = constants.find("channels");
+    if (picked == constants.end() || picked->second.meta.value("placeholder", false)) ng::refuse("meeg.noise_covariance: the channels covered were not handed over");
+    pr.types = picked->second.meta.value("channel_types", Json::array());   // the types the selection was made for: recorded with the covariance
+    for (const double k : picked->second.data) pr.channels.push_back(static_cast<std::int32_t>(k));
+    if (pr.channels.empty()) ng::refuse("meeg.noise_covariance: no channel to cover");
     pr.sfreq = *x.sfreq;
     pr.unit = x.unit;
     pr.opt.removeMean = p.value("remove_mean", true);
@@ -181,10 +224,6 @@ ng::NodeSpec noise_covariance() {
     const std::int64_t M = C.rows(), N = s.acc->samples(), B = s.acc->blocks();
     const std::int64_t dof = !pr.opt.removeMean || pr.opt.divisor != nxr::statistics::CovarianceDivisor::SamplesMinusBlocks
                                  ? (pr.opt.divisor == nxr::statistics::CovarianceDivisor::Samples ? N : N - 1) : N - B;
-    ng::Array ch;
-    ch.rows = M; ch.cols = 1;
-    for (const auto c : pr.channels) ch.data.push_back(c);
-    ch.meta["describe"] = Json{{"description", "the " + std::to_string(M) + " channels the noise covariance covers, in order"}};
     ng::Array a;
     a.rows = M; a.cols = M;
     a.data.resize(static_cast<std::size_t>(M * M));
@@ -199,7 +238,7 @@ ng::NodeSpec noise_covariance() {
                          {"channel_types", pr.types}, {"n_channels", M}}},
         {"producer", Json{{"stage", "noise covariance"}, {"n_samples", N}, {"n_blocks", B}, {"start_sample", s.first}, {"stop_sample", s.first + s.samples}}},
         {"description", "the noise covariance over [" + std::to_string(t0) + ", " + std::to_string(t1) + ") s (the recording's line from its first sample), on " + std::to_string(M) + " channels"}};
-    return ng::Arrays{{"channels", std::move(ch)}, {"covariance", std::move(a)}};
+    return ng::Arrays{{"covariance", std::move(a)}};
   };
   return n;
 }
@@ -2404,7 +2443,7 @@ ng::NodeSpec region_pca() {
 
 void register_meeg_nodes() {
   ng::Registry& r = ng::registry();
-  for (ng::NodeSpec n : {noise_covariance(), minimum_norm(), minimum_norm_factors(), spherical_head_model(), phase_gradient(), filter_apply(), filter_gain(), analytic_stored(), projector(), project(), hodge_weights(), speed_spectrum(),
+  for (ng::NodeSpec n : {good_channels_node(), noise_covariance(), minimum_norm(), minimum_norm_factors(), spherical_head_model(), phase_gradient(), filter_apply(), filter_gain(), analytic_stored(), projector(), project(), hodge_weights(), speed_spectrum(),
                          lcmv(), region_pca_basis(), region_pca()})
     if (!r.find(n.name)) r.add(std::move(n));
   register_quadrature_nodes();

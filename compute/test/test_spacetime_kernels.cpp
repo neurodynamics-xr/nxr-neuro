@@ -46,7 +46,6 @@ int main() {
     const MatrixXcd sch = schrodinger(lam, t, 1.5);
     eqc("schrodinger", sch, g.cmat("schRe", "schIm"));
     EXPECT((sch.cwiseAbs().array() - 1).abs().maxCoeff() < 1e-14, "schrodinger is unitary: |G| = 1 for every mode and lag");
-    for (const char* removed : {"wave_cheb", "wave_cheb_lmax", "dampedwave_cheb", "kleingordon_cheb"}) (void)g.mat(removed);   // the Chebyshev-angle variants are gone (one convention a name); their golden rows are skipped
     Eigen::VectorXd t3(3); t3 << 0.05, 0.2, 0.5;
     eq("heat", heat(lam, t3, 0), g.mat("heat"));
     eq("heat (lmax 30)", heat(lam, t3, 30), g.mat("heat_lmax"));

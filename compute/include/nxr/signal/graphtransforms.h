@@ -37,8 +37,10 @@ Eigen::MatrixXcd igft(const EigenTransform& t, const Eigen::MatrixXcd& C);
 Eigen::MatrixXd impulses(const Eigen::MatrixXd& modeRows, const Eigen::VectorXd& mass, const std::vector<int>& vertices);
 
 /** THE COMPLETE MODES OF A SMALL OPERATOR by a dense generalized eigensolve of (L, M) (λ clamped at 0): the exact spectral form where no modes are stored and the
- *  operator is small (a test's reference; at most `maxRows` rows, 4096 by default: refused above, naming the size). A stored package is read, never this. */
-EigenTransform denseEigenTransform(const Eigen::SparseMatrix<double>& L, const Eigen::SparseMatrix<double>& mass, Eigen::Index maxRows = 4096);
+ *  operator is small (a test's reference; at most `maxRows` rows, 4096 by default: refused above, naming the size). A stored package is read, never this.
+ *  `clampAtZero` (default): λ below 0 is rounding noise of a positive semi-definite pencil and is set to 0; false keeps the eigenvalues as solved (a signed pencil). Ascending order.
+ *  The one dense generalized eigensolve of the library (the eigenproblem's verification path calls it). Throws std::runtime_error when the solver does not converge. */
+EigenTransform denseEigenTransform(const Eigen::SparseMatrix<double>& L, const Eigen::SparseMatrix<double>& mass, Eigen::Index maxRows = 4096, bool clampAtZero = true);
 
 /** POLYNOMIAL: g(L) as a Chebyshev series in M⁻¹L on [0, λmax] by Clenshaw recursion; no eigenvectors. Factors the mass once. */
 class ChebyshevOperator {

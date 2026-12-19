@@ -166,13 +166,14 @@ Eigen::MatrixXd impulses(const Eigen::MatrixXd& modeRows, const Eigen::VectorXd&
     return modeRows(Eigen::all, vertices) * colMass.asDiagonal();     // one gather, scaled by the cells' mass
 }
 
-EigenTransform denseEigenTransform(const Eigen::SparseMatrix<double>& L, const Eigen::SparseMatrix<double>& mass, Eigen::Index maxRows) {
+EigenTransform denseEigenTransform(const Eigen::SparseMatrix<double>& L, const Eigen::SparseMatrix<double>& mass, Eigen::Index maxRows, bool clampAtZero) {
     const Eigen::Index n = L.rows();
     if (n > maxRows) throw std::invalid_argument("denseEigenTransform: the dense eigen-decomposition takes at most " + std::to_string(maxRows) + " rows, this operator has " + std::to_string(n) + "; read the stored modes or use the Chebyshev series");
     if (mass.rows() != n || L.cols() != n) throw std::invalid_argument("denseEigenTransform: L and the mass are square and of one size");
     Eigen::GeneralizedSelfAdjointEigenSolver<Eigen::MatrixXd> es{Eigen::MatrixXd(L), Eigen::MatrixXd(mass)};
+    if (es.info() != Eigen::Success) throw std::runtime_error("denseEigenTransform: the generalized self-adjoint eigensolver did not converge");
     EigenTransform T;
-    T.phi = es.eigenvectors(); T.lambda = es.eigenvalues().cwiseMax(0.0); T.mass = mass;
+    T.phi = es.eigenvectors(); T.lambda = clampAtZero ? Eigen::VectorXd(es.eigenvalues().cwiseMax(0.0)) : Eigen::VectorXd(es.eigenvalues()); T.mass = mass;
     return T;
 }
 
