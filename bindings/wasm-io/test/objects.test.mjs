@@ -67,6 +67,31 @@ test('object files round trip in the Node module, and a folder of them is indexe
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('a product manifold saves with its factors and opens as their product; replace rewrites an object opened from the same file', { skip }, async () => {
+  const { nxr } = await load();
+  const dir = mkdtempSync(join(process.env.NXR_TEST_TMP ?? tmpdir(), 'nxr-product-'));
+  try {
+    const first = nxr.Manifold.line(6, 0.5, 's', 0, 'clock', 'time'), second = nxr.Manifold.line(4, 2, 'mm', 1, 'ruler', 'x');
+    const grid = nxr.product(first, second);
+    const file = join(dir, 'grid.manifold.zarr');
+    const attributes = nxr.save_object(grid, file);
+    assert.deepEqual(Object.keys(attributes.references).sort(), ['factor0', 'factor1']);
+    const opened = nxr.open_object(file);
+    assert.equal(opened.id, grid.id);
+    assert.deepEqual(opened.made_by.of.map((m) => m.id), [first.id, second.id]);
+    assert.equal(opened.n_vertices, 24);
+    // replace: the object opened from the file, saved onto that file
+    const field = nxr.Field.made(first, Float64Array.from({ length: 6 }, (_, k) => k), 'ramp');
+    const fieldFile = join(dir, 'ramp.field.zarr');
+    nxr.save_object(field, fieldFile);
+    const back = nxr.open_object(fieldFile);
+    nxr.save_object(back, fieldFile, { replace: true });
+    assert.deepEqual(Array.from(back.array('values')), [0, 1, 2, 3, 4, 5]);
+    assert.deepEqual(Array.from(nxr.open_object(fieldFile).array('values')), [0, 1, 2, 3, 4, 5]);
+    assert.equal(existsSync(`${fieldFile}.replacing`), false);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('an object folder, an object file and a dataset are read over HTTP with byte ranges, read only, with no listing', { skip }, async () => {
   const kernel = (await load()).nxr, page = (await loadWeb()).nxr;
   const dir = mkdtempSync(join(process.env.NXR_TEST_TMP ?? tmpdir(), 'nxr-http-'));
