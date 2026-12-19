@@ -362,6 +362,13 @@ CommandResult delete_subject(const DeleteSubjectRequest& rq) {
   }
   if (rq.by) throw Refused("--by goes with --node: it names the author of the node to delete");
   if (rq.of_field || rq.of_statistic || rq.rows_on) throw Refused("--of-field, --of-statistic and --rows-on go with --node measurement:SELECTION:MEASURE");
+  if (is_catalogue_dataset(rq.dataset)) {   // a catalogue of subject packages: the member's package and its catalogue rows go together (#361)
+    pieces::discard_orphans(rq.dataset);
+    const CatalogueEntry removed = remove_member(rq.dataset, rq.subject);
+    CommandResult c;
+    c.result = Json{{"removed", removed.name}};
+    return c;
+  }
   DatasetWriter ds = open_one_database(rq.dataset, "delete subject");
   OpenSubjectOptions oo;
   oo.created_by = rq.created_by;
