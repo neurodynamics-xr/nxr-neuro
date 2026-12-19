@@ -14,7 +14,7 @@
 
 namespace nxr::session::makes {
 
-/** THE FACTORED SOURCE of a field on M x M: values [n n] complex128, the product's cells in the first factor's fastest order (C(x, y) at x + n y), each read of a region summing the draws for that
+/** THE FACTORED SOURCE of a field on M x M (or, for one read back from the store whose draws it does not keep, its dense values): values [n n] complex128, the product's cells in the first factor's fastest order (C(x, y) at x + n y), each read of a region summing the draws for that
  *  region alone. Nothing holds the dense field. */
 class FactoredSource : public io::classes::ArraySource {
  public:

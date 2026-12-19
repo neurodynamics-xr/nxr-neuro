@@ -7,6 +7,7 @@
 #include "makes_volume.h"
 #include "makes_surface_fit.h"
 
+#include <set>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -1243,7 +1244,20 @@ Betti homology_of(const std::shared_ptr<cl::Manifold>& manifold, const std::shar
       return {n > 0 ? 1 : 0, 0, 0, 0};   // a lattice of paths: one piece, no cycle, no cavity
     }
     if (*kind == "surface") {
-      const auto edges = array_if(manifold, "edges");
+      auto edges = array_if(manifold, "edges");
+      if (edges && !boundary) {   // edges that are exactly the distinct vertex pairs of the faces, in lexicographic order, are the faces' own: an ordinary triangulation (what the store writes), not an intrinsic one
+        const auto faces_of = array_if(manifold, "faces");
+        if (faces_of && edges->shape().size() == 2 && edges->shape()[1] == 2) {
+          const std::vector<std::int32_t> f = ints_of(*faces_of), e = ints_of(*edges);
+          std::set<std::pair<std::int32_t, std::int32_t>> pairs;
+          for (std::size_t t = 0; t + 2 < f.size(); t += 3)
+            for (int k = 0; k < 3; ++k) { const auto a = f[t + k], b = f[t + (k + 1) % 3]; pairs.insert({std::min(a, b), std::max(a, b)}); }
+          bool same = pairs.size() * 2 == e.size();
+          std::size_t at = 0;
+          for (auto it = pairs.begin(); same && it != pairs.end(); ++it, at += 2) same = e[at] == it->first && e[at + 1] == it->second;
+          if (same) edges = nullptr;
+        }
+      }
       if (boundary && !edges) throw std::invalid_argument(who + " has no named edges: its edges are those of its faces, so no boundary operator is given");
       if (edges && !boundary)
         throw std::invalid_argument(who + " names its edges (an intrinsic triangulation: two may join one pair of vertices, so its faces cannot say which): give `boundary`, its operator of cells 1 to 2");

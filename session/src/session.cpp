@@ -894,6 +894,9 @@ bool Session::dispatch(const Operation& op, State& s) {
         try { io::classes::keep_homology(manifold_in->id(), betti); } catch (const io::Error&) {}   // made here and stored since: its rows in the memory store answer first
         manifold_in->read_attributes_again();
       } else {
+        if (const auto by = manifold_in->made_by())   // a product's numbers are its factors' by Kunneth: keep the factors' (found for the product's) and it is answered from them
+          for (const auto& factor : by->of)
+            if (!factor->stored() && !factor->property("betti").is_array()) factor->keep_homology(makes::betti_of(factor, nullptr));
         manifold_in->keep_homology(betti);
       }
       say(betti);

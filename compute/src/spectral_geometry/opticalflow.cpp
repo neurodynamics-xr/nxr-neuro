@@ -6,6 +6,7 @@
 #include <limits>
 #include <stdexcept>
 
+#include "nxr/geometry/frames.h"
 #include "nxr/geometry/intrinsic_surface.h"
 #include "nxr/exterior_calculus/dec.h"
 #include "nxr/core/errors.h"
@@ -42,7 +43,9 @@ TangentBasis rheomeTangentBasis(const RowMat3& vertexNormals, const Eigen::Vecto
     return tb;
 }
 
-RowMat3 rheomeVertexNormals(const RowMat3& positions, const spectral::FaceMat& faces) { return nxr::spectral::FaceOperators(positions, faces, false).normals; }
+RowMat3 rheomeVertexNormals(const RowMat3& positions, const spectral::FaceMat& faces) {
+    return nxr::geometry::vertexNormals(positions.data(), static_cast<int>(positions.rows()), faces.data(), static_cast<int>(faces.rows()), nxr::geometry::VertexNormalWeight::area);   // THE area-weighted normals
+}
 
 // The embedded cotan Laplacian and the lumped Galerkin mass (row sums = a third of each incident face's area).
 void embeddedLaplacian(const RowMat3& positions, const spectral::FaceMat& faces, Eigen::SparseMatrix<double>& K, VectorXd& mass) {
