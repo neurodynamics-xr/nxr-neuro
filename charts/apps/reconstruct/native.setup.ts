@@ -12,7 +12,11 @@ export default async function setup(): Promise<() => void> {
   const folder = path.join(mkdtempSync(path.join(process.env.NXR_CHECK_FOLDER ?? tmpdir(), 'nxr-app-check-')), 'dataset')
   const made = spawnSync(python, [path.join(__dirname, 'synthetic_subject.py'), folder], { encoding: 'utf8' })
   if (made.status !== 0) throw new Error(`the synthetic subject: ${made.stderr}`)
-  const server = spawn(python, [path.join(__dirname, 'serve.py'), '--data', folder, '--port', port], { stdio: 'inherit' })
+  // the object files the check opens as folders (synthetic_objects.py): `objects` (complete) and `orphans` (a field whose manifold is nowhere)
+  const files = path.join(path.dirname(folder), 'files')
+  const objects = spawnSync(python, [path.join(__dirname, 'synthetic_objects.py'), files], { encoding: 'utf8' })
+  if (objects.status !== 0) throw new Error(`the synthetic object files: ${objects.stderr}`)
+  const server = spawn(python, [path.join(__dirname, 'serve.py'), '--data', folder, '--objects', path.join(files, 'objects'), '--objects', path.join(files, 'orphans'), '--port', port], { stdio: 'inherit' })
   for (let k = 0; k < 100; k++) {
     try { if ((await fetch(`http://127.0.0.1:${port}/api/state`)).ok) break } catch { /* not up yet */ }
     await new Promise((r) => setTimeout(r, 200))

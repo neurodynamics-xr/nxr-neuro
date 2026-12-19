@@ -88,10 +88,12 @@ async function openSlices(field: Described, c: AppContext): Promise<void> {
   const app = await ReconstructApp.create(c.nxr, c.chart, { slices: [panels[0]!, panels[1]!, panels[2]!], view3d: panels[3]! }, c.moduleUrl,
     new Worker(new URL('../../src/views/sessionWorker.ts', import.meta.url), { type: 'module' }))
   window.onClose(() => app.close())
-  window.controls.innerHTML = `<label>reconstruct with <select><option value="network">the released network, then the fit (native)</option>
+  // the reconstruction runs on a subject's package (its start surfaces, its model): a folder of object files holds none, so the slices stand alone
+  const fromFiles = !!c.native && c.container.startsWith('files: ')
+  if (!fromFiles) window.controls.innerHTML = `<label>reconstruct with <select><option value="network">the released network, then the fit (native)</option>
     <option value="fit">the fit from start surfaces (native)</option><option value="standin">the stand-in (in the page)</option></select></label>
     <button>Reconstruct</button> <span class="steps"></span>`
-  const pipeline = window.controls.querySelector('select')!, run = window.controls.querySelector('button')!, steps = window.controls.querySelector('.steps')!
+  const pipeline = window.controls.querySelector('select'), run = window.controls.querySelector('button'), steps = window.controls.querySelector('.steps')
   app.options = { image: field.name }
   if (c.source === c.runtime) await app.openMade(c.runtime.instance(field.manifold!), c.runtime.instance(field.id))
   else await app.openFromNative(c.native!, c.container, field.name)
@@ -100,6 +102,7 @@ async function openSlices(field: Described, c: AppContext): Promise<void> {
     const p = app.viewer!.pointAt(a, el, e.clientX, e.clientY)
     if (p) app.viewer!.moveTo(app.viewer!.toVoxel(p))
   }))
+  if (!pipeline || !run || !steps) return
   app.onProgress((progress) => {
     steps.innerHTML = progress.map((p) => `<span class="${p.state}">${p.name} [${p.engine}] ${p.state}${p.ms != null ? ` ${(p.ms / 1000).toFixed(1)} s` : ''}${p.error ? ': ' + p.error : ''}</span>`).join(' · ')
   })
@@ -117,8 +120,10 @@ async function openSlices(field: Described, c: AppContext): Promise<void> {
 function card(o: Described, keys: string[], c: AppContext): string {
   const p = o.properties
   const rows = keys.filter((k) => p[k] != null && p[k] !== '').map((k) => `<tr><th>${k.replace(/_/g, ' ')}</th><td>${typeof p[k] === 'object' ? (p[k].name ?? JSON.stringify(p[k])) : p[k]}</td></tr>`)
+  const where = o.file ? `<tr><th>file</th><td>${o.file}${o.embedded ? ' (embedded)' : ''}</td></tr>` : ''
+  const missing = o.missing ? `<tr><th>cannot open</th><td class="failed">${o.missing}</td></tr>` : ''
   const arrays = o.arrays.map((a) => `${a.name} [${a.shape.join(' x ')}] ${a.dtype}`).join('<br>')
-  return `<div class="card"><div class="card-title">${iconOf(o, c.objects.manifolds)} ${o.class}: ${o.name}</div><table>${rows.join('')}` +
+  return `<div class="card"><div class="card-title">${iconOf(o, c.objects.manifolds)} ${o.class}: ${o.name}</div><table>${where}${missing}${rows.join('')}` +
     (arrays ? `<tr><th>arrays</th><td>${arrays}</td></tr>` : '<tr><th>arrays</th><td>none stored</td></tr>') + '</table></div>'
 }
 
@@ -308,7 +313,8 @@ export const VIEW_TABLE: ViewRow[] = [
   },
 ]
 
-/** the views that accept an object: the default first */
+/** the views that accept an object: the default first. An object that cannot be opened (its file names an object that is missing) has its card only: it says why. */
 export function viewsFor(object: Described, context: AppContext): ViewRow[] {
+  if (object.missing) return VIEW_TABLE.filter((row) => row.tool === 'any object')
   return VIEW_TABLE.filter((row) => { try { return row.accepts(object, context) } catch { return false } })
 }

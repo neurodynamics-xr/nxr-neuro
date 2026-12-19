@@ -4,11 +4,17 @@ layers today, and they need more memory than a WebAssembly module has). It is a 
 (propose, resolve, apply), runs named pipelines, and serves objects' attributes and arrays (by region) so the page can draw them. The page chooses the
 pipeline; this server only carries out the operations the page names.
 
-    python serve.py --data <dataset folder> [--templates <folder of released packages> ...] [--package name@version#hash] [--container C ...] [--port 8765]
+    python serve.py [--data <dataset folder>] [--objects <folder of object files> ...] [--templates <folder of released packages> ...] [--package name@version#hash]
+                    [--container C ...] [--port 8765]
+
+A FOLDER OF OBJECT FILES (`--objects`, or POST /api/objectfolder) is a container like a package: its objects are listed from each file's zarr.json only
+(`nxr_neuro.open_object_folder`: no array read), put in the session as made objects, and their arrays are served by region from the files when a view
+asks. A field whose manifold is embedded in its file, or beside it in the folder, is listed on it; one whose manifold is neither is listed with `missing`
+saying which object it names (its class, id and content hash), and no view opens it.
 
 Routes (JSON unless stated):
-    GET  /api/state                          the dataset folder, the containers it offers (its packages: today a subject's folder), the template folders,
-                                             the package named at launch
+    GET  /api/state                          the dataset folder, the containers it offers (its packages: today a subject's folder), the folders of object
+                                             files (`files`: container names), the template folders, the package named at launch
     GET  /api/objects?container=C            the container's manifolds, fields, operators and selections, from their rows: id, class, name, properties,
                                              arrays (shape, dtype); no array is read
     GET  /api/object?id=I                    one object in play (stored or made), described the same way
@@ -19,11 +25,15 @@ Routes (JSON unless stated):
     POST /api/surface    {name, positions, start, stop, faces, coordinate_system}   a MADE surface: the rows [start, stop) of the field `positions` (a region read) as the
                                                                          positions of the faces of the surface `faces` (object construction, nothing computed)
     POST /api/store      {id, name, subject}                            a made object stored in an open subject
+    POST /api/objectfolder {path}                                       a folder of object files opened as a container (its name returned)
+    POST /api/saveobject {id, path, embed, labels, replace}             an object in play saved to an object file (nxr_neuro.save_object); refused with
+                                                                         the core's reason (e.g. an object whose rows are in a package's store only)
 """
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import threading
 import time
 import traceback
@@ -39,15 +49,71 @@ LOCK = threading.Lock()   # one session: its operations one at a time
 
 
 class App:
-    def __init__(self, data: Path, templates: list[Path], package: dict | None, subjects: list[str]):
+    FILES = "files: "   # the container name of a folder of object files: FILES + its folder's name
+
+    def __init__(self, data: Path | None, templates: list[Path], package: dict | None, subjects: list[str], object_folders: list[Path] = ()):
         self.data, self.templates, self.package, self.subjects = data, templates, package, subjects
         self.session = nn.Session()
-        self.dataset = nn.open_dataset(str(data))
+        self.dataset = nn.open_dataset(str(data)) if data else None
+        self.folders: dict = {}
+        for folder in object_folders:
+            self.add_folder(folder)
+
+    def add_folder(self, folder: Path) -> str:
+        name = self.FILES + folder.name
+        k = 1
+        while name in self.folders and Path(self.folders[name].folder).resolve() != folder.resolve():
+            k += 1
+            name = f"{self.FILES}{folder.name} ({k})"
+        self.folders[name] = nn.open_object_folder(str(folder))   # the index: each file's zarr.json, no array
+        return name
+
+    def folder_objects(self, container: str) -> dict:
+        """A folder's objects from the index's rows and each file's attributes: opened (nothing read), put in the session, described. An object that names
+        a manifold neither embedded nor in the folder is listed from its index row with `missing`, and no view opens it."""
+        folder = self.folders[container]
+        out = {"manifolds": [], "fields": [], "operators": [], "selections": []}
+        plural = {"manifold": "manifolds", "field": "fields", "operator": "operators", "selection": "selections"}
+        seen: set = set()
+        by_id = {r["id"]: r for r in folder.rows()}   # the index's files by id
+
+        def add(obj, file, embedded=False):
+            if obj.id in seen:
+                return
+            seen.add(obj.id)
+            if self.session.object(obj.id) is None:
+                self.session.put_made(obj)
+            d = self.describe(obj)
+            d["file"] = os.path.relpath(file, folder.folder) if file else None   # relative to the folder
+            d["embedded"] = embedded
+            out[plural[d["class"]]].append(d)
+
+        for row in sorted(folder.rows(), key=lambda r: (r["class"] != "manifold", r["name"])):   # manifolds first: what a file names is listed before it
+            try:
+                obj = folder.open_object(row["id"])
+            except Exception as e:   # it names an object that is not here
+                refs = row.get("references") or {}
+                named = "; ".join(f"{rel} {r.get('id', '')} ({r.get('content_hash', '')})" for rel, r in refs.items()) or str(e)
+                props = {k: row[k] for k in ("kind", "value_type") if row.get(k)}
+                first = next(iter(refs.values()), {})
+                out[plural[row["class"]]].append({"id": row["id"], "name": row["name"], "class": row["class"], "properties": props, "arrays": [],
+                                                  "file": os.path.relpath(row["path"], folder.folder), "embedded": False, "manifold": first.get("id"),
+                                                  "missing": f"the object it names is not in this folder: {named}"})
+                seen.add(row["id"])
+                continue
+            for relation in ("manifold", "from_manifold", "to_manifold"):   # what it names, embedded in its file or beside it, is listed with it
+                related = getattr(obj, relation, None)
+                if related is not None and hasattr(related, "id") and related.id not in seen:
+                    other = by_id.get(related.id)
+                    add(related, other["path"] if other else row["path"], embedded=other is None)
+            add(obj, row["path"])
+        return out
 
     # ── descriptions: what the page needs to build an object of its own (attributes and array shapes; no values) ─────────────────────────────────────
     @staticmethod
     def describe(obj) -> dict:
-        out = {"id": obj.id, "name": obj.name, "class": type(obj).__name__.lower()}
+        cls = type(obj).__name__.lower()
+        out = {"id": obj.id, "name": obj.name, "class": "selection" if cls == "storedselection" else cls}   # the class as the page names it (the Python class of a stored selection is StoredSelection)
         try:
             out["properties"] = obj.properties()
         except Exception:   # an object with no properties of its own
@@ -67,6 +133,8 @@ class App:
         return out
 
     def objects(self, subject: str) -> dict:
+        if subject in self.folders:
+            return self.folder_objects(subject)
         s = self.session.subject(subject) if self._open(subject) else self.dataset.subject(subject)
         return {"manifolds": [self.describe(m) for m in s.manifolds()], "fields": [self.describe(f) for f in s.fields()],
                 "operators": [self.describe(o) for o in s.operators()], "selections": [self.describe(x) for x in s.selections()]}
@@ -116,8 +184,9 @@ class Handler(BaseHTTPRequestHandler):
         try:
             with LOCK:
                 if url.path == "/api/state":
-                    return self._json(200, {"data": str(self.app.data), "containers": self.app.subjects or [s.name for s in self.app.dataset.subjects()],
-                                            "templates": [str(t) for t in self.app.templates],
+                    return self._json(200, {"data": str(self.app.data) if self.app.data else "",
+                                            "containers": self.app.subjects or ([s.name for s in self.app.dataset.subjects()] if self.app.dataset else []),
+                                            "files": list(self.app.folders), "templates": [str(t) for t in self.app.templates],
                                             "package": self.app.package})
                 if url.path == "/api/objects":
                     return self._json(200, self.app.objects(q.get("container") or q["subject"]))
@@ -169,6 +238,20 @@ class Handler(BaseHTTPRequestHandler):
                     made = nn.Manifold.surface(rows, faces, body["name"], coordinate_system=body.get("coordinate_system"))   # the frame the page states; none: none
                     self.app.session.put_made(made)
                     out = {"made": [self.app.describe(made)]}
+                elif url.path == "/api/objectfolder":
+                    path = Path(body["path"]).expanduser()
+                    if not path.is_dir():
+                        raise FileNotFoundError(f"no folder {path}")
+                    out = {"container": self.app.add_folder(path)}
+                elif url.path == "/api/saveobject":
+                    obj = self.app.session.object(body["id"])
+                    if obj is None:
+                        raise KeyError(f"no object {body['id']} in play")
+                    target = Path(body["path"]).expanduser()
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    attributes = nn.save_object(obj, str(target), embed=bool(body.get("embed", True)), labels=body.get("labels"),
+                                                replace=bool(body.get("replace", False)))
+                    out = {"saved": body["path"], "content_hash": attributes.get("content_hash"), "id": attributes.get("id")}
                 elif url.path == "/api/store":
                     obj = self.app.session.object(body["id"])
                     out = {"applied": self.app.session.store(obj, name=body["name"], subject=body["subject"])}
@@ -182,7 +265,8 @@ class Handler(BaseHTTPRequestHandler):
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="the app's native side: one session of the core behind a local HTTP server")
-    parser.add_argument("--data", required=True, type=Path, help="the dataset folder")
+    parser.add_argument("--data", type=Path, default=None, help="the dataset folder (optional when --objects is given)")
+    parser.add_argument("--objects", action="append", default=[], type=Path, help="a folder of object files, offered as a container (repeatable)")
     parser.add_argument("--templates", action="append", default=[], type=Path, help="a folder of released packages (repeatable)")
     parser.add_argument("--package", default="", help="a released model package the page may open by reference: name@version#content_hash")
     parser.add_argument("--container", action="append", default=[], help="a package of the dataset the page offers (repeatable; default: every one)")
@@ -193,9 +277,11 @@ def main() -> None:
         name, rest = a.package.split("@", 1)
         version, content_hash = rest.split("#", 1)
         package = {"name": name, "version": version, "content_hash": content_hash}
-    Handler.app = App(a.data.resolve(), [t.resolve() for t in a.templates], package, a.container)
+    if not a.data and not a.objects:
+        parser.error("give --data or --objects")
+    Handler.app = App(a.data.resolve() if a.data else None, [t.resolve() for t in a.templates], package, a.container, [o.resolve() for o in a.objects])
     server = ThreadingHTTPServer(("127.0.0.1", a.port), Handler)
-    print(f"nxr-neuro session server on http://127.0.0.1:{a.port} (dataset {a.data})", flush=True)
+    print(f"nxr-neuro session server on http://127.0.0.1:{a.port} (dataset {a.data}; object folders {[str(o) for o in a.objects]})", flush=True)
     server.serve_forever()
 
 
