@@ -150,7 +150,7 @@ test('made objects: arrays without a copy, the algebra, operators, measurements,
     assert.equal(S1.manifold(sphere.id), sphere);   // one object an id, by name or id, while it is held
     const nv = sphere.n_vertices;
 
-    const sensors = nxr.Manifold.points(nxr.array(new Float64Array([0, 0, 1, 0, 1, 0, 1, 0, 0, 0, 0, -1]), [4, 3]), 'sensors');
+    const sensors = nxr.Manifold.points(nxr.array(new Float64Array([0, 0, 1, 0, 1, 0, 1, 0, 0, 0, 0, -1]), [4, 3]), 'sensors', { name: 'scs', unit: 'm' });
     assert.equal(sensors.kind, 'points');
     // a complex field in the module's heap: the field holds that memory, and its values are a view of it (no copy either way)
     const z = nxr.alloc('complex64', [4]);
@@ -366,4 +366,22 @@ test('a made volume, a device field on it released through the session, a descri
   assert.equal(d.bytes.peak, 32);
   s.set_device_budget('webgpu', 16);
   assert.throws(() => s.admit_run('webgpu', d), /over budget/);
+});
+
+test("a product's cells above rank 3 are named by their bidegree: a selection, a labelling, a field, make_selection", { skip }, async () => {
+  const { nxr } = await load();
+  const box = nxr.Manifold.volume([3, 4, 5]);
+  const clock = nxr.Manifold.line(6, 0.001, 's', 0, 'clock', 'time');
+  const spacetime = nxr.product(box, clock);   // 24 cubes x 5 steps = 120 cells of bidegree (3, 1)
+  const picked = nxr.Selection.cells(spacetime, new Int32Array([0, 5, 119]), 0, 'tesseracts', [3, 1]);
+  assert.equal(picked.cell_parts.key, '3,1');
+  assert.throws(() => nxr.Selection.cells(spacetime, new Int32Array([120]), 0, 'past the end', [3, 1]));
+  const regions = nxr.Field.labelling(spacetime, new Int32Array(120), ['quiet'], 0, 'regions', [3, 1]);
+  assert.equal(regions.cells.key, '3,1');
+  assert.equal(nxr.Field.made(spacetime, new Float32Array(120), 'density', 'scalar', '', 0, [3, 1]).cells.key, '3,1');
+  const s = new nxr.Session();
+  s.put_made(spacetime);
+  const made = s.make_selection(spacetime, [0, 5, 119], 'tesseracts', '', 0, [3, 1]);
+  assert.equal(made.result, 'applied');
+  assert.notEqual(s.make_selection(spacetime, [120], 'past', '', 0, [3, 1]).result, 'applied');
 });

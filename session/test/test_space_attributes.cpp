@@ -24,6 +24,7 @@
 #include "nxr/grids/product_distance.h"
 #include "nxr/io/classes/classes.h"
 #include "nxr/io/task/commands.h"
+#include "nxr/session/describe.h"
 #include "nxr/session/session.h"
 
 namespace cl = nxr::io::classes;
@@ -295,6 +296,58 @@ int main() {
     if (!stored.applied()) std::printf("  %s\n", stored.result.c_str());
     const auto fresh = cl::Dataset::open(ds)->subject("S1")->manifold(sphere->id());
     CHECK(fresh->property("basis") == sphere->property("basis") && fresh->property("cell_type") == "simplicial");
+  }
+
+  // ── rank 4 end to end through the session (a volume x a line: its tesseract cells, bidegree (3, 1)): a made selection, a field, planned and run, a labelling ──
+  {
+    const auto box = cl::Manifold::volume({3, 4, 5});
+    const auto clock = cl::Manifold::line(6, 0.001, "s", 0, "clock", "time");
+    const auto spacetime = cl::product({box, clock});   // 24 x 5 = 120 tesseract cells
+    Session s;
+    s.put_made(spacetime);
+    // make_selection takes a bidegree: its elements are checked against the cells of that bidegree and the selection is kept as one of them
+    const Operation proposed = s.propose("make_selection", {{"manifold", spacetime->id()}, {"name", "tesseracts"}, {"bidegree", Json::array({3, 1})}});
+    s.put_array(proposed.arguments["id"], std::vector<std::int64_t>{0, 5, 119});
+    CHECK(s.apply(proposed).applied());
+    const auto picked = std::dynamic_pointer_cast<cl::Selection>(s.object(proposed.arguments["id"].get<std::string>()));
+    CHECK(picked && picked->property("cell") == "3,1" && picked->property("n_elements") == 3 && picked->property("degree") == 4);
+    const Operation past = s.propose("make_selection", {{"manifold", spacetime->id()}, {"bidegree", Json::array({3, 1})}});
+    s.put_array(past.arguments["id"], std::vector<std::int64_t>{120});
+    CHECK(!s.apply(past).applied());   // 120 cells of that bidegree: 0 .. 119
+    const Operation wrong = s.propose("make_selection", {{"manifold", spacetime->id()}, {"bidegree", Json::array({3})}});
+    s.put_array(wrong.arguments["id"], std::vector<std::int64_t>{0});
+    CHECK(!s.apply(wrong).applied());   // one rank a factor
+    // a field on those cells, a gain then a threshold: planned from attributes (the rank is the bidegree's sum), run, the outputs on the same cells
+    std::vector<float> ramp(120);
+    for (std::size_t k = 0; k < ramp.size(); ++k) ramp[k] = static_cast<float>(k);
+    const auto density = cl::Field::made(spacetime, cl::memory_source(std::move(ramp), {120}), "density", "scalar", "", "", 0, {3, 1});
+    const auto plus = cl::Operator::function("add", spacetime, spacetime, {{"c", 1.0}}, {}, "plus one");
+    const auto above = cl::Operator::function("threshold", spacetime, spacetime, {{"low", 100.0}}, {}, "above 100");
+    const Composition c{{density}, {{plus, {{"x", density->id()}}, "p", "plus one"}, {above, {{"x", "p"}}, "t", "above"}}, {"p", "t"}};
+    const Json fits = check_fits(c);
+    CHECK(fits.size() == 3);
+    CHECK(fits[0]["rank"] == 4);
+    CHECK(fits[0]["bidegree"] == Json::array({3, 1}) && fits[1]["bidegree"] == Json::array({3, 1}) && fits[2]["bidegree"] == Json::array({3, 1}));   // the input, then each step's output
+    const Json document = describe(c).document;
+    CHECK(document["fields"][0]["bidegree"] == Json::array({3, 1}) && document["fields"][0]["manifold"]["bidegrees"]["3,1"] == 120);
+    const auto out = execute(c);
+    const auto p = std::dynamic_pointer_cast<cl::Field>(out.at("p"));
+    const auto t = std::dynamic_pointer_cast<cl::Selection>(out.at("t"));
+    CHECK(p && p->property("cells")["key"] == "3,1" && p->property("n_values") == 120 && p->array("values")->shape()[0] == 120);
+    CHECK(t && t->property("cell") == "3,1" && t->property("n_elements") == 21);   // plus one makes 1 .. 120; low 100 keeps 100 .. 120
+    // a labelling of those cells, and a selection algebra that keeps the bidegree
+    std::vector<std::int32_t> codes(120, 0);
+    codes[7] = 1;
+    const auto regions = cl::Field::labelling(spacetime, cl::memory_source(std::move(codes), {120}), {"quiet", "burst"}, 0, "regions", "", {3, 1});
+    s.put_made(regions);
+    CHECK(s.object(regions->id()) && regions->property("cells")["key"] == "3,1");
+    const Operation other = s.propose("make_selection", {{"manifold", spacetime->id()}, {"name", "more"}, {"bidegree", Json::array({3, 1})}});
+    s.put_array(other.arguments["id"], std::vector<std::int64_t>{5, 6});
+    CHECK(s.apply(other).applied());
+    const auto both = s.run("combine_selections", {{"how", "union"}, {"first", proposed.arguments["id"]}, {"second", other.arguments["id"]}});
+    CHECK(both.applied());
+    const auto merged = std::dynamic_pointer_cast<cl::Selection>(s.object(both.arguments["id"].get<std::string>()));
+    CHECK(merged && merged->property("cell") == "3,1" && merged->property("n_elements") == 4);
   }
 
   std::printf("test_space_attributes: %d failure(s)\n", failures);
