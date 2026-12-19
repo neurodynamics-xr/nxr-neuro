@@ -5,7 +5,6 @@
 #include "nxr/io/classes/object_properties.h"
 #include "nxr/io/object_store.h"
 #include "nxr/io/store/orm.h"
-#include "nxr/core/kunneth.h"
 #include "nxr/core/operation.h"
 
 #include <algorithm>
@@ -1450,7 +1449,7 @@ std::optional<Json> Manifold::derived_property(const std::string& name) const {
       if (!b.is_array()) return std::nullopt;
       factors.push_back(b.get<std::vector<std::int64_t>>());
     }
-    return Json(nxr::core::kunneth(factors));
+    return Json(product_betti(factors));
   }
   if (name == "rank") {   // its factors' ranks added (above 3 for a volume x a line)
     int rank = 0;

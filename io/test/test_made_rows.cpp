@@ -3,7 +3,6 @@
 #include <cstring>
 
 #include "check.h"
-#include "nxr/core/kunneth.h"
 #include "nxr/io/classes/classes.h"
 #include "nxr/io/classes/made_objects.h"
 #include "nxr/io/classes/object_properties.h"
@@ -76,8 +75,8 @@ int main() {
     const auto sensors_in_time = product({sensors, box, clock});   // three points x a box x a line: three separate copies
     CHECK_EQ(sensors_in_time->property("betti"), Json::array({3, 0, 0, 0, 0}));
     CHECK_EQ(attributes(sensors_in_time->id()).value("betti", Json()), Json::array({3, 0, 0, 0, 0}));
-    CHECK_EQ(nxr::core::kunneth({{1, 1}, {1, 1}}), (std::vector<std::int64_t>{1, 2, 1}));   // a torus: the circle's twice
-    CHECK_EQ(nxr::core::kunneth({{2, 1}, {}}), (std::vector<std::int64_t>{0}));            // a factor with no cell: nothing
+    CHECK_EQ(product_betti({{1, 1}, {1, 1}}), (std::vector<std::int64_t>{1, 2, 1}));   // a torus: the circle's twice
+    CHECK_EQ(product_betti({{2, 1}, {}}), (std::vector<std::int64_t>{0}));            // a factor with no cell: nothing
     spacetime->keep_homology({1, 0, 0, 0, 0});   // the same numbers: nothing to keep, nothing refused
     bool refused_homology = false;
     try { spacetime->keep_homology({1, 1, 0, 0, 0}); } catch (const Error&) { refused_homology = true; }

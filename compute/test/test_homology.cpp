@@ -1,6 +1,5 @@
 // nxr::geometry::homology: Betti numbers of cell complexes from their boundary maps, on synthetic complexes with known answers, over GF(2).
 #include "check.h"
-#include "nxr/core/kunneth.h"
 #include "nxr/geometry/homology.h"
 #include "synthetic_meshes.h"
 
@@ -100,10 +99,10 @@ void graphs_points_and_products() {
   CHECK(hom::bettiOfGraph(5, {}) == (Betti{5, 0}));
   CHECK(hom::bettiOfPoints(7) == (Betti{7}));
   // a lattice of paths: nothing to compute; a torus grid of circles; a cylinder
-  CHECK(nxr::core::kunneth({hom::bettiOfPath(), hom::bettiOfPath(), hom::bettiOfPath()}) == (Betti{1, 0, 0, 0}));
-  CHECK(nxr::core::kunneth({hom::bettiOfCircle(), hom::bettiOfCircle()}) == (Betti{1, 2, 1}));
-  CHECK(nxr::core::kunneth({hom::bettiOfCircle(), hom::bettiOfPath()}) == (Betti{1, 1, 0}));
-  CHECK(nxr::core::kunneth({hom::bettiOfPoints(3), hom::bettiOfCircle()}) == (Betti{3, 3}));
+  CHECK(hom::bettiOfProduct({hom::bettiOfPath(), hom::bettiOfPath(), hom::bettiOfPath()}) == (Betti{1, 0, 0, 0}));
+  CHECK(hom::bettiOfProduct({hom::bettiOfCircle(), hom::bettiOfCircle()}) == (Betti{1, 2, 1}));
+  CHECK(hom::bettiOfProduct({hom::bettiOfCircle(), hom::bettiOfPath()}) == (Betti{1, 1, 0}));
+  CHECK(hom::bettiOfProduct({hom::bettiOfPoints(3), hom::bettiOfCircle()}) == (Betti{3, 3}));
   // the general route on a graph agrees with the fast path
   std::vector<std::int64_t> counts;
   const auto d = hom::simplicialBoundaries({0, 1, 0, 2, 0, 3, 1, 2, 1, 3, 2, 3}, 1, 4, counts);

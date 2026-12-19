@@ -1,6 +1,5 @@
 // nxr::session — the session's operations that make operators (makes.h).
 #include "makes.h"
-#include "nxr/core/kunneth.h"
 #include "makes_lattice.h"
 #include "makes_views.h"
 #include "makes_product.h"
@@ -1229,7 +1228,7 @@ Betti homology_of(const std::shared_ptr<cl::Manifold>& manifold, const std::shar
     if (boundary) throw std::invalid_argument(who + " is a product: its factors' numbers are multiplied, no boundary operator is read");
     std::vector<Betti> factors;
     for (const auto& f : by->of) factors.push_back(homology_of(f, nullptr));
-    return nxr::core::kunneth(factors);
+    return geometry::homology::bettiOfProduct(factors);
   }
   const auto kind = manifold->kind();
   if (!kind) throw std::invalid_argument(who + " states no kind");

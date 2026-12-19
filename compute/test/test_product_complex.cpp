@@ -10,7 +10,6 @@
 
 #include "check.h"
 #include "synthetic_meshes.h"
-#include "nxr/core/kunneth.h"
 #include "nxr/exterior_calculus/dec.h"
 #include "nxr/exterior_calculus/product_complex.h"
 #include "nxr/geometry/surface_arrays.h"
@@ -72,7 +71,7 @@ void checkProduct(const char* what, const pr::CellComplex& a, const pr::CellComp
   }
   CHECK(pr::derivativeSquared(p) == 0.0);   // exact: entries are +-1 and the mixed terms cancel
   // homology by Kunneth (homology.h's bettiOfProduct) and from the product's boundary maps (the general route)
-  const hm::Betti fromMaps = pr::bettiOf(p), kunneth = nxr::core::kunneth({pr::bettiOf(a), pr::bettiOf(b)});
+  const hm::Betti fromMaps = pr::bettiOf(p), kunneth = hm::bettiOfProduct({pr::bettiOf(a), pr::bettiOf(b)});
   CHECK(fromMaps == padded(kunneth, fromMaps.size()));
   CHECK(hm::eulerCharacteristicOf(fromMaps) == hm::eulerCharacteristicOf(pr::bettiOf(a)) * hm::eulerCharacteristicOf(pr::bettiOf(b)));
   std::printf("  betti");
@@ -157,7 +156,7 @@ int main() {
     const pr::CellComplex mmf = pr::productComplex({small, small, pr::lineComplex(4, 1.0)});
     CHECK(mmf.rank() == 5);
     CHECK(pr::derivativeSquared(mmf) == 0.0);
-    CHECK(pr::bettiOf(mmf) == padded(nxr::core::kunneth({{1, 0, 1}, {1, 0, 1}, {1, 0}}), 6));
+    CHECK(pr::bettiOf(mmf) == padded(hm::bettiOfProduct({{1, 0, 1}, {1, 0, 1}, {1, 0}}), 6));
   }
 
   // refusals

@@ -170,6 +170,18 @@ Betti bettiOfPoints(std::int64_t n) {
 Betti bettiOfPath() { return {1, 0}; }
 Betti bettiOfCircle() { return {1, 1}; }
 
+Betti bettiOfProduct(const std::vector<Betti>& factors) {
+  Betti out{1};
+  for (const Betti& f : factors) {
+    if (f.empty()) return {0};
+    Betti next(out.size() + f.size() - 1, 0);
+    for (std::size_t a = 0; a < out.size(); ++a)
+      for (std::size_t b = 0; b < f.size(); ++b) next[a + b] += out[a] * f[b];
+    out.swap(next);
+  }
+  return out;
+}
+
 Betti bettiOfGraph(std::int64_t nVertices, const std::vector<std::int32_t>& edges) {
   if (nVertices < 0 || edges.size() % 2 != 0) throw std::invalid_argument("homology: a graph's edges are pairs of vertices");
   Pieces pieces(nVertices);
