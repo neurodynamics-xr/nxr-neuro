@@ -55,6 +55,7 @@ test_catalogue	unit
 test_cellquadrature	integration
 test_cf_parity	golden
 test_chart	unit
+test_chart_flat_grid	unit
 test_chunk_loop	unit
 test_chunk_separator	unit
 test_codec	unit

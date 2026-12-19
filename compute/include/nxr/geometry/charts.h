@@ -15,6 +15,10 @@
 //   gaugeHeading(v, d)         a 3D direction at v as an angle in v's gauge (NaN when normal to the surface); headingVector is its inverse. A direction N in a shared frame is read as
 //                              theta_N = theta - gaugeHeading(v, N(v))
 //   disc(v, radius)            the vertices within a geodesic radius of v
+// ACCURACY OF THE RADIUS: r is the heat distance, so it has the heat method's discretisation error near its point source (#417): on a flat grid of unit squares split by one diagonal
+// the first step out along a grid axis is at 0.844 of its distance at every resolution, i.e. a given NUMBER of steps out always has the same relative error (16 % at one step,
+// 12-16 % two to three steps out), and at a fixed distance the error falls slowly with the step (12.3, 7.1, 4.6, 3.4, 2.9 % between 0.2 and 0.375 of the side for 8 to 128 steps across).
+// A chart on a coarse mesh is therefore only as good as its mesh within a few steps of the seed; refine, or read r farther out than a few steps from the seed.
 // VALIDITY: a log map is a chart only inside the injectivity radius of its seed (about 10 mm on a pial surface; the audit). `disc` takes the radius the caller trusts (`maxRadius`,
 // e.g. the injectivity radius measured elsewhere) and REFUSES a larger one; nothing here estimates the cut locus.
 #include <Eigen/Dense>
