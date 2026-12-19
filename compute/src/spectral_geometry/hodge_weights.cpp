@@ -1,5 +1,6 @@
 // nxr::spectral — see hodge_weights.h. A port of nxr.inverse.fused.
 #include "nxr/spectral_geometry/hodge_synthesis_weights.h"
+#include "nxr/geometry/frames.h"
 #include "nxr/signal/mode_power.h"
 
 #include <algorithm>
@@ -25,7 +26,6 @@ FaceOperators::FaceOperators(const RowMat3& positions, const FaceMat& faces, boo
     nF = static_cast<int>(faces.rows());
     RowMat3 P = roundToSingle ? RowMat3(positions.cast<float>().cast<double>()) : positions;       // the Studio's positions are float32
     std::vector<Eigen::Triplet<double>> tg[3], tc[3], ti;
-    RowMat3 vn = RowMat3::Zero(nV, 3);
     std::vector<double> ws(static_cast<std::size_t>(nV), 0.0);
     std::vector<Eigen::Vector3d> Ns(nF);
     std::vector<double> areas(nF);
@@ -48,7 +48,6 @@ FaceOperators::FaceOperators(const RowMat3& positions, const FaceMat& faces, boo
             }
             ti.emplace_back(v[s], f, area);
             ws[static_cast<std::size_t>(v[s])] += area;
-            vn.row(v[s]) += area * N.transpose();
         }
     }
     for (int d = 0; d < 3; ++d) {
@@ -60,11 +59,7 @@ FaceOperators::FaceOperators(const RowMat3& positions, const FaceMat& faces, boo
     VectorXd inv(nV);
     for (int i = 0; i < nV; ++i) inv[i] = ws[static_cast<std::size_t>(i)] > 0 ? 1.0 / ws[static_cast<std::size_t>(i)] : 0.0;
     toVertex = inv.asDiagonal() * toVertex;
-    normals.resize(nV, 3);
-    for (int i = 0; i < nV; ++i) {
-        const double ln = vn.row(i).norm();
-        normals.row(i) = ln > 0 ? Eigen::RowVector3d(vn.row(i) / ln) : Eigen::RowVector3d::Zero();
-    }
+    normals = nxr::geometry::vertexNormals(P.data(), nV, faces.data(), nF, nxr::geometry::VertexNormalWeight::area);   // THE area-weighted unit vertex normals
 }
 
 void FaceOperators::divCurl(const MatrixXd J[3], MatrixXd& div, MatrixXd& curlOut) const {
