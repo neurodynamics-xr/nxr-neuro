@@ -136,7 +136,7 @@ int main() {
       CHECK(scalar_of(session, m["pial_inside_after"].get<std::string>()) <= 1);
       CHECK(scalar_of(session, m["steps"].get<std::string>()) >= 1 && scalar_of(session, m["mean_moved"].get<std::string>()) > 0);
       const Operation again = session.run("repair_white_pial", {{"white", nw->id()}, {"pial", np->id()}, {"gap", 0.1}, {"smoothing_times", Json::array({1, 2, 4, 8, 16, 32, 64})}, {"smoothing_rings", 2},
-                                                                 {"share", 0.9}, {"least", 0.0}, {"step_share", 0.5}, {"tolerance", 1e-3}, {"move_tolerance", 1e-3}, {"max_steps", 500}});
+                                                                 {"share", 0.9}, {"least", 0.0}, {"step_share", 0.5}, {"tolerance", 1e-3}, {"move_tolerance", 1e-3}, {"max_steps", 500}, {"stall_steps", 0}});
       CHECK(again.applied() && again.arguments["made"] == m);   // the defaults stated are the defaults: the same ids
     }
   }
@@ -154,6 +154,7 @@ int main() {
   CHECK(refusal({{"white", white->id()}, {"pial", pial->id()}}, "`gap` is a number to state"));
   CHECK(refusal({{"white", white->id()}, {"pial", pial->id()}, {"gap", 0.0}}, "above 0"));
   CHECK(refusal({{"white", white->id()}, {"pial", pial->id()}, {"gap", 0.1}, {"max_steps", 0}}, "at least 1"));
+  CHECK(refusal({{"white", white->id()}, {"pial", pial->id()}, {"gap", 0.1}, {"stall_steps", -1}}, "0 or more"));
   CHECK(refusal({{"white", white->id()}, {"pial", pial->id()}, {"gap", 0.1}, {"share", 1.0}}, "between 0 and 1"));
   CHECK(refusal({{"white", white->id()}, {"pial", pial->id()}, {"gap", 0.1}, {"step_share", 0.0}}, "above 0"));
   CHECK(refusal({{"white", white->id()}, {"pial", pial->id()}, {"gap", 0.1}, {"least", -1.0}}, "0 or more"));

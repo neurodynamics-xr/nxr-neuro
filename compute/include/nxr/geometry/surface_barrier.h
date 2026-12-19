@@ -57,6 +57,7 @@ struct Flow {
   double moveTolerance = 1e-3;     // THE STOPPING RULE: the flow stops after the first step in which no vertex moved further than this share of the mean edge (> 0), or when every vertex
                                    // is at its target, or after `maxSteps`, whichever comes first. (Before `moveTolerance` existed `tolerance` served for both: the same default)
   std::int64_t maxSteps = 500;     // the most steps (>= 0) of the flow
+  std::int64_t stallSteps = 0;     // STALL STOP (0: off): the flow also stops when the count of vertices at their target (within `tolerance`) has not improved over this many steps (>= 0)
 };
 struct Flowed {
   std::vector<double> positions;
@@ -65,6 +66,7 @@ struct Flowed {
   double largestLeft = 0;          // the largest distance left from a vertex to its target
   std::int64_t held = 0;           // vertices held still in the last step
   double largestMove = 0;          // the furthest any vertex moved in the last step (what the stopping rule reads), in the positions' unit
+  bool stalled = false;            // true when the flow stopped because the count of vertices at their target had not improved over `stallSteps` steps
   bool settled = false;            // true when the flow stopped by the rule (every vertex at its target, or the last step's largest move below `moveTolerance`), false when it ran out of `maxSteps`
   double gridSeconds = 0, pairSeconds = 0, roundSeconds = 0;   // wall time of the barrier's three phases, summed over the steps
 };

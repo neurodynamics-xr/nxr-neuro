@@ -50,6 +50,29 @@ enum class Boundary { neumann, dirichlet, average };
 /** the 0-form mass in the heat step (M + tL)u = delta: the complex's own (consistent: Whitney's Galerkin mass, or the diagonal star) or lumped (diagonal, its
  *  row sums). For a diagonal metric (circumcentric stars, a surface's lumped area) the two are the same matrix. */
 enum class Mass { lumped, consistent };
+/** HOW THE SYSTEMS ARE SOLVED: `factor` (the default) factors each once (a sparse Cholesky factor with an approximate-minimum-degree ordering) and back-substitutes every source
+ *  set: the setup and the memory grow with the factor's fill (about n^(4/3) on a volume), a source set costs one back-substitution; `iterative` keeps an incomplete Cholesky
+ *  preconditioner (the matrix's own sparsity, no fill) and solves each source set by preconditioned conjugate gradients to `tolerance` (the relative residual |r| / |b|), at most
+ *  `maxIterations`: the setup and the memory fall by orders on a volume, a source set costs the iterations (which grow with n). A system that has not reached the tolerance
+ *  in `maxIterations` is refused (std::runtime_error), never returned. THE DISTANCES DO NOT DIFFER FROM THE FACTORED ONES BY THE TOLERANCE: the residual bounds the error of the heat
+ *  solution u in absolute terms, while u falls as exp(-d^2 / 4t) away from the sources and the method normalises its gradient; where u lies below the residual the direction is noise,
+ *  and the Poisson step carries that into every distance. Within a quarter of the largest distance the difference is about 1e-6 to 1e-3 of it (tolerance 1e-12) on tetrahedral meshes and
+ *  prism shells of 5,000 to 25,000 vertices, but over the whole complex up to 1e-2 to 1e-1 and growing with its size, on a surface too (measured by bench/bench_heat_distance.cpp). */
+struct SolveOptions {
+  enum class Method { factor, iterative };
+  Method method = Method::factor;
+  double tolerance = 1e-8;
+  int maxIterations = 500;
+};
+/** "factor", "iterative": std::invalid_argument for another name */
+const char* solveMethodName(SolveOptions::Method method);
+SolveOptions::Method solveMethodOf(const std::string& name);
+/** what the iterative solves did (a factored solver reports zeros) */
+struct SolveReport {
+  std::int64_t iterations = 0;     // the conjugate-gradient iterations over every system and source set
+  double worstResidual = 0;        // the largest final relative residual
+};
+
 /** names and their values ("circumcentric", "whitney"; "neumann", "dirichlet", "average"): std::invalid_argument for another name */
 const char* metricName(Metric metric);
 Metric metricOf(const std::string& name);
@@ -112,9 +135,10 @@ LatticeComplex fromLattice(const std::array<std::int64_t, 3>& counts, const std:
 class Solver {
  public:
   /** `timeCoefficient` c in t = c h^2, `boundary` the heat step's condition (dirichlet: u = 0 on the boundary's 0-cells, so a source there is refused; average: the
-   *  mean of the Neumann and Dirichlet solutions, a source on the boundary adding only its Neumann half). std::invalid_argument for a time coefficient not above 0 or not finite; std::runtime_error when a system does not factor (a metric whose mass is not
-   *  positive definite). `mass` the heat step's 0-form mass (Mass); the Poisson step reads only the stiffness. */
-  Solver(HeatComplex complex, double timeCoefficient, Boundary boundary, Mass mass);
+   *  mean of the Neumann and Dirichlet solutions, a source on the boundary adding only its Neumann half). std::invalid_argument for a time coefficient not above 0 or not finite,
+   *  or a `solve` tolerance not above 0 or iterations below 1; std::runtime_error when a system does not factor (a metric whose mass is not
+   *  positive definite). `mass` the heat step's 0-form mass (Mass); the Poisson step reads only the stiffness. `solve`: how the systems are solved (SolveOptions; factored by default). */
+  Solver(HeatComplex complex, double timeCoefficient, Boundary boundary, Mass mass, SolveOptions solve = {});
   ~Solver();
   Solver(Solver&&) noexcept;
   Solver& operator=(Solver&&) noexcept;
@@ -122,13 +146,13 @@ class Solver {
   Solver& operator=(const Solver&) = delete;
 
   /** column j [n0] = the distance from source set j (0-cell indices); +inf on the pieces that hold none of its sources. std::invalid_argument for an empty
-   *  set or a source outside 0 .. n0 - 1. */
-  Eigen::MatrixXd distances(const std::vector<std::vector<std::int32_t>>& sourceSets) const;
+   *  set or a source outside 0 .. n0 - 1; std::runtime_error when an iterative solve does not reach its tolerance. `report` receives what the iterative solves did. */
+  Eigen::MatrixXd distances(const std::vector<std::vector<std::int32_t>>& sourceSets, SolveReport* report = nullptr) const;
 
   std::int64_t vertices() const;
   /** t = c h^2 */
   double time() const;
-  /** the nonzeros the factors hold (their memory: about 12 bytes each) */
+  /** the nonzeros the factors hold (their memory: about 12 bytes each); with `iterative`, the incomplete factors' */
   std::int64_t factorNonZeros() const;
 
  private:

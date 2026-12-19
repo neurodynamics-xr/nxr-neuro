@@ -540,6 +540,7 @@ node	geometry.product_phase_current	-	composite
 node	geometry.product_near_diagonal	-	composite
 node	geometry.product_gain	-	composite
 node	geometry.product_laplacian	-	composite
+node	geometry.product_complex	-	composite
 node	geometry.surface_fit	-	composite
 node	geometry.surface_regrow	-	composite
 node	geometry.surface_noncrossing	-	composite

@@ -337,6 +337,7 @@ RepairedPair repairWhitePial(const std::vector<double>& white, const std::vector
   barrierFlow.tolerance = flow.tolerance;
   barrierFlow.moveTolerance = flow.moveTolerance;
   barrierFlow.maxSteps = flow.maxSteps;
+  barrierFlow.stallSteps = flow.stallSteps;
   const std::size_t n = white.size() / 3;
   const Neighbours nb = neighbours(static_cast<std::int64_t>(n), faces);
   // 1. the white untangled
@@ -430,6 +431,7 @@ RepairedPair repairWhitePial(const std::vector<double>& white, const std::vector
   out.held = flowed.held;
   out.reached = flowed.reached;
   out.settled = flowed.settled;
+  out.stalled = flowed.stalled;
   out.lastLargestMove = flowed.largestMove;
   out.gridSeconds = flowed.gridSeconds;
   out.pairSeconds = flowed.pairSeconds;

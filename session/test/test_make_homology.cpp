@@ -8,6 +8,7 @@
 #include <unistd.h>
 
 #include <atomic>
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -156,6 +157,40 @@ int main() {
       if (!with.applied()) std::printf("  %s\n", with.result.c_str());
       CHECK(mesh->property("betti") == Json::array({1, 0, 1}));
       std::printf("  intrinsic triangulation: (1, 0, 1) with its d1, refused without: %s\n", without.result.c_str());
+    }
+  }
+
+  // ── the attribute `intrinsic` (boolean, false unless the maker states it): homology keys on it, never on whether the edges differ from the faces' pairs ──
+  {
+    const auto surface = sphere("sphere for the attribute");
+    session.put_made(surface);
+    CHECK(surface->property("intrinsic") == Json(false));
+    const Operation dec = session.run("exterior_calculus", {{"surface", surface->id()}});
+    CHECK(dec.applied());
+    if (dec.applied()) {
+      const auto mesh = std::dynamic_pointer_cast<cl::Manifold>(session.object(dec.arguments["made"]["triangulation"]));
+      CHECK(mesh->property("intrinsic") == Json(true) && mesh->properties()["intrinsic"] == Json(true));
+      // the same faces with named edges in another order: stated intrinsic it asks for a boundary; not stated, it is refused (never guessed intrinsic)
+      const auto faces = mesh->array("faces"), edges = mesh->array("edges");
+      CHECK(edges->dtype() == "int32");
+      const auto bytes = edges->read();
+      std::vector<std::int32_t> reversed(bytes.size() / sizeof(std::int32_t));
+      std::memcpy(reversed.data(), bytes.data(), bytes.size());
+      std::reverse(reversed.begin(), reversed.end());
+      const auto positions = mesh->array("positions");
+      const auto named = [&](bool intrinsic) {
+        return cl::Manifold::surface(positions, faces, intrinsic ? "named intrinsic" : "named plain", nullptr, Json(), Json{{"name", "scs"}, {"unit", "m"}}, "",
+                                     cl::memory_source(std::vector<std::int32_t>(reversed), {static_cast<std::int64_t>(reversed.size() / 2), 2}), Json(), intrinsic);
+      };
+      const auto plain = named(false), stated = named(true);
+      CHECK(plain->property("intrinsic") == Json(false) && stated->property("intrinsic") == Json(true));
+      session.put_made(plain);
+      session.put_made(stated);
+      const Operation refused_plain = session.run("homology", {{"manifold", plain->id()}});
+      CHECK(!refused_plain.applied() && refused_plain.result.find("intrinsic") != std::string::npos);
+      const Operation asks = session.run("homology", {{"manifold", stated->id()}});
+      CHECK(!asks.applied() && asks.result.find("boundary") != std::string::npos);
+      std::printf("  intrinsic attribute: plain with other edges refused (%s)\n", refused_plain.result.c_str());
     }
   }
 

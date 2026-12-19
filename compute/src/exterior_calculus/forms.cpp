@@ -1,6 +1,7 @@
 // nxr::spectral — a field's forms (forms.h): a line port of the Studio's fieldForms.ts and the faceGradient.ts functions they read. JavaScript's arithmetic:
 // every value a double, stored as float where the Studio writes a Float32Array; Math.hypot as V8 computes it; compiled without fused multiply-add.
 #include "nxr/exterior_calculus/forms.h"
+#include "nxr/geometry/frames.h"
 
 #include <algorithm>
 #include <cmath>
@@ -270,22 +271,13 @@ FaceGradientOperator assembleFaceGradient(const float* position, const int32_t* 
             op.vertexAreaSum[static_cast<std::size_t>(v)] = static_cast<float>(static_cast<double>(op.vertexAreaSum[static_cast<std::size_t>(v)]) + op.areas[static_cast<std::size_t>(f)]);
         }
     }
-    op.vertexNormals.assign(static_cast<std::size_t>(3 * nV), 0.0f);
-    for (int v = 0; v < nV; ++v) {
-        double nx2 = 0, ny2 = 0, nz2 = 0;
-        for (int p = op.vertexFaceOffsets[static_cast<std::size_t>(v)]; p < op.vertexFaceOffsets[static_cast<std::size_t>(v + 1)]; ++p) {
-            const int f = op.vertexFaceIndices[static_cast<std::size_t>(p)];
-            const double a = op.areas[static_cast<std::size_t>(f)];
-            nx2 += a * op.normals[static_cast<std::size_t>(3 * f)];
-            ny2 += a * op.normals[static_cast<std::size_t>(3 * f + 1)];
-            nz2 += a * op.normals[static_cast<std::size_t>(3 * f + 2)];
-        }
-        const double len = jsHypot({nx2, ny2, nz2});
-        if (len > 0) {
-            op.vertexNormals[static_cast<std::size_t>(3 * v)] = static_cast<float>(nx2 / len);
-            op.vertexNormals[static_cast<std::size_t>(3 * v + 1)] = static_cast<float>(ny2 / len);
-            op.vertexNormals[static_cast<std::size_t>(3 * v + 2)] = static_cast<float>(nz2 / len);
-        }
+    // the area-weighted unit vertex normals of the shared geometry (double positions and sums; a vertex in no live face has a zero normal), held as float
+    {
+        const std::vector<double> wide(position, position + 3 * static_cast<std::size_t>(nV));
+        const nxr::geometry::Mat3 normals = nxr::geometry::vertexNormals(wide.data(), nV, index, nF, nxr::geometry::VertexNormalWeight::area);
+        op.vertexNormals.assign(static_cast<std::size_t>(3 * nV), 0.0f);
+        for (int v = 0; v < nV; ++v)
+            for (int c = 0; c < 3; ++c) op.vertexNormals[static_cast<std::size_t>(3 * v + c)] = static_cast<float>(normals(v, c));
     }
     return op;
 }
