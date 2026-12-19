@@ -92,8 +92,10 @@ async function openSlices(field: Described, c: AppContext): Promise<void> {
   const fromFiles = !!c.native && c.container.startsWith('files: ')
   if (!fromFiles) window.controls.innerHTML = `<label>reconstruct with <select><option value="network">the released network, then the fit (native)</option>
     <option value="fit">the fit from start surfaces (native)</option><option value="standin">the stand-in (in the page)</option></select></label>
+    <label>the network's engine <select class="engine"><option value="native">native (the core's C++ engine)</option><option value="page">page (the TSL engine, WebGPU)</option></select></label>
     <button>Reconstruct</button> <span class="steps"></span>`
   const pipeline = window.controls.querySelector('select'), run = window.controls.querySelector('button'), steps = window.controls.querySelector('.steps')
+  const engine = window.controls.querySelector<HTMLSelectElement>('select.engine')
   app.options = { image: field.name }
   if (c.source === c.runtime) await app.openMade(c.runtime.instance(field.manifold!), c.runtime.instance(field.id))
   else await app.openFromNative(c.native!, c.container, field.name)
@@ -109,6 +111,7 @@ async function openSlices(field: Described, c: AppContext): Promise<void> {
   run.onclick = async () => {
     run.disabled = true
     app.pipeline = pipeline.value
+    app.options = { ...app.options, engine: engine?.value === 'page' ? 'page' : 'native' }   // where the network runs (the native one by default)
     try { await app.run(); c.say(app.pipeline === 'standin' ? 'reconstructed in the page (not stored)' : 'reconstructed: the pipeline stored its outputs in the package') }
     catch (e) { c.say(String(e)) }
     run.disabled = false

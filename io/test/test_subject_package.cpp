@@ -183,6 +183,28 @@ int main() {
     }
     CHECK(task::verify_package({pkg.string(), true}).result["ok"].get<bool>());
     CHECK_EQ(SubjectPackage::open(pkg).record().content_hash, hash1);
+    // the object store's rows are content: a change in store.sqlite alone (no key, no subject row) changes the hash, and verify --rehash takes it in (#386)
+    {
+      const std::string before = SubjectPackage::open(pkg).content_hash();
+      CHECK_EQ(before, hash1);
+      {
+        Database raw = Database::open_plain(pkg / "store.sqlite");
+        raw.execute("INSERT INTO family (name) VALUES ('zz_hash_probe')");   // a row of the store, no key and no subject row
+      }
+      CHECK(SubjectPackage::open(pkg).content_hash() != before);
+      {
+        Database raw = Database::open_plain(pkg / "store.sqlite");
+        raw.execute("DELETE FROM family WHERE name = 'zz_hash_probe'");
+      }
+      CHECK_EQ(SubjectPackage::open(pkg).content_hash(), before);
+      {   // the names an object is found by are under the hash too: a ref renamed in the store alone is another hash
+        Database raw = Database::open_plain(pkg / "store.sqlite");
+        raw.execute("UPDATE ref SET name = name || '_renamed' WHERE name = (SELECT min(name) FROM ref)");
+        CHECK(SubjectPackage::open(pkg).content_hash() != before);
+        raw.execute("UPDATE ref SET name = substr(name, 1, length(name) - 8) WHERE name LIKE '%_renamed'");
+      }
+      CHECK_EQ(SubjectPackage::open(pkg).content_hash(), before);
+    }
     const std::string state1 = SubjectPackage::open(pkg).record().state();
     {
       DatasetWriter w = open_package_writer(pkg);

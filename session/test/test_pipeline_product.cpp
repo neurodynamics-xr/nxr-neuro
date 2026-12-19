@@ -1,7 +1,7 @@
 // THE PRODUCT NODES RUN BY THE SESSION'S PIPELINE (geometry.product_*, registered in pipelines/src/product_steps.cpp, realised in session/src/pipeline.cpp through the product makes).
 // Synthetic: a flat patch of 5 x 4 vertices stored as a subject's surface with complex draws (a travelling wave of amplitude 1.5) and a real gain field. A definition written here chains
 //   product_cross_spectrum -> product_swap, product_diagonal, product_gain, product_laplacian
-// and the session runs it (product_phase_current and product_near_diagonal read the factor's NAMED edges, which a stored surface lacks: refused, checked):
+// and the session runs it (product_phase_current and product_near_diagonal read the factor's NAMED edges, which a stored surface names too, as a complex does: #426):
 //   1. every node computed once, its outputs the makes' (the power is the draws' squared magnitudes summed, the swap of the Hermitian spectrum its conjugate);
 //   2. run again: every node found by its derivation, nothing computed;
 //   3. refused before anything runs: a spectrum asked of a field that is no complex draws.
@@ -129,15 +129,15 @@ outputs:
   // run again: every node found by its derivation
   const nxr::session::PipelineRun second = nxr::session::run_pipeline(cl::Dataset::open(folder)->subject("S1"), yaml.string(), Json::object());
   CHECK(second.computed.empty() && second.found.size() == 5);
-  // the two nodes that read the factor's named edges are refused on a stored surface, which names none (the refusal is the make's, reached through the pipeline)
+  // the two nodes that read the factor's named edges run on a stored surface, which names its edges (#426): the distinct vertex pairs of its faces, tail the lower vertex
   for (const char* node : {"geometry.product_phase_current", "geometry.product_near_diagonal"}) {
     const fs::path edge_yaml = root / (std::string(node).substr(9) + ".yaml");
     std::ofstream(edge_yaml) << "pipeline: " << std::string(node).substr(9) << "\nversion: 1\ndescription: one node that reads the named edges\nscope: subject\ninputs:\n  draws: {field: any, where: {name: draws}}\n"
                              << "steps:\n  before:\n    - {node: geometry.product_cross_spectrum, in: {draws: draws}, out: [spectrum]}\n    - {node: " << node
                              << ", in: {spectrum: spectrum}, " << (std::string(node).find("near") != std::string::npos ? "with: {rings: 1}, out: [pairs, values]" : "out: [current]") << "}\noutputs:\n  spectrum: {kind: field, name: edge spectrum}\n";
-    bool named = false;
-    try { nxr::session::run_pipeline(cl::Dataset::open(folder)->subject("S1"), edge_yaml.string(), Json::object()); } catch (const std::exception& e) { std::printf("  refused: %s\n", e.what()); named = std::string(e.what()).find("names no edges") != std::string::npos; }
-    CHECK(named);
+    bool ran = false;
+    try { ran = !nxr::session::run_pipeline(cl::Dataset::open(folder)->subject("S1"), edge_yaml.string(), Json::object()).computed.empty(); } catch (const std::exception& e) { std::printf("  refused: %s\n", e.what()); }
+    CHECK(ran);
   }
   // an optional input named by a parameter that is null binds nothing (#399): `right_draws` is absent, the spectrum Hermitian; the subject holds fields it could wrongly bind
   {

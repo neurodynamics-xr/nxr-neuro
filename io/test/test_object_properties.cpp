@@ -131,6 +131,10 @@ int main() {
   CHECK(properties_of(store.database(), mapped.ids.at(subject->operator_("mix")->id()))["linear"] == true);
   CHECK(properties_of(store.database(), mapped.ids.at(subject->field("recording")->id()))["shape"] == Json::array({40}));
   CHECK(properties_of(store.database(), mapped.ids.at(subject->operator_("mix")->id()))["library_id"] == "L-E11");
+  // #387: the declaration's name is `library_name`; `name` stays the name the operator was stored under
+  CHECK(!properties_of(store.database(), mapped.ids.at(subject->operator_("mix")->id())).contains("name"));
+  CHECK(properties_of(store.database(), mapped.ids.at(subject->operator_("mix")->id()))["library_name"].is_string());
+  CHECK(subject->operator_("mix")->property("name") == "mix");
   CHECK(properties_of(store.database(), mapped.ids.at(subject->operator_("pick")->id()))["toolbox"] == "anatomy");   // its declaration's (L-M19)
 
   // the recording's factors: the sensors, then the clock (the product is not an object)

@@ -212,7 +212,7 @@ void grid_laplacian(const Json& manifold, const T* x, std::int64_t channels, T* 
 
 // A POINTWISE STEP (add, multiply, maximum, threshold) on cells [c0, c1): to = op(from, other), run as a step of its own or in the epilogue of the step that
 // makes `from` (then from == to). `running_is_x`: which of the form's x, y the running value is (maximum's order decides which a NaN gives).
-enum class Over { elements, channels, cells, constant };
+enum class Over { elements, channels, cells, constant, value };   // value: the one value of a one-cell, one-channel field, for every element
 template <typename T>
 struct Pointwise {
   std::string form;
@@ -234,6 +234,9 @@ struct Pointwise {
         break;
       case Over::elements:
         for (Index k = c0 * channels; k < c1 * channels; ++k) to[k] = f(from[k], other[k]);
+        break;
+      case Over::value:
+        for (Index k = c0 * channels; k < c1 * channels; ++k) to[k] = f(from[k], other[0]);
         break;
       case Over::channels:
         for (Index c = c0; c < c1; ++c)
@@ -680,8 +683,10 @@ std::map<std::string, std::shared_ptr<cl::Instance>> run(const Composition& comp
         return e;
       }
       const std::string other = mi[other_role];
-      if (field_doc.count(other)) {
-        e.over = Over::elements;
+      if (field_doc.count(other)) {   // a field of the cells' shape, or a one-cell field broadcast: its channels over every cell, or its one value over every element (#372)
+        const Json& od = field_doc.at(other);
+        const Index other_channels = od.at("channels"), other_cells = cells_of_field(od);
+        e.over = other_cells == 1 && cells != 1 ? (other_channels == channels ? Over::channels : Over::value) : Over::elements;
         e.other = field_values(other).data();
         return e;
       }

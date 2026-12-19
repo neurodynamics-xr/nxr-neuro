@@ -128,8 +128,9 @@ describe('the TSL engine runs the description the core writes, as the C++ engine
     await parity('dense over the cells (7 x 50 over 3 channels)', { fields: [field], steps: [{ operator: down, inputs: { x: field.id }, output: 'down' }], held: ['down'] }, [m], [field])
   })
 
-  it('channel_map: 2 to 3 channels with a bias; 3 to 5 with a bias, a residual and the rectifier; 4 to 1 without a bias; 1 to 8 with the rectifier (the C++ golden\'s cases)', async () => {
-    const cases: [number, number, boolean, boolean, boolean][] = [[2, 3, true, false, false], [3, 5, true, true, true], [4, 1, false, false, false], [1, 8, false, false, true]]
+  it('channel_map: 2 to 3 channels with a bias; 3 to 5 with a bias, a residual and the rectifier; 4 to 1 without a bias; 1 to 8 with the rectifier (the C++ golden\'s cases); the tiled map: 64 to 64 with a bias, a residual and the rectifier, 17 to 16 (a partial round of inputs), 5 to 128 (two tiles of channels), on 37 cells (a partial tile)', async () => {
+    const cases: [number, number, boolean, boolean, boolean][] = [[2, 3, true, false, false], [3, 5, true, true, true], [4, 1, false, false, false], [1, 8, false, false, true],
+      [64, 64, true, true, true], [17, 16, false, false, true], [5, 128, true, false, false]]
     for (const [cin, cout, withBias, withAdd, relu] of cases) {
       const cells = 37, m = nxr.Manifold.points({ data: Float32Array.from({ length: 3 * cells }, (_, k) => k % 7), shape: [cells, 3] }, `cloud${cin}${cout}`)
       const field = nxr.Field.made(m, { data: Float32Array.from({ length: cells * cin }, (_, k) => Math.sin(0.9 * k) * 2), shape: [cells, cin] }, 'x')

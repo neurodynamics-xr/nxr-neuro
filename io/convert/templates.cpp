@@ -110,10 +110,10 @@ nxr::io::OriginRecord freesurfer_origin(const std::string& source) {
 // ── FreeSurfer ────────────────────────────────────────────────────────────────────────────────────────────────
 
 struct Both { std::vector<double> pos; std::vector<std::int32_t> faces; std::int64_t n_lh = 0; };
-Both read_both(SourceChecker& sc, const std::string& surface) {
+Both read_both(const FileOf& file, const std::string& surface) {
   Both b;
-  const nxr::io::Mesh lh = nxr::io::read_freesurfer_surface(sc.file("surf/lh." + surface));
-  const nxr::io::Mesh rh = nxr::io::read_freesurfer_surface(sc.file("surf/rh." + surface));
+  const nxr::io::Mesh lh = nxr::io::read_freesurfer_surface(file("surf/lh." + surface));
+  const nxr::io::Mesh rh = nxr::io::read_freesurfer_surface(file("surf/rh." + surface));
   b.n_lh = lh.n_vertices();
   b.pos = lh.vertices;
   b.pos.insert(b.pos.end(), rh.vertices.begin(), rh.vertices.end());
@@ -128,14 +128,25 @@ std::string annot_family(const std::string& annot) {
   return annot;
 }
 
-nxr::io::AtlasMember parcellation(SourceChecker& sc, const std::string& annot, std::int64_t n_lh, std::int64_t n) {
+// the Structures family: the two hemispheres as members (1 left, 2 right)
+nxr::io::AtlasMember structures(std::int64_t n_lh, std::int64_t n) {
+  nxr::io::AtlasMember m;
+  m.family = "Structures";
+  m.codes.assign(static_cast<std::size_t>(n), 2);
+  std::fill(m.codes.begin(), m.codes.begin() + n_lh, 1);
+  m.levels = {"unassigned", "Cortex L", "Cortex R"};
+  m.colors = {{0, 0, 0}, {200, 120, 120}, {120, 120, 200}};
+  return m;
+}
+
+nxr::io::AtlasMember parcellation(const FileOf& file, const std::string& annot, std::int64_t n_lh, std::int64_t n) {
   nxr::io::AtlasMember m;
   m.family = annot_family(annot);
   m.codes.assign(static_cast<std::size_t>(n), 0);
   m.levels = {"unassigned"};
   m.colors = {{0, 0, 0}};
   for (const auto& [h, side, off] : {std::tuple<const char*, const char*, std::int64_t>{"lh", "L", 0}, {"rh", "R", n_lh}}) {
-    const nxr::io::FsAnnot a = nxr::io::read_freesurfer_annot(sc.file(std::string("label/") + h + "." + annot + ".annot"));
+    const nxr::io::FsAnnot a = nxr::io::read_freesurfer_annot(file(std::string("label/") + h + "." + annot + ".annot"));
     const std::int64_t nh = std::string(h) == "lh" ? n_lh : n - n_lh;
     if (static_cast<std::int64_t>(a.labels.size()) != nh) refuse(std::string(h) + "." + annot + ".annot: " + std::to_string(a.labels.size()) + " labels for " + std::to_string(nh) + " vertices");
     for (std::size_t k = 0; k < a.names.size(); ++k) {
@@ -183,15 +194,15 @@ void ras_to_scs(double* p, std::size_t n_points) {
   }
 }
 
-Json import_freesurfer(SubjectWriter& sub, const FreeSurferSource& src, SourceChecker& sc) {
+Json write_surfaces(SubjectWriter& sub, const FreeSurferSource& src, const FileOf& file) {
   if (src.surfaces.empty()) refuse("fsaverage: name at least one surface");
   Json surfaces = Json::array();
-  const Both sphere = read_both(sc, "sphere.reg");
+  const Both sphere = read_both(file, "sphere.reg");
   std::string pial_id;
   std::int64_t n_primary = 0, nl = 0;
   for (std::size_t k = 0; k < src.surfaces.size(); ++k) {
     const std::string& surf = src.surfaces[k];
-    Both b = read_both(sc, surf);
+    Both b = read_both(file, surf);
     const std::vector<std::int64_t> moved = nxr::io::separate_coincident(b.pos, b.faces);
     for (double& x : b.pos) x /= 1000.0;   // mm -> m
     ras_to_scs(b.pos.data(), b.pos.size() / 3);
@@ -205,7 +216,11 @@ Json import_freesurfer(SubjectWriter& sub, const FreeSurferSource& src, SourceCh
     o.hemispheres = {{"left", 0, b.n_lh}, {"right", b.n_lh, n - b.n_lh}};
     if (o.primary) {
       if (static_cast<std::int64_t>(sphere.pos.size() / 3) != n) refuse(src.label + ": sphere.reg and " + surf + " differ in vertex count");
-      for (const auto& a : src.annotations) o.atlases.push_back(parcellation(sc, a, b.n_lh, n));
+      if (src.structures) o.atlases.push_back(structures(b.n_lh, n));
+      for (const auto& a : src.annotations) {
+        if (src.skip_missing_annotations && !(fs::is_regular_file(src.folder / ("label/lh." + a + ".annot")) && fs::is_regular_file(src.folder / ("label/rh." + a + ".annot")))) continue;
+        o.atlases.push_back(parcellation(file, a, b.n_lh, n));
+      }
       if (!o.atlases.empty()) {
         std::string fams;
         for (const auto& a : o.atlases) fams += (fams.empty() ? "" : ", ") + a.family;
@@ -220,7 +235,7 @@ Json import_freesurfer(SubjectWriter& sub, const FreeSurferSource& src, SourceCh
   if (src.cortex_mask) {
     std::vector<std::int32_t> idx;
     for (const auto& [h, off] : {std::pair<const char*, std::int64_t>{"lh", 0}, {"rh", nl}})
-      for (auto v : read_label_vertices(sc.file(std::string("label/") + h + ".cortex.label"))) idx.push_back(static_cast<std::int32_t>(v + off));
+      for (auto v : read_label_vertices(file(std::string("label/") + h + ".cortex.label"))) idx.push_back(static_cast<std::int32_t>(v + off));
     std::sort(idx.begin(), idx.end());
     if (!idx.empty() && idx.back() >= n_primary) refuse("the cortex label names a vertex beyond the surface");
     nxr::io::SelectionSpec sel;
@@ -234,6 +249,10 @@ Json import_freesurfer(SubjectWriter& sub, const FreeSurferSource& src, SourceCh
     sub.selection(std::move(sel));
   }
   return Json{{"surfaces", surfaces}, {"annotations", src.annotations}, {"cortex_mask", src.cortex_mask}};
+}
+
+Json import_freesurfer(SubjectWriter& sub, const FreeSurferSource& src, SourceChecker& sc) {
+  return write_surfaces(sub, src, [&sc](const std::string& relative) { return sc.file(relative); });
 }
 
 // ── Brainstorm's default anatomy ─────────────────────────────────────────────────────────────────────────────
@@ -251,6 +270,8 @@ Json import_bst_anatomy(SubjectWriter& sub, const BrainstormAnatomySource& src, 
 }
 
 }  // namespace
+
+Json write_freesurfer_surfaces(SubjectWriter& sub, const FreeSurferSource& src, const FileOf& file) { return write_surfaces(sub, src, file); }
 
 // ── MNI to the anatomy ───────────────────────────────────────────────────────────────────────────────────────
 

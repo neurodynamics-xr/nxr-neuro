@@ -230,7 +230,8 @@ Made eigensolve(const std::shared_ptr<cl::Manifold>& surface, const std::shared_
   const std::string unit = cs.is_object() && cs.contains("unit") && cs["unit"].is_string() ? cs["unit"].get<std::string>() : std::string();
 
   Made made;
-  auto line = cl::Manifold::points(cl::memory_source(h.mu, {K}), stem, Json(), id_of(a, "line"));
+  // the eigenvalue line states its own coordinate system (the pipeline's: `eigenvalue:<stem>`), mu = sqrt(lambda), no length unit: a made line that states none is refused when stored (#400)
+  auto line = cl::Manifold::points(cl::memory_source(h.mu, {K}), stem, Json{{"name", "eigenvalue:" + stem}}, id_of(a, "line"));
   made.push_back(line);
   std::vector<double> lambda(h.mu.size());
   for (std::size_t i = 0; i < lambda.size(); ++i) lambda[i] = h.mu[i] * h.mu[i];

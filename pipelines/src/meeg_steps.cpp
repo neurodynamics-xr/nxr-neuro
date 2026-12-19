@@ -690,6 +690,9 @@ ng::NodeSpec spherical_head_model() {
     auto take = [&](const char* k) -> std::optional<ng::Array> { const auto it = c.find(k); if (it == c.end() || it->second.meta.value("placeholder", false)) return std::nullopt; return it->second; };
     const auto ch = take("channels"), src = take("sources");
     if (!ch || !src) ng::refuse("meeg.spherical_head_model: the channels and the source surface were not handed over");
+    // the channels are sorted into MEG and EEG by their `type` labelling: without one (or with one that does not cover them) there is nothing to sort by (#355)
+    if (ch->meta.value("types", std::vector<std::string>()).size() != static_cast<std::size_t>(ch->rows))
+      ng::refuse("meeg.spherical_head_model: the channels have no 'type' labelling (a selection of type set on the channels manifold, one level a channel): MEG and EEG channels cannot be told apart");
     pr.channels = *ch; pr.sources = *src;
     pr.meg_surface = take("meg_surface"); pr.eeg_surface = take("eeg_surface");
     pr.meg = p.value("meg", std::string("overlapping_spheres"));
