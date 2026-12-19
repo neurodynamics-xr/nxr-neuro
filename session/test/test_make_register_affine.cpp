@@ -5,16 +5,21 @@
 //   objects    the transition is an operator of layout `transition` from the template volume to the moving volume, one [3 x 4] float64 array, its options stated; the
 //              record is a manifold of one point holding the four scalar fields
 //   ids        derived from the inputs and the options: the same make again has the same ids and computes nothing; another option, other ids
+//   subjects   the moving image stored in one subject and the template in another (a package opened by reference): registered as when both are made
 //   refusals   a brain mask that is not on the template's lattice, a field that is on no volume, levels and iterations of different lengths, a share out of range,
 //              and a moving volume holding only a slab of the head (the cut share above `max_cut`, refused naming cut_fraction)
+#include <unistd.h>
+
 #include <algorithm>
 #include <array>
+#include <filesystem>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <random>
 
 #include "nxr/io/classes/classes.h"
+#include "nxr/io/task/commands.h"
 #include "nxr/session/session.h"
 
 namespace cl = nxr::io::classes;
@@ -220,6 +225,39 @@ int main() {
   session.put_made(slab.volume);
   session.put_made(slab.field);
   CHECK(refusal(with("moving", slab.field->id()), "cut_fraction"));
+
+  {   // the image stored in one subject, the template and its brain in another: the operation reads the image as made (an operator's manifolds lie in one subject).
+      // Last: storing the made objects makes them stored ones, held by these subjects
+    namespace fs = std::filesystem;
+    const char* tmp = std::getenv("TMPDIR");
+    const fs::path root = fs::path(tmp ? tmp : fs::temp_directory_path().string()) / ("nxr_test_register_subjects_" + std::to_string(::getpid()));
+    fs::remove_all(root);
+    struct Cleanup { fs::path p; ~Cleanup() { fs::remove_all(p); } } cleanup{root};
+    const std::string work = (root / "work").string();
+    nxr::io::task::create_dataset({.dataset = work, .created_by = "test_make_register_affine"});
+    for (const char* name : {"atlas", "person"}) nxr::io::task::create_subject({.dataset = work, .name = name, .created_by = "test_make_register_affine"});
+    Session stored;
+    CHECK(stored.run("open_subject", {{"dataset", work}, {"subject", "atlas"}}).applied() && stored.run("open_subject", {{"dataset", work}, {"subject", "person"}}).applied());
+    fill(stored);
+    const auto keep = [&](const std::string& id, const char* name, const char* subject) {
+      const Operation r = stored.run("store", {{"id", id}, {"name", name}, {"subject", subject}});
+      if (!r.applied()) std::printf("  store %s: %s\n", name, r.result.c_str());
+      CHECK(r.applied());
+    };
+    keep(fixed.volume->id(), "template lattice", "atlas"); keep(fixed.field->id(), "template", "atlas"); keep(brain->id(), "brain", "atlas");
+    keep(moving.volume->id(), "image lattice", "person"); keep(moving.field->id(), "image", "person");
+    const auto atlas = stored.subject("atlas"), person = stored.subject("person");
+    const Operation across = stored.run("register_affine", {{"moving", person->field("image")->id()}, {"template", atlas->field("template")->id()}, {"brain", atlas->field("brain")->id()}});
+    if (!across.applied()) std::printf("  %s\n", across.result.c_str());
+    CHECK(across.applied());
+    if (across.applied()) {
+      const auto found = doubles(*std::dynamic_pointer_cast<cl::Operator>(stored.object(across.arguments["made"]["transition"].get<std::string>()))->array("values"));
+      double largest = 0;
+      for (int k = 0; k < 12; ++k) largest = std::max(largest, std::fabs(found[k] - affine[k]));
+      std::printf("  stored in two subjects: largest difference from the made run's transition %.2e\n", largest);
+      CHECK(largest < 1e-6);
+    }
+  }
 
   if (failures == 0) std::printf("PASS test_make_register_affine\n");
   return failures == 0 ? 0 : 1;
