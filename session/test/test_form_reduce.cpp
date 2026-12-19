@@ -111,6 +111,14 @@ int main() {
       CHECK(got.size() == want.size());
       for (std::size_t k = 0; k < want.size() && k < got.size(); ++k) CHECK(got[k] == want[k]);
     }
+    // x of ONE cell and two channels times a one-cell, one-channel value: the value scales both channels (not read as two elements)
+    {
+      const auto single = cl::Field::made(result_on, cl::memory_source(std::vector<float>{3, 4}, {1, 2}), "single", "vector2", "1");
+      const auto once = cl::Operator::function("multiply", result_on, result_on, {}, {}, "once");
+      const auto got = std::dynamic_pointer_cast<cl::Field>(execute(Composition{{single, scale}, {{once, {{"x", single->id()}, {"y", scale->id()}}, "s", "s"}}, {"s"}}).at("s"));
+      CHECK(got != nullptr);
+      if (got) CHECK((values_of(got) == std::vector<float>{1.5f, 2.0f}));
+    }
     // a field of two cells is no broadcast
     const auto two = cl::Manifold::points(cl::memory_source(std::vector<double>(6, 1.0), {2, 3}), "two points");
     const auto pair = cl::Field::made(two, cl::memory_source(std::vector<float>{1, 2, 3, 4}, {2, 2}), "pair", "vector2", "1");

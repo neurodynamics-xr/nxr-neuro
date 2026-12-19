@@ -163,6 +163,12 @@ int main() {
     CHECK(text.find("welch") != std::string::npos && text.find("frequency") != std::string::npos && text.find("of recording") != std::string::npos);
     std::printf("  the psd's type: %s\n", text.c_str());
   }
+  {   // the projector is typed (#432): an operator from the recording's channels to the same channels, real to real
+    int typed = 0;
+    for (const auto& [name, v] : c["values"].items())
+      if (v.value("class", std::string()) == "operator") { CHECK(v["typed"] == true); typed += v["typed"] == true; std::printf("  the projector's type: %s\n", v.value("text", std::string()).c_str()); }
+    CHECK(typed == 1);
+  }
   CHECK(r["plans"][0]["streams"].size() == 1 && r["plans"][0]["streams"][0]["input"] == "recording");
   bool bad_bound = false;
   for (const auto& b : r["plans"][0]["bind"]) bad_bound = bad_bound || (b["input"] == "bad" && b["name"] == "rest_bad_segments");

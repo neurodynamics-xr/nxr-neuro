@@ -113,6 +113,82 @@ describe('the TSL engine runs a described composition as its plan states', () =>
     expect(Array.from(await engine.read('p'))).toEqual(Array.from(intensity).flatMap((v) => [2 * v, 3 * v]))
     engine.dispose()
   })
+  it('add, multiply and maximum read a one-cell field broadcast over every cell (the C++ engine\'s cases, test_form_reduce): shift by the negated minimum, scale by one value, the maximum with a one-cell field', async () => {
+    const cloud = points('cloud', 4), one = points('one', 1)
+    const doc: CompositionDocument = {
+      kind: 'description', version: 1, arrays: [],
+      fields: [field('x', cloud, 2), field('low', one, 2), field('neg', one, 2), field('shifted', cloud, 2), field('scale', one, 1), field('scaled', cloud, 2), field('floor', cloud, 2)],
+      operators: [op('lowest', 'reduce', { x: 'x' }, 'low', { rule: 'minimum' }), op('negate', 'multiply', { x: 'low' }, 'neg', { c: -1 }),
+        op('shift', 'add', { x: 'x', y: 'neg' }, 'shifted'), op('times', 'multiply', { x: 'x', y: 'scale' }, 'scaled'), op('least', 'maximum', { x: 'x', y: 'low' }, 'floor')],
+      held: ['shifted', 'scaled', 'floor'],
+    }
+    const x = Float32Array.from([1, 5, 3, 2, 2, 9, 4, 4])
+    const engine = new DescribedComposition(h.renderer, doc, { inputs: { x, scale: Float32Array.from([0.5]) } })
+    engine.run()
+    expect(Array.from(await engine.read('shifted'))).toEqual([0, 3, 2, 0, 1, 7, 3, 2])   // x minus each channel's minimum (1 and 2)
+    expect(Array.from(await engine.read('scaled'))).toEqual([0.5, 2.5, 1.5, 1, 1, 4.5, 2, 2])
+    expect(Array.from(await engine.read('floor'))).toEqual(Array.from(x))   // nothing is below its channel's minimum
+    engine.dispose()
+  })
+
+  it('reduce gives NaN in a channel with a NaN among its cells, the other channels unharmed, as the C++ engine does (test_form_reduce); in one workgroup and across many', async () => {
+    const one = points('one', 1)
+    const reduce = (cells: number, channels: number, rule: string): CompositionDocument => ({
+      kind: 'description', version: 1, arrays: [], fields: [field('x', points(`cloud${cells}`, cells), channels), field('r', one, channels)],
+      operators: [op('r', 'reduce', { x: 'x' }, 'r', { rule })], held: ['r'],
+    })
+    const run = async (doc: CompositionDocument, x: Float32Array) => { const e = new DescribedComposition(h.renderer, doc, { inputs: { x } }); e.run(); const got = await e.read('r'); e.dispose(); return Array.from(got) }
+    const small = Float32Array.from([1, 5, NaN, 4, 3, 6])   // 3 cells x 2 channels: channel 0 holds the NaN
+    expect(await run(reduce(3, 2, 'maximum'), small)).toEqual([NaN, 6])
+    expect(await run(reduce(3, 2, 'minimum'), small)).toEqual([NaN, 4])
+    // 70,001 cells x 3 channels (256 workgroups, several cells a thread): one NaN in channel 1, at a cell of a late workgroup
+    const cells = 70001, big = Float32Array.from({ length: cells * 3 }, (_, k) => Math.sin(0.37 * k) * 10)
+    big[3 * 69000 + 1] = NaN
+    let low0 = Infinity, high2 = -Infinity
+    for (let c = 0; c < cells; c++) { low0 = Math.min(low0, big[3 * c]!); high2 = Math.max(high2, big[3 * c + 2]!) }
+    const most = await run(reduce(cells, 3, 'maximum'), big), least = await run(reduce(cells, 3, 'minimum'), big)
+    expect(Number.isNaN(most[1]) && Number.isNaN(least[1])).toBe(true)
+    expect(least[0]).toBe(low0)
+    expect(most[2]).toBe(high2)
+  })
+
+  it('steps of one kind at different shapes share one program (sizes and thread counts are set a step), each with its own values: channel maps from 2, 4 and 9 channels on 1,000 and 300 cells, reductions over each', async () => {
+    const big = points('big', 1000), small = points('small', 300), one = points('one', 1)
+    const maps: [string, string, number, number, ReturnType<typeof points>][] = [['m1', 'x', 2, 4, big], ['m2', 'c1', 4, 4, big], ['m3', 'z', 9, 4, small]]
+    const doc: CompositionDocument = {
+      kind: 'description', version: 1,
+      arrays: maps.map(([id, , ci, co]) => ({ id: `${id}/weights`, dtype: 'float32', shape: [co, ci] })),
+      fields: [field('x', big, 2), field('z', small, 9), field('c1', big, 4), field('c2', big, 4), field('c3', small, 4),
+        field('r1', one, 4), field('r2', one, 4), field('r3', one, 4)],
+      operators: [
+        op('m1', 'channel_map', { x: 'x', weights: 'm1/weights' }, 'c1', { relu: false }),
+        op('m2', 'channel_map', { x: 'c1', weights: 'm2/weights' }, 'c2', { relu: false }),
+        op('m3', 'channel_map', { x: 'z', weights: 'm3/weights' }, 'c3', { relu: false }),
+        op('r1', 'reduce', { x: 'c1' }, 'r1', { rule: 'maximum' }), op('r2', 'reduce', { x: 'c2' }, 'r2', { rule: 'maximum' }), op('r3', 'reduce', { x: 'c3' }, 'r3', { rule: 'maximum' }),
+      ],
+      held: ['c1', 'c2', 'c3', 'r1', 'r2', 'r3'],
+    }
+    const arrays: Record<string, Float32Array> = {}
+    for (const [id, , ci, co] of maps) arrays[`${id}/weights`] = values(co * ci)
+    const given: Record<string, Float32Array> = { x: values(1000 * 2), z: values(300 * 9) }
+    const engine = new DescribedComposition(h.renderer, doc, { arrays, inputs: given })
+    expect(engine.plan.steps).toHaveLength(6)
+    expect(engine.programs).toBe(2)   // one channel map program (2, 4 and 9 input channels; 1,000 and 300 cells) and one reduction program
+    engine.run()
+    const host: Record<string, Float64Array> = {}
+    for (const [id, input, ci, co, m] of maps) {
+      const x = host[input] ?? Float64Array.from(given[input]!), W = arrays[`${id}/weights`]!, n = m.count, y = new Float64Array(n * co)
+      for (let c = 0; c < n; c++) for (let o = 0; o < co; o++) for (let i = 0; i < ci; i++) y[c * co + o] += W[o * ci + i]! * x[c * ci + i]!
+      host[`c${id.slice(1)}`] = y
+    }
+    for (const k of [1, 2, 3]) {
+      const y = host[`c${k}`]!, n = y.length / 4, most = [0, 1, 2, 3].map((o) => { let v = -Infinity; for (let c = 0; c < n; c++) v = Math.max(v, y[c * 4 + o]!); return v })
+      expect(relative(await engine.read(`c${k}`), y), `c${k}`).toBeLessThan(1e-5)
+      expect(relative(await engine.read(`r${k}`), most), `r${k}`).toBeLessThan(1e-5)
+    }
+    engine.dispose()
+  })
+
   /** a graph convolution layer with `Co` channels out of inputs of `ci` channels, on n cells: fused, unfused and the host's value (in double) agree */
   async function graphLayerAgrees(n: number, K: number, Co: number, ci: [number, number]) {
     const d = graphLayer(n, K, Co, ci)

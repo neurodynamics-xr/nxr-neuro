@@ -66,6 +66,13 @@ def test_a_released_model_is_opened_by_reference_and_its_stored_composition_run(
     operations.check_fits(again)
     out = np.asarray(operations.execute(again)["total"].array("values"))
     assert np.allclose(out, direct)
+    # DESCRIBED BY THE CORE (one entry for an engine that is not the C++ engine): the document, the operators' arrays by id, the values of the fields it reads
+    document, arrays, values = compositions.describe_stored(opened, "composition", {"image": given}, bindings={"floor": 0.5})
+    assert document["kind"] == "description" and [o["form"] for o in document["operators"]] == ["channel_map", "maximum", "add"]
+    assert any(np.asarray(a).shape == (2, 2) for a in arrays.values())                          # the stored channel map's weights
+    assert {given.id, opened.field("start").id} <= set(values) and np.allclose(values[given.id].reshape(3, 2), np.asarray(given.array("values")))
+    with pytest.raises(ValueError):
+        compositions.describe_stored(opened, "composition", {"image": given})                    # a binding the run does not give
     with pytest.raises(ValueError):
         compositions.stored_composition(opened, read, {"image": given}, {})                               # a binding the run does not give
     for name in ("torch", "nxr_mri"):

@@ -226,13 +226,17 @@ struct PsdState {
 
 // THE PSD'S TYPE (#344): a statistic of Welch on the recording's channels x a frequency line made from the recording's time line (its rate; the unit Hz), OF the recording's quantity,
 // its unit the recording's squared (per Hz for a density). Typed only when the recording is (its factors are the stored ones the rows describe); else left to the checker as before.
-static void type_psd(ng::PortType& t, const ng::PortType& x, const Resolved& r) {
+// The two-sided PSD of ONE complex series (#432) is typed the same way: its rows are the one series the node reads (a one-point manifold it makes: the rotary pair, not the
+// recording's channels), its line the SIGNED frequency line, ascending from -floor(n / 2) rate / n (the bins of a segment of n samples, shifted as the values are).
+static void type_psd(ng::PortType& t, const ng::PortType& x, const Resolved& r, bool two_sided = false) {
   if (!x.typed || x.domain.factors.size() < 2) return;
   t.typed = true;
   t.cls = ng::PortClass::statistic;
   t.quantity = "welch";
   t.value = ng::ValueType::real;
-  t.domain.factors = {x.domain.factors.front(), ng::made_line("frequency", "psd.frequency", "Hz", 0.0, x.sfreq, x.domain.factors.back(), "segment_transform")};   // not a "transform": a statistic is no value a chunk makes once per block
+  const double n = static_cast<double>(r.wo.segmentSamples), origin = two_sided ? -std::floor(n / 2.0) * *x.sfreq / n : 0.0;
+  const ng::ManifoldRef rows = two_sided ? ng::made("pair", "psd.pair", ng::ManifoldKind::points) : x.domain.factors.front();
+  t.domain.factors = {rows, ng::made_line("frequency", "psd.frequency", "Hz", origin, x.sfreq, x.domain.factors.back(), "segment_transform")};   // not a "transform": a statistic is no value a chunk makes once per block
   t.of = ng::OfType{x.quantity, x.res, x.domain};
   t.unit = (x.unit.empty() ? std::string("channel unit") : x.unit) + kSq + (r.wo.scaling == nw::Scaling::Density ? "/Hz" : "");
 }
@@ -454,6 +458,7 @@ static ng::NodeSpec complex_psd() {
     ng::Planned out;
     out.out["psd"] = statistic_port();
     out.out["psd"].rows = 1;
+    type_psd(out.out["psd"], z, r, true);
     out.align = r.level > 0 ? (std::int64_t(1) << r.level) : 0;
     out.halo = static_cast<std::int64_t>(r.wo.segmentSamples) - 1;   // a segment family reads n - 1 samples past its block (the right halo)
     return out;

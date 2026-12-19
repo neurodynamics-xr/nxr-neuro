@@ -621,6 +621,13 @@ EMSCRIPTEN_BINDINGS(nxr_neuro_core) {
     });
   });
   function("session_describe", +[](val composition) { return guard([&] { return js_json(nxr::session::describe(composition_js(composition)).document); }); });
+  // a convolution's output volume (shape and placement: each output voxel where its window is centred), the to manifold check_fits accepts: one source of the placement
+  function("session_convolution_grid", +[](const Instance& input, double kernel, double stride, double pad, bool transpose, const std::string& name, const std::string& id) {
+    return guard([&] {
+      return js_instance(nxr::session::convolution_grid(input.as<cl::Manifold>("input"), static_cast<std::int64_t>(kernel), static_cast<std::int64_t>(stride), static_cast<std::int64_t>(pad),
+                                                        transpose, name, id));
+    });
+  });
   function("operations_compose", +[](const Instance& outer, const Instance& inner, const std::string& name) {
     return guard([&] { return js_instance(nxr::session::compose(outer.as<cl::Operator>("operator"), inner.as<cl::Operator>("operator"), name)); });
   });

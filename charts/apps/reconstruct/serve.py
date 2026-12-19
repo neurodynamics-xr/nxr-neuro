@@ -172,31 +172,23 @@ class App:
         """the core reads the definition, makes the bindings, the composition, checks and describes it (run_stored_composition's steps, without executing); the
         description's arrays and input fields are kept under a key for the page to read by id"""
         package = self.session.subject(body["subject"])
-        definition = compositions.read_definition(package, body.get("composition") or "composition")
         inputs = {}
         for name, ident in (body.get("inputs") or {}).items():
             field = self.session.object(ident)
             if field is None:
                 raise KeyError(f"no field {ident} (input '{name}') in play")
             inputs[name] = field
-        bindings = {}
+        transition = None
         if body.get("moving") is not None and body.get("transition") is not None:
             transition = self.session.object(body["transition"])
             if transition is None:
                 raise KeyError(f"no transition {body['transition']} in play")
-            bindings.update(compositions.registered_bindings(package, definition, inputs[body["moving"]].manifold, transition))
-        bindings.update(body.get("bindings") or {})
-        composition = compositions.stored_composition(package, definition, inputs, bindings)
-        operations.check_fits(composition)
-        document, arrays = operations.describe(composition)
-        produced = {o["output"] for o in document["operators"]}
-        fields = {f.id: f for f in composition["fields"]}
+        document, arrays, read = compositions.describe_stored(package, body.get("composition") or "composition", inputs, body.get("moving"), transition, body.get("bindings"))
         values = {k: np.ascontiguousarray(v) for k, v in arrays.items()}
         given = []
-        for f in document["fields"]:
-            if f["id"] not in produced and f["id"] in fields:
-                values[f["id"]] = np.ascontiguousarray(np.asarray(fields[f["id"]].array("values")).reshape(-1))
-                given.append(f["id"])
+        for k, v in read.items():
+            values[k] = np.ascontiguousarray(np.asarray(v).reshape(-1))
+            given.append(k)
         for k, v in values.items():   # the dtypes the page's engine reads: float32, int32
             values[k] = v.astype(np.int32) if v.dtype.kind in "iu" else v.astype(np.float32)
         self.described_count += 1

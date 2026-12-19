@@ -525,7 +525,7 @@ PipelineRun run_pipeline(const std::shared_ptr<cl::Subject>& subject, const std:
       }
     if (!found && spec.contains("made_by")) {   // made first by its own pipeline, with the parameters it names
       const Json by = substitute(spec["made_by"], params);
-      run_pipeline(subject, by.at("pipeline").get<std::string>(), by.value("with", Json::object()));
+      run_pipeline(subject, by.at("pipeline").get<std::string>(), by.value("with", Json::object()), "", references);   // the packages opened by reference are the nested run's too
       found = look();
     }
     if (!found) {
