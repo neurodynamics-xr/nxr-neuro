@@ -136,7 +136,7 @@ Json run_stored_composition_ids(const Json& arguments);
  *  averaging; then, when crossings remain, the white's SMOOTHING FALLBACK: `smoothing_times`, above 0 and increasing, default 1 2 4 8 16 32 64, the empty list
  *  none; `smoothing_rings`, 0 or more, default 2), the pial started just outside it, and both flowed back toward the inputs under the non-crossing barrier
  *  (`share` 0.9 of the room above the gap a step may close; `least` the least distance a pair is let come to, 0 meaning a thousandth of the mean edge; `step_share` 0.5 of the mean edge a vertex moves at most a step; `tolerance` 0.001 of the mean
- *  edge; `max_steps` 500), all stated back in the derivation ("repair_white_pial 2"). Made: the two surfaces ("white", "pial", the inputs' names and frames) and
+ *  edge, a vertex this near its input is on it; `move_tolerance` 0.001 of the mean edge, the flow ends after the first step in which no vertex moved further than that; `max_steps` 500), all stated back in the derivation ("repair_white_pial 3"). Made: the two surfaces ("white", "pial", the inputs' names and frames) and
  *  the record (role "record", a manifold of one point) with the scalar fields, before and after, "white_crossing", "pial_crossing", "white_outside",
  *  "pial_inside" and "white_pial_crossing" (faces crossing the OTHER surface) (roles `<count>_before`, `<count>_after`); "untangle_rounds", "smoothing_time"
  *  (the white's smoothing kept; 0: none) and "smoothed_vertices"; "fold_time" and "fold_vertices" (the white's smoothing that opened

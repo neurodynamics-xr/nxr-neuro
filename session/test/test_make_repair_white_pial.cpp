@@ -133,7 +133,7 @@ int main() {
         CHECK(scalar_of(session, m[count].get<std::string>()) == 0);
       CHECK(scalar_of(session, m["steps"].get<std::string>()) >= 1 && scalar_of(session, m["mean_moved"].get<std::string>()) > 0);
       const Operation again = session.run("repair_white_pial", {{"white", nw->id()}, {"pial", np->id()}, {"gap", 0.1}, {"smoothing_times", Json::array({1, 2, 4, 8, 16, 32, 64})}, {"smoothing_rings", 2},
-                                                                 {"share", 0.9}, {"least", 0.0}, {"step_share", 0.5}, {"tolerance", 1e-3}, {"max_steps", 500}});
+                                                                 {"share", 0.9}, {"least", 0.0}, {"step_share", 0.5}, {"tolerance", 1e-3}, {"move_tolerance", 1e-3}, {"max_steps", 500}});
       CHECK(again.applied() && again.arguments["made"] == m);   // the defaults stated are the defaults: the same ids
     }
   }

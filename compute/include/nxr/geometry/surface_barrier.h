@@ -41,6 +41,8 @@ struct Limited {
   std::int64_t pairs = 0;         // the pairs tested (those that could come within their floor)
   std::int64_t rounds = 0;        // the rounds run
   std::int64_t held = 0;          // vertices with a proposed step held still
+  double gridSeconds = 0, pairSeconds = 0, roundSeconds = 0;   // wall time of the three phases (the grid, the pair search, the rounds)
+  std::int64_t exactDistances = 0;   // exact point-face or edge-edge distances computed by the pair search
 };
 
 /** the step allowed of `step` [n x 3] from `positions` [n x 3] on the mesh `faces` [f x 3]: each vertex's step scaled by its share so that no pair comes closer
@@ -50,8 +52,10 @@ Limited limitStep(const std::vector<double>& positions, const std::vector<std::i
 struct Flow {
   Options barrier;
   double stepShare = 0.5;          // the longest move of a vertex in one step, as a share of the mean edge at the start (> 0)
-  double tolerance = 1e-3;         // stop when every vertex is within this share of the mean edge of its target, or no vertex moved further than it in a step
-  std::int64_t maxSteps = 500;
+  double tolerance = 1e-3;         // a vertex within this share of the mean edge of its target is at it (counted in `reached`)
+  double moveTolerance = 1e-3;     // THE STOPPING RULE: the flow stops after the first step in which no vertex moved further than this share of the mean edge (> 0), or when every vertex
+                                   // is at its target, or after `maxSteps`, whichever comes first. (Before `moveTolerance` existed `tolerance` served for both: the same default)
+  std::int64_t maxSteps = 500;     // the most steps (>= 0) of the flow
 };
 struct Flowed {
   std::vector<double> positions;
@@ -59,6 +63,9 @@ struct Flowed {
   std::int64_t reached = 0;        // vertices at their target (within the tolerance)
   double largestLeft = 0;          // the largest distance left from a vertex to its target
   std::int64_t held = 0;           // vertices held still in the last step
+  double largestMove = 0;          // the furthest any vertex moved in the last step (what the stopping rule reads), in the positions' unit
+  bool settled = false;            // true when the flow stopped by the rule (every vertex at its target, or the last step's largest move below `moveTolerance`), false when it ran out of `maxSteps`
+  double gridSeconds = 0, pairSeconds = 0, roundSeconds = 0;   // wall time of the barrier's three phases, summed over the steps
 };
 
 /** `positions` moved toward `target` [n x 3] in steps limited by limitStep: each vertex's step is its distance to the target capped at `stepShare` of the mean

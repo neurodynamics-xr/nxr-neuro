@@ -949,19 +949,20 @@ Json repair_white_pial_parameters(const Json& a) {
   // the flow back toward the input under the non-crossing barrier
   const geometry::surface_repair::RepairFlow flow;
   const double share = number_argument(a, "share", op, flow.share), step_share = number_argument(a, "step_share", op, flow.stepShare),
-               tolerance = number_argument(a, "tolerance", op, flow.tolerance), least = number_argument(a, "least", op, flow.least);
+               tolerance = number_argument(a, "tolerance", op, flow.tolerance), move_tolerance = number_argument(a, "move_tolerance", op, flow.moveTolerance), least = number_argument(a, "least", op, flow.least);
   if (!(share > 0 && share < 1)) throw std::invalid_argument(op + "`share` is between 0 and 1");
   if (!(step_share > 0)) throw std::invalid_argument(op + "`step_share` is above 0");
   if (!(tolerance > 0)) throw std::invalid_argument(op + "`tolerance` is above 0");
+  if (!(move_tolerance > 0)) throw std::invalid_argument(op + "`move_tolerance` is above 0");
   if (!(least >= 0) || !std::isfinite(least)) throw std::invalid_argument(op + "`least` is a distance of 0 or more (0: a thousandth of the mean edge)");
   return Json{{"gap", gap}, {"max_rounds", whole_argument(a, "max_rounds", op, 100)}, {"smoothing_times", times}, {"smoothing_rings", rings},
-              {"share", share}, {"least", least}, {"step_share", step_share}, {"tolerance", tolerance}, {"max_steps", whole_argument(a, "max_steps", op, flow.maxSteps)}};
+              {"share", share}, {"least", least}, {"step_share", step_share}, {"tolerance", tolerance}, {"move_tolerance", move_tolerance}, {"max_steps", whole_argument(a, "max_steps", op, flow.maxSteps)}};
 }
 
 Json repair_white_pial_ids(const Json& a) {
   const std::string op = "repair_white_pial";
   const io::Inputs inputs{{"white", {text_argument(a, "white", op)}}, {"pial", {text_argument(a, "pial", op)}}};
-  return derived_ids("L-M29", inputs, repair_white_pial_parameters(a), "repair_white_pial 2", op);
+  return derived_ids("L-M29", inputs, repair_white_pial_parameters(a), "repair_white_pial 3", op);
 }
 
 Made repair_white_pial(const std::shared_ptr<cl::Manifold>& white, const std::shared_ptr<cl::Manifold>& pial, const Json& a) {
@@ -978,6 +979,7 @@ Made repair_white_pial(const std::shared_ptr<cl::Manifold>& white, const std::sh
     flow.least = parameters["least"].get<double>();
     flow.stepShare = parameters["step_share"].get<double>();
     flow.tolerance = parameters["tolerance"].get<double>();
+    flow.moveTolerance = parameters["move_tolerance"].get<double>();
     flow.maxSteps = parameters["max_steps"].get<std::int64_t>();
     repaired = geometry::surface_repair::repairWhitePial(pair.white, pair.pial, pair.faces, parameters["gap"].get<double>(), parameters["max_rounds"].get<std::int64_t>(),
                                                          smoothing, flow);
