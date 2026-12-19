@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdlib>
 
+#include "nxr/core/kunneth.h"
 #include "nxr/io/errors.h"
 #include "nxr/io/object_store.h"
 #include "nxr/io/store/orm.h"
@@ -42,17 +43,6 @@ std::vector<orm::Factor> factors_in_order(const Database& db, const std::string&
   return f;
 }
 }  // namespace
-std::vector<std::int64_t> product_betti(const std::vector<std::vector<std::int64_t>>& factors) {
-  std::vector<std::int64_t> out{1};
-  for (const auto& f : factors) {
-    if (f.empty()) return {0};
-    std::vector<std::int64_t> next(out.size() + f.size() - 1, 0);
-    for (std::size_t a = 0; a < out.size(); ++a)
-      for (std::size_t b = 0; b < f.size(); ++b) next[a + b] += out[a] * f[b];
-    out.swap(next);
-  }
-  return out;
-}
 namespace {
 Json manifolds_of(const std::vector<orm::Factor>& factors) {
   Json out = Json::array();
@@ -151,7 +141,7 @@ std::optional<Json> manifold_properties(const Database& db, const std::string& i
     }
     if (all) {
       rank = sum;
-      if (all_betti) derived_betti = product_betti(betti_of_factors);
+      if (all_betti) derived_betti = nxr::core::kunneth(betti_of_factors);
     }
   }
   p["rank"] = rank;
