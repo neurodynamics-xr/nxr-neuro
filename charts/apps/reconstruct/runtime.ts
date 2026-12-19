@@ -86,19 +86,6 @@ export interface Maker {
 const num = (v: string, what: string) => { const x = Number(v); if (!Number.isFinite(x)) throw new Error(`${what}: '${v}' is not a number`); return x }
 const frame = (unit: string) => ({ name: `model ${unit}`, unit })
 
-/** seeded uniform noise in [-1, 1] (mulberry32): the values of a made field, stated by their seed */
-export function noise(n: number, seed: number): Float32Array {
-  let a = seed >>> 0
-  const out = new Float32Array(n)
-  for (let k = 0; k < n; k++) {
-    a = (a + 0x6d2b79f5) >>> 0
-    let t = Math.imul(a ^ (a >>> 15), 1 | a)
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
-    out[k] = 2 * (((t ^ (t >>> 14)) >>> 0) / 4294967296) - 1
-  }
-  return out
-}
-
 export const MAKERS: Maker[] = [
   {
     name: 'sphere', group: 'new manifold', operation: 'parametric, icosahedral domain (L-M27)',
@@ -111,13 +98,13 @@ export const MAKERS: Maker[] = [
     },
   },
   {
-    name: 'torus (a lattice with a seam: the parametric lattice is not periodic)', group: 'new manifold', operation: 'parametric, lattice domain (L-M26)',
+    name: 'torus (a lattice periodic along both axes)', group: 'new manifold', operation: 'parametric, lattice domain (L-M26), periodic [true, true]',
     parameters: [{ key: 'nu', label: 'vertices around the tube axis', value: '96' }, { key: 'nv', label: 'vertices around the tube', value: '48' },
       { key: 'R', label: 'major radius', value: '40' }, { key: 'r', label: 'minor radius', value: '15' },
       { key: 'unit', label: 'unit', value: 'mm', kind: 'choice', choices: ['mm', 'm'] }, { key: 'name', label: 'name', value: 'torus', kind: 'text' }],
     async make(v, r) {
       const nu = num(v.nu!, 'vertices'), nv = num(v.nv!, 'vertices'), R = num(v.R!, 'major radius'), s = num(v.r!, 'minor radius')
-      const made = r.session.parametric({ lattice: { vertices: [nu, nv], origin: [0, 0], spacing: [(2 * Math.PI) / (nu - 1), (2 * Math.PI) / (nv - 1)] } },
+      const made = r.session.parametric({ lattice: { vertices: [nu, nv], origin: [0, 0], spacing: [(2 * Math.PI) / nu, (2 * Math.PI) / nv], periodic: [true, true] } },   // a periodic axis keeps its vertices distinct: the period is vertices x spacing, no seam
         [`(${R}+${s}*cos(v))*cos(u)`, `(${R}+${s}*cos(v))*sin(u)`, `${s}*sin(v)`], frame(v.unit!), v.name)
       return [r.keep(r.session.object(made.arguments.made.surface))]
     },
@@ -167,21 +154,43 @@ export const MAKERS: Maker[] = [
     },
   },
   {
-    name: 'spectrally on a lattice: a gain of the gain library on noise or a delta', group: 'new field', operation: 'lattice_fourier (L-B01), lattice_bank (L-F02)',
+    name: 'spectrally on a lattice: a gain of the gain library on noise or a delta', group: 'new field', operation: 'noise_field / delta_field (L-C04), lattice_fourier (L-B01), lattice_bank (L-F02)',
     parameters: [{ key: 'volume', label: 'on the lattice', value: '', kind: 'manifold' }, { key: 'source', label: 'applied to', value: 'noise', kind: 'choice', choices: ['noise', 'delta'] },
-      { key: 'seed', label: 'noise seed', value: '1' }, { key: 'shape', label: 'gain (the library\'s shape)', value: 'log_gabor', kind: 'text' },
+      { key: 'seed', label: 'noise seed (uniform in [-1, 1])', value: '1' }, { key: 'shape', label: 'gain (the library\'s shape)', value: 'log_gabor', kind: 'text' },
       { key: 'parameters', label: 'its parameters (JSON)', value: '{"centre": 0.08, "kappa": 0.6}', kind: 'text' }, { key: 'multiplier', label: 'multiplier', value: '1' },
       { key: 'name', label: 'name', value: 'band', kind: 'text' }],
     async make(v, r) {
       const volume = r.instance(v.volume!)
-      const shape = volume.properties().shape as number[], n = shape[0]! * shape[1]! * shape[2]!
-      let values: Float32Array
-      if (v.source === 'noise') values = noise(n, num(v.seed!, 'seed'))
-      else { values = new Float32Array(n); values[((shape[0]! >> 1) * shape[1]! + (shape[1]! >> 1)) * shape[2]! + (shape[2]! >> 1)] = 1 }   // the delta at the centre voxel
-      const input = r.keep(r.nxr.Field.made(volume, values, `${v.name} input (${v.source === 'noise' ? `noise, seed ${v.seed}` : 'delta at the centre'})`))
+      const shape = volume.properties().shape as number[]
+      const label = `${v.name} input (${v.source === 'noise' ? `noise, seed ${v.seed}` : 'delta at the centre'})`
+      const centre = ((shape[0]! >> 1) * shape[1]! + (shape[1]! >> 1)) * shape[2]! + (shape[2]! >> 1)   // the centre voxel
+      const made = v.source === 'noise'
+        ? r.applied('noise_field', { manifold: volume.id, seed: num(v.seed!, 'seed'), distribution: 'uniform', low: -1, high: 1, name: label })
+        : r.applied('delta_field', { manifold: volume.id, cell: centre, amplitude: 1, name: label })
+      const input = Object.values(made)[0]
       const forward = r.applied('lattice_fourier', { direction: 'forward', field: input.id })
       const bank = r.applied('lattice_bank', { spectrum: forward.spectrum.id, volume: volume.id, members: [{ shape: v.shape, parameters: JSON.parse(v.parameters!), multiplier: num(v.multiplier!, 'multiplier') }], riesz_order: 0 })
       return [input, ...Object.values(forward), ...Object.values(bank)]
+    },
+  },
+  {
+    name: 'spectrally on a surface: a gain of the gain library on noise or a delta, through the eigenmodes', group: 'new field', operation: 'eigensolve (L-M01), exterior_calculus (the vertex mass), noise_field / delta_field (L-C04), eigenmode_gain (L-F02 through L-B05)',
+    parameters: [{ key: 'surface', label: 'on the surface', value: '', kind: 'manifold' }, { key: 'modes', label: 'eigenmodes solved', value: '300' },
+      { key: 'source', label: 'applied to', value: 'delta', kind: 'choice', choices: ['noise', 'delta'] }, { key: 'seed', label: 'noise seed (normal, mean 0, standard deviation 1)', value: '1' },
+      { key: 'cell', label: 'delta at vertex', value: '0' }, { key: 'shape', label: 'gain (a shape of lambda, 1/length^2)', value: 'heat', kind: 'text' },
+      { key: 'parameters', label: 'its parameters (JSON; t in length^2)', value: '{"t": 25}', kind: 'text' }, { key: 'name', label: 'name', value: 'spectral', kind: 'text' }],
+    async make(v, r) {
+      const surface = r.instance(v.surface!)
+      const modes = r.applied('eigensolve', { surface: surface.id, modes: num(v.modes!, 'modes') })
+      const calculus = r.applied('exterior_calculus', { surface: surface.id, mesh: 'intrinsic' })   // the intrinsic mesh the solve is on: the same vertex mass
+      const label = `${v.name} input (${v.source === 'noise' ? `noise, seed ${v.seed}` : `delta at vertex ${v.cell}`})`
+      const made = v.source === 'noise'
+        ? r.applied('noise_field', { manifold: surface.id, seed: num(v.seed!, 'seed'), distribution: 'normal', mean: 0, standard_deviation: 1, name: label })
+        : r.applied('delta_field', { manifold: surface.id, cell: num(v.cell!, 'vertex'), amplitude: 1, name: label })
+      const input = Object.values(made)[0]
+      const gain = r.applied('eigenmode_gain', { field: input.id, eigenvalues: modes.eigenvalues.id, kinds: modes.kinds.id, eigenvectors: modes.eigenvectors.id, mass: calculus.hodge0.id,
+        shape: v.shape, parameters: JSON.parse(v.parameters!), name: v.name })
+      return [input, ...Object.values(gain)]
     },
   },
   {

@@ -41,12 +41,13 @@ data: the runtime test of the views. Its form names the operation each maker is 
 | Maker | Operation |
 |---|---|
 | sphere | `parametric` on the icosahedral domain |
-| torus, plane | `parametric` on a lattice domain (the torus has a seam: the lattice domain is not periodic) |
+| torus, plane | `parametric` on a lattice domain; the torus is periodic along both axes (the domain's `periodic` option glues the last row to the first), so it has no seam and no boundary |
 | volume | `Manifold.volume` |
 | line | `Manifold.line` |
 | product of two manifolds | `product` |
 | field by formula | an `expression` operator run by the TSL engine |
-| field spectrally on a lattice | noise (by its seed) or a delta at the centre voxel, `lattice_fourier`, then `lattice_bank` with one member of the gain library |
+| field spectrally on a lattice | `noise_field` (by its seed) or `delta_field` at the centre voxel, `lattice_fourier`, then `lattice_bank` with one member of the gain library |
+| field spectrally on a surface | `eigensolve` and `exterior_calculus` (the vertex mass) of the surface, `noise_field` or `delta_field` on it, then `eigenmode_gain`: one shape of lambda of the gain library applied through the eigenmodes (analysis, gain, synthesis composed once) |
 | distance ball | `make_selection`, distance form (centre, radius, heat time coefficient, boundary, mass) |
 | span | `Selection.spans` |
 | exterior calculus | `exterior_calculus` (d0, d1, the Hodge stars, the Laplacian) |

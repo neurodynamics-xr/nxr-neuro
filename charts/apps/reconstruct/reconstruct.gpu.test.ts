@@ -147,6 +147,8 @@ describe('the reconstruction app', () => {
     const [time] = await make('line'), [frequency] = await make('line', { count: '64', spacing: '1', unit: 'Hz', dimension: 'frequency', name: 'frequency' })
     const [grid2] = await make('product', { a: time.id, b: frequency.id })
     expect([sphere, torus, plane].map((m: any) => m.properties().n_vertices)).toEqual([2562, 96 * 48, 64 * 64])
+    // the torus is periodic along both axes (the lattice domain's glue): closed, no seam; the plane stays a disc
+    expect([torus, plane].map((m: any) => [m.properties().euler_characteristic, m.properties().betti])).toEqual([[0, [1, 2, 1]], [1, [1, 0, 0]]])
     const [wave] = await make('by formula', { manifold: sphere.id, expression: 'z', name: 'height' })
     const heights = wave.array('values'), positions = sphere.array('positions')
     const h = (heights.data ?? heights) as ArrayLike<number>, p = (positions.data ?? positions) as ArrayLike<number>
@@ -155,6 +157,19 @@ describe('the reconstruction app', () => {
     await make('by formula', { manifold: grid2.id, expression: 'sin(2*pi*frequency*time/20)', name: 'chirp grid' })
     const spectral = await make('spectrally', { volume: volume.id, source: 'delta', name: 'atom' })
     expect(spectral.map((o: any) => o.name)).toContain('atom input (delta at the centre) spectrum band')
+    // the spectral field on a surface, through its eigenmodes: the delta's heat atom is largest at its vertex and positive near it; the heat on noise lowers its spread
+    const [coarse] = await make('sphere', { subdivisions: '3', radius: '50', name: 'coarse sphere' })
+    const atom = await make('spectrally on a surface', { surface: coarse.id, modes: '100', source: 'delta', cell: '0', parameters: '{"t": 60}', name: 'heat atom' })
+    const smooth = await make('spectrally on a surface', { surface: coarse.id, modes: '100', source: 'noise', seed: '5', parameters: '{"t": 60}', name: 'smooth noise' })
+    const read = (o: any) => { const a = o.array('values'); return (a.data ?? a) as ArrayLike<number> }
+    const atomValues = read(atom.find((o: any) => o.name === 'heat atom')), noiseIn = read(smooth[0]), noiseOut = read(smooth.find((o: any) => o.name === 'smooth noise'))
+    expect(atomValues.length).toBe(642)
+    expect(Math.max(...Array.from(atomValues))).toBe(atomValues[0])
+    const spread = (x: ArrayLike<number>) => { const m = Array.from(x).reduce((a, b) => a + b, 0) / x.length; return Array.from(x).reduce((a, b) => a + (b - m) ** 2, 0) / x.length }
+    expect(spread(noiseOut)).toBeLessThan(0.5 * spread(noiseIn))
+    // the lattice's noise and delta come from the session's makes: the centre voxel holds the one
+    const centre = ((48 >> 1) * 48 + (48 >> 1)) * 48 + (48 >> 1), deltaIn = read((await make('spectrally on a lattice', { volume: volume.id, source: 'delta', name: 'centre' }))[0])
+    expect([deltaIn[centre], Array.from(deltaIn).reduce((a, b) => a + b, 0)]).toEqual([1, 1])
     const [ball] = await make('distance ball', { manifold: sphere.id, centre: '0', radius: '20' })
     await make('span', { line: time.id })
     const calculus = await make('exterior calculus', { surface: sphere.id })
@@ -179,8 +194,17 @@ describe('the reconstruction app', () => {
       'd0 of the height': 'card (its attributes and arrays)', time: 'card (its attributes and arrays)',
     })
     for (const n of ['height', 'ten hertz', 'chirp grid', 'ball', 'span', 'sphere_d0']) await viewsFor(named(n), context)[0]!.open(named(n), context)
-    expect(area.windows.size).toBe(6)
+    for (const n of ['torus', 'heat atom', 'smooth noise']) await viewsFor(named(n), context)[0]!.open(named(n), context)
+    expect(area.windows.size).toBe(9)
     for (let frame = 0; frame < 10; frame++) await new Promise((r) => requestAnimationFrame(() => r(null)))
+    if (__NXR_SCREENSHOT__) {   // the three new fields, one picture each
+      const opened = [...area.windows].slice(-3)
+      for (const [k, name] of ['torus', 'heat-atom', 'smooth-noise'].entries()) {
+        const frame = opened[k]!.body.parentElement!; frame.style.cssText = 'width:480px;height:420px;display:flex;flex-direction:column'; opened[k]!.body.style.cssText = 'flex:1;position:relative'
+        await new Promise((r) => requestAnimationFrame(() => r(null)))
+        await page.screenshot({ path: `${__NXR_SCREENSHOT__}/runtime-${name}.png`, element: frame })
+      }
+    }
     area.closeAll()
   }, 100000)
 })
