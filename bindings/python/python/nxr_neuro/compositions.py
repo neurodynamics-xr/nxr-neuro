@@ -29,7 +29,7 @@ import numpy as np
 
 from . import _core
 
-__all__ = ["definition_of", "store_definition", "read_definition", "registered_bindings", "stored_composition", "run"]
+__all__ = ["definition_of", "store_definition", "read_definition", "registered_bindings", "stored_composition", "describe_stored", "run"]
 
 VERSION = 1
 
@@ -120,6 +120,15 @@ def stored_composition(subject, definition: dict, inputs: dict, bindings: dict |
     Field) and its bindings (name -> number, list or array); check_fits, describe and execute take it as it is"""
     plain = {k: np.asarray(v).tolist() for k, v in (bindings or {}).items()}
     return _core.session_stored_composition(subject, json.dumps(definition), inputs, json.dumps(plain))
+
+
+def describe_stored(subject, name: str, inputs: dict, moving: str | None = None, transition=None, bindings: dict | None = None) -> tuple[dict, dict, dict]:
+    """a stored composition DESCRIBED by the core, not run: (the document an engine runs, the Operators' arrays by id, the values of the fields it reads by id).
+    With `moving` (an input's name) and its registration `transition` (the operator or its 12 numbers) the placement bindings are made; `bindings` are added over them."""
+    numbers = [] if transition is None else np.asarray(transition.array("values") if hasattr(transition, "array") else transition, np.float64).reshape(-1)[:12].tolist()
+    plain = {k: np.asarray(v).tolist() for k, v in (bindings or {}).items()}
+    document, arrays, values = _core.session_describe_stored_composition(subject, name, inputs, moving or "", numbers, json.dumps(plain))
+    return json.loads(document), dict(arrays), dict(values)
 
 
 def run(subject, name: str, inputs: dict, moving: str, transition) -> tuple[dict, dict]:

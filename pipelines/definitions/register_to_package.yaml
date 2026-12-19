@@ -1,0 +1,40 @@
+# AN IMAGE REGISTERED AFFINELY TO A RELEASED MODEL PACKAGE'S TEMPLATE VOLUME, and nothing else: the one place the registration's values are stated. The pipeline `reconstruct_cortex` finds its
+# transition here (an input made by this definition when the subject holds none) and the reconstruction app's page engine runs this definition itself, then has the core describe the package's
+# stored composition for the page. The package is opened by reference (the template volume and its brain mask are inputs marked `reference`).
+#
+# THE GRAPH: the image and the package's template volume, brain mask --[affine registration (L-M28)]--> the transition (the template's millimetres to the image's).
+# What it cannot resolve: the registration is affine (12 parameters) and is refused when the image holds only a slab of the head (a cut share above `max_cut`).
+#
+#   (session) run_pipeline(subject, "register_to_package", {t1, registration_target, registration_brain, ...}, "", {the model package})
+pipeline: register_to_package
+version: 1
+description: "an image registered affinely to a released model package's template volume (the transition from the template's millimetres to the image's)"
+scope: subject
+
+inputs:
+  t1:          {field: any, where: {name: $t1}, hint: "name the T1-weighted image's field in the subject (t1)"}
+  target:      {field: any, where: {name: $registration_target}, reference: true, hint: "name the package's template volume's field (registration_target)"}
+  brain:       {field: any, where: {name: $registration_brain}, reference: true, hint: "name the package's brain mask on the template's lattice (registration_brain)"}
+
+parameters:
+  t1:                  {default: null, meaning: "the subject's stored field of the image, one channel on a volume, by name", unit: "-"}
+  registration_target: {default: null, meaning: "the package's template volume's field, by name", unit: "-"}
+  registration_brain:  {default: null, meaning: "the package's brain mask on the template's lattice, by name", unit: "-"}
+  registration_levels: {default: [4, 2, 1], meaning: "the registration's block sizes, coarse to fine", unit: voxels}
+  registration_iterations: {default: [200, 100, 50], meaning: "the registration's optimiser steps at each level", unit: counts}
+  registration_learning_rate: {default: 0.01, meaning: "the registration's optimiser step", unit: "-"}
+  registration_foreground: {default: 0.05, meaning: "the template's points the registration reads: values above this share of its maximum", unit: "-"}
+  registration_start_pitches: {default: [-30, -15, 0, 15, 30], meaning: "the registration's starts: rotations about the left-right axis", unit: degrees}
+  registration_start_rises: {default: [0, 20, 40], meaning: "the registration's starts: shifts along the third axis above the centroids' offset", unit: mm}
+  registration_head_level: {default: 0.05, meaning: "the image's dark voxels are outside its head: at most this share of its 99.9th percentile", unit: "-"}
+  registration_max_cut: {default: 0.01, meaning: "the registration is refused above this share of the template's brain outside the image's head", unit: "-"}
+
+steps:
+  before:
+    - step: geometry.register_affine
+      in: {moving: t1, template: target, brain: brain}
+      with: {levels: $registration_levels, iterations: $registration_iterations, learning_rate: $registration_learning_rate, foreground: $registration_foreground, start_pitches: $registration_start_pitches, start_rises: $registration_start_rises, head_level: $registration_head_level, max_cut: $registration_max_cut}
+      out: [transition, registration, registration_loss, registration_start_pitch, registration_start_rise, registration_cut_fraction]
+
+outputs:
+  transition: {kind: operator, operator_kind: transition, name: "{t1}_registration", from: target.manifold.0, to: t1.manifold.0}

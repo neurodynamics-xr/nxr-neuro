@@ -9,9 +9,10 @@
  *   3. register + network  the named pipeline `reconstruct_cortex`: the affine registration (L-M28) and the package's
  *                          stored composition (L-C05); held: the cortical surfaces' vertices in the image's millimetres     (session: run_pipeline)
  *      with `engine: 'page'`, step 3 is four:
- *      3a. register        the session operation register_affine (L-M28), with the values `reconstruct_cortex` states      (session: register_affine)
+ *      3a. register        the pipeline `register_to_package` (L-M28), which states the registration's values once; `reconstruct_cortex`
+ *                          runs it as its transition input                                                                    (session: run_pipeline)
  *      3b. describe        the core reads the package's definition, makes the bindings from the transition, the composition,
- *                          checks and describes it; the page reads its arrays and input fields by id                          (core: describe)
+ *                          checks and describes it; the page reads its arrays and input fields by id                          (core: describe_stored_composition)
  *      3c. run             the description run by the TSL engine on the charts' renderer (WebGPU); the held vertices read back
  *                          once (counted)                                                                                     (page: DescribedComposition)
  *      3d. vertices back   the vertices made a field in the native session on the manifold the description names, so the
@@ -32,17 +33,10 @@ import type { WebGPURenderer } from 'three/webgpu'
 import type { Described, NativeSession } from './nativeSession'
 import type { ReconstructionContext } from './standinPipeline'
 
-/** the affine registration's values (L-M28), as the pipeline `reconstruct_cortex` states them: the page engine's path runs the registration as a session operation */
-export interface RegistrationOptions {
-  levels: number[]; iterations: number[]; learning_rate: number; foreground: number; start_pitches: number[]; start_rises: number[]; head_level: number; max_cut: number
-}
-
 export interface NativeOptions {
   /** where the package's stored composition runs: 'native' (the core's C++ engine in the native session, by the pipeline `reconstruct_cortex`) or 'page' (the core
    *  describes it, the TSL engine runs the description on the charts' renderer) */
   engine: 'native' | 'page'
-  /** the registration's values on the page engine's path (the native path takes the pipeline's) */
-  registration: RegistrationOptions
   /** the roles of the definition's held outputs, in order (the network's final field, the vertices) */
   outputs: [string, string]
   /** the image's stored field, by name (one channel on a volume) */
@@ -71,8 +65,6 @@ export interface NativeOptions {
 
 export const NATIVE_DEFAULTS: NativeOptions = {
   engine: 'native',
-  registration: { levels: [4, 2, 1], iterations: [200, 100, 50], learning_rate: 0.01, foreground: 0.05, start_pitches: [-30, -15, 0, 15, 30], start_rises: [0, 20, 40],
-    head_level: 0.05, max_cut: 0.01 },   // reconstruct_cortex.yaml's values
   outputs: ['network', 'vertices'],
   image: 'T1 in right-anterior-superior mm',
   meshes: ['v2c_template_lh_white', 'v2c_template_rh_white', 'v2c_template_lh_pial', 'v2c_template_rh_pial'],
@@ -238,12 +230,12 @@ export async function runStoredOnPage(renderer: WebGPURenderer, native: NativeSe
 
 function pageNetworkSteps(o: NativeOptions): Step<ReconstructionContext>[] {
   return [
-    { name: 'register the image (register_affine)', engine: 'native', async run(c) {
+    { name: 'register the image (pipeline register_to_package)', engine: 'native', async run(c) {
       const native = need(c.native, 'the native session'), subject = need(c.subject, 'the subject'), pkg = need(c.packageName, 'the package')
-      const [image, target, brain] = await Promise.all([native.named(subject, 'field', o.image), native.named(pkg, 'field', o.registrationTarget), native.named(pkg, 'field', o.registrationBrain)])
-      c.image = image
-      const made = await native.do('register_affine', { moving: image.id, template: target.id, brain: brain.id, ...o.registration })
-      c.transition = need(made.made.find((m) => m.role === 'transition'), 'the transition')
+      c.image = await native.named(subject, 'field', o.image)
+      const run = await native.pipeline(subject, 'register_to_package', { t1: o.image, registration_target: o.registrationTarget, registration_brain: o.registrationBrain }, [pkg])
+      c.transition = need(run.outputs.transition, "the pipeline's transition")
+      c.record = { ...(c.record ?? {}), register_to_package: { computed: run.computed, found: run.found, seconds: run.seconds } }
     } },
     { name: 'the network on the TSL engine (the core describes it)', engine: 'page', async run(c) {
       const native = need(c.native, 'the native session'), transition = need(c.transition, 'the transition'), image = need(c.image, 'the image')
