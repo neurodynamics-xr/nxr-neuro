@@ -134,7 +134,7 @@ int main() {
         OperatorSpec op;
         op.name = oname; op.path = oname; op.kind = "rotation plane"; op.from_manifold_id = cid; op.layout = "dense"; op.n_rows = nrows; op.n_cols = M;
         op.data = view(pf, {nrows, M}); op.array.compress = false;
-        op.cols.set("to_manifold_id", cid).set("from_selection_id", psel);
+        op.cols.set("from_selection_id", psel);   // its rows (a pair, three rows) are no stored manifold: no to_manifold_id (#435)
         op.cols.json("params_json", Json{{"band", Json::array({8.0, 12.0})}});
         sub.operator_(std::move(op));
       }
@@ -299,6 +299,10 @@ int main() {
         const nxr::expression::PortType& projector = values.at("recording_projector");
         CHECK(projector.cls == nxr::expression::PortClass::operator_ && projector.typed && projector.domain.factors.size() == 1 && nxr::expression::same(projector.domain, projector.target));
         CHECK(projector.domain.factors.size() == 1 && projector.domain.factors[0]->label == "sensors");
+        // #435: a stored operator whose rows are no stored manifold (a rotation plane: 2 rows over the channels, no to_manifold_id) is NOT typed onto its own domain: its target is left untyped
+        const nxr::expression::PortType& plane = values.at("plane");
+        CHECK(plane.cls == nxr::expression::PortClass::operator_ && !plane.typed && plane.target.empty());
+        std::printf("  the plane's type: %s\n", nxr::expression::print(plane).c_str());
         std::printf("  the projector's type: %s\n", nxr::expression::print(projector).c_str());
         std::printf("  the rotary psd's type: %s\n", nxr::expression::print(psd).c_str());
       }
