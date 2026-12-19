@@ -21,8 +21,8 @@
  *                  (or the neighbour sum that makes it, summed in the thread) and the rectifier in the same thread. Cout a multiple of 8 and at least 16: TILED
  *                  (`mapChannelsTiled`): a workgroup stages a tile of 32 cells x 8 input channels and the weights' tile in workgroup memory, each value read from
  *                  global memory once a tile, and a thread makes 4 cells x Cout/8 channels from workgroup memory; otherwise 16 channels of a cell a thread
- *   dense, over the cells     O(rows x cells x channels): a thread makes 4 rows of up to 4 adjacent channels: each input value is read once for 4 products,
- *                             each matrix value once for the channels' products
+ *   dense, over the cells     O(rows x cells x channels): a workgroup makes 4 rows of up to 4 adjacent channels, its 64 threads splitting the sum over the cells
+ *                             (partial sums added in workgroup memory): each matrix value read once, each input value once a workgroup for 4 rows' products
  * A form to come is one more entry of `KERNELS` and of `REALISED_FORMS` (compositionPlan.ts).
  */
 // @ts-ignore — three/tsl runtime types are looser than the build-time export
@@ -273,19 +273,37 @@ export const KERNELS: Record<string, (c: KernelContext) => void> = {
   dense(c) {
     const x = c.field(c.operator.inputs.x!), out = c.field(c.operator.output), source = c.buffer(x.id), matrix = c.buffer(c.operator.inputs.values!)
     if (c.params.over === 'cells') {
-      // y[r, ch] = sum_c M[r, c] x[c, ch], R rows by Gc adjacent channels a thread
+      // y[r, ch] = sum_c M[r, c] x[c, ch]. A workgroup makes R rows x Gc adjacent channels and its 64 threads SPLIT THE SUM over the cells: thread j takes the cells
+      // j, j + 64, ... (adjacent threads read adjacent values of a matrix row and adjacent cells of x), keeps R x Gc partial sums in registers, and the workgroup adds
+      // them in workgroup memory by halving (6 steps); thread k < R x Gc writes output k. The matrix is read once; x once a workgroup of rows (from the cache).
       const channels = x.channels, rows = out.cells, inner = x.cells, R = group(rows, GROUPS.denseRows), Gc = group(channels, GROUPS.denseChannelsOfCells), cg = channels / Gc
-      c.pass((rows / R) * cg, (t) => {
-        const c0 = cg === 1 ? int(0) : t.mod(int(cg)).mul(Gc), r0 = t.div(int(cg)).mul(R), acc = accumulators(R * Gc, () => float(0))
-        Loop({ start: int(0), end: int(inner), type: 'int', name: 'cell' }, ({ cell }: any) => {
-          const values = Array.from({ length: Gc }, (_, g) => source.element(cell.mul(channels).add(c0).add(g)).toVar())
-          for (let r = 0; r < R; r++) {
-            const weight = matrix.element(r0.add(r).mul(inner).add(cell)).toVar()
-            for (let g = 0; g < Gc; g++) acc[r * Gc + g].addAssign(weight.mul(values[g]))
-          }
+      const W = WORKGROUP_THREADS, outputs = R * Gc, rounds = Math.ceil(inner / W), partial = workgroupArray('float', outputs * W)
+      c.pass((rows / R) * cg * W, (t) => {
+        const local = t.mod(int(W)).toVar(), workgroup = t.div(int(W)).toVar()
+        const c0 = cg === 1 ? int(0) : workgroup.mod(int(cg)).mul(Gc), r0 = (cg === 1 ? workgroup : workgroup.div(int(cg))).mul(R).toVar(), acc = accumulators(outputs, () => float(0))
+        Loop({ start: int(0), end: int(rounds), type: 'int', name: 'round' }, ({ round }: any) => {
+          const cell = local.add(round.mul(W)).toVar()
+          If(cell.lessThan(int(inner)), () => {
+            const values = Array.from({ length: Gc }, (_, g) => source.element(cell.mul(channels).add(c0).add(g)).toVar())
+            for (let r = 0; r < R; r++) {
+              const weight = matrix.element(r0.add(r).mul(inner).add(cell)).toVar()
+              for (let g = 0; g < Gc; g++) acc[r * Gc + g].addAssign(weight.mul(values[g]))
+            }
+          })
         })
-        acc.forEach((a, k) => c.write(r0.add(Math.floor(k / Gc)).mul(channels).add(c0).add(k % Gc), a))
-      })
+        for (let k = 0; k < outputs; k++) partial.element(local.add(k * W)).assign(acc[k])
+        workgroupBarrier()
+        for (let half = W / 2; half >= 1; half /= 2) {
+          If(local.lessThan(int(half)), () => {
+            for (let k = 0; k < outputs; k++) { const i = local.add(k * W); partial.element(i).addAssign(partial.element(i.add(half))) }
+          })
+          workgroupBarrier()
+        }
+        If(local.lessThan(int(outputs)), () => {
+          const row = r0.add(local.div(int(Gc))), channel = c0.add(local.mod(int(Gc)))
+          c.write(row.mul(channels).add(channel), partial.element(local.mul(W)))
+        })
+      }, false)
       return
     }
     mapChannels(c, { out, parts: [{ source, channels: x.channels, weights: matrix }], biases: [], added: null, relu: false })
