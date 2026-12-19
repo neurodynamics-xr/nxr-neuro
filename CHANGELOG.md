@@ -3,6 +3,9 @@
 ## Unreleased (0.5.26 to 0.5.39)
 
 ### Added
+- THE SURFACE FIT'S STOPPING RULE (L-C07): `energy_tolerance` (a share of the last accepted energy, default 0.0001; 0: off): an accepted iteration whose energy changed by less than it ends its smoothing
+  stage (the next of `smoothing_times` starts at once) and the last stage ends the fit; `iterations` (`iterations_white`, `iterations_pial` in the pipeline) is the step cap. The point spread stays
+  an option at 0.5 mm. The result says whether the rule ended the fit (`converged`).
 - THE REPAIR FLOW'S STALL STOP (L-M29): `flowToward` and `repair_white_pial` take `stall_steps` (a whole number of 0 or more, default 0: off): the flow also ends when the count of vertices at their
   inputs has not improved over that many steps (`stalled` says so). The make's derivation text is `repair_white_pial 4` (the parameter is stated back); the Python face takes `stall_steps` and returns `stalled`.
 - THE NON-CROSSING FLOW'S STOPPING RULE (L-M29): `flowToward` and `repair_white_pial` take `move_tolerance` (a share of the mean edge, default 0.001, above 0): the flow ends after

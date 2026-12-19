@@ -175,6 +175,7 @@ void the_fit_recovers_the_phantom() {
   o.smoothing_times = {4, 2, 1};
   o.huber = 0;
   o.tangential = 0.1;
+  o.energy_tolerance = 0;   // off: every iteration runs (the cap is the rule)
   const auto r = sf::fit(volume, {start}, {}, o);
   for (const auto& it : r.log)
     std::printf("  iteration %2d: E %.6g tau %g %s step white %.4f pial %.4f, %.2f s\n", it.index, it.energy, it.smoothing_time, it.rejected ? "rejected" : "", it.mean_step_white,
@@ -188,7 +189,16 @@ void the_fit_recovers_the_phantom() {
   CHECK(end_pial < 0.1 * start_pial);
   for (int a = 0; a < 3; ++a) CHECK(std::abs(r.levels[static_cast<std::size_t>(a)] * r.normalisation - levels[a]) < 0.02);
   CHECK(r.crop_counts[0] % 8 == 0 && r.crop_counts[1] % 8 == 0 && r.crop_counts[2] % 8 == 0);
-  CHECK(r.log.size() == 30);
+  CHECK(r.log.size() == 30 && !r.converged);
+
+  // THE STOPPING RULE: a stage whose energy changed by less than the tolerance ends and the next starts, the last stage ends the fit. With a tolerance of 1 (every change
+  // is below it) each of the 3 stages ends at its second iteration (the first has nothing to compare with): 6 iterations, converged; the surfaces still move toward the truth
+  sf::Options settled = o;
+  settled.energy_tolerance = 1.0;
+  const auto q = sf::fit(volume, {start}, {}, settled);
+  CHECK(q.converged && q.log.size() == 6);
+  CHECK(q.log.size() >= 3 && q.log[0].smoothing_time == 4 && q.log[2].smoothing_time == 2 && q.log[4].smoothing_time == 1);
+  CHECK(mean_distance(white, F, q.pairs[0].white) < start_white);
 }
 
 void regrowth_and_refusals() {

@@ -59,8 +59,9 @@ parameters:
   alternations: {default: 2, meaning: "the alternations of the levels' and the bias' least squares an iteration", unit: "-"}
   ridge:       {default: 1.0e-9, meaning: "added to the least squares' normal equations' diagonal", unit: "-"}
   huber:       {default: 0.1, meaning: "Huber's threshold on the residual, in the normalised volume's unit (0: least squares)", unit: "-"}
-  iterations_white: {default: 80, meaning: "the iterations of the first fit (from the start surfaces)", unit: "-"}
-  iterations_pial: {default: 40, meaning: "the iterations of the second fit (from the pial re-grown from the fitted white)", unit: "-"}
+  iterations_white: {default: 80, meaning: "the most iterations of the first fit (from the start surfaces): the step cap", unit: "-"}
+  iterations_pial: {default: 40, meaning: "the most iterations of the second fit (from the pial re-grown from the fitted white): the step cap", unit: "-"}
+  energy_tolerance: {default: 1.0e-4, meaning: "THE STOPPING RULE of each fit: an iteration whose energy changed by less than this share of the last accepted one ends its smoothing stage (the next stage starts; the last stage ends the fit); 0: off, every stage runs its share of the iterations", unit: "-"}
   smoothing_times: {default: [16.0, 8.0, 4.0, 2.0, 1.0], meaning: "the step's smoothing time tau, in turn over the iterations: the gain 1 / (1 + tau lambda) on the surface's spectrum", unit: mm^2}
   smoothing_iterations: {default: 30, meaning: "the conjugate-gradient iterations of the smoothing", unit: "-"}
   cotangent_cap: {default: 10.0, meaning: "each corner's cotangent weight (cot / 2) is clamped to [0, this]", unit: "-"}
@@ -94,7 +95,7 @@ steps:
       with: &fit_1 {oversampling: $oversampling, width: $width, support: $support, quadrature: $quadrature, point_spread: $point_spread, voxel_box: $voxel_box,
                              crop_margin: $crop_margin, crop_multiple: $crop_multiple, intensity_quantile: $intensity_quantile, band_mask: $band_mask, band_blur: $band_blur,
                              band_low: $band_low, band_high: $band_high, medial_thickness: $medial_thickness, medial_blur: $medial_blur, medial_level: $medial_level,
-                             bias_degree: $bias_degree, alternations: $alternations, ridge: $ridge, huber: $huber, smoothing_times: $smoothing_times,
+                             bias_degree: $bias_degree, alternations: $alternations, ridge: $ridge, huber: $huber, energy_tolerance: $energy_tolerance, smoothing_times: $smoothing_times,
                              smoothing_iterations: $smoothing_iterations, cotangent_cap: $cotangent_cap, step_cap: $step_cap, damping: $damping, rejection: $rejection,
                              contrast_floor: $contrast_floor, tangential: $tangential, white_inside_pial: $white_inside_pial, minimum_thickness: $minimum_thickness,
                              fit_white: true, fit_pial: true, surface_unit: $surface_unit,
@@ -127,7 +128,7 @@ steps:
       with: &fit_2 {oversampling: $oversampling, width: $width, support: $support, quadrature: $quadrature, point_spread: $point_spread, voxel_box: $voxel_box,
                              crop_margin: $crop_margin, crop_multiple: $crop_multiple, intensity_quantile: $intensity_quantile, band_mask: $band_mask, band_blur: $band_blur,
                              band_low: $band_low, band_high: $band_high, medial_thickness: $medial_thickness, medial_blur: $medial_blur, medial_level: $medial_level,
-                             bias_degree: $bias_degree, alternations: $alternations, ridge: $ridge, huber: $huber, smoothing_times: $smoothing_times,
+                             bias_degree: $bias_degree, alternations: $alternations, ridge: $ridge, huber: $huber, energy_tolerance: $energy_tolerance, smoothing_times: $smoothing_times,
                              smoothing_iterations: $smoothing_iterations, cotangent_cap: $cotangent_cap, step_cap: $step_cap, damping: $damping, rejection: $rejection,
                              contrast_floor: $contrast_floor, tangential: $tangential, white_inside_pial: $white_inside_pial, minimum_thickness: $minimum_thickness,
                              fit_white: true, fit_pial: true, surface_unit: $surface_unit,

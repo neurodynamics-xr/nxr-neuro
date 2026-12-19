@@ -270,6 +270,7 @@ Result fit(const Volume& volume, const std::vector<Pair>& pairs, const std::vect
   if (o.smoothing_times.empty()) refuse("the smoothing times are a schedule of at least one");
   if (o.bias_degree < 0 || o.bias_degree > 3) refuse("the bias' degree is 0 to 3");
   if (o.iterations < 0) refuse("the iterations are at least 0");
+  if (!(o.energy_tolerance >= 0) || !std::isfinite(o.energy_tolerance)) refuse("the energy tolerance is 0 (off) or more");
   for (const auto& p : pairs) {
     if (p.white.size() != p.pial.size() || p.white.size() % 3 != 0) refuse("a pair's white and pial have one vertex each, [n x 3]");
     if (p.faces.size() % 3 != 0) refuse("faces are [f x 3]");
@@ -574,6 +575,17 @@ Result fit(const Volume& volume, const std::vector<Pair>& pairs, const std::vect
       rec.damping = damping;
       rec.seconds = seconds();
       result.log.push_back(rec);
+      continue;
+    }
+    if (o.energy_tolerance > 0 && previous >= 0 && std::abs(E - previous) <= o.energy_tolerance * previous) {
+      // this stage has settled: record it, then the next stage starts at its first iteration (the last stage ends the fit)
+      rec.seconds = seconds();
+      rec.damping = damping;
+      result.log.push_back(rec);
+      const std::size_t stage = static_cast<std::size_t>(it) * nt / static_cast<std::size_t>(o.iterations);
+      if (stage + 1 >= nt) { result.converged = true; break; }
+      it = static_cast<int>(((stage + 1) * static_cast<std::size_t>(o.iterations) + nt - 1) / nt) - 1;
+      previous = -1;
       continue;
     }
     previous = E;

@@ -23,6 +23,9 @@
 // 1 / (1 + tau lambda) of L-E06 with no eigensolve), clamped to +-`step_cap`, scaled by the damping, and taken along the vertex normals (area-weighted). An umbrella
 // relaxation follows: `tangential` times its tangential part and `bend` times its normal part. tau falls through `smoothing_times` over the iterations (coarse to fine on
 // the surface's spectrum). An iteration whose energy rises above `rejection` times the last accepted one is undone and the damping halved.
+// THE STOPPING RULE: a rejected or first iteration never stops; an accepted one whose energy differs from the last accepted by less than `energy_tolerance` times it ends the
+// smoothing stage it is in (stage s of `smoothing_times` owns iterations [s I / n, (s + 1) I / n) for I = `iterations` and n the schedule's length): the next stage starts at once, and in
+// the last stage the fit ends. `iterations` is the cap. 0: the stages run their whole share.
 // After the steps, each white vertex is kept at least `minimum_thickness` inside its pial along the white's normal (the pair shares vertices): both move half the gap.
 //
 // THE CROP AND THE WEIGHTS. The lattice is cropped to the surfaces' bounds plus `crop_margin` (length unit), its counts rounded up to multiples of `crop_multiple`; a voxel
@@ -81,7 +84,9 @@ struct Options {
   double ridge = 1e-9;
   double huber = 0.1;          // Huber's threshold on the residual (the volume's normalised unit); 0: least squares
   // the steps
-  int iterations = 40;
+  int iterations = 40;         // THE STEP CAP: the most iterations
+  double energy_tolerance = 1e-4;   // THE STOPPING RULE: an iteration whose energy has changed from the last accepted one by less than this share of it ends its smoothing stage; the next
+                               // stage (the next of `smoothing_times`) starts there, and the fit stops at the last stage's; 0: off, every stage runs its share of `iterations`
   std::vector<double> smoothing_times{16, 8, 4, 2, 1};   // tau, length unit squared, in turn over the iterations
   int smoothing_iterations = 30;
   double cotangent_cap = 10;
@@ -113,6 +118,7 @@ struct Result {
   std::array<std::int64_t, 3> crop_start{};   // the crop's first point in the volume's indices (can be negative)
   std::int64_t weighted_voxels = 0;   // voxels of the crop with a weight above 0
   double kappa = 0;
+  bool converged = false;             // the fit stopped by `energy_tolerance` in its last stage, not by running out of `iterations`
   std::vector<Iteration> log;
 };
 
