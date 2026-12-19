@@ -145,19 +145,47 @@ def targets_of(regex: str) -> list[str]:
     return targets_for([t for t in tests() if selected(t, regex, SEL["kinds"], SEL["fast"])])
 
 
-def build(regex: str | None, suite: bool) -> None:
+def forget_plan() -> None:
+    """drop what was read from the build before a (re)configure: the declared targets; the next tests() call reads ctest again"""
+    global _NINJA_PHONY
+    _NINJA_PHONY = None
+
+
+def reconfigure() -> None:
+    """re-run CMake when the build is behind its CMake files (a merge that adds a test or a target): the plan of targets is made only from a configured build.
+    A dry run of build.ninja names the step; a failed re-configure ends the command with its message."""
+    r = sh(["ninja", "-C", str(BUILD), "-n", "build.ninja"])
+    if "Re-running CMake" in r.stdout:
+        c = sh(["cmake", "--build", str(BUILD), "--target", "rebuild_cache"])
+        if c.returncode != 0:
+            sys.exit("the re-configure failed:\n" + "\n".join(c.stdout.splitlines()[-20:] + c.stderr.splitlines()[-20:]))
+        forget_plan()
+
+
+def build(regex: str | None, suite: bool) -> list[str]:
+    """build the selection's targets and return the targets still out of date (empty = the build is complete). The plan is made after any re-configure and
+    made again after each pass, since a pass can re-run CMake and a test new in a merge is then known; the build is complete only when a dry run is clean."""
     if os.environ.get("NXR_TESTS_NO_BUILD"):   # the caller built the targets it needs
-        return
-    if suite:
-        cmd = ["cmake", "--build", str(BUILD)]
-    else:
-        tg = targets_of(regex or "")
-        if not tg:
-            return                              # script tests only: nothing to build
-        cmd = ["cmake", "--build", str(BUILD), "--target", *tg]
-    r = sh(cmd)
-    if r.returncode != 0:
-        sys.exit("the build failed:\n" + "\n".join(r.stdout.splitlines()[-20:] + r.stderr.splitlines()[-20:]))
+        return []
+    forget_plan()
+    reconfigure()
+    left: list[str] = []
+    for _ in range(3):
+        if suite:
+            cmd = ["cmake", "--build", str(BUILD)]
+        else:
+            tg = targets_of(regex or "")
+            if not tg:
+                return []                       # script tests only: nothing to build
+            cmd = ["cmake", "--build", str(BUILD), "--target", *tg]
+        r = sh(cmd)
+        if r.returncode != 0:
+            sys.exit("the build failed:\n" + "\n".join(r.stdout.splitlines()[-20:] + r.stderr.splitlines()[-20:]))
+        forget_plan()
+        left = out_of_date(regex, suite)
+        if not left:
+            return []
+    return left
 
 
 def out_of_date(regex: str | None, suite: bool) -> list[str]:
@@ -340,7 +368,9 @@ def main() -> None:
         sys.exit("--suite is the whole suite; give either a REGEX / --kind or --suite")
     SEL["kinds"], SEL["fast"] = a.kind, a.fast
     if a.cmd == "build":
-        build(a.regex, a.suite)
+        left = build(a.regex, a.suite)
+        if left:
+            sys.exit("NOT built: these targets are still out of date after the build: " + " ".join(left))
         print("built: " + (" ".join(targets_of(a.regex or "")) if not a.suite else "every target"))
         return
     stale_build = out_of_date(a.regex, a.suite)
