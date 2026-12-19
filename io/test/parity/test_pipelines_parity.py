@@ -98,7 +98,7 @@ def base(tmp_path_factory, store_format):
     store = root / "store"
     assert io("dataset", "create", "--datastore", store, "--name", "d", "--store-format", store_format)[0].returncode == 0
     assert io("subject", "create", "--dataset", store / "d", "--name", "S1")[0].returncode == 0
-    p, _ = io("surface", "add", "--dataset", store / "d", "--subject", "S1", root / "sphere.obj", "--name", "cortex")
+    p, _ = io("surface", "add", "--coordinate-system", "scs", "--dataset", store / "d", "--subject", "S1", root / "sphere.obj", "--name", "cortex")
     assert p.returncode == 0, p.stdout + p.stderr
     return root
 

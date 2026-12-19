@@ -1,0 +1,161 @@
+// THE PRODUCT NODES RUN BY THE SESSION'S PIPELINE (geometry.product_*, registered in pipelines/src/product_steps.cpp, realised in session/src/pipeline.cpp through the product makes).
+// Synthetic: a flat patch of 5 x 4 vertices stored as a subject's surface with complex draws (a travelling wave of amplitude 1.5) and a real gain field. A definition written here chains
+//   product_cross_spectrum -> product_swap, product_diagonal, product_gain, product_laplacian
+// and the session runs it (product_phase_current and product_near_diagonal read the factor's NAMED edges, which a stored surface lacks: refused, checked):
+//   1. every node computed once, its outputs the makes' (the power is the draws' squared magnitudes summed, the swap of the Hermitian spectrum its conjugate);
+//   2. run again: every node found by its derivation, nothing computed;
+//   3. refused before anything runs: a spectrum asked of a field that is no complex draws.
+#include <unistd.h>
+
+#include <cmath>
+#include <complex>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+
+#include "nxr/io.h"
+#include "nxr/io/classes/classes.h"
+#include "nxr/io/task/commands.h"
+#include "nxr/io/task/handle.h"
+#include "nxr/session/pipeline.h"
+
+namespace fs = std::filesystem;
+namespace cl = nxr::io::classes;
+using nxr::io::Json;
+namespace task = nxr::io::task;
+using cd = std::complex<double>;
+
+static int failures = 0;
+#define CHECK(c) do { if (!(c)) { std::printf("  CHECK failed: %s @ %s:%d\n", #c, __FILE__, __LINE__); ++failures; } } while (0)
+
+namespace {
+const std::int64_t NX = 5, NY = 4, D = 1;   // one draw: a stored complex field has one value a vertex
+
+template <class T>
+std::vector<T> values_of(const std::shared_ptr<cl::Instance>& object) {
+  const auto bytes = std::dynamic_pointer_cast<cl::Field>(object)->array("values")->read();
+  std::vector<T> out(bytes.size() / sizeof(T));
+  std::memcpy(out.data(), bytes.data(), bytes.size());
+  return out;
+}
+template <class F>
+bool refused(F f) {
+  try { f(); } catch (const std::exception& e) { std::printf("  refused: %s\n", e.what()); return true; }
+  return false;
+}
+}  // namespace
+
+int main() {
+  const char* tmp = std::getenv("TMPDIR");
+  const fs::path root = fs::path(tmp ? tmp : fs::temp_directory_path().string()) / ("nxr_test_pipeline_product_" + std::to_string(::getpid()));
+  fs::remove_all(root);
+  fs::create_directories(root);
+  struct Cleanup { fs::path p; ~Cleanup() { fs::remove_all(p); } } cleanup{root};
+
+  const std::int64_t n = NX * NY;
+  std::vector<double> positions;
+  std::vector<std::int32_t> faces;
+  for (std::int64_t y = 0; y < NY; ++y)
+    for (std::int64_t x = 0; x < NX; ++x) positions.insert(positions.end(), {double(x), double(y), 0.0});
+  const auto at = [&](std::int64_t x, std::int64_t y) { return static_cast<std::int32_t>(y * NX + x); };
+  for (std::int64_t y = 0; y + 1 < NY; ++y)
+    for (std::int64_t x = 0; x + 1 < NX; ++x) faces.insert(faces.end(), {at(x, y), at(x + 1, y), at(x + 1, y + 1), at(x, y), at(x + 1, y + 1), at(x, y + 1)});
+  std::vector<cd> draws(static_cast<std::size_t>(n * D));
+  for (std::int64_t v = 0; v < n; ++v)
+    for (std::int64_t k = 0; k < D; ++k) draws[static_cast<std::size_t>(v * D + k)] = 1.5 * std::exp(cd(0, 0.7 * positions[3 * v] - 0.4 * positions[3 * v + 1] + 0.3 * k));
+
+  const std::string folder = (root / "demo").string(), by = "test_pipeline_product";
+  task::create_dataset({.dataset = folder, .created_by = by});
+  task::create_subject({.dataset = folder, .name = "S1", .created_by = by});
+  {
+    task::Lease lease = task::open_writing(folder, "S1");
+    nxr::io::SubjectWriter s = nxr::io::SubjectWriter::open(*lease, "S1");
+    s.compose([&] { nxr::io::add_surface(s, nxr::io::SurfaceOptions{.name = "patch"}, positions, faces); });
+  }
+  const auto add = [&](const std::string& name, const std::string& type, const std::string& dtype, std::vector<std::int64_t> shape, const void* data, std::size_t bytes) {
+    task::AddFieldRequest f;
+    f.dataset = folder; f.subject = "S1"; f.name = name; f.manifold = "patch"; f.value_type = type; f.unit = "a.u."; f.created_by = by;
+    std::vector<std::uint8_t> raw(bytes);
+    std::memcpy(raw.data(), data, bytes);
+    f.values = task::ArrayInput::memory(name + ".npy", dtype, std::move(shape), std::move(raw));
+    task::add_field(f);
+  };
+  add("draws", "complex", "float64", {n, 2}, draws.data(), draws.size() * sizeof(cd));   // a complex value is two trailing float64 components
+  const std::vector<double> gain(static_cast<std::size_t>(n), 2.0);
+  add("gain", "scalar", "float64", {n}, gain.data(), gain.size() * sizeof(double));
+
+  const fs::path yaml = root / "product_chain.yaml";
+  {
+    std::ofstream out(yaml);
+    out << R"(pipeline: product_chain
+version: 1
+description: a cross-spectrum held as its draws and what is read from it, through the geometry.product_* nodes
+scope: subject
+inputs:
+  draws: {field: any, where: {name: $draws}}
+  gain: {field: any, where: {name: $gain}}
+parameters:
+  draws: {default: draws, meaning: the complex draws, unit: "-"}
+  gain: {default: gain, meaning: "a real field on the same manifold, used as both gains and as the eigenvalues", unit: "-"}
+steps:
+  before:
+    - {node: geometry.product_cross_spectrum, in: {draws: draws}, out: [spectrum]}
+    - {node: geometry.product_swap, in: {spectrum: spectrum}, out: [swapped]}
+    - {node: geometry.product_diagonal, in: {spectrum: spectrum}, out: [power]}
+    - {node: geometry.product_gain, in: {spectrum: spectrum, left_gain: gain, right_gain: gain}, out: [gained]}
+    - {node: geometry.product_laplacian, in: {spectrum: spectrum, eigenvalues: gain}, out: [laplacian]}
+outputs:
+  power: {kind: field, name: product power}
+  swapped: {kind: field, name: product swapped}
+  gained: {kind: field, name: product gained}
+  laplacian: {kind: field, name: product laplacian}
+)";
+  }
+
+  const auto subject = cl::Dataset::open(folder)->subject("S1");
+  const nxr::session::PipelineRun first = nxr::session::run_pipeline(subject, yaml.string(), Json::object());
+  CHECK(first.found.empty() && first.computed.size() == 5);
+  {
+    const auto again = cl::Dataset::open(folder)->subject("S1");
+    const auto power = values_of<double>(again->field(first.names.at("power")));
+    double worst = 0;
+    for (const double p : power) worst = std::max(worst, std::abs(p - 2.25));
+    std::printf("  the session's power: %zu cells, worst difference from the draws' squared magnitudes %.2e\n", power.size(), worst);
+    CHECK(power.size() == static_cast<std::size_t>(n) && worst < 1e-12);
+    const auto swapped = values_of<cd>(again->field(first.names.at("swapped")));
+    CHECK(swapped.size() == static_cast<std::size_t>(n * n));
+  }
+  // run again: every node found by its derivation
+  const nxr::session::PipelineRun second = nxr::session::run_pipeline(cl::Dataset::open(folder)->subject("S1"), yaml.string(), Json::object());
+  CHECK(second.computed.empty() && second.found.size() == 5);
+  // the two nodes that read the factor's named edges are refused on a stored surface, which names none (the refusal is the make's, reached through the pipeline)
+  for (const char* node : {"geometry.product_phase_current", "geometry.product_near_diagonal"}) {
+    const fs::path edge_yaml = root / (std::string(node).substr(9) + ".yaml");
+    std::ofstream(edge_yaml) << "pipeline: " << std::string(node).substr(9) << "\nversion: 1\ndescription: one node that reads the named edges\nscope: subject\ninputs:\n  draws: {field: any, where: {name: draws}}\n"
+                             << "steps:\n  before:\n    - {node: geometry.product_cross_spectrum, in: {draws: draws}, out: [spectrum]}\n    - {node: " << node
+                             << ", in: {spectrum: spectrum}, " << (std::string(node).find("near") != std::string::npos ? "with: {rings: 1}, out: [pairs, values]" : "out: [current]") << "}\noutputs:\n  spectrum: {kind: field, name: edge spectrum}\n";
+    bool named = false;
+    try { nxr::session::run_pipeline(cl::Dataset::open(folder)->subject("S1"), edge_yaml.string(), Json::object()); } catch (const std::exception& e) { std::printf("  refused: %s\n", e.what()); named = std::string(e.what()).find("names no edges") != std::string::npos; }
+    CHECK(named);
+  }
+  // an optional input named by a parameter that is null binds nothing (#399): `right_draws` is absent, the spectrum Hermitian; the subject holds fields it could wrongly bind
+  {
+    const fs::path optional_yaml = root / "optional_right.yaml";
+    std::ofstream(optional_yaml) << "pipeline: optional_right\nversion: 1\ndescription: an optional input named by a parameter that defaults to null\nscope: subject\ninputs:\n"
+                                 << "  draws: {field: any, where: {name: draws}}\n  right_draws: {field: any, where: {name: $right}, required: false}\n"
+                                 << "parameters:\n  right: {default: null, meaning: \"the second draws, by name; none: the first alone\", unit: \"-\"}\n"
+                                 << "steps:\n  before:\n    - {node: geometry.product_cross_spectrum, in: {draws: draws, right_draws: right_draws}, out: [spectrum]}\n"
+                                 << "outputs:\n  spectrum: {kind: field, name: optional spectrum}\n";
+    const auto run = nxr::session::run_pipeline(cl::Dataset::open(folder)->subject("S1"), optional_yaml.string(), Json::object());
+    const auto values = values_of<cd>(cl::Dataset::open(folder)->subject("S1")->field(run.names.at("spectrum")));
+    double asymmetry = 0;
+    for (std::int64_t x = 0; x < n; ++x)
+      for (std::int64_t y = 0; y < n; ++y) asymmetry = std::max(asymmetry, std::abs(values[static_cast<std::size_t>(x * n + y)] - std::conj(values[static_cast<std::size_t>(y * n + x)])));
+    CHECK(values.size() == static_cast<std::size_t>(n * n) && asymmetry < 1e-12);
+  }
+  // refused: draws that are not complex
+  CHECK(refused([&] { nxr::session::run_pipeline(cl::Dataset::open(folder)->subject("S1"), yaml.string(), Json{{"draws", "gain"}}); }));
+  std::printf(failures ? "FAIL test_pipeline_product (%d)\n" : "PASS test_pipeline_product\n", failures);
+  return failures ? 1 : 0;
+}

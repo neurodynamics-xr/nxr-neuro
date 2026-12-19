@@ -20,6 +20,7 @@
 
 #include "nxr/io/classes/classes.h"
 #include "nxr/io/task/commands.h"
+#include "nxr/io/uuid.h"
 #include "nxr/session/session.h"
 
 namespace cl = nxr::io::classes;
@@ -192,6 +193,18 @@ int main() {
     Session second;
     fill(second);
     CHECK(second.run("register_affine", inputs).arguments["made"] == made);
+  }
+
+  {   // a pipeline names the ids itself (#401): the objects are made under the ids given, not under the make's own
+    nxr::io::Json named = inputs;
+    named["made"] = nxr::io::Json::object();
+    for (const char* role : {"transition", "record", "loss", "start_pitch", "start_rise", "cut_fraction"}) named["made"][role] = nxr::io::uuid7();
+    const Operation by_pipeline = session.run("register_affine", named);
+    CHECK(by_pipeline.applied() && by_pipeline.arguments["made"] == named["made"]);
+    if (by_pipeline.applied()) {
+      CHECK(session.object(named["made"]["transition"].get<std::string>()) != nullptr && named["made"]["transition"] != made["transition"]);
+      CHECK(std::dynamic_pointer_cast<cl::Manifold>(session.object(named["made"]["record"].get<std::string>())) != nullptr);
+    }
   }
 
   {   // a made transition is not stored: the store has no coordinate systems for it yet, and says so

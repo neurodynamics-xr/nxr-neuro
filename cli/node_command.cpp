@@ -335,6 +335,7 @@ int add_node_main(const std::vector<std::string>& argv) {
     rq.name = a.get("--name");
     rq.positions = a.get("--positions");
     rq.coordinate_system = a.maybe("--coordinate-system");
+    rq.require_coordinate_system = true;
     rq.description = a.maybe("--description");
     r = call(prog, [&] { return task::add_points(rq, progress()); });
   } else if (what == "volume") {

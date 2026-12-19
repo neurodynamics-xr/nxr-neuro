@@ -185,9 +185,9 @@ def test_a_later_write_by_each_opens_for_the_other(pair, tmp_path):
     shutil.copytree(pair / "py" / "ds", tmp_path / "ds")
     d = tmp_path / "ds" / "demo"
     run_io("subject", "create", "--dataset", d, "--name", "S2", ok=True)
-    run_io("surface", "add", "--dataset", d, "--subject", "S2", pair / "sphere.obj", "--name", "sph", ok=True)
+    run_io("surface", "add", "--coordinate-system", "scs", "--dataset", d, "--subject", "S2", pair / "sphere.obj", "--name", "sph", ok=True)
     run_nxr("subject", "create", "--dataset", d, "--name", "S3", ok=True)
-    run_nxr("surface", "add", "--dataset", d, "--subject", "S3", pair / "sphere.obj", "--name", "sph", ok=True)
+    run_nxr("surface", "add", "--coordinate-system", "scs", "--dataset", d, "--subject", "S3", pair / "sphere.obj", "--name", "sph", ok=True)
     from nxr.io.database import open_database, text_parity
     db = open_database(d / "dataset.sqlite")
     assert text_parity(db, d.parent)["mismatched"] == 0
@@ -217,9 +217,9 @@ def test_the_commands_print_what_nxr_prints(tmp_path, fmt):
                  ["subject", "create", "--dataset", d, "--name", "B"],
                  ["subject", "list", "--dataset", d], ["subject", "show", "--dataset", d, "--subject", "A"],
                  ["subject", "show", "--dataset", d, "--subject", "nobody"],
-                 ["surface", "add", "--dataset", d, "--subject", "A", tmp_path / "bunny.obj"],
-                 ["surface", "add", "--dataset", d, "--subject", "A", tmp_path / "bunny.obj"],      # refused: the node is taken
-                 ["surface", "add", "--dataset", d, "--subject", "A", tmp_path / "bunny.obj", "--name", "second", "--scale", "0.001", "--no-primary"],
+                 ["surface", "add", "--coordinate-system", "scs", "--dataset", d, "--subject", "A", tmp_path / "bunny.obj"],
+                 ["surface", "add", "--coordinate-system", "scs", "--dataset", d, "--subject", "A", tmp_path / "bunny.obj"],      # refused: the node is taken
+                 ["surface", "add", "--coordinate-system", "scs", "--dataset", d, "--subject", "A", tmp_path / "bunny.obj", "--name", "second", "--scale", "0.001", "--no-primary"],
                  ["subject", "show", "--dataset", d, "--subject", "A"],
                  ["subject", "delete", "--dataset", d, "--subject", "A", "--node", "source/second"],
                  ["subject", "delete", "--dataset", d, "--subject", "A", "--node", "source/nothing"],
@@ -288,7 +288,7 @@ def test_surface_add_reads_obj_ply_stl_like_nxr(tmp_path, fmt):
             d = root / "demo"
             run("dataset", "create", "--datastore", root, "--name", "demo", "--store-format", fmt, ok=True)
             run("subject", "create", "--dataset", d, "--name", "S", ok=True)
-            p = run("surface", "add", "--dataset", d, "--subject", "S", path, ok=True)
+            p = run("surface", "add", "--coordinate-system", "scs", "--dataset", d, "--subject", "S", path, ok=True)
             st = d / "S.nxr.zarr" / "source" / ssub(path)
             got[who] = (lines(p)[0], small_files.open_array(st / "vertices", mode="r")[...], small_files.open_array(st / "faces", mode="r")[...],
                         ws.dump_rows(d))
@@ -468,7 +468,7 @@ def test_a_failed_composition_rolls_back_what_it_created(pair, tmp_path):
     shutil.copytree(pair / "cpp" / "ds", tmp_path / "ds")
     d = tmp_path / "ds" / "demo"
     before = (ws.dump_rows(d), ws.dump_files(d.parent))
-    assert run_io("surface", "add", "--dataset", d, "--subject", "S1", pair / "sphere.obj").returncode == 1
+    assert run_io("surface", "add", "--coordinate-system", "scs", "--dataset", d, "--subject", "S1", pair / "sphere.obj").returncode == 1
     after = (ws.dump_rows(d), ws.dump_files(d.parent))
     for t in before[0]:
         if t != "sync_job":

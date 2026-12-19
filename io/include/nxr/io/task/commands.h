@@ -221,6 +221,7 @@ struct AddSurfaceRequest {
   // 2026-11-29 (a source space as MNE's inverse indexes it): the coordinate system its positions are in (default scs), and its two hemispheres as COMPONENTS:
   // the first `left_vertices` vertices the left, the rest the right, stored as the template importer stores them (`<name>_1`, `<name>_2`)
   std::optional<std::string> coordinate_system;
+  bool require_coordinate_system = false;   // the command line sets it: a frame left out is refused, never given the subject's reference frame silently (#425)
   std::optional<std::int64_t> left_vertices;
   // a reconstruction's registration sphere and parcellations, stored as a Brainstorm import stores them (SurfaceOptions.sphere, .atlases): the sphere
   // [n x 3] (vertex i of the sphere is vertex i: the sibling `<name>_sphere`); the parcellations' codes [atlases x n] (a level number a vertex) with
@@ -414,6 +415,7 @@ struct AddPointsRequest {
   std::string dataset, subject, name;
   ArrayInput positions;
   std::optional<std::string> coordinate_system, description;
+  bool require_coordinate_system = false;   // the command line sets it: positions [n x 3] with no frame are refused, never given the subject's reference frame silently (#425)
   std::optional<std::string> id;           // the row's id when the maker already gave it one (the session's made points); an id the subject holds is refused
   bool replace = false;
  

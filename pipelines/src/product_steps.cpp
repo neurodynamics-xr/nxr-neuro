@@ -55,7 +55,7 @@ StepSpec step_of(const Node& n) {
 
 void add_product_steps(std::vector<StepSpec>& r) {
   const std::vector<Node> nodes = {
-      {"geometry.product_cross_spectrum", {"draws"}, {"right_draws"}, {"spectrum"}, Json::object(), "a field on M x M held as its draws: C(x, y) = sum of l(x) conj(r(y)); Hermitian by construction when `right_draws` is absent"},
+      {"geometry.product_cross_spectrum", {"draws", "right_draws"}, {"right_draws"}, {"spectrum"}, Json::object(), "a field on M x M held as its draws: C(x, y) = sum of l(x) conj(r(y)); Hermitian by construction when `right_draws` is absent"},
       {"geometry.product_swap", {"spectrum"}, {}, {"swapped"}, Json::object(), "the swap of the two factors, (swap C)(x, y) = C(y, x)"},
       {"geometry.product_diagonal", {"spectrum"}, {}, {"power"}, Json::object(), "the pullback to the diagonal, C(x, x): the power of a cross-spectrum"},
       {"geometry.product_phase_current", {"spectrum"}, {}, {"current"}, Json::object(), "the phase current Im C(tip, tail) on the factor's named edges"},

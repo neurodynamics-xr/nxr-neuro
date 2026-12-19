@@ -109,37 +109,29 @@ Mat3 vertexNormals(geometry::IntrinsicSurface& surface) {
     return n;
 }
 
-Mat3 vertexNormals(const double* P, int nV, const int32_t* F, int nF) {
-    // geometry-central's `vertexNormals` formula (the sum of the incident faces' unit normals, each weighted by the corner angle at the vertex, normalised), written on arrays so that a mesh
-    // that is not (yet) a manifold, or has vertices in no face, still has normals; equal to `vertexNormals(surface)` (tested)
+Mat3 vertexNormals(const double* P, int nV, const int32_t* F, int nF, VertexNormalWeight weight, std::vector<double>* lumped_areas) {
+    // each face's normal weighted into its three vertices (the corner angle: geometry-central's `vertexNormals` formula, written on arrays so that a mesh that is not (yet) a manifold, or has
+    // vertices in no face, still has normals; the area; or none, negated: Brainstorm's), then normalised. One pass over the faces; the lumped areas ride along.
     Mat3 n = Mat3::Zero(nV, 3);
+    if (lumped_areas) lumped_areas->assign(static_cast<size_t>(nV), 0.0);
     for (int f = 0; f < nF; ++f) {
         const int v[3] = {F[3 * f], F[3 * f + 1], F[3 * f + 2]};
         const Vector3d p[3] = {row(P, v[0]), row(P, v[1]), row(P, v[2])};
         Vector3d fn = (p[1] - p[0]).cross(p[2] - p[0]);
         const double l = fn.norm();
         if (!(l > 0)) continue;
+        if (lumped_areas) for (int k = 0; k < 3; ++k) (*lumped_areas)[static_cast<size_t>(v[k])] += 0.5 * l / 3;
+        if (weight == VertexNormalWeight::area) {
+            for (int k = 0; k < 3; ++k) n.row(v[k]) += 0.5 * fn.transpose();
+            continue;
+        }
         fn /= l;
         for (int k = 0; k < 3; ++k) {
+            if (weight == VertexNormalWeight::brainstorm) { n.row(v[k]) -= fn.transpose(); continue; }
             const Vector3d a = (p[(k + 1) % 3] - p[k]).normalized(), b = (p[(k + 2) % 3] - p[k]).normalized();
             const double angle = std::atan2(a.cross(b).norm(), a.dot(b));
             n.row(v[k]) += angle * fn.transpose();
         }
-    }
-    for (int i = 0; i < nV; ++i) { const double l = n.row(i).norm(); if (l > 0) n.row(i) /= l; }
-    return n;
-}
-
-Mat3 vertexNormalsPatch(const double* P, int nV, const int32_t* F, int nF) {
-    // each face's unit normal (p1 - p0) x (p2 - p0) / |.|, added to its three vertices with no weight, the sum NEGATED (MATLAB's patch convention) and normalised; a vertex in no face is 0
-    Mat3 n = Mat3::Zero(nV, 3);
-    for (int f = 0; f < nF; ++f) {
-        const int v[3] = {F[3 * f], F[3 * f + 1], F[3 * f + 2]};
-        Vector3d fn = (row(P, v[1]) - row(P, v[0])).cross(row(P, v[2]) - row(P, v[0]));
-        const double l = fn.norm();
-        if (!(l > 0)) continue;
-        fn /= l;
-        for (int k = 0; k < 3; ++k) n.row(v[k]) -= fn.transpose();
     }
     for (int i = 0; i < nV; ++i) { const double l = n.row(i).norm(); if (l > 0) n.row(i) /= l; }
     return n;

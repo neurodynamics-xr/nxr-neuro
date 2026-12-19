@@ -43,6 +43,27 @@ fs::path make_model(const fs::path& at, const std::string& name) {
     m.geometry = g;
     m.populate = [&sub](Store&, const std::string&) { sub.write_array("source/points/vertices", view(v, {4, 3})); sub.write_array("source/points/faces", view(f, {2, 3})); };
     const std::string manifold = sub.manifold(m);
+    // two triangles and one manifold of their six vertices, one block after the other (the vertex blocks the package states, #414)
+    static const std::vector<double> tri = {0, 0, 0, 1, 0, 0, 0, 1, 0}, both = {0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0, 1, 0, 1, 1};
+    static const std::vector<std::int32_t> one_face = {0, 1, 2};
+    for (const char* mesh : {"tri_a", "tri_b"}) {
+      ManifoldSpec t;
+      const std::string path = std::string("source/") + mesh;
+      t.name = mesh; t.path = path; t.type = "surface"; t.n_vertices = 3;
+      t.topology = {"simplicial", 2, 1, std::string("ccw-outward"), {{2, path + "/faces"}}};
+      GeometrySpec tg; tg.form = "stored"; tg.cs_key = "scs"; tg.positions_path = path + "/vertices";
+      t.geometry = tg;
+      t.populate = [&sub, path](Store&, const std::string&) { sub.write_array(path + "/vertices", view(tri, {3, 3})); sub.write_array(path + "/faces", view(one_face, {1, 3})); };
+      sub.manifold(t);
+    }
+    ManifoldSpec b;
+    b.name = "both"; b.path = "source/both"; b.type = "surface"; b.n_vertices = 6;
+    b.topology = {"simplicial", 2, 1, std::string("ccw-outward"), {{2, "source/both/faces"}}};
+    GeometrySpec bg; bg.form = "stored"; bg.cs_key = "scs"; bg.positions_path = "source/both/vertices";
+    b.geometry = bg;
+    static const std::vector<std::int32_t> two_faces = {0, 1, 2, 3, 4, 5};
+    b.populate = [&sub](Store&, const std::string&) { sub.write_array("source/both/vertices", view(both, {6, 3})); sub.write_array("source/both/faces", view(two_faces, {2, 3})); };
+    sub.manifold(b);
     static const std::vector<double> numbers = {1.5, 2.5, 3.5, 4.5};
     FieldSpec fs; fs.name = "weights"; fs.path = "source/weights"; fs.kind = "map"; fs.manifold_id = manifold; fs.data = view(numbers, {4});
     sub.field(fs);
@@ -64,6 +85,22 @@ int main() {
   // the kind is allowed in the package's schema, and the package is a model
   const fs::path work = make_model(root / "work" / "tiny.nxr.zarr", "tiny");
   CHECK_EQ(SubjectPackage::open(work).record().kind, std::string("model"));
+
+  // THE VERTEX BLOCKS (#414): which rows of a manifold are which mesh, stated in the package's record, refused when they do not fit, replaced when stated again
+  CHECK(has(what_of([&] { record_vertex_blocks(work, "both", {{"tri_a", 0, 3}}); }), "cover every vertex once"));
+  CHECK(has(what_of([&] { record_vertex_blocks(work, "both", {{"tri_a", 0, 3}, {"tri_a", 3, 3}}); }), "stated twice"));
+  CHECK(has(what_of([&] { record_vertex_blocks(work, "both", {{"tri_a", 0, 3}, {"tri_b", 4, 2}}); }), "must follow one another"));
+  CHECK(has(what_of([&] { record_vertex_blocks(work, "both", {{"tri_a", 0, 2}, {"tri_b", 2, 4}}); }), "its mesh has 3 vertices"));
+  CHECK(has(what_of([&] { record_vertex_blocks(work, "both", {{"nowhere", 0, 3}, {"tri_b", 3, 3}}); }), "names no surface"));
+  CHECK(has(what_of([&] { record_vertex_blocks(work, "absent", {{"tri_a", 0, 3}}); }), "no manifold 'absent'"));
+  CHECK(vertex_blocks_of(SubjectPackage::open(work).record(), "both").empty());   // nothing was written by the refusals
+  record_vertex_blocks(work, "both", {{"tri_b", 0, 3}, {"tri_a", 3, 3}});
+  record_vertex_blocks(work, "both", {{"tri_a", 0, 3}, {"tri_b", 3, 3}});
+  {
+    const auto blocks = vertex_blocks_of(SubjectPackage::open(work).record(), "both");
+    CHECK_EQ(blocks.size(), std::size_t(2));
+    CHECK(blocks[0].mesh == "tri_a" && blocks[0].first == 0 && blocks[0].count == 3 && blocks[1].mesh == "tri_b" && blocks[1].first == 3 && blocks[1].count == 3);
+  }
 
   // a model states the origin of its operators too (they live in the object store, with no row to carry one): the release is refused without it
   CHECK(has(what_of([&] { release_package(work, ReleaseOptions{"tiny", "1", "test", shelf}); }), "object store"));

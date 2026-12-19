@@ -93,6 +93,10 @@ class Session:
                 return done
         return first
 
+    def open_file(self, path):
+        """OPEN an object file, or every object file of a folder, as made objects of this copy (what each relates to first); returns the objects opened"""
+        return list(self._s.open_file(str(path)))
+
     def put_made(self, made):
         """a MADE object put in this copy: in play for its operations before it is stored (and counted in the device memory plan when it is on a device)"""
         self._s.put_made(made)

@@ -806,6 +806,7 @@ std::string Unit::field(const FieldOut& f) {
   fs.id = f.id;
   if (!f.data.shape.empty()) fs.data = view_of(f.data, "field " + f.name);   // no data: a field with no array (its measurements carry the values)
   fs.array.compress = false;
+  if (f.kind == "recording" && f.data.shape.size() == 2) fs.array = recording_array_options(f.data.shape[0], f.data.shape[1]);   // the raw recording layout, as an importer stores one (#356)
   if (f.acquisition) fs.acquisition = *f.acquisition;
   if (f.unit) fs.cols.set("unit", *f.unit);
   if (f.cell) fs.cols.set("cell", *f.cell);

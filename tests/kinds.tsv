@@ -55,6 +55,7 @@ test_catalogue	unit
 test_cellquadrature	integration
 test_cf_parity	golden
 test_chart	unit
+test_chart_flat_grid	unit
 test_chunk_loop	unit
 test_chunk_separator	unit
 test_codec	unit
@@ -429,6 +430,7 @@ test_make_lattice_bank	unit
 test_lattice_sheets	unit
 test_pipeline_sheet	unit
 test_model_package	unit
+test_add_recording_layout	unit
 test_open_release	unit
 test_make_views	unit
 test_stored_forward_forms	unit
@@ -448,5 +450,8 @@ test_object_files_read	unit
 test_open_object_files	unit
 test_session_types_makes	unit
 test_store_without_frame	unit
+test_store_made_eigensolve	unit
 test_dataset_absent_subject	unit
 test_delete_object	unit
+test_pipeline_product	integration
+test_vertex_normal_weights	unit

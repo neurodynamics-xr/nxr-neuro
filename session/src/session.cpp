@@ -158,7 +158,7 @@ Operation Session::propose(std::string name, Json arguments) const {
       catch (const std::invalid_argument&) {}   // refused when applied, with the reason
     }
     if (op.name == "register_affine") {   // the same inputs and options make the same objects: ids from the derivation (the inputs' ids and the options with their defaults stated)
-      try { op.arguments["made"] = makes::register_affine_ids(op.arguments); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
+      try { Json given = op.arguments; given.erase("made"); op.arguments["made"] = makes::register_affine_ids(given); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
     }
     if (op.name == "carry_by_transition") {
       try { op.arguments["made"] = makes::carry_by_transition_ids(op.arguments); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason

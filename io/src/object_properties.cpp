@@ -271,7 +271,7 @@ Json operator_properties(const Database& db, const std::string& id) {
   }
   Json p;
   p["library_id"] = or_null(o->library_id);
-  p["name"] = member(declaration, "name");
+  p["library_name"] = member(declaration, "name");   // the declaration's own name: `name` is the one the object was made or stored under (its row's), never this (#387)
   p["form"] = o->form;
   p["kind"] = o->form;
   p["family"] = member(declaration, "family");

@@ -258,6 +258,10 @@ void bind_classes(nb::module_& m) {
              for (const auto& r : f.list(cls, json_of(labels))) out.append(py(r));
              return out;
            }, "cls"_a = "", "labels"_a = nb::none(), "rows of a class (empty: any) carrying every one of the grouping labels")
+      .def("find", [](const cl::ObjectFolder& f, const std::string& key) -> nb::object {
+             const auto row = f.find(key);
+             return row ? py(*row) : nb::none();
+           }, "key"_a, "the index row of an object by id, else by content hash, else by name; None when the folder holds none")
       .def("open_object", &cl::ObjectFolder::open_object, "key"_a, "an object of the folder by id, content hash or name (what it names found in the folder)");
   m.def("open_object_folder", [](const std::filesystem::path& folder) { return cl::ObjectFolder::open(folder); }, "folder"_a,
         "Open a folder of object files: its index.");

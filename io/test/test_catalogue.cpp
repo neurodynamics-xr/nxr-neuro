@@ -359,6 +359,22 @@ int main() {
     CHECK(has(what_of([&] { select_subjects(ds, SubjectSelection{{"C"}, std::nullopt}); }), "missing"));
   }
 
+  // delete subject on a catalogue (#361): the member's package and its catalogue rows go together; a name it does not list is refused
+  {
+    const std::string made = (root / "removal").string();
+    nxr::io::task::create_dataset({.dataset = made, .created_by = "test"});
+    nxr::io::task::create_subject({.dataset = made, .name = "s", .created_by = "test"});
+    nxr::io::task::create_subject({.dataset = made, .name = "t", .created_by = "test"});
+    CHECK(fs::is_directory(fs::path(made) / "s.nxr.zarr") && Catalogue::open(made).find("s").has_value());
+    const auto done = nxr::io::task::delete_subject({.dataset = made, .subject = "s", .created_by = "test"});
+    CHECK_EQ(done.result["removed"].get<std::string>(), std::string("s"));
+    CHECK(!fs::exists(fs::path(made) / "s.nxr.zarr") && !Catalogue::open(made).find("s").has_value());
+    CHECK(Catalogue::open(made).find("t").has_value() && fs::is_directory(fs::path(made) / "t.nxr.zarr"));   // the other member stands
+    CHECK_EQ(code_of([&] { nxr::io::task::delete_subject({.dataset = made, .subject = "s", .created_by = "test"}); }), std::string(code::not_found));
+    nxr::io::task::create_subject({.dataset = made, .name = "s", .created_by = "test"});   // the name is free again
+    CHECK(Catalogue::open(made).find("s").has_value());
+  }
+
   fs::remove_all(root);
   return nxrtest::finish("catalogue");
 }

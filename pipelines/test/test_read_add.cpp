@@ -545,7 +545,7 @@ int main() {
     CHECK_EQ(exit_of(cli + "read field" + ds + "--name cli_w --out " + back.string() + quiet), 0);
     CHECK(bytes_of(back) == bytes_of(w));
     CHECK_EQ(exit_of(cli + "add line" + ds + "--name cli_line --n 10 --spacing 0.1 --unit s" + quiet), 0);
-    CHECK_EQ(exit_of(cli + "add surface" + ds + "--name cli_tetra --no-primary --vertices " + (root / "in" / "v.npy").string() + " --faces " + (root / "in" / "f.npy").string() + quiet), 0);
+    CHECK_EQ(exit_of(cli + "add surface" + ds + "--coordinate-system scs --name cli_tetra --no-primary --vertices " + (root / "in" / "v.npy").string() + " --faces " + (root / "in" / "f.npy").string() + quiet), 0);
     CHECK_EQ(exit_of(cli + "read manifold" + ds + "--name cli_tetra --out " + (root / "tetra.npy").string() + quiet), 0);
     CHECK(fs::exists(root / "tetra.positions.npy") && fs::exists(root / "tetra.cells_2.npy"));
   }

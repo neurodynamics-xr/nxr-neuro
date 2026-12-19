@@ -77,24 +77,8 @@ std::shared_ptr<cl::Operator> sparse(const std::shared_ptr<cl::Manifold>& on, co
                            cl::memory_source(std::move(pointer), {static_cast<std::int64_t>(r.rows()) + 1}), name, from_cell, to_cell, "scalar", id);
 }
 
-std::vector<double> doubles_of(const cl::ArraySource& a) {
-  const auto bytes = a.read();
-  std::vector<double> out(static_cast<std::size_t>(a.size()));
-  for (std::size_t k = 0; k < out.size(); ++k) {
-    if (a.dtype() == "float64") std::memcpy(&out[k], bytes.data() + 8 * k, 8);
-    else { float f; std::memcpy(&f, bytes.data() + 4 * k, 4); out[k] = f; }
-  }
-  return out;
-}
-std::vector<std::int32_t> ints_of(const cl::ArraySource& a) {
-  const auto bytes = a.read();
-  std::vector<std::int32_t> out(static_cast<std::size_t>(a.size()));
-  for (std::size_t k = 0; k < out.size(); ++k) {
-    if (a.dtype() == "int64") { std::int64_t v; std::memcpy(&v, bytes.data() + 8 * k, 8); out[k] = static_cast<std::int32_t>(v); }
-    else std::memcpy(&out[k], bytes.data() + 4 * k, 4);
-  }
-  return out;
-}
+using makes::doubles_of;
+using makes::ints_of;
 
 // THE INTRINSIC DELAUNAY TRIANGULATION of a surface of one closed piece (L-M05), with its exterior calculus on the CPU: the one construction the
 // Hodge-Dirac solve is built on (hodgedirac::assemble, as pipelines::intrinsic_triangulation and solve_hodge_dirac call it), so its cells are the solve's
@@ -518,6 +502,11 @@ PipelineRun run_pipeline(const std::shared_ptr<cl::Subject>& subject, const std:
     const std::string cls = class_of(spec);
     const std::string kind = spec[cls].is_string() ? spec[cls].get<std::string>() : std::string("any");
     const Json where = substitute(spec.value("where", Json::object()), params);
+    // an OPTIONAL input named by a parameter that is null (or `none`) is absent: a null name matches nothing, never "any object" (the finder's rule for a null filter of an optional input)
+    if (spec.value("required", true) == false && spec.contains("where") && spec["where"].contains("name") && spec["where"]["name"].is_string() &&
+        spec["where"]["name"].get<std::string>().size() > 1 && spec["where"]["name"].get<std::string>()[0] == '$' &&
+        (where["name"].is_null() || (where["name"].is_string() && where["name"].get<std::string>() == "none")))
+      continue;
     const Json wanted = where.value("name", Json());
     std::shared_ptr<cl::Instance> found;
     auto look = [&] {

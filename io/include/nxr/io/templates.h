@@ -97,6 +97,17 @@ struct OriginCompletion {
   bool written = false;
 };
 OriginCompletion complete_origins(const std::filesystem::path& package, const std::map<std::string, OriginRecord>& roots, bool dry_run);
+// WHICH BLOCK OF A MODEL'S VERTICES IS WHICH MESH. A model package holds one manifold of the vertices of several template meshes, one block after another; nothing in the
+// manifold's own row says which rows are which mesh, so the package states it, in its record's `description.vertex_blocks.<manifold name>`: rows {mesh, first, count}, the
+// mesh a surface of the package named by `mesh`, in the order of the vertices, together every vertex of the manifold once, each count the mesh's own number of vertices
+// (#414). Refused, nothing written, when the manifold or a mesh is not in the package or the blocks do not fit; a block list stated before is replaced.
+struct VertexBlock {
+  std::string mesh;                // the name of a surface of the package
+  std::int64_t first = 0, count = 0;   // its rows of the manifold: first .. first + count - 1
+};
+void record_vertex_blocks(const std::filesystem::path& package, const std::string& manifold, const std::vector<VertexBlock>& blocks);
+// The blocks a package states for a manifold (in order); none when it states none.
+std::vector<VertexBlock> vertex_blocks_of(const PackageRecord& record, const std::string& manifold);
 // Release a template (or a registration) package: a frozen copy in `into`, with its manifest. The working package is not changed.
 ReleaseReport release_package(const std::filesystem::path& package, const ReleaseOptions& opt);
 // The redistributable edition of a released full edition, in `into` (the same name and version).
