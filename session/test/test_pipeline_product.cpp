@@ -180,6 +180,31 @@ outputs:
       CHECK(gained.size() == static_cast<std::size_t>(n * n) && std::abs(gained[0] - cd(9 * 2.25, 0)) < 1e-9);   // 3 x 3 x |1.5|^2 on the first cell (0, 0)
     }
   }
+  // THE LIST PORT (geometry.product_complex): `factors` takes any number of manifolds, wired `factors.0`, `factors.1`, ... in the list's order. A disk (the patch) times itself: five degrees,
+  // its Betti numbers those of a point (1 0 0 0 0), the product's cells counted by degree as the factors' counts convolved, d d zero; run again, every output found by its derivation
+  {
+    const fs::path list_yaml = root / "product_list.yaml";
+    std::ofstream(list_yaml) << "pipeline: product_list\nversion: 1\ndescription: the product complex of a list of manifolds\nscope: subject\ninputs:\n"
+                             << "  left: {manifold: surface, where: {name: patch}}\n  right: {manifold: surface, where: {name: patch}}\n"
+                             << "steps:\n  before:\n    - {node: geometry.product_complex, in: {factors.0: left, factors.1: right}, out: [degrees, cells, betti, residual]}\n"
+                             << "outputs:\n  betti: {kind: field, name: list betti}\n  cells: {kind: field, name: list cells}\n  residual: {kind: field, name: list residual}\n";
+    nxr::session::PipelineRun listed;
+    try { listed = nxr::session::run_pipeline(cl::Dataset::open(folder)->subject("S1"), list_yaml.string(), Json::object()); }
+    catch (const std::exception& e) { std::printf("  refused: %s\n", e.what()); CHECK(false); }
+    CHECK(listed.computed.size() == 1 && listed.names.count("betti") == 1 && listed.names.count("cells") == 1);
+    if (listed.names.count("betti") && listed.names.count("cells") && listed.names.count("residual")) {
+      const auto again = cl::Dataset::open(folder)->subject("S1");
+      const auto betti = values_of<std::int64_t>(again->field(listed.names.at("betti")));
+      CHECK(betti == (std::vector<std::int64_t>{1, 0, 0, 0, 0}));
+      const auto cells = values_of<std::int64_t>(again->field(listed.names.at("cells")));
+      const std::int64_t V = NX * NY, E = (NX - 1) * NY + NX * (NY - 1) + (NX - 1) * (NY - 1), F = 2 * (NX - 1) * (NY - 1);
+      const std::vector<std::int64_t> want{V * V, 2 * V * E, 2 * V * F + E * E, 2 * E * F, F * F};
+      CHECK(cells == want);
+      for (const double r : values_of<double>(again->field(listed.names.at("residual")))) CHECK(r == 0.0);
+    }
+    const auto second_list = nxr::session::run_pipeline(cl::Dataset::open(folder)->subject("S1"), list_yaml.string(), Json::object());
+    CHECK(second_list.computed.empty() && second_list.found.size() == 1);
+  }
   // refused: draws that are not complex
   CHECK(refused([&] { nxr::session::run_pipeline(cl::Dataset::open(folder)->subject("S1"), yaml.string(), Json{{"draws", "gain"}}); }));
   std::printf(failures ? "FAIL test_pipeline_product (%d)\n" : "PASS test_pipeline_product\n", failures);
