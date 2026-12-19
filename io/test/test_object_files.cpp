@@ -225,6 +225,22 @@ void product_and_replace(const fs::path& base) {
   CHECK(on && on->made_by() && on->made_by()->of.size() == 2);
   CHECK_EQ(as_doubles(*back->array("values")), values);
 
+  // REPLACE: the made object again, an object opened from the very file, and a refusal that leaves the file as it was
+  CHECK_EQ(save_object(*grid, file, SaveOptions{true, Json::object(), true})["content_hash"], written["content_hash"]);
+  const auto before = read_object_attributes(field_file)["content_hash"];
+  save_object(*back, field_file, SaveOptions{true, Json::object(), true});   // its arrays are still to be read from the file it replaces
+  CHECK_EQ(read_object_attributes(field_file)["content_hash"], before);
+  CHECK_EQ(as_doubles(*back->array("values")), values);
+  CHECK_EQ(as_doubles(*open_object(field_file)->array("values")), values);
+  CHECK_EQ(verify_object(field_file)["same"], Json(true));
+  bool refused = false;
+  try {
+    save_object(*field, field_file);
+  } catch (const Error& err) {
+    refused = std::string(err.what()).find("replace") != std::string::npos;
+  }
+  CHECK(refused);
+  CHECK(!fs::exists(field_file.string() + ".replacing"));
 }
 
 }  // namespace

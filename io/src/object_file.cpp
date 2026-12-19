@@ -218,11 +218,33 @@ ObjectRecord object_record_from_json(const Json& j) {
   return r;
 }
 
+static Json save_object_file(const Node& o, const fs::path& path, const SaveOptions& opt);
+
+// REPLACE: the object is written beside the old file first (the object may be one opened from that very file, whose arrays are still to be read), and the
+// new file takes its place only when it is complete; a refusal or a failure leaves the old file as it was
+static Json replace_object_file(const Node& o, const fs::path& path, const SaveOptions& opt) {
+  fs::path beside = path;
+  beside += ".replacing";
+  fs::remove_all(beside);
+  SaveOptions inner = opt;
+  inner.replace = false;
+  Json attributes;
+  try {
+    attributes = save_object_file(o, beside, inner);
+  } catch (...) {
+    fs::remove_all(beside);
+    throw;
+  }
+  fs::remove_all(path);
+  fs::rename(beside, path);
+  return attributes;
+}
+
 static Json save_object_file(const Node& o, const fs::path& path, const SaveOptions& opt) {
   const std::string cls = schema::table_of(o.class_of());
   if (fs::exists(path)) {
     if (!opt.replace) throw Error(code::invalid_argument, path.string() + " exists: give `replace` to write over it");
-    fs::remove_all(path);
+    return replace_object_file(o, path, opt);
   }
   const Json description = description_of(o);
 

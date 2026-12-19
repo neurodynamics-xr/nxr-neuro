@@ -56,7 +56,7 @@ struct SaveOptions {
 };
 
 // SAVE an object to an object file at `path` (a folder). Returns its `nxr_object` attributes as written. Refused (Error): an object whose rows are in no
-// store of this process (a stored object of a one-database dataset), an existing path without `replace`.
+// store of this process (a stored object of a one-database dataset), an existing path without `replace` (with it, the file is rewritten from the object as it is, made or opened from that very file).
 // It then rewrites the folder's `index.json` (below).
 Json save_object(const Node& object, const std::filesystem::path& path, const SaveOptions& options = {});
 
