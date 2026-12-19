@@ -12,6 +12,7 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -78,7 +79,16 @@ struct FreeSurferSource {
   std::vector<std::string> surfaces = {"pial", "white", "inflated"};   // the first is the primary; each is lh.<name>, rh.<name>; the registered sphere is sphere.reg
   std::vector<std::string> annotations;      // parcellations, NAMED: "aparc" (Desikan-Killiany), "aparc.a2009s" (Destrieux), any other `<hemi>.<name>.annot`; none by default
   bool cortex_mask = false;                  // the cortex label (the vertices that are not the medial wall), as a selection `cortex_pial_cortex`
+  bool structures = false;                   // the family Structures (Cortex L, Cortex R) beside the named annotations, first
+  bool skip_missing_annotations = false;     // an annotation whose file is missing for either hemisphere is left out (false: refused, naming the file)
 };
+// How a reader gets a FreeSurfer subject's file: its path from the one relative to the subject folder. The converter reads each through its source checker (sha256 against
+// the manifest); a caller with no manifest passes a function that checks the file exists.
+using FileOf = std::function<std::filesystem::path(const std::string& relative)>;
+// THE ONE FREESURFER READER: the surfaces named (the first primary, each with its hemispheres, in metres, turned to SCS, coincident vertices separated), the registered sphere
+// on the primary, the named annotations (and Structures when asked) as its atlases, the cortex mask when asked. `create template` and the dataset's default subject both
+// write through it. Returns {surfaces: [{name, n_vertices, n_faces, coincident_vertices_moved: count}], annotations, cortex_mask}.
+Json write_freesurfer_surfaces(nxr::io::SubjectWriter& sub, const FreeSurferSource& src, const FileOf& file);
 struct BrainstormAnatomySource {
   std::filesystem::path folder;              // the default-anatomy folder: tess_cortex_*.mat, subjectimage_T1.mat
   std::vector<std::string> surfaces = {"tess_cortex_pial_high.mat"};   // the first is the primary

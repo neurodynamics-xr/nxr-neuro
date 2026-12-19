@@ -275,6 +275,22 @@ test('the one Operator class: a declared form made with its attributes, an undec
   assert.throws(() => nxr.operations.compose(relu, a), /not linear/);
 });
 
+test('a convolution\'s output volume from the core (operations.convolution_grid): torch\'s shape, placed where its windows are centred, accepted by check_fits', { skip }, async () => {
+  const { nxr } = await load();
+  const vol = nxr.Manifold.volume([6, 5, 4], { voxel_to_mm: [2, 0, 0, -10, 0, 2, 0, -20, 0, 0, 2, 5, 0, 0, 0, 1], name: 'in' });
+  const down = nxr.operations.convolution_grid(vol, 3, 2, 1, false, 'down');   // o -> 2 o: spacing 4 mm, the same origin
+  assert.deepEqual([down.kind, down.shape, down.name], ['volume', [3, 3, 2], 'down']);
+  assert.deepEqual([down.voxel_to_mm[0][0], down.voxel_to_mm[0][3], down.voxel_to_mm[1][3], down.voxel_to_mm[2][3]], [4, -10, -20, 5]);
+  const up = nxr.operations.convolution_grid(vol, 2, 2, 0, true);   // the input's index (o - 0.5) / 2: spacing 1 mm, a quarter of an input voxel before
+  assert.deepEqual(up.shape, [12, 10, 8]);
+  assert.deepEqual([up.voxel_to_mm[0][0], up.voxel_to_mm[0][3]], [1, -10.5]);
+  const x = nxr.Field.made(vol, { data: new Float32Array(6 * 5 * 4 * 2), shape: [120, 2] }, 'x');
+  const conv = nxr.Operator.function('convolution', vol, down, { kernel: 3, stride: 2, pad: 1 }, { weights: { data: new Float32Array(3 * 2 * 27), shape: [3, 2, 3, 3, 3] } }, 'conv');
+  const fits = nxr.operations.check_fits({ fields: [x], steps: [{ operator: conv, inputs: { x: x.id }, output: 'y' }], held: ['y'] });
+  assert.equal(fits.at(-1).channels, 3);
+  assert.throws(() => nxr.operations.convolution_grid(nxr.Manifold.volume([2, 2, 2], { voxel_to_mm: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], name: 'tiny' }), 5), /smaller than a kernel of 5/);
+});
+
 test('the analytic route: a formula field on a line, run by the C++ engine (operations.execute), made and not stored', { skip }, async () => {
   const { nxr } = await load();
   const clock = nxr.Manifold.line(1000, 0.001, 's', 0, 'clock', 'time');

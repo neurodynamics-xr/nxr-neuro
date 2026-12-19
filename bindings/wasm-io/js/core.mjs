@@ -496,7 +496,7 @@ export function coreApi(M, NxrError) {
       return this.run('carry_by_transition', given({ transition: idOf(transition), ...(surfaces ? { surfaces: surfaces.map(idOf) } : {}), ...(field ? { field: idOf(field) } : {}), ...options }));
     }
     /** a white and pial pair repaired (L-M29) made in the session: `white` and `pial` surfaces of one topology, `gap` (above 0, no default) and the options (max_rounds and
-     *  the white's smoothing fallback, smoothing_times and smoothing_rings; the flow back toward the inputs under the non-crossing barrier, share, least, step_share, tolerance,
+     *  the white's smoothing fallback, smoothing_times and smoothing_rings; the flow back toward the inputs under the non-crossing barrier, share, least, step_share, tolerance, move_tolerance,
      *  max_steps); the made ids in the result's arguments.made: white and pial (the repaired surfaces), record (a manifold of one point) and its scalar fields (the counts
      *  before and after, white_pial_crossing_before and _after, untangle_rounds, smoothing_time, smoothed_vertices, fold_time, fold_vertices, offset, steps, held, reached, mean_moved, largest_moved) */
     repair_white_pial(white, pial, gap, options = {}) { return this.run('repair_white_pial', given({ white: idOf(white), pial: idOf(pial), gap, ...options })); }
@@ -757,6 +757,10 @@ export function coreApi(M, NxrError) {
        *  Selection of the cells it keeps; a form the C++ engine does not run is refused */
       execute: (c) => call(() => Object.fromEntries(Object.entries(M.session_execute(compositionOf(c))).map(([id, h]) => [id, wrap(h)]))),
       compose: (outer, inner, name = '') => call(() => wrap(M.operations_compose(unwrap(outer, 'outer'), unwrap(inner, 'inner'), name))),
+      /** a convolution's output volume made from its input volume (the shape torch gives, each output voxel placed where its window is centred): the to manifold
+       *  a convolution's check_fits accepts */
+      convolution_grid: (input, kernel, stride = 1, pad = 0, transpose = false, name = '', id = '') =>
+        call(() => wrap(M.session_convolution_grid(unwrap(input, 'input'), Number(kernel), Number(stride), Number(pad), Boolean(transpose), String(name), String(id)))),
     },
     cannotWrite,
     ...(io ? granted() : {}),

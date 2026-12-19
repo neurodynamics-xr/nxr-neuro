@@ -287,6 +287,21 @@ void keep_selection(const std::string& id, const std::string& kind, const std::s
   keep(s);
 }
 
+void keep_selection(const std::string& id, const std::string& kind, const std::vector<Json>& factors, const MadeArray& array) {
+  ObjectRecord s;
+  s.cls = "selection";
+  s.source = made_source(id);
+  s.type = Json::object();
+  for (std::size_t k = 0; k < factors.size(); ++k) {
+    Json x = factors[k];
+    x["position"] = static_cast<std::int64_t>(k);
+    if (!x.contains("degree")) x["degree"] = 0;
+    s.factors.push_back(x);
+  }
+  s.arrays = {array_row(id, MadeArray{kind == "spans" ? "spans" : "members", array.dtype, array.shape})};
+  keep(s);
+}
+
 void keep_operator(const std::string& id, const std::string& form, const std::string& library_id, const std::string& linearity, const std::string& in_manifold,
                    std::int64_t in_degree, bool in_dual, const std::string& in_value_structure, const std::string& out_manifold, std::int64_t out_degree,
                    bool out_dual, const std::string& out_value_structure, const std::vector<MadeArray>& arrays, const Json& parameters) {

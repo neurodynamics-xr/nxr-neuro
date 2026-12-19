@@ -16,6 +16,7 @@
 #include "nxr/io/entities.h"
 #include "nxr/io/statistic.h"
 #include "psd_run.h"
+#include "nxr/pipelines/runner.h"
 #include "nxr/linear_algebra/linear_map.h"
 
 // the pair of rows (x, y) of a rotation plane as ONE complex weight row w = x + i y (the operator nxr::operators::linearMap applies)
@@ -281,6 +282,27 @@ int main() {
     const nxr::spectral::welch::ComplexWelchResult mw = nxr::spectral::welch::psd(nxr::operators::linearMap(pairWeights(Am), X), expect, &good);
     for (int k = 1; k < 200; ++k) CHECK(std::abs(mw.psd(0, k) / rw.psd(0, 200 - k) - 1) < 1e-9);
     CHECK(nxrtest::run_definition("rotary_psd", ds, sub, "rest", rset, "brainstorm").hit);
+    {   // #432: the compiled graph types the two-sided PSD (a statistic of Welch on [pair x the signed frequency line from -fs/2], of the recording) and the projector
+        // (an operator from the recording's channels to the same channels, real to real)
+      Json set = rset; set["recording"] = "rest";
+      const auto plans = expression::plan_runs(expression::load("rotary_psd"), sub, set, "brainstorm");
+      CHECK(plans.size() == 1 && plans[0].checked);
+      if (!plans.empty() && plans[0].checked) {
+        const auto& values = plans[0].checked->values;
+        const nxr::expression::PortType& psd = values.at("psd");
+        CHECK(psd.typed && psd.cls == nxr::expression::PortClass::statistic && psd.quantity == "welch" && psd.domain.factors.size() == 2);
+        if (psd.domain.factors.size() == 2) {
+          CHECK(psd.domain.factors[0]->label == "pair");
+          CHECK(psd.domain.factors[1]->label == "frequency" && psd.domain.factors[1]->origin && std::abs(*psd.domain.factors[1]->origin + 50.0) < 1e-9);   // -floor(200 / 2) x 100 / 200
+        }
+        // the projector step the definition's `project: true` adds before the loop (definition.cpp: <input>_projector)
+        const nxr::expression::PortType& projector = values.at("recording_projector");
+        CHECK(projector.cls == nxr::expression::PortClass::operator_ && projector.typed && projector.domain.factors.size() == 1 && nxr::expression::same(projector.domain, projector.target));
+        CHECK(projector.domain.factors.size() == 1 && projector.domain.factors[0]->label == "sensors");
+        std::printf("  the projector's type: %s\n", nxr::expression::print(projector).c_str());
+        std::printf("  the rotary psd's type: %s\n", nxr::expression::print(psd).c_str());
+      }
+    }
     CHECK(!refusal([&] { nxrtest::run_definition("rotary_psd", ds, sub, "rest", Json{{"segment_seconds", 2.0}, {"operator", "nope"}}, "brainstorm"); }).empty());
     CHECK(has(refusal([&] { nxrtest::run_definition("rotary_psd", ds, sub, "rest", Json{{"segment_seconds", 2.0}, {"operator", "not_a_pair"}, {"name", "x"}}, "brainstorm"); }), "two rows"));
   }

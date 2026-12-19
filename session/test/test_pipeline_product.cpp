@@ -1,7 +1,7 @@
 // THE PRODUCT NODES RUN BY THE SESSION'S PIPELINE (geometry.product_*, registered in pipelines/src/product_steps.cpp, realised in session/src/pipeline.cpp through the product makes).
 // Synthetic: a flat patch of 5 x 4 vertices stored as a subject's surface with complex draws (a travelling wave of amplitude 1.5) and a real gain field. A definition written here chains
 //   product_cross_spectrum -> product_swap, product_diagonal, product_gain, product_laplacian
-// and the session runs it (product_phase_current and product_near_diagonal read the factor's NAMED edges, which a stored surface lacks: refused, checked):
+// and the session runs it (product_phase_current and product_near_diagonal read the factor's NAMED edges, which a stored surface names too, as a complex does: #426):
 //   1. every node computed once, its outputs the makes' (the power is the draws' squared magnitudes summed, the swap of the Hermitian spectrum its conjugate);
 //   2. run again: every node found by its derivation, nothing computed;
 //   3. refused before anything runs: a spectrum asked of a field that is no complex draws.
@@ -129,15 +129,15 @@ outputs:
   // run again: every node found by its derivation
   const nxr::session::PipelineRun second = nxr::session::run_pipeline(cl::Dataset::open(folder)->subject("S1"), yaml.string(), Json::object());
   CHECK(second.computed.empty() && second.found.size() == 5);
-  // the two nodes that read the factor's named edges are refused on a stored surface, which names none (the refusal is the make's, reached through the pipeline)
+  // the two nodes that read the factor's named edges run on a stored surface, which names its edges (#426): the distinct vertex pairs of its faces, tail the lower vertex
   for (const char* node : {"geometry.product_phase_current", "geometry.product_near_diagonal"}) {
     const fs::path edge_yaml = root / (std::string(node).substr(9) + ".yaml");
     std::ofstream(edge_yaml) << "pipeline: " << std::string(node).substr(9) << "\nversion: 1\ndescription: one node that reads the named edges\nscope: subject\ninputs:\n  draws: {field: any, where: {name: draws}}\n"
                              << "steps:\n  before:\n    - {node: geometry.product_cross_spectrum, in: {draws: draws}, out: [spectrum]}\n    - {node: " << node
                              << ", in: {spectrum: spectrum}, " << (std::string(node).find("near") != std::string::npos ? "with: {rings: 1}, out: [pairs, values]" : "out: [current]") << "}\noutputs:\n  spectrum: {kind: field, name: edge spectrum}\n";
-    bool named = false;
-    try { nxr::session::run_pipeline(cl::Dataset::open(folder)->subject("S1"), edge_yaml.string(), Json::object()); } catch (const std::exception& e) { std::printf("  refused: %s\n", e.what()); named = std::string(e.what()).find("names no edges") != std::string::npos; }
-    CHECK(named);
+    bool ran = false;
+    try { ran = !nxr::session::run_pipeline(cl::Dataset::open(folder)->subject("S1"), edge_yaml.string(), Json::object()).computed.empty(); } catch (const std::exception& e) { std::printf("  refused: %s\n", e.what()); }
+    CHECK(ran);
   }
   // an optional input named by a parameter that is null binds nothing (#399): `right_draws` is absent, the spectrum Hermitian; the subject holds fields it could wrongly bind
   {
@@ -153,6 +153,32 @@ outputs:
     for (std::int64_t x = 0; x < n; ++x)
       for (std::int64_t y = 0; y < n; ++y) asymmetry = std::max(asymmetry, std::abs(values[static_cast<std::size_t>(x * n + y)] - std::conj(values[static_cast<std::size_t>(y * n + x)])));
     CHECK(values.size() == static_cast<std::size_t>(n * n) && asymmetry < 1e-12);
+  }
+  // #427: a cross-spectrum a LATER run finds by its derivation reads back as a field on a product, and the step after it accepts it. One definition, run twice: its outputs first name only
+  // the spectrum (the gain is computed from the spectrum made in memory, and not kept), then the gain too (the spectrum is found, the gain is computed from the spectrum as the store gives it back)
+  {
+    const std::vector<double> gain_again(static_cast<std::size_t>(n), 3.0);
+    add("gain again", "scalar", "float64", {n}, gain_again.data(), gain_again.size() * sizeof(double));
+    const fs::path later_yaml = root / "later_gain.yaml";
+    const auto definition = [&](bool with_gain) {
+      std::ofstream(later_yaml, std::ios::trunc) << "pipeline: later_gain\nversion: 1\ndescription: a gain of a cross-spectrum\nscope: subject\ninputs:\n"
+                                << "  draws: {field: any, where: {name: draws}}\n  gain: {field: any, where: {name: \"gain again\"}}\n"
+                                << "steps:\n  before:\n    - {node: geometry.product_cross_spectrum, in: {draws: draws}, out: [spectrum]}\n"
+                                << "    - {node: geometry.product_gain, in: {spectrum: spectrum, left_gain: gain, right_gain: gain}, out: [gained]}\n"
+                                << "outputs:\n  spectrum: {kind: field, name: later spectrum}\n" << (with_gain ? "  gained: {kind: field, name: later gained}\n" : "");
+    };
+    definition(false);
+    const auto first_later = nxr::session::run_pipeline(cl::Dataset::open(folder)->subject("S1"), later_yaml.string(), Json::object());
+    CHECK(first_later.computed.size() == 2 && first_later.names.count("spectrum") == 1);
+    definition(true);
+    nxr::session::PipelineRun later;
+    try { later = nxr::session::run_pipeline(cl::Dataset::open(folder)->subject("S1"), later_yaml.string(), Json::object()); }
+    catch (const std::exception& e) { std::printf("  refused: %s\n", e.what()); CHECK(false); }
+    CHECK(later.found.size() == 1 && later.computed.size() == 1);   // the spectrum found, the gain computed
+    if (later.names.count("gained")) {
+      const auto gained = values_of<cd>(cl::Dataset::open(folder)->subject("S1")->field(later.names.at("gained")));
+      CHECK(gained.size() == static_cast<std::size_t>(n * n) && std::abs(gained[0] - cd(9 * 2.25, 0)) < 1e-9);   // 3 x 3 x |1.5|^2 on the first cell (0, 0)
+    }
   }
   // refused: draws that are not complex
   CHECK(refused([&] { nxr::session::run_pipeline(cl::Dataset::open(folder)->subject("S1"), yaml.string(), Json{{"draws", "gain"}}); }));

@@ -335,6 +335,7 @@ RepairedPair repairWhitePial(const std::vector<double>& white, const std::vector
   barrierFlow.barrier.least = flow.least;
   barrierFlow.stepShare = flow.stepShare;
   barrierFlow.tolerance = flow.tolerance;
+  barrierFlow.moveTolerance = flow.moveTolerance;
   barrierFlow.maxSteps = flow.maxSteps;
   const std::size_t n = white.size() / 3;
   const Neighbours nb = neighbours(static_cast<std::int64_t>(n), faces);
@@ -428,6 +429,11 @@ RepairedPair repairWhitePial(const std::vector<double>& white, const std::vector
   out.steps = flowed.steps;
   out.held = flowed.held;
   out.reached = flowed.reached;
+  out.settled = flowed.settled;
+  out.lastLargestMove = flowed.largestMove;
+  out.gridSeconds = flowed.gridSeconds;
+  out.pairSeconds = flowed.pairSeconds;
+  out.roundSeconds = flowed.roundSeconds;
   out.white.assign(flowed.positions.begin(), flowed.positions.begin() + static_cast<std::ptrdiff_t>(white.size()));
   out.pial.assign(flowed.positions.begin() + static_cast<std::ptrdiff_t>(white.size()), flowed.positions.end());
   double sum = 0;

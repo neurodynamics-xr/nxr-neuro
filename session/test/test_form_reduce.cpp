@@ -82,6 +82,49 @@ int main() {
     CHECK(got.size() == 2 && std::isnan(got[0]) && got[1] == 6.0f);
   }
 
+  // A ONE-CELL FIELD BROADCAST over the cells of add and multiply (#372): rescaling to [0, 1] by the extremes, shift by the (negated) minimum, a reduction made once
+  {
+    const auto on = cl::Manifold::points(cl::memory_source(std::vector<double>(12, 1.0), {4, 3}), "cloud");
+    const auto field = cl::Field::made(on, cl::memory_source(std::vector<float>{1, 5, 3, 2, 2, 9, 4, 4}, {4, 2}), "x", "vector2", "1");
+    const auto lowest = cl::Operator::function("reduce", on, result_on, {{"rule", "minimum"}}, {}, "lowest");
+    const auto negate = cl::Operator::function("multiply", result_on, result_on, {{"c", -1.0}}, {}, "negate");
+    const auto shift = cl::Operator::function("add", on, on, {}, {}, "shift");
+    const Composition full{{field}, {{lowest, {{"x", field->id()}}, "low", "low"}, {negate, {{"x", "low"}}, "neg", "neg"}, {shift, {{"x", field->id()}, {"y", "neg"}}, "shifted", "shifted"}}, {"shifted"}};
+    const Json fits = check_fits(full);
+    CHECK(fits.back()["channels"] == 2 && fits.back()["manifold"]["id"] == on->id());
+    const auto held = std::dynamic_pointer_cast<cl::Field>(execute(full).at("shifted"));
+    CHECK(held != nullptr);
+    if (held) {
+      const auto got = values_of(held);
+      const std::vector<float> want{0, 3, 2, 0, 1, 7, 3, 2};   // x minus each channel's minimum (1 and 2)
+      CHECK(got.size() == want.size());
+      for (std::size_t k = 0; k < want.size() && k < got.size(); ++k) CHECK(got[k] == want[k]);
+    }
+    // a one-cell field of one channel scales every value of every channel
+    const auto scale = cl::Field::made(result_on, cl::memory_source(std::vector<float>{0.5f}, {1}), "scale", "scalar", "1");
+    const auto times = cl::Operator::function("multiply", on, on, {}, {}, "times");
+    const auto scaled = std::dynamic_pointer_cast<cl::Field>(execute(Composition{{field, scale}, {{times, {{"x", field->id()}, {"y", scale->id()}}, "scaled", "scaled"}}, {"scaled"}}).at("scaled"));
+    CHECK(scaled != nullptr);
+    if (scaled) {
+      const auto got = values_of(scaled);
+      const std::vector<float> want{0.5f, 2.5f, 1.5f, 1.0f, 1.0f, 4.5f, 2.0f, 2.0f};
+      CHECK(got.size() == want.size());
+      for (std::size_t k = 0; k < want.size() && k < got.size(); ++k) CHECK(got[k] == want[k]);
+    }
+    // x of ONE cell and two channels times a one-cell, one-channel value: the value scales both channels (not read as two elements)
+    {
+      const auto single = cl::Field::made(result_on, cl::memory_source(std::vector<float>{3, 4}, {1, 2}), "single", "vector2", "1");
+      const auto once = cl::Operator::function("multiply", result_on, result_on, {}, {}, "once");
+      const auto got = std::dynamic_pointer_cast<cl::Field>(execute(Composition{{single, scale}, {{once, {{"x", single->id()}, {"y", scale->id()}}, "s", "s"}}, {"s"}}).at("s"));
+      CHECK(got != nullptr);
+      if (got) CHECK((values_of(got) == std::vector<float>{1.5f, 2.0f}));
+    }
+    // a field of two cells is no broadcast
+    const auto two = cl::Manifold::points(cl::memory_source(std::vector<double>(6, 1.0), {2, 3}), "two points");
+    const auto pair = cl::Field::made(two, cl::memory_source(std::vector<float>{1, 2, 3, 4}, {2, 2}), "pair", "vector2", "1");
+    CHECK(refused_with([&] { check_fits(Composition{{field, pair}, {{times, {{"x", field->id()}, {"y", pair->id()}}, "bad", ""}}, {"bad"}}); }, "y is not x's shape"));
+  }
+
   // refusals, on attributes
   {
     const auto on = cl::Manifold::points(cl::memory_source(std::vector<double>(9, 1.0), {3, 3}), "cloud");

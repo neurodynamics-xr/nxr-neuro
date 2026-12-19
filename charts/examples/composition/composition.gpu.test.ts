@@ -112,6 +112,23 @@ describe('the TSL engine runs the description the core writes, as the C++ engine
     expect(r.engine.plan.slots).toEqual([])
   })
 
+  it('a one-cell field broadcast over every cell by add, multiply and maximum: shift a volume by its negated minimum and scale it by its inverse range (a reduction made once), the maximum with a one-cell value of one channel', async () => {
+    const volume = nxr.Manifold.volume([9, 8, 7], { voxel_to_mm: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], name: 'broadcast volume' })
+    const cells = 9 * 8 * 7, one = nxr.Manifold.points({ data: Float64Array.from([0, 0, 0]), shape: [1, 3] }, 'one point broadcast')
+    const x = nxr.Field.made(volume, { data: Float32Array.from({ length: cells * 3 }, (_, k) => Math.sin(0.13 * k) * 4 + (k % 3)), shape: [cells, 3] }, 'v3')
+    const level = nxr.Field.made(one, Float32Array.from([0.75]), 'level')
+    const lowest = nxr.Operator.function('reduce', volume, one, { rule: 'minimum' }, {}, 'lowest')
+    const negate = nxr.Operator.function('multiply', one, one, { c: -1 }, {}, 'negate')
+    const shift = nxr.Operator.function('add', volume, volume, {}, {}, 'shift')
+    const scale = nxr.Operator.function('multiply', volume, volume, {}, {}, 'scale by one value')
+    const floor = nxr.Operator.function('maximum', volume, volume, {}, {}, 'floor at one value')
+    const r = await parity('one-cell broadcast: shift by the negated minimum, scale and floor by one value', { fields: [x, level], steps: [
+      { operator: lowest, inputs: { x: x.id }, output: 'low' }, { operator: negate, inputs: { x: 'low' }, output: 'neg' },
+      { operator: shift, inputs: { x: x.id, y: 'neg' }, output: 'shifted' }, { operator: scale, inputs: { x: 'shifted', y: level.id }, output: 'scaled' },
+      { operator: floor, inputs: { x: 'scaled', y: level.id }, output: 'floored' }], held: ['floored'] }, [volume, one], [x, level])
+    expect(r.engine.plan.steps.map((s) => [s.operator.form, s.epilogue.map((e) => e.operator.form)])).toEqual([['reduce', ['multiply']], ['add', ['multiply', 'maximum']]])
+  })
+
   it('dense over the channels (a field of 3 channels to 5, bias and ReLU fused) and dense over the cells (a matrix between two point sets)', async () => {
     const m = nxr.Manifold.points({ data: Float32Array.from({ length: 3 * 50 }, (_, k) => Math.cos(k)), shape: [50, 3] }, 'points50')
     const field = nxr.Field.made(m, { data: Float32Array.from({ length: 50 * 3 }, (_, k) => Math.sin(0.37 * k) + 0.1), shape: [50, 3] }, 'three')
@@ -152,17 +169,8 @@ describe('the TSL engine runs the description the core writes, as the C++ engine
     expect(r.engine.plan.steps.map((s) => [s.operator.form, s.epilogue.map((e) => e.operator.form)])).toEqual([['channel_map', ['multiply']]])
   })
 
-  /** the output volume of a convolution, placed where its windows are centred (the core's convolution_grid, which the face does not carry): the input's voxel-to-mm times, on each axis, a o + b */
-  function convolutionOutput(input: any, shape: number[], voxelToMm: number[], kernel: number, stride: number, pad: number, transpose: boolean, name: string) {
-    const extent = shape.map((n) => (transpose ? (n - 1) * stride - 2 * pad + kernel : Math.floor((n + 2 * pad - kernel) / stride) + 1))
-    const centre = (kernel - 1) / 2 - pad, a = transpose ? 1 / stride : stride, b = transpose ? -centre / stride : centre
-    const placed = voxelToMm.slice()   // column c of the product: the input's column c times a, and the translation gains b times the three axis columns
-    for (let r = 0; r < 4; r++) {
-      for (let c = 0; c < 3; c++) placed[4 * r + c] = voxelToMm[4 * r + c]! * a
-      placed[4 * r + 3] = voxelToMm[4 * r + 3]! + b * (voxelToMm[4 * r]! + voxelToMm[4 * r + 1]! + voxelToMm[4 * r + 2]!)
-    }
-    return nxr.Manifold.volume(extent, { voxel_to_mm: placed, name })
-  }
+  /** the output volume of a convolution, placed where its windows are centred: the core's convolution_grid, through the face */
+  const convolutionOutput = (input: any, kernel: number, stride: number, pad: number, transpose: boolean, name: string) => nxr.operations.convolution_grid(input, kernel, stride, pad, transpose, name)
 
   it('convolution as torch\'s conv3d and conv_transpose3d: strides, padding, a pointwise and an even kernel, transposed, a bias, an added field and the rectifier', async () => {
     const voxelToMm = [2, 0, 0, -5, 0, 2, 0, 3, 0, 0, 2, 1, 0, 0, 0, 1]
@@ -175,7 +183,7 @@ describe('the TSL engine runs the description the core writes, as the C++ engine
     for (const [cin, cout, kernel, stride, pad, transpose, withBias, withAdd, relu] of cases) {
       const name = `conv ${cin}->${cout} k${kernel} s${stride} p${pad}${transpose ? ' transposed' : ''} on ${shape.join('x')}`
       const input = nxr.Manifold.volume(shape, { voxel_to_mm: voxelToMm, name: `in ${name}` })
-      const output = convolutionOutput(input, shape, voxelToMm, kernel, stride, pad, transpose, `out ${name}`)
+      const output = convolutionOutput(input, kernel, stride, pad, transpose, `out ${name}`)
       const x = nxr.Field.made(input, { data: Float32Array.from({ length: cells * cin }, (_, k) => Math.sin(0.37 * k) + 0.1), shape: [cells, cin] }, 'x')
       const taps = kernel ** 3, wshape = transpose ? [cin, cout, kernel, kernel, kernel] : [cout, cin, kernel, kernel, kernel]
       const arrays: Record<string, any> = { weights: { data: Float32Array.from({ length: cin * cout * taps }, (_, k) => Math.cos(1.3 * k + 0.2) * 0.5), shape: wshape } }
@@ -197,7 +205,7 @@ describe('the TSL engine runs the description the core writes, as the C++ engine
     }
     const shape = [6, 5, 4], cells = 6 * 5 * 4
     // the rectifier as a step of its own after a convolution is fused into the convolution's thread
-    const input = nxr.Manifold.volume(shape, { voxel_to_mm: voxelToMm, name: 'fused in' }), output = convolutionOutput(input, shape, voxelToMm, 3, 1, 1, false, 'fused out')
+    const input = nxr.Manifold.volume(shape, { voxel_to_mm: voxelToMm, name: 'fused in' }), output = convolutionOutput(input, 3, 1, 1, false, 'fused out')
     const x = nxr.Field.made(input, { data: Float32Array.from({ length: cells * 2 }, (_, k) => Math.sin(0.5 * k)), shape: [cells, 2] }, 'x')
     const conv = nxr.Operator.function('convolution', input, output, { kernel: 3, pad: 1 }, { weights: { data: Float32Array.from({ length: 4 * 2 * 27 }, (_, k) => Math.cos(k)), shape: [4, 2, 3, 3, 3] } }, 'conv')
     const relu = nxr.Operator.function('maximum', output, output, { c: 0 }, {}, 'relu')
@@ -258,6 +266,26 @@ describe('the TSL engine runs the description the core writes, as the C++ engine
     expect(r.engine.plan.bytes.scratch).toBe(4 * 3 * 8)   // 8 workgroups of 64 threads (504 cells), 3 channels
   })
 
+  it('reduce with a NaN among a channel\'s cells gives NaN there on both engines, the other channels the same', async () => {
+    for (const [cells, at] of [[5, 2], [70001, 69000]] as const) {
+      const on = nxr.Manifold.points({ data: Float32Array.from({ length: 3 * cells }, (_, k) => k % 7), shape: [cells, 3] }, `nan cloud ${cells}`)
+      const data = Float32Array.from({ length: cells * 2 }, (_, k) => Math.sin(0.37 * k) * 10)
+      data[2 * at] = NaN
+      const x = nxr.Field.made(on, { data, shape: [cells, 2] }, 'with a NaN')
+      for (const rule of ['minimum', 'maximum']) {
+        const to = nxr.Manifold.points({ data: Float64Array.from([0, 0, 0]), shape: [1, 3] }, `nan result ${cells} ${rule}`), op = nxr.Operator.function('reduce', on, to, { rule }, {}, rule)
+        const composition = { fields: [x], steps: [{ operator: op, inputs: { x: x.id }, output: 'r' }], held: ['r'] }
+        const want = Array.from(nxr.operations.execute(composition).r.values as ArrayLike<number>)
+        const engine = new DescribedComposition(h.renderer, nxr.operations.describe(composition), { inputs: { [x.id]: x.array('values') } })
+        engine.run()
+        const got = Array.from(await engine.read('r'))
+        engine.dispose()
+        expect(Number.isNaN(want[0]) && Number.isNaN(got[0]), `${rule} of ${cells} cells: NaN in channel 0`).toBe(true)
+        expect(got[1], `${rule} of ${cells} cells: channel 1`).toBe(want[1])
+      }
+    }
+  })
+
   it('neighbour sum on a surface, and the three slices of a volume (restriction, a gather)', async () => {
     const made = session.parametric({ icosahedral: { subdivisions: 3 } }, ['50*x', '50*y', '50*z'], null, 'sphere3')
     const sphere = session.object(made.arguments.made.surface)
@@ -305,7 +333,7 @@ describe('the TSL engine runs the description the core writes, as the C++ engine
     }
     for (const [side, channels] of [[96, 8], [48, 16]] as const) {   // the reconstruction network's shapes: 8 to 8 channels on 96^3, 16 to 16 on 48^3, k = 3, padding 1, bias and ReLU in the thread
       const lattice = [side, side, side], mm = [2, 0, 0, -side, 0, 2, 0, -side, 0, 0, 2, -side, 0, 0, 0, 1], voxels = side ** 3
-      const from = nxr.Manifold.volume(lattice, { voxel_to_mm: mm, name: `conv in ${side}` }), to = convolutionOutput(from, lattice, mm, 3, 1, 1, false, `conv out ${side}`)
+      const from = nxr.Manifold.volume(lattice, { voxel_to_mm: mm, name: `conv in ${side}` }), to = convolutionOutput(from, 3, 1, 1, false, `conv out ${side}`)
       const input = nxr.Field.made(from, { data: Float32Array.from({ length: voxels * channels }, (_, k) => Math.sin(k * 1e-3)), shape: [voxels, channels] }, 'input')
       const conv = nxr.Operator.function('convolution', from, to, { kernel: 3, pad: 1, relu: true }, {
         weights: { data: Float32Array.from({ length: channels * channels * 27 }, (_, k) => Math.cos(k) * 0.1), shape: [channels, channels, 3, 3, 3] }, bias: Float32Array.from({ length: channels }, (_, k) => 0.01 * k) }, 'conv')

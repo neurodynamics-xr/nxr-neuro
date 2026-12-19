@@ -982,6 +982,11 @@ std::shared_ptr<T> from_store(const Subject::Impl& i, const std::string& id, con
     return m;
   } else if constexpr (std::is_same_v<T, Field>) {
     if (kept->factors.size() == 1) row["manifold_id"] = kept->factors.front().value("manifold_id", Json());
+    if (kept->factors.size() > 1) {   // a field on a product: its factors' manifolds in order, whose product its manifold is (Field::relation)
+      Json factors = Json::array();
+      for (const auto& f : kept->factors) factors.push_back(f.value("manifold_id", Json()));
+      row["factor_manifolds"] = factors;
+    }
     if (const auto v = paths.find("values"); v != paths.end()) {
       row["layout"] = "dense";
       row["path"] = v->second;
@@ -1255,6 +1260,16 @@ Related Node::relation(const std::string& name) const {
 
 Related Field::relation(const std::string& name) const {
   if (on_ && name == "manifold") return on_;
+  if (name == "manifold" && subject_ && row().contains("factor_manifolds") && row()["factor_manifolds"].is_array()) {   // a stored field on a product: the product of its factors' manifolds, as it was made
+    std::vector<std::shared_ptr<Manifold>> factors;
+    for (const auto& id : row()["factor_manifolds"]) {
+      const Related r = subject_->resolve("manifold", id.get<std::string>());
+      const auto* factor = std::get_if<std::shared_ptr<Manifold>>(&r);
+      if (!factor) return std::monostate{};
+      factors.push_back(*factor);
+    }
+    return product(factors);
+  }
   return Node::relation(name);
 }
 
@@ -1424,23 +1439,37 @@ std::optional<std::string> Manifold::kind() const {
 }
 
 std::optional<Json> Manifold::derived_property(const std::string& name) const {
-  if (name != "rank" && name != "euler_characteristic") return std::nullopt;
+  if (name != "rank" && name != "euler_characteristic" && name != "betti") return std::nullopt;
   const auto by = made_by();
   if (!by) return std::nullopt;
+  if (name == "betti") {   // a product's: its factors' by Kunneth, to its full rank (nothing read; none when a factor's are not known: its rows, when kept, answer)
+    std::vector<std::vector<std::int64_t>> factors;
+    for (const auto& f : by->of) {
+      const Json b = f->property("betti");
+      if (!b.is_array()) return std::nullopt;
+      factors.push_back(b.get<std::vector<std::int64_t>>());
+    }
+    return Json(product_betti(factors));
+  }
   if (name == "rank") {   // its factors' ranks added (above 3 for a volume x a line)
     int rank = 0;
     for (const int r : factor_ranks(*by)) rank += r;
     return Json(rank);
   }
   const Json f = property("f_vector");   // the alternating sum of its f-vector, from its factors' counts (a topological invariant), when known
-  if (!f.is_object()) return std::nullopt;   // not known: its homology rows, when kept, answer
-  std::int64_t chi = 0, sign = 1;
-  for (const auto& n : f["by_rank"]) {
-    if (!n.is_number_integer()) return std::nullopt;
-    chi += sign * n.get<std::int64_t>();
-    sign = -sign;
-  }
-  return Json(chi);
+  const auto alternating = [](const Json& numbers) -> std::optional<Json> {
+    std::int64_t chi = 0, sign = 1;
+    for (const auto& n : numbers) {
+      if (!n.is_number_integer()) return std::nullopt;
+      chi += sign * n.get<std::int64_t>();
+      sign = -sign;
+    }
+    return Json(chi);
+  };
+  if (f.is_object())
+    if (const auto chi = alternating(f["by_rank"])) return chi;
+  if (const auto betti = derived_property("betti"); betti && betti->is_array()) return alternating(*betti);   // else from its factors' Betti numbers (Kunneth), when kept
+  return std::nullopt;   // not known: its homology rows, when kept, answer
 }
 
 std::optional<Json> Manifold::own_property(const std::string& name) const {
@@ -1582,6 +1611,16 @@ std::optional<MadeBy<Manifold>> Manifold::made_by() const {
 }
 
 void Manifold::keep_homology(const std::vector<std::int64_t>& betti) {
+  if (made_by()) {   // a product's numbers are its factors' by Kunneth, to its full rank, when its factors' are kept: no rows of its own (the store's rows stop at rank 3); numbers that differ are an error
+    const Json have = property("betti");
+    if (have.is_array()) {
+      if (have.get<std::vector<std::int64_t>>() != betti)
+        throw Error(code::invalid_argument, "'" + name() + "' is a product: its Betti numbers are its factors' (Kunneth) and differ from those given");
+      return;
+    }
+    if (property("rank").is_number_integer() && property("rank").get<int>() > 3)
+      throw Error(code::invalid_argument, "'" + name() + "' is a product of rank above 3: its Betti numbers come from its factors' (keep theirs first), the store's rows stop at rank 3");
+  }
   if (stored()) throw Error(code::invalid_argument, "'" + name() + "' is stored: its Betti numbers are kept with its package, not in the memory store");
   classes::keep_homology(id(), betti);
   attributes_.reset();   // read again, with the rows
@@ -2229,23 +2268,50 @@ std::optional<Json> Field::own_property(const std::string& name) const {
   return ch ? ch->property("n_vertices") : Json(1);
 }
 
+// the cell key of cells named by a rank (0 .. 3) or, for a product, by a bidegree (cells.h: its ranks joined by ','; `rank` is then 0 or their sum); the checks of Field::made's
+static std::string cell_key_of(int rank, const std::vector<int>& bidegree) {
+  if (bidegree.empty()) {
+    if (rank < 0 || rank > 3) throw Error(code::invalid_argument, "a cell's rank is 0, 1, 2 or 3 (got " + std::to_string(rank) + "; a product's cells above: name their bidegree)");
+    return std::to_string(rank);
+  }
+  int sum = 0;
+  std::string key;
+  for (std::size_t k = 0; k < bidegree.size(); ++k) {
+    sum += bidegree[k];
+    key += (k ? "," : "") + std::to_string(bidegree[k]);
+  }
+  if (rank != 0 && rank != sum) throw Error(code::invalid_argument, "the rank of cells is their bidegree's sum (" + std::to_string(sum) + "), not " + std::to_string(rank));
+  return key;
+}
+
 // ── Selection: made from its manifold and its one array ──
-std::shared_ptr<Selection> Selection::cells(std::shared_ptr<Manifold> on, std::shared_ptr<const ArraySource> cells, int rank, const std::string& name, const std::string& id) {
+std::shared_ptr<Selection> Selection::cells(std::shared_ptr<Manifold> on, std::shared_ptr<const ArraySource> cells, int rank, const std::string& name, const std::string& id,
+                                            std::vector<int> bidegree) {
   if (!on || !cells) throw Error(code::invalid_argument, "a selection of cells is made from its manifold and the cells");
-  if (rank < 0 || rank > 3) throw Error(code::invalid_argument, "a cell's rank is 0, 1, 2 or 3 (got " + std::to_string(rank) + ")");
+  const std::string key = cell_key_of(rank, bidegree);   // checks the rank, or the bidegree against the product
   if (cells->shape().size() != 1) throw Error(code::invalid_argument, "the cells picked are [k]");
   const auto picks = integers(*cells, "the cells picked");
-  const auto n = on->cells(rank);
+  const auto n = bidegree.empty() ? on->cells(rank) : on->cells(bidegree);
+  const std::string of = bidegree.empty() ? "rank " + std::to_string(rank) : "bidegree " + key;
   std::set<std::int64_t> seen;
   for (const auto c : picks) {
-    if (c < 0 || (n && c >= *n)) throw Error(code::invalid_argument, "cell " + std::to_string(c) + " is not one of the " + (n ? std::to_string(*n) : std::string("")) + " cells of rank " + std::to_string(rank) + " of '" + on->name() + "'");
+    if (c < 0 || (n && c >= *n)) throw Error(code::invalid_argument, "cell " + std::to_string(c) + " is not one of the " + (n ? std::to_string(*n) : std::string("")) + " cells of " + of + " of '" + on->name() + "'");
     if (!seen.insert(c).second) throw Error(code::invalid_argument, "cell " + std::to_string(c) + " is picked twice");
   }
   const auto k = static_cast<std::int64_t>(picks.size());
   Json row{{"id", id.empty() ? uuid7() : id}, {"name", name}, {"type", "indices"}, {"manifold_id", on->id()}, {"subject_id", subject_id(on->holder())},
-           {"cell", std::to_string(rank)}, {"n_elements", k}, {"n_members", k}};
+           {"cell", key}, {"n_elements", k}, {"n_members", k}};
   auto s = std::make_shared<Selection>(std::move(row), Json::array(), on->holder());
-  if (const auto m = in_memory(on)) keep_selection(s->id(), "cells", *m, rank, made_array("values", *cells));
+  if (!bidegree.empty()) {   // one factor row a factor, each with its degree (a field's)
+    if (const auto factors = factors_in_memory(on)) {
+      if (factors->size() != bidegree.size()) throw Error(code::invalid_argument, "a selection of a bidegree lies on a product of as many factors");
+      std::vector<Json> rows;
+      for (std::size_t j = 0; j < factors->size(); ++j) rows.push_back(Json{{"manifold_id", (*factors)[j]}, {"degree", bidegree[j]}});
+      keep_selection(s->id(), "cells", rows, made_array("values", *cells));
+    }
+  } else if (const auto m = in_memory(on)) {
+    keep_selection(s->id(), "cells", *m, rank, made_array("values", *cells));
+  }
   s->on_ = std::move(on);
   s->sources_["values"] = std::move(cells);
   s->stored_ = false;
@@ -2253,12 +2319,13 @@ std::shared_ptr<Selection> Selection::cells(std::shared_ptr<Manifold> on, std::s
 }
 
 std::shared_ptr<Field> Field::labelling(std::shared_ptr<Manifold> on, std::shared_ptr<const ArraySource> codes, std::vector<std::string> names, int rank,
-                                        const std::string& name, const std::string& id) {
+                                        const std::string& name, const std::string& id, std::vector<int> bidegree) {
   if (!on || !codes) throw Error(code::invalid_argument, "a labelling is made from its manifold and a code a cell");
-  if (rank < 0 || rank > 3) throw Error(code::invalid_argument, "a cell's rank is 0, 1, 2 or 3 (got " + std::to_string(rank) + ")");
-  const auto n = on->cells(rank);
+  const std::string key = cell_key_of(rank, bidegree);   // checks the rank, or the bidegree against the product
+  const auto n = bidegree.empty() ? on->cells(rank) : on->cells(bidegree);
   if (codes->shape().size() != 1 || (n && codes->shape()[0] != *n))
-    throw Error(code::invalid_argument, "a labelling has a code for each of the " + (n ? std::to_string(*n) + " " : std::string()) + "cells of rank " + std::to_string(rank) + " of '" + on->name() + "'");
+    throw Error(code::invalid_argument, "a labelling has a code for each of the " + (n ? std::to_string(*n) + " " : std::string()) + "cells of " +
+                                            (bidegree.empty() ? "rank " + std::to_string(rank) : "bidegree " + key) + " of '" + on->name() + "'");
   std::set<std::int64_t> distinct;
   for (const auto c : integers(*codes, "a labelling's codes")) {
     if (c < -1) throw Error(code::invalid_argument, "a labelling's code is 0 or more (-1: no label), not " + std::to_string(c));
@@ -2269,12 +2336,13 @@ std::shared_ptr<Field> Field::labelling(std::shared_ptr<Manifold> on, std::share
   std::vector<std::string> table = names;   // its lookup table: the names given, else each code's number
   if (table.empty() && !distinct.empty())
     for (std::int64_t k = 0; k <= *distinct.rbegin(); ++k) table.push_back(std::to_string(k));
-  Json row{{"id", id.empty() ? uuid7() : id}, {"name", name}, {"kind", "made"}, {"cell", std::to_string(rank)}, {"value_type", "integer"}, {"n_components", 1},
+  Json row{{"id", id.empty() ? uuid7() : id}, {"name", name}, {"kind", "made"}, {"cell", key}, {"value_type", "integer"}, {"n_components", 1},
            {"data_type", codes->dtype()}, {"layout", "dense"}, {"manifold_id", on->id()}, {"subject_id", subject_id(on->holder())}};
   auto f = std::make_shared<Field>(std::move(row), on->holder());
   if (const auto factors = factors_in_memory(on)) {
     std::vector<Json> rows;
-    for (const auto& m : *factors) rows.push_back(Json{{"manifold_id", m}, {"degree", rows.empty() ? rank : 0}});
+    if (!bidegree.empty() && factors->size() != bidegree.size()) throw Error(code::invalid_argument, "a labelling of a bidegree lies on a product of as many factors");
+    for (const auto& m : *factors) rows.push_back(Json{{"manifold_id", m}, {"degree", bidegree.empty() ? (rows.empty() ? rank : 0) : bidegree[rows.size()]}});
     keep_labelling(f->id(), rows, keep_lookup(table), made_array("values", *codes));
   }
   f->on_ = std::move(on);
@@ -2562,6 +2630,16 @@ std::string Operator::form() const {
   return {};
 }
 
+namespace {
+// A FORM'S LINEARITY FROM ITS PARAMETERS (#374): the declaration's, except the form channel_map (L-O02), whose map y = W x + bias is linear only without a
+// bias (with one it is affine) and without the rectifier (max(y, 0) is not linear).
+bool linear_of(const nxr::operators::OperationDeclaration& declared, const std::string& form, const Json& params, const std::vector<std::string>& arrays) {
+  if (!declared.linear || form != "channel_map") return declared.linear;
+  const bool relu = params.is_object() && params.contains("relu") && params["relu"] == Json(true);
+  return !relu && std::find(arrays.begin(), arrays.end(), "bias") == arrays.end();
+}
+}  // namespace
+
 std::shared_ptr<Operator> Operator::assemble(Json row, std::shared_ptr<Manifold> from, std::shared_ptr<Manifold> to,
                                              std::map<std::string, std::shared_ptr<const ArraySource>> sources) {
   auto op = std::make_shared<Operator>(std::move(row), holder_of(from, to));
@@ -2588,7 +2666,9 @@ std::shared_ptr<Operator> Operator::assemble(Json row, std::shared_ptr<Manifold>
       }
       arrays.push_back(std::move(a));
     }
-    keep_operator(op->id(), form, declared ? declared->id : std::string(), declared ? (declared->linear ? "linear" : "general") : "linear", *in, in_degree, in_dual,
+    std::vector<std::string> array_roles;
+    for (const auto& [part, src] : sources) if (src) array_roles.push_back(part);
+    keep_operator(op->id(), form, declared ? declared->id : std::string(), declared ? (linear_of(*declared, form, op->row().value("params_json", Json()), array_roles) ? "linear" : "general") : "linear", *in, in_degree, in_dual,
                   "", *out, out_degree, out_dual, "", arrays, op->row().value("params_json", Json()));
   }
   op->from_ = std::move(from);
@@ -2608,7 +2688,11 @@ std::optional<Json> Operator::own_property(const std::string& name) const {
     const std::string f = form();
     const auto* d = f.empty() ? nullptr : nxr::operators::findOperationOfForm(f);
     if (!d) return Json();
-    return name == "form" ? Json(f) : name == "library" ? Json(d->id) : Json(d->linear);
+    if (name == "linear") {
+      const Json params = row().contains("params_json") ? row()["params_json"] : row().value("params", Json());
+      return Json(linear_of(*d, f, params, array_names()));
+    }
+    return name == "form" ? Json(f) : Json(d->id);
   }
   const bool from = name == "from_cells" || name == "n_from_values";
   if (!from && name != "to_cells" && name != "n_to_values") return std::nullopt;

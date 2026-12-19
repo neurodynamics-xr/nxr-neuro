@@ -37,6 +37,9 @@ struct RepairedPair {
   std::int64_t foldVertices = 0;        // the vertices of the patch it acted on (all of them: the whole surface)
   double offset = 0;                    // the smallest offset of a pial vertex at its start off the white (0: the pair was given repaired and returned as it was)
   std::int64_t steps = 0, held = 0;     // the flow's steps, and the vertices held still in its last one
+  bool settled = false;                 // the flow stopped by its rule (the last step moved no vertex further than `moveTolerance`, or every vertex is on its input), not by `maxSteps`
+  double lastLargestMove = 0;           // the furthest a vertex moved in the flow's last step (the positions' unit)
+  double gridSeconds = 0, pairSeconds = 0, roundSeconds = 0;   // the flow's wall time in the barrier's three phases (the grid, the pair search, the rounds)
   std::int64_t reached = 0;             // vertices of both surfaces back on their input positions (within the flow's tolerance)
   double meanMoved = 0, largestMoved = 0;   // the distance of the vertices of both surfaces from their input positions
 };
@@ -55,7 +58,8 @@ struct RepairFlow {
   double share = 0.9;              // the share of the room above the gap one step may close
   double least = 0;                // the least distance (in the positions' unit) the barrier lets a pair come to; 0: a thousandth of the mean edge
   double stepShare = 0.5;          // the longest move of a vertex in one step, as a share of the white's mean edge
-  double tolerance = 1e-3;         // a share of the mean edge: a vertex this near its input is on it; a step moving no vertex further ends the flow
+  double tolerance = 1e-3;         // a share of the mean edge: a vertex this near its input is on it (counted in `reached`)
+  double moveTolerance = 1e-3;     // THE STOPPING RULE, a share of the mean edge: the flow ends after the first step in which no vertex moved further than this (or when every vertex is on its input), or after `maxSteps`
   std::int64_t maxSteps = 500;
 };
 

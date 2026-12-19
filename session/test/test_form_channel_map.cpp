@@ -55,6 +55,7 @@ int main() {
     if (bias_given) arrays["bias"] = floats(golden.at(name, "bias"), {cout});
     const auto op = cl::Operator::function("channel_map", on, on, relu ? Json{{"relu", true}} : Json::object(), arrays, name);
     CHECK(op->property("library") == "L-O02" && op->form() == "channel_map");
+    CHECK(op->property("linear") == Json(!relu && !bias_given));   // linear only without a bias (affine) and without the rectifier (not linear): #374
     std::vector<std::shared_ptr<cl::Field>> fields{x};
     std::map<std::string, std::string> reads{{"x", x->id()}};
     if (add_given) {

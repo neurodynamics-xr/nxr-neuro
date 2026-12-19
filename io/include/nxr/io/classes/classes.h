@@ -439,7 +439,8 @@ class Field : public Node, public std::enable_shared_from_this<Field> {
   // -1 for none; `names` name the codes 0, 1, ... (empty: the codes' numbers). An integer field whose values are points of its lookup table
   // (`values_in`, shared by content); selecting some parts is the threshold of it on their codes. Error(invalid_argument) for codes that do not fit.
   static std::shared_ptr<Field> labelling(std::shared_ptr<Manifold> on, std::shared_ptr<const ArraySource> codes, std::vector<std::string> names = {}, int rank = 0,
-                                          const std::string& name = "labelling", const std::string& id = "");
+                                          const std::string& name = "labelling", const std::string& id = "", std::vector<int> bidegree = {});
+  // `bidegree` (a product only) as Field::made's: the codes are one each of the cells of that bidegree (a volume x a line's (3, 1)); `rank` is then 0 or their sum.
   // A LABELLING'S PARTS: its lookup table, a points manifold whose point k is code k, named by the codes' names; what its parts' measurements lie on.
   // Error(invalid_argument) for a field that is no labelling.
   std::shared_ptr<Manifold> parts() const;
@@ -478,7 +479,10 @@ class Selection : public Node {
   //   cells      CELLS picked: [k] distinct integers (int32 or int64) below the count of cells of that rank; its type `indices`
   //   spans      SPANS on a line: [k x 2] (start, stop) or [k x 3] (start, stop, code; -1 none), float32 or float64, in the line's unit; `names` the codes'; type `spans`
   static std::shared_ptr<Selection> cells(std::shared_ptr<Manifold> on, std::shared_ptr<const ArraySource> cells, int rank = 0, const std::string& name = "selection",
-                                          const std::string& id = "");
+                                          const std::string& id = "", std::vector<int> bidegree = {});
+  // `bidegree` (a product only), as Field::made's: the cells picked are cells of that bidegree (one rank per factor, each within its factor's: a volume x a line's
+  // (3, 1) are the tesseract cells), numbered as the product's cells of it are (cell key "3,1"); `rank` is then 0 or their sum, and a product's cells above rank 3
+  // are named this way only. Stored as one factor row a factor, each with its degree, as a field's are.
   static std::shared_ptr<Selection> spans(std::shared_ptr<Manifold> on, std::shared_ptr<const ArraySource> spans, std::vector<std::string> names = {},
                                           const std::string& name = "spans", const std::string& id = "");
   // The manifold it selects on: a made selection's own, else the stored row's.

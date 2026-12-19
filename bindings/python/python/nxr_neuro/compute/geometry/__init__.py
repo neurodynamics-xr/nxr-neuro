@@ -334,19 +334,19 @@ def removeSelfIntersections(positions, faces, max_rounds: int = 100) -> dict:
 
 
 def repairWhitePial(white, pial, faces, gap: float = 0.1, max_rounds: int = 100, smoothing_times=(1, 2, 4, 8, 16, 32, 64), smoothing_rings: int = 2,
-                    share: float = 0.9, least: float = 0.0, step_share: float = 0.5, tolerance: float = 1e-3, max_steps: int = 500) -> dict:
+                    share: float = 0.9, least: float = 0.0, step_share: float = 0.5, tolerance: float = 1e-3, move_tolerance: float = 1e-3, max_steps: int = 500) -> dict:
     """A white and pial pair sharing ``faces`` put in order with no crossing (``gap`` in the positions' unit: 0.1 is 0.1 mm for surfaces in mm). A pair with
     nothing to repair is returned as it was. Otherwise the pial is regrown from the white: the white's self-intersections removed (``removeSelfIntersections``,
     ``max_rounds``; when crossings remain, its crossing patch grown by ``smoothing_rings`` rings is replaced by its implicit umbrella smoothing
     ``(I + t L) x = x0`` for each ``t`` of ``smoothing_times`` in turn, the first leaving none kept); the pial started at the white moved ``2 gap`` along a
     direction on the outer side of every face around each vertex (halved where it crosses); then both flowed back toward their inputs under the non-crossing barrier (``limitStep``, separation ``gap``,
-    ``share``, ``least`` (0: a thousandth of the mean edge); each step at most ``step_share`` of the mean edge; ``tolerance`` a share of the mean edge; at most ``max_steps``). Returns ``white``, ``pial``
+    ``share``, ``least`` (0: a thousandth of the mean edge); each step at most ``step_share`` of the mean edge; ``tolerance`` a share of the mean edge, a vertex that near its input is on it; the flow stops after the first step in which no vertex moved further than ``move_tolerance`` (a share of the mean edge) or when every vertex is on its input, at most ``max_steps``). Returns ``white``, ``pial``
     [n, 3]; the counts ``white_crossing``, ``pial_crossing``, ``white_outside``, ``pial_inside`` and ``white_pial_crossing`` (faces crossing the other surface)
     before (``_before``) and after (``_after``); ``untangle_rounds``, ``smoothing_time`` (0: none) and ``smoothed_vertices``; ``fold_time`` and ``fold_vertices`` (the white smoothed where a crease
     is folded past a half turn, so the pial can start off it; 0: none); ``offset`` (the pial's start; 0:
-    nothing repaired), ``steps``, ``held``, ``reached``; ``mean_moved`` and ``largest_moved`` (from the inputs)."""
+    nothing repaired), ``steps``, ``held``, ``reached``; ``mean_moved`` and ``largest_moved`` (from the inputs); ``settled`` (the flow stopped by its rule, not by ``max_steps``), ``last_largest_move`` (the furthest a vertex moved in its last step) and ``grid_seconds``, ``pair_seconds``, ``round_seconds`` (the flow's wall time in the barrier's phases)."""
     return _core.geometry_repairWhitePial(_f64(white), _f64(pial), _i32(faces), float(gap), int(max_rounds), [float(t) for t in smoothing_times],
-                                          int(smoothing_rings), float(share), float(least), float(step_share), float(tolerance), int(max_steps))
+                                          int(smoothing_rings), float(share), float(least), float(step_share), float(tolerance), float(move_tolerance), int(max_steps))
 
 
 def limitStep(positions, faces, step, separation: float = 0.0, share: float = 0.9, least: float = 0.0, reach: float = 0.0, max_rounds: int = 16, max_iterations: int = 64) -> dict:
@@ -354,7 +354,7 @@ def limitStep(positions, faces, step, separation: float = 0.0, share: float = 0.
     a vertex of, or an edge to an edge it shares no vertex with, than its floor (a pair at distance ``d0`` keeps ``separation + (1 - share)(d0 - separation)``,
     or ``(1 - share) d0`` when already closer, and never less than ``least`` (0: a thousandth of the mean edge) unless already closer), by conservative advancement, each vertex keeping its own share of its step. Several surfaces are one mesh
     (positions concatenated, faces offset). ``reach`` (0: twice the separation plus the mean edge) bounds the pairs tested. Returns ``step`` [n, 3] (allowed),
-    ``scale`` [n] (each vertex's share), ``pairs``, ``rounds`` and ``held`` (vertices held still)."""
+    ``scale`` [n] (each vertex's share), ``pairs``, ``rounds`` and ``held`` (vertices held still); ``candidates`` (pairs whose swept boxes overlap), ``exact_distances`` and the wall time of the phases ``grid_seconds``, ``pair_seconds``, ``round_seconds``."""
     return _core.geometry_limitStep(_f64(positions), _i32(faces), _f64(step), float(separation), float(share), float(least), float(reach), int(max_rounds), int(max_iterations))
 
 

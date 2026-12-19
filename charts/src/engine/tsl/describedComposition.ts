@@ -9,8 +9,9 @@
  *             A fused step stops before it binds more storage buffers than the device allows (`maxStorageBuffersPerShaderStage`, read from the renderer's
  *             device), and a step over it on its own is refused: the device never meets a program it cannot run (it would be dropped with no error).
  *   LOAD      the arrays are uploaded once by id and kept on the renderer while a run uses them; the input fields once, rewritten by `setInput`.
- *   PROGRAMS  one compiled program for each structure (form, parameters, shapes, epilogue): a step's buffers are slots the run points at its own buffers,
- *             so every step of one structure shares one program (`programs` counts them).
+ *   PROGRAMS  one compiled program for each KIND OF STEP (form, parameters, the operands' roles and kinds, the fused steps, and the numbers that shape its text):
+ *             the sizes (cells, channels, a lattice's axes, offsets) and the thread counts are uniforms each step sets, and its buffers are slots the run points at
+ *             its own, so steps of one kind at any shapes share one program (`programs` counts them).
  *   RUN       one dispatch a step (a reduction's two), in as few compute calls as the shared programs allow; nothing is read back.
  *   HELD      the description's `held` fields keep their own storage buffers: `held[id].node` is the node a chart reads, with no copy;
  *             `read(id)` copies one back to the host only when asked, counted (`reads`).
@@ -22,7 +23,7 @@
 import { Fn, If, attributeArray, instanceIndex, int, float, round, storage, uniform } from 'three/tsl'
 import type { WebGPURenderer } from 'three/webgpu'
 import { KERNELS, UNIFORM_PARAMS, broadcastIndex, thresholdValue } from './compositionKernels'
-import { broadcastOf, planComposition, stepOperands, type CompositionDocument, type CompositionPlan, type DocumentOperator, type PlannedField, type PlannedStep } from './compositionPlan'
+import { POINTWISE_FORMS, broadcastOf, fieldBroadcastOf, planComposition, stepOperands, type CompositionDocument, type CompositionPlan, type DocumentOperator, type PlannedField, type PlannedStep } from './compositionPlan'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -68,8 +69,11 @@ function deviceBuffer(renderer: any, elements: number): any {
   return node
 }
 
-/** a compiled program: its passes, the storage slots a step points at its buffers, and the uniforms a step sets (UNIFORM_PARAMS) */
-interface Program { nodes: any[]; slots: any[]; uniforms: Map<string, any> }
+/** a compiled program: its passes, the storage slots a step points at its buffers, the uniforms a step sets (its sizes, offsets and thread counts), and its scratch
+ *  buffers (a reduction's partial results: each made once, at the largest size a step of the program asks for, after every step is planned) */
+interface Program { nodes: any[]; slots: any[]; uniforms: Map<string, any>; scratch: { slot: any; elements: number }[] }
+/** a step: the program it runs, the buffers its slots point at, its uniforms' values, and each pass's thread count */
+interface Step { program: Program; buffers: any[]; uniforms: Record<string, number>; counts: number[] }
 
 /** a field's values put on the renderer's device ONCE, as a storage buffer an input binds where it is (`DeviceValues`): written by the device's queue, no copy kept
  *  on the host; `release` frees it. For a field many runs read (a volume sliced again and again). Without an initialised device: a storage node with its array */
@@ -99,7 +103,7 @@ export class DescribedComposition {
   /** device buffers destroyed by `dispose` */
   freed = 0
   disposed = false
-  #steps: { program: Program; buffers: any[]; uniforms: Record<string, number> }[] = []
+  #steps: Step[] = []
   #programs = new Map<string, Program>()
   #borrowed = new Set<string>()
   #buffers = new Map<string, any>()
@@ -140,6 +144,8 @@ export class DescribedComposition {
     for (const id of plan.held) if (!this.#buffers.has(id)) this.#buffers.set(id, deviceBuffer(renderer, plan.fields.get(id)!.size))
     this.#made = [...plan.inputs.filter((id) => !this.#borrowed.has(id)), ...plan.held].map((id) => this.#buffers.get(id)).concat(pool)
     for (const st of plan.steps) this.#emit(st)
+    // the scratch buffers, each at the largest size a step of its program asks for
+    for (const program of this.#programs.values()) for (const s of program.scratch) { const node = deviceBuffer(renderer, s.elements); this.#made.push(node); s.slot.value = node.value }
     for (const id of plan.held) {
       const node = this.#buffers.get(id), f = plan.fields.get(id)!
       this.held[id] = { field: f, node, attribute: node.value, size: f.size }
@@ -166,6 +172,7 @@ export class DescribedComposition {
       if (inCall.has(st.program)) flush()
       st.program.slots.forEach((slot, j) => { slot.value = st.buffers[j] })
       for (const [name, node] of st.program.uniforms) node.value = st.uniforms[name]
+      st.program.nodes.forEach((node, j) => { node.count = st.counts[j] })
       call.push(...st.program.nodes); inCall.add(st.program)
     })
     flush()
@@ -206,65 +213,101 @@ export class DescribedComposition {
   }
 
   // ── the steps ──
+  /** a step's program: its kernel is written first (the passes' bodies are only traced when the program compiles), the sizes it reads as uniforms (`size`) and the numbers
+   *  that shape its text (`fixed`: how many outputs a thread makes, the scratch a reduction holds) recorded; the program is keyed on its STRUCTURE: the form, the
+   *  parameters that are not sizes, the operands' roles and kinds and which share a buffer, the fused steps, and the fixed numbers. A step whose structure a program
+   *  already has runs that program with its own sizes and thread counts (one program per kind of step, not per shape) */
   #emit(st: PlannedStep): void {
     const plan = this.plan, op = st.operator, p = op.params ?? {}, field = (id: string) => plan.fields.get(id)!
     // the buffers a step touches, in an order that depends on its structure only: its output, its operands by role, the other operand of each fused step
     const ids = stepOperands(st)
     const shared = [...new Set(ids.map((id) => this.#buffers.get(id)))]
-    const describe = (id: string) => (plan.fields.has(id) ? [field(id).channels, shapeOf(field(id).manifold)] : [plan.arrays.get(id)!.dtype, plan.arrays.get(id)!.shape])
+    const kindOf = (id: string) => (plan.fields.has(id) ? 'field' : `array ${plan.arrayKinds.get(id)}`)
     const roles = (m: DocumentOperator) => Object.keys(m.inputs).sort()
-    // the numbers a form reads from a uniform (an offset: a slice's index) are no part of its program's structure: every step of the form and shapes shares one program
-    const lifted = UNIFORM_PARAMS[op.form] ?? [], uniforms = Object.fromEntries(lifted.map((k) => [k, Number(p[k])]))
-    const structural = lifted.length ? Object.fromEntries(Object.entries(p).filter(([k]) => !lifted.includes(k))) : p
-    const key = JSON.stringify([op.form, structural, roles(op), ids.map(describe), ids.map((id) => shared.indexOf(this.#buffers.get(id))),
-      st.gather ? [roles(st.gather), describe(st.gather.output)] : null, st.stacked.map((m) => [roles(m), m.params ?? null]),
-      st.epilogue.map((e) => [e.operator.form, e.role, e.operator.params ?? null, describe(e.operator.output)])])
-    const buffers = shared.map((b) => b.value), known = this.#programs.get(key)
-    if (known) { this.#steps.push({ program: known, buffers, uniforms }); return }
     const slots = shared.map((b, j) => {
       const node = storage(b.value, b.value.array instanceof Int32Array ? 'int' : 'float', b.value.count)
       node.name = `buffer${j}`
       return j === 0 ? node : node.toReadOnly()
     })
-    const program: Program = { nodes: [], slots, uniforms: new Map() }
-    for (const name of lifted) program.uniforms.set(name, uniform(uniforms[name], 'int'))
-    this.#programs.set(key, program); this.#steps.push({ program, buffers, uniforms })
+    const program: Program = { nodes: [], slots, uniforms: new Map(), scratch: [] }
+    const values: Record<string, number> = {}, structure: Record<string, unknown> = {}, counts: number[] = []
+    /** a size the program reads from a uniform (a whole number), this step's value recorded */
+    const size = (name: string, value: number): any => {
+      if (!Number.isInteger(value)) throw new Error(`operator '${op.id}': the size '${name}' is ${value}, not a whole number`)
+      if (name in values && values[name] !== value) throw new Error(`operator '${op.id}': the size '${name}' is given two values`)
+      values[name] = value
+      let u = program.uniforms.get(name)
+      if (!u) program.uniforms.set(name, (u = uniform(value, 'int')))
+      return u
+    }
+    /** a number that shapes the program's text: part of its structure */
+    const fixed = <T>(name: string, value: T): T => { structure[name] = value; return value }
+    // the parameters a form reads as sizes (a slice's index) are no part of the structure
+    const lifted = UNIFORM_PARAMS[op.form] ?? []
+    const structural = lifted.length ? Object.fromEntries(Object.entries(p).filter(([k]) => !lifted.includes(k))) : p
     const buffer = (id: string) => slots[shared.indexOf(this.#buffers.get(id))]
-    const out = slots[0], last = field(st.output), integer = last.valueType === 'integer'
+    const out = slots[0], last = field(st.output), integer = fixed('integer', last.valueType === 'integer')
 
-    /** a pointwise operator applied to the running value at flat index i, its other operand read there */
-    const pointwise = (m: DocumentOperator, running: any, i: any, role: 'x' | 'y' = 'x'): any => {
-      if (m.form === 'threshold') return thresholdValue(running, m.params)
+    // a pointwise operator's other operand, settled now (its broadcast is structure, its channels a size): the step's own (a pointwise step on its own) and each fused one's
+    type Other = { kind: 'threshold' | 'constant' } | { kind: 'field' | 'array'; id: string; how: string; channels: any }
+    const otherOf = (m: DocumentOperator, role: 'x' | 'y', name: string): Other => {
+      if (m.form === 'threshold') return { kind: 'threshold' }
       const otherId = role === 'x' ? m.inputs.y : m.inputs.x
-      let other: any
-      if (otherId === undefined) other = float(m.params.c)
-      else if (plan.fields.has(otherId)) other = buffer(otherId).element(i)
-      else {
-        const shape = field(m.output), how = broadcastOf(plan.arrays.get(otherId)!.shape.reduce((a, b) => a * b, 1), shape.channels, shape.cells, m.params?.over)!
-        other = buffer(otherId).element(broadcastIndex(how, i, shape.channels))
-      }
+      if (otherId === undefined) return { kind: 'constant' }
+      const shape = field(m.output)
+      const how = plan.fields.has(otherId) ? fieldBroadcastOf(field(otherId), shape)! : broadcastOf(plan.arrays.get(otherId)!.shape.reduce((a, b) => a * b, 1), shape.channels, shape.cells, m.params?.over)!
+      fixed(`${name} broadcast`, how)
+      return { kind: plan.fields.has(otherId) ? 'field' : 'array', id: otherId, how, channels: how === 'elements' || how === 'value' ? null : size(`${name} channels`, shape.channels) }
+    }
+    const others = new Map<DocumentOperator, Other>()
+    if (POINTWISE_FORMS.has(op.form)) others.set(op, otherOf(op, 'x', 'step'))
+    st.epilogue.forEach((e, k) => others.set(e.operator, otherOf(e.operator, e.role, `epilogue ${k}`)))
+    /** a pointwise operator applied to the running value at flat index i, its other operand read there */
+    const pointwise = (m: DocumentOperator, running: any, i: any): any => {
+      const o = others.get(m)!
+      if (o.kind === 'threshold') return thresholdValue(running, m.params)
+      const other = o.kind === 'constant' ? float(m.params.c) : o.kind === 'field' || o.kind === 'array' ? buffer(o.id).element(o.how === 'value' ? int(0) : o.how === 'elements' ? i : broadcastIndex(o.how as 'channels' | 'cells', i, o.channels)) : null
       return m.form === 'add' ? running.add(other) : m.form === 'multiply' ? running.mul(other) : running.max(other)
     }
     const write = (i: any, value: any) => {
       let v = value
-      for (const e of st.epilogue) v = pointwise(e.operator, v, i, e.role)
+      for (const e of st.epilogue) v = pointwise(e.operator, v, i)
       out.element(i).assign(integer ? round(v) : v)
     }
     // a program is one or more passes run in order (a reduction's partial results, then their combination); `guarded: false` for a pass that uses workgroup barriers, whose
-    // thread count is a whole number of workgroups: a barrier may not sit under a condition that differs between threads
+    // thread count is a whole number of workgroups: a barrier may not sit under a condition that differs between threads. A pass's thread count is the step's (a uniform)
     const pass = (threads: number, body: (t: any) => void, guarded = true) => {
+      const k = program.nodes.length
+      counts.push(threads)
+      const limit = guarded ? size(`threads ${k}`, threads) : null
       program.nodes.push(Fn(() => {
         const t = int(instanceIndex)
-        if (guarded) If(t.lessThan(int(threads)), () => body(t))
+        if (limit) If(t.lessThan(limit), () => body(t))
         else body(t)
       })().compute(threads))
     }
-    /** a buffer of `elements` floats the program's passes share, freed with the run's buffers */
-    const scratch = (elements: number) => { const node = deviceBuffer(this.renderer, elements); this.#made.push(node); return node }
+    /** a buffer of `elements` floats the program's passes share (made after every step is planned, at the largest size its steps ask for) */
+    const scratch = (elements: number) => {
+      const slot = storage(attributeArray(1, 'float').value, 'float', 1)
+      program.scratch.push({ slot, elements })
+      return slot
+    }
     const kernel = KERNELS[op.form]
     if (!kernel) throw new Error(`operator '${op.id}': the form '${op.form}' has no kernel`)
-    const uniformOf = (name: string) => { const u = program.uniforms.get(name); if (!u) throw new Error(`the form '${op.form}' declares no uniform '${name}'`); return u }
-    kernel({ step: st, operator: op, params: p, field, arrayShape: (id) => plan.arrays.get(id)!.shape, buffer, write, pointwise: (m, running, i) => pointwise(m, running, i), pass, scratch, uniform: uniformOf })
+    kernel({ step: st, operator: op, params: p, field, arrayShape: (id) => plan.arrays.get(id)!.shape, buffer, write, pointwise, pass, scratch, size, fixed })
+
+    const key = JSON.stringify([op.form, structural, roles(op), ids.map(kindOf), ids.map((id) => shared.indexOf(this.#buffers.get(id))),
+      st.gather ? roles(st.gather) : null, st.stacked.map((m) => [roles(m), m.params ?? null]),
+      st.epilogue.map((e) => [e.operator.form, e.role, e.operator.params ?? null]), structure])
+    const buffers = shared.map((b) => b.value), known = this.#programs.get(key)
+    if (known) {
+      for (const name of known.uniforms.keys()) if (!(name in values)) throw new Error(`operator '${op.id}': its program reads the size '${name}', which the step does not give`)
+      known.scratch.forEach((s, k) => { s.elements = Math.max(s.elements, program.scratch[k]!.elements) })
+      this.#steps.push({ program: known, buffers, uniforms: values, counts })
+      return
+    }
+    this.#programs.set(key, program)
+    this.#steps.push({ program, buffers, uniforms: values, counts })
   }
 }
 
