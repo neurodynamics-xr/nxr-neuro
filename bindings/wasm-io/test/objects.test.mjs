@@ -134,5 +134,5 @@ test('an object folder, an object file and a dataset are read over HTTP with byt
     assert.deepEqual((await subject.manifolds_io()).map((m) => m.name), ['helmet']);
     const [array] = helmet.array_names();
     assert.equal((await helmet.array_io(array)).length > 0, true);
-  } finally { server.close(); rmSync(dir, { recursive: true, force: true }); }
+  } finally { server.closeAllConnections(); server.close(); rmSync(dir, { recursive: true, force: true }); }
 });
