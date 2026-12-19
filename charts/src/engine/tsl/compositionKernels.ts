@@ -15,7 +15,7 @@
  *   sample_at_points  O(points x C x 8): a thread makes up to 8 adjacent channels of a point: the point, its eight corners and their weights made once for them, each
  *                   corner's channels read contiguous (8 reads an output, the least a trilinear read has without a cache)
  *   reduce          O(cells x C): a thread reads G = up to 8 contiguous channels of cells a whole grid of threads apart (one read an input value, no reuse to be had), the
- *                   workgroup combines its threads' extremes in workgroup memory, a second pass combines the workgroups' (at most 256 a channel)
+ *                   workgroup combines its threads' extremes in workgroup memory, a second pass combines the workgroups' (at most 256 a channel); a NaN gives NaN
  *   dense, over the channels  O(cells x Cout x Cin): a thread makes up to 16 output channels of a cell: each input value is read once for 16 products
  *   channel_map     O(cells x Cout x (sum of Cin) [+ cells x K x Cout]): over the stacked inputs of the channel_maps fused into it, with the biases, the added field
  *                  (or the neighbour sum that makes it, summed in the thread) and the rectifier in the same thread. Cout a multiple of 8 and at least 16: TILED
@@ -26,7 +26,7 @@
  * A form to come is one more entry of `KERNELS` and of `REALISED_FORMS` (compositionPlan.ts).
  */
 // @ts-ignore — three/tsl runtime types are looser than the build-time export
-import { If, Loop, abs, acos, asin, atan, ceil, clamp, cos, exp, float, floor, int, log, max, min, pow, select, sign, sin, sqrt, tan, workgroupArray, workgroupBarrier } from 'three/tsl'
+import { If, Loop, abs, acos, asin, atan, ceil, clamp, cos, exp, float, floatBitsToInt, floor, int, intBitsToFloat, log, max, min, pow, select, sign, sin, sqrt, tan, workgroupArray, workgroupBarrier } from 'three/tsl'
 import { WORKGROUP_THREADS, reduceWorkgroups, type DocumentOperator, type PlannedField, type PlannedStep } from './compositionPlan'
 import { parseFormula, type Formula } from './formula'
 
@@ -214,6 +214,13 @@ export function thresholdValue(x: any, p: Record<string, any>): any {
   if (p.high !== undefined) inside = inside === null ? x.lessThan(float(p.high)) : inside.and(x.lessThan(float(p.high)))
   return select(inside ?? x.equal(x), float(1), float(0))
 }
+
+/** a float's bits without its sign, as an integer: above INFINITY_BITS exactly when it is a NaN (exponent all ones, mantissa not zero). Tested by its bits, since a shader
+ *  compiler may assume floats are never NaN; the largest of these over many values is a NaN's exactly when one of them is (one integer maximum a value) */
+const magnitudeBits = (v: any): any => floatBitsToInt(v).bitAnd(int(0x7fffffff))
+const INFINITY_BITS = 0x7f800000
+/** a quiet NaN made at run time from a flag that is 1 (a NaN written as a constant is refused by the shader language) */
+const nanOf = (flag: any): any => intBitsToFloat(flag.mul(int(0x7fc00000)))
 
 // ── the kernels ──
 
@@ -407,31 +414,52 @@ export const KERNELS: Record<string, (c: KernelContext) => void> = {
     // the minimum or maximum over ALL cells, one value a channel, in two passes. Pass one: a thread takes the cells a whole grid of threads apart (adjacent threads read adjacent
     // cells; each reads G contiguous channels of a cell), keeps the running extreme of G channels in registers, and the workgroup's 64 threads combine theirs in workgroup memory
     // by halving (6 steps): one partial result a workgroup and channel. Pass two: a thread a channel combines the partial results (at most 256). Nothing is a serial loop over cells.
-    // A cell with a NaN gives no promised value here (the C++ engine gives NaN); an empty thread contributes the largest finite float.
+    // A NaN among a channel's cells gives NaN, as the C++ engine does: WGSL's min and max leave a NaN operand's result unspecified (and a compiler may assume no NaN), so a
+    // thread keeps a channel's largest magnitude BITS (a NaN's exceed infinity's), the workgroup combines them beside the extremes, a partial result is written as NaN
+    // when they exceed infinity's, and the second pass tests the partial results' bits again. An empty thread contributes the largest finite float.
     const x = c.field(c.operator.inputs.x!), C = x.channels, cells = x.cells, minimum = c.params.rule === 'minimum', source = c.buffer(x.id)
     const G = group(C, GROUPS.reduceChannels), groups = C / G, workgroups = reduceWorkgroups(cells), T = workgroups * WORKGROUP_THREADS, rounds = Math.ceil(cells / T)
     const identity = minimum ? 3.4028234e38 : -3.4028234e38, combine = (a: any, b: any) => (minimum ? min(a, b) : max(a, b))
-    const partials = c.scratch(workgroups * C), shared = workgroupArray('float', G * WORKGROUP_THREADS)
+    const partials = c.scratch(workgroups * C), shared = workgroupArray('float', G * WORKGROUP_THREADS), sharedNaN = workgroupArray('int', G * WORKGROUP_THREADS)
     c.pass(groups * T, (t) => {
       const lane = t.mod(int(T)), c0 = groups === 1 ? int(0) : t.div(int(T)).mul(G), local = t.mod(int(WORKGROUP_THREADS)), acc = accumulators(G, () => float(identity))
+      const nan = accumulators(G, () => int(0))
       Loop({ start: int(0), end: int(rounds), type: 'int', name: 'round' }, ({ round }: any) => {
         const cell = lane.add(round.mul(T))
-        If(cell.lessThan(int(cells)), () => { for (let g = 0; g < G; g++) acc[g].assign(combine(acc[g], source.element(cell.mul(C).add(c0).add(g)))) })
+        If(cell.lessThan(int(cells)), () => {
+          for (let g = 0; g < G; g++) {
+            const v = source.element(cell.mul(C).add(c0).add(g)).toVar()
+            acc[g].assign(combine(acc[g], v)); nan[g].assign(max(nan[g], magnitudeBits(v)))
+          }
+        })
       })
-      for (let g = 0; g < G; g++) shared.element(local.add(g * WORKGROUP_THREADS)).assign(acc[g])
+      for (let g = 0; g < G; g++) { shared.element(local.add(g * WORKGROUP_THREADS)).assign(acc[g]); sharedNaN.element(local.add(g * WORKGROUP_THREADS)).assign(nan[g]) }
       workgroupBarrier()
       for (let half = WORKGROUP_THREADS / 2; half >= 1; half /= 2) {
         If(local.lessThan(int(half)), () => {
-          for (let g = 0; g < G; g++) { const i = local.add(g * WORKGROUP_THREADS); shared.element(i).assign(combine(shared.element(i), shared.element(i.add(half)))) }
+          for (let g = 0; g < G; g++) {
+            const i = local.add(g * WORKGROUP_THREADS)
+            shared.element(i).assign(combine(shared.element(i), shared.element(i.add(half))))
+            sharedNaN.element(i).assign(max(sharedNaN.element(i), sharedNaN.element(i.add(half))))
+          }
         })
         workgroupBarrier()
       }
-      If(local.equal(0), () => { for (let g = 0; g < G; g++) partials.element(lane.div(int(WORKGROUP_THREADS)).mul(C).add(c0).add(g)).assign(shared.element(int(g * WORKGROUP_THREADS))) })
+      If(local.equal(0), () => {
+        for (let g = 0; g < G; g++) {
+          const flagged = select(sharedNaN.element(int(g * WORKGROUP_THREADS)).greaterThan(int(INFINITY_BITS)), int(1), int(0)).toVar()
+          partials.element(lane.div(int(WORKGROUP_THREADS)).mul(C).add(c0).add(g)).assign(select(flagged.notEqual(0), nanOf(flagged), shared.element(int(g * WORKGROUP_THREADS))))
+        }
+      })
     }, false)
     c.pass(C, (channel) => {
-      const best = float(identity).toVar()
-      Loop({ start: int(0), end: int(workgroups), type: 'int', name: 'part' }, ({ part }: any) => { best.assign(combine(best, partials.element(part.mul(C).add(channel)))) })
-      c.write(channel, best)
+      const best = float(identity).toVar(), largest = int(0).toVar()
+      Loop({ start: int(0), end: int(workgroups), type: 'int', name: 'part' }, ({ part }: any) => {
+        const v = partials.element(part.mul(C).add(channel)).toVar()
+        best.assign(combine(best, v)); largest.assign(max(largest, magnitudeBits(v)))
+      })
+      const flagged = select(largest.greaterThan(int(INFINITY_BITS)), int(1), int(0)).toVar()
+      c.write(channel, select(flagged.notEqual(0), nanOf(flagged), best))
     })
   },
 

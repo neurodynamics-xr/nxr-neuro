@@ -258,6 +258,26 @@ describe('the TSL engine runs the description the core writes, as the C++ engine
     expect(r.engine.plan.bytes.scratch).toBe(4 * 3 * 8)   // 8 workgroups of 64 threads (504 cells), 3 channels
   })
 
+  it('reduce with a NaN among a channel\'s cells gives NaN there on both engines, the other channels the same', async () => {
+    for (const [cells, at] of [[5, 2], [70001, 69000]] as const) {
+      const on = nxr.Manifold.points({ data: Float32Array.from({ length: 3 * cells }, (_, k) => k % 7), shape: [cells, 3] }, `nan cloud ${cells}`)
+      const data = Float32Array.from({ length: cells * 2 }, (_, k) => Math.sin(0.37 * k) * 10)
+      data[2 * at] = NaN
+      const x = nxr.Field.made(on, { data, shape: [cells, 2] }, 'with a NaN')
+      for (const rule of ['minimum', 'maximum']) {
+        const to = nxr.Manifold.points({ data: Float64Array.from([0, 0, 0]), shape: [1, 3] }, `nan result ${cells} ${rule}`), op = nxr.Operator.function('reduce', on, to, { rule }, {}, rule)
+        const composition = { fields: [x], steps: [{ operator: op, inputs: { x: x.id }, output: 'r' }], held: ['r'] }
+        const want = Array.from(nxr.operations.execute(composition).r.values as ArrayLike<number>)
+        const engine = new DescribedComposition(h.renderer, nxr.operations.describe(composition), { inputs: { [x.id]: x.array('values') } })
+        engine.run()
+        const got = Array.from(await engine.read('r'))
+        engine.dispose()
+        expect(Number.isNaN(want[0]) && Number.isNaN(got[0]), `${rule} of ${cells} cells: NaN in channel 0`).toBe(true)
+        expect(got[1], `${rule} of ${cells} cells: channel 1`).toBe(want[1])
+      }
+    }
+  })
+
   it('neighbour sum on a surface, and the three slices of a volume (restriction, a gather)', async () => {
     const made = session.parametric({ icosahedral: { subdivisions: 3 } }, ['50*x', '50*y', '50*z'], null, 'sphere3')
     const sphere = session.object(made.arguments.made.surface)

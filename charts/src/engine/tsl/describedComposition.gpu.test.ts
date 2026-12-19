@@ -113,6 +113,27 @@ describe('the TSL engine runs a described composition as its plan states', () =>
     expect(Array.from(await engine.read('p'))).toEqual(Array.from(intensity).flatMap((v) => [2 * v, 3 * v]))
     engine.dispose()
   })
+  it('reduce gives NaN in a channel with a NaN among its cells, the other channels unharmed, as the C++ engine does (test_form_reduce); in one workgroup and across many', async () => {
+    const one = points('one', 1)
+    const reduce = (cells: number, channels: number, rule: string): CompositionDocument => ({
+      kind: 'description', version: 1, arrays: [], fields: [field('x', points(`cloud${cells}`, cells), channels), field('r', one, channels)],
+      operators: [op('r', 'reduce', { x: 'x' }, 'r', { rule })], held: ['r'],
+    })
+    const run = async (doc: CompositionDocument, x: Float32Array) => { const e = new DescribedComposition(h.renderer, doc, { inputs: { x } }); e.run(); const got = await e.read('r'); e.dispose(); return Array.from(got) }
+    const small = Float32Array.from([1, 5, NaN, 4, 3, 6])   // 3 cells x 2 channels: channel 0 holds the NaN
+    expect(await run(reduce(3, 2, 'maximum'), small)).toEqual([NaN, 6])
+    expect(await run(reduce(3, 2, 'minimum'), small)).toEqual([NaN, 4])
+    // 70,001 cells x 3 channels (256 workgroups, several cells a thread): one NaN in channel 1, at a cell of a late workgroup
+    const cells = 70001, big = Float32Array.from({ length: cells * 3 }, (_, k) => Math.sin(0.37 * k) * 10)
+    big[3 * 69000 + 1] = NaN
+    let low0 = Infinity, high2 = -Infinity
+    for (let c = 0; c < cells; c++) { low0 = Math.min(low0, big[3 * c]!); high2 = Math.max(high2, big[3 * c + 2]!) }
+    const most = await run(reduce(cells, 3, 'maximum'), big), least = await run(reduce(cells, 3, 'minimum'), big)
+    expect(Number.isNaN(most[1]) && Number.isNaN(least[1])).toBe(true)
+    expect(least[0]).toBe(low0)
+    expect(most[2]).toBe(high2)
+  })
+
   /** a graph convolution layer with `Co` channels out of inputs of `ci` channels, on n cells: fused, unfused and the host's value (in double) agree */
   async function graphLayerAgrees(n: number, K: number, Co: number, ci: [number, number]) {
     const d = graphLayer(n, K, Co, ci)
