@@ -19,6 +19,9 @@ nxr-neuro run crossspectrum --dataset <folder> --subject sub-01 --recording rest
 |---|---|---|
 | `recording` | field recording, each true, where {"name": "$recording"}, project true | yes |
 | `channels_of` | operator any, from recording.manifold.0, where {"name": "$channels_of"}, required false | no |
+| `type` | selection set, manifold recording.manifold.0, where {"name": "$type_labelling"}, required false, when !$channels_of (the channels' type labelling (the importer's montage family `type`)) | no |
+| `quality` | selection set, manifold recording.manifold.0, where {"name": "$quality_labelling"}, required false, when !$channels_of (the channels' good/bad labelling (the montage family `quality`)) | no |
+| `flags` | selection set, manifold recording.manifold.0, where {"name": "{recording}_flags"}, required false, when !$channels_of (the recording's own channel flags: when stored they are the quality) | no |
 | `bad` | selection spans, manifold recording.time, where {"name": "{recording}_bad_segments"}, required false | no |
 
 ## Parameters
@@ -28,8 +31,10 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 | parameter | option | default | unit | choices | meaning |
 |---|---|---|---|---|---|
 | `recording` | `--recording` | `none` | - |  | the recording's name, or none: every recording of the subject, one run each |
-| `channels_of` | `--channels-of` | none | - |  | an operator (a kernel) whose channels are the ones covered, in order; null: the good channels of channel_types |
+| `channels_of` | `--channels-of` | none | - |  | an operator (a kernel) whose channels are the ones covered, in order; null: the good channels of channel_types (made by the step meeg.good_channels) |
 | `channel_types` | `--channel-types` | `["MEG", "MEG MAG", "MEG GRAD", "EEG", "SEEG", "ECOG"]` | - |  | the channel types covered when channels_of is null (good channels only) |
+| `type_labelling` | `--type-labelling` | `type` | - |  | the channels' type labelling by name (the importer's montage family), read when channels_of is null |
+| `quality_labelling` | `--quality-labelling` | `quality` | - |  | the channels' good/bad labelling by name (the importer's montage family), read when channels_of is null |
 | `name` | `--name` | `{recording}_crossspectrum` | - |  | the stored statistic's name; beside it <name>_channels, <name>_segments, and with resolve bins <name>_bins |
 | `bands` | `--bands` | `required` | Hz |  | the bands, the caller's choice (no default): a list of {name, lo, hi}, e.g. --bands '[{"name": "alpha", "lo": 8, "hi": 12}]'; a band holds the bins from lo to hi inclusive |
 | `resolve` | `--resolve` | `band` | - | band, bins | band = each band one member (its bins averaged) \| bins = also every bin of each band |
@@ -57,7 +62,9 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| chunks over `recording` | [`spectral.xpsd`](../nodes.md) | x=recording, channels_of=channels_of, exclude=bad | bands=$bands, channel_types=$channel_types, resolve=$resolve, segment_seconds=$segment_seconds, segment_samples=$segment_samples, segment_rule=$segment_rule, overlap=$overlap, window=$window, periodic=$periodic, detrend=$detrend, scaling=$scaling, bad_segments=$bad_segments | channels, spectrum, bins |
+| before | [`meeg.good_channels`](../nodes.md) | type=type, quality=quality, flags=flags | channel_types=$channel_types | picked |
+| chunks over `recording` | [`spectral.xpsd`](../nodes.md) | x=recording, channels=picked, exclude=bad | bands=$bands, resolve=$resolve, segment_seconds=$segment_seconds, segment_samples=$segment_samples, segment_rule=$segment_rule, overlap=$overlap, window=$window, periodic=$periodic, detrend=$detrend, scaling=$scaling, bad_segments=$bad_segments | channels, spectrum, bins |
+| chunks over `recording` | [`spectral.xpsd`](../nodes.md) | x=recording, channels_of=channels_of, exclude=bad | bands=$bands, resolve=$resolve, segment_seconds=$segment_seconds, segment_samples=$segment_samples, segment_rule=$segment_rule, overlap=$overlap, window=$window, periodic=$periodic, detrend=$detrend, scaling=$scaling, bad_segments=$bad_segments | channels, spectrum, bins |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
 

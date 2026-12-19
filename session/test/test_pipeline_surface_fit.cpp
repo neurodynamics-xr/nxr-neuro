@@ -202,12 +202,12 @@ int main() {
   }
 
   const Json given{{"image", "t1"}, {"white_left", "lh_white"}, {"pial_left", "lh_pial"}, {"white_right", "rh_white"}, {"pial_right", "rh_pial"},
-                   {"iterations_white", 20}, {"iterations_pial", 20}, {"smoothing_times", Json::array({4.0, 2.0, 1.0})}, {"huber", 0.0}, {"bend_white", 0.0}, {"surface_unit", "m"}};
+                   {"iterations_white", 20}, {"iterations_pial", 20}, {"iterations_mask", 20}, {"smoothing_times", Json::array({4.0, 2.0, 1.0})}, {"huber", 0.0}, {"bend_white", 0.0}, {"surface_unit", "m"}};
   const auto t0 = std::chrono::steady_clock::now();
   const nxr::session::PipelineRun first = nxr::session::run_pipeline(cl::Dataset::open(folder)->subject("S1"), "surface_fit", given);
   const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
   std::printf("  computed %zu steps, found %zu, in %.2f s\n", first.computed.size(), first.found.size(), seconds);
-  CHECK(first.found.empty() && first.computed.size() == 10);
+  CHECK(first.found.empty() && first.computed.size() == 11);
   {
     const auto again = cl::Dataset::open(folder)->subject("S1");
     const std::vector<std::pair<const char*, const std::vector<double>*>> checks{
@@ -225,7 +225,7 @@ int main() {
     CHECK(again->field(first.names.at("gap_left")) != nullptr);
   }
   const nxr::session::PipelineRun second = nxr::session::run_pipeline(cl::Dataset::open(folder)->subject("S1"), "surface_fit", given);
-  CHECK(second.computed.empty() && second.found.size() == 10);
+  CHECK(second.computed.empty() && second.found.size() == 11);
   {   // 4. the stored derived surfaces answer `positions`, and the session's thickness reads them
     const auto again = cl::Dataset::open(folder)->subject("S1");
     for (const char* output : {"white_left_fit", "pial_left_fit"}) {

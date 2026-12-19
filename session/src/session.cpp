@@ -4,6 +4,7 @@
 #include "makes.h"
 #include "makes_lattice.h"
 #include "nxr/session/stored_composition.h"
+#include "nxr/session/objects.h"
 #include "makes_views.h"
 #include "makes_product.h"
 #include "makes_runtime.h"
@@ -941,7 +942,22 @@ bool Session::dispatch(const Operation& op, State& s) {
     }
     const auto cells = arrays_.find(id);
     if (cells == arrays_.end()) throw Refused("the selection's elements were not given (put_array under its id first, or a `distance`)");
-    const std::int64_t count = m->property("n_vertices").is_number_integer() ? m->property("n_vertices").get<std::int64_t>() : -1;
+    // the cells picked: vertices by default, else `rank` (0 to 3) or a product's `bidegree` (one rank a factor: a volume x a line's [3, 1], the cells above rank 3)
+    std::vector<int> bidegree;
+    if (a.contains("bidegree") && !a["bidegree"].is_null()) {
+      if (!a["bidegree"].is_array()) throw Refused("`bidegree` is a list of ranks, one a factor of the product, not " + a["bidegree"].dump());
+      for (const auto& r : a["bidegree"]) {
+        if (!r.is_number_integer()) throw Refused("`bidegree` is a list of ranks, one a factor of the product, not " + a["bidegree"].dump());
+        bidegree.push_back(r.get<int>());
+      }
+    }
+    const int rank = a.contains("rank") && a["rank"].is_number_integer() ? a["rank"].get<int>() : 0;
+    if (a.contains("distance") && (!bidegree.empty() || rank != 0)) throw Refused("a `distance` ball picks vertices (the metric is on the points): name its elements for cells of a rank or a bidegree");
+    std::int64_t count = -1;
+    try {
+      const auto n = !bidegree.empty() ? m->cells(bidegree) : rank != 0 ? m->cells(rank) : std::optional<std::int64_t>(m->property("n_vertices").is_number_integer() ? m->property("n_vertices").get<std::int64_t>() : -1);
+      if (n) count = *n;
+    } catch (const std::exception& e) { throw Refused(e.what()); }
     selection::Selection v;
     v.type = selection::Type::indices;
     for (const auto c : cells->second) {
@@ -953,7 +969,9 @@ bool Session::dispatch(const Operation& op, State& s) {
     const std::string name = a.contains("name") && a["name"].is_string() ? a["name"].get<std::string>() : "selection " + std::to_string(s.selections.size() + 1);
     std::vector<std::int64_t> picked(v.indices.begin(), v.indices.end());
     const auto k = static_cast<std::int64_t>(picked.size());
-    auto obj = cl::Selection::cells(m, cl::memory_source(std::move(picked), {k}), 0, name, id);   // the free made selection, brought into play
+    std::shared_ptr<cl::Selection> obj;
+    try { obj = cl::Selection::cells(m, cl::memory_source(std::move(picked), {k}), rank, name, id, bidegree); }   // the free made selection, brought into play
+    catch (const std::exception& e) { throw Refused(e.what()); }
     enter_made(s, id, obj, std::move(v));
     arrays_.erase(cells);
     return true;
@@ -978,7 +996,8 @@ bool Session::dispatch(const Operation& op, State& s) {
     if (!holder) {   // on a manifold made in this copy (no subject): a free made selection of its cells, as make_selection makes
       std::vector<std::int64_t> picked(v.indices.begin(), v.indices.end());
       const auto k = static_cast<std::int64_t>(picked.size());
-      enter_made(s, id, cl::Selection::cells(manifold(ma.get<std::string>(), s), cl::memory_source(std::move(picked), {k}), 0, name, id), std::move(v));
+      const CellKey key = parse_cell_key(fa->second->row().value("cell", std::string("0")));   // the cells of the operands (a rank, or a product's bidegree)
+      enter_made(s, id, cl::Selection::cells(manifold(ma.get<std::string>(), s), cl::memory_source(std::move(picked), {k}), key.bidegree.empty() ? key.rank : 0, name, id, key.bidegree), std::move(v));
       return true;
     }
     auto obj = cl::Selection::made(Json{{"id", id}, {"name", name}, {"type", "indices"}, {"manifold_id", ma}, {"subject_id", holder ? Json(holder->id()) : Json()},
@@ -2003,6 +2022,12 @@ void Session::store_made(const std::shared_ptr<cl::Instance>& made, const std::s
         Json producer = rq.producer ? Json::parse(*rq.producer, nullptr, false) : Json::object();
         if (!producer.is_object()) throw Refused("the producer of '" + m->name() + "' is a JSON object ({...})");
         producer["sphere"] = sphere;
+        rq.producer = producer.dump();
+      }
+      if (m->property("intrinsic") == Json(true)) {   // an intrinsic triangulation, kept in the producer (read back as `intrinsic`)
+        Json producer = rq.producer ? Json::parse(*rq.producer, nullptr, false) : Json::object();
+        if (!producer.is_object()) throw Refused("the producer of '" + m->name() + "' is a JSON object ({...})");
+        producer["intrinsic"] = true;
         rq.producer = producer.dump();
       }
       if (!following()) io::task::add_surface(rq);

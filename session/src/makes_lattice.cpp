@@ -11,6 +11,7 @@
 
 #include "nxr/exterior_calculus/lattice_conduction.h"
 #include "nxr/geometry/lattice_fill.h"
+#include "nxr/geometry/lattice_tetrahedra.h"
 #include "nxr/geometry/lattice_pointwise.h"
 #include "nxr/geometry/lattice_sheets.h"
 #include "nxr/geometry/lattice_spectrum.h"
@@ -871,11 +872,67 @@ Made streamlines_make(const Object& object, const Json& a) {
   return made;
 }
 
+// ── lattice_tetrahedra (L-M45, proposed; lattice_tetrahedra.h): volume [an axis-aligned lattice], surfaces [ids: closed, nested, innermost first], snap (a fraction
+// of the least spacing in [0, 0.5): vertices nearer a surface move onto it), outside (keep | drop: the region outside the last surface), region_names (optional:
+// one name a region, inside the first surface first) -> mesh (a tetrahedral mesh), tissue (a labelling of its tetrahedra: the number of surfaces each lies
+// outside of), quality (its tetrahedra's least and greatest dihedral angles, degrees, [m x 2])
+const char* kTetrahedra = "lattice_tetrahedra";
+Json tetrahedra_parameters(const Json& a) {
+  const double snap = number_of(a, "snap", kTetrahedra, "a fraction of the least spacing in [0, 0.5): vertices nearer a surface than it move onto the surface");
+  if (!(snap >= 0 && snap < 0.5)) refuse(kTetrahedra, "`snap` is a fraction of the spacing in [0, 0.5)");
+  Json p{{"snap", snap}, {"outside", choice_of(a, "outside", kTetrahedra, {"keep", "drop"})}};
+  if (a.contains("region_names")) {
+    const std::size_t S = ids_of(a, "surfaces", kTetrahedra).size();
+    if (!a["region_names"].is_array() || a["region_names"].size() != S + 1) refuse(kTetrahedra, "`region_names` names each region, inside the first surface first and the outside last (" + std::to_string(S + 1) + " names)");
+    for (const auto& n : a["region_names"]) if (!n.is_string()) refuse(kTetrahedra, "`region_names` are names");
+    p["region_names"] = a["region_names"];
+  }
+  return p;
+}
+Made tetrahedra_make(const Object& object, const Json& a) {
+  const Json parameters = tetrahedra_parameters(a);
+  const Json ids = lattice_ids(kTetrahedra, a);
+  const Lattice volume = lattice_of(object(text_of(a, "volume", kTetrahedra)), kTetrahedra, "volume");
+  const lcd::Lattice g = complex_of(volume, kTetrahedra);
+  std::vector<geometry::lattice_fill::Mesh> meshes;
+  for (const auto& id : ids_of(a, "surfaces", kTetrahedra)) {
+    const auto surface = std::dynamic_pointer_cast<cl::Manifold>(object(id));
+    if (!surface || !surface->array("positions") || !surface->array("faces")) refuse(kTetrahedra, "`surfaces` are surfaces of triangles (positions and faces)");
+    geometry::lattice_fill::Mesh mesh;
+    mesh.positions = reals_of(*surface->array("positions"));
+    const std::vector<double> face_values = reals_of(*surface->array("faces"));
+    mesh.faces.assign(face_values.begin(), face_values.end());
+    meshes.push_back(std::move(mesh));
+  }
+  geometry::lattice_tetrahedra::CutMesh cut;
+  try {
+    cut = geometry::lattice_tetrahedra::cutLattice(g.counts, g.origin, g.spacing, meshes, parameters["snap"].get<double>(), parameters["outside"] == "keep");
+  } catch (const std::invalid_argument& e) {
+    refuse(kTetrahedra, e.what());
+  }
+  const auto angles = geometry::lattice_tetrahedra::dihedralAngles(cut.positions, cut.tetrahedra);
+  const auto n = static_cast<std::int64_t>(cut.positions.size() / 3), m = static_cast<std::int64_t>(cut.tetrahedra.size() / 4);
+  std::vector<double> quality(2 * static_cast<std::size_t>(m));
+  for (std::size_t t = 0; t < static_cast<std::size_t>(m); ++t) { quality[2 * t] = angles.least[t]; quality[2 * t + 1] = angles.greatest[t]; }
+  char record[240];
+  std::snprintf(record, sizeof record, "tetrahedra of %s cut at %zu surfaces (%lld snapped, %lld snaps refused, %lld cut vertices, %lld cut tetrahedra)", volume.manifold->name().c_str(),
+                meshes.size(), static_cast<long long>(cut.snapped), static_cast<long long>(cut.snaps_refused), static_cast<long long>(cut.cut_vertices), static_cast<long long>(cut.cut_tetrahedra));
+  const auto mesh = cl::Manifold::tetrahedral(cl::memory_source(std::move(cut.positions), {n, 3}), cl::memory_source(std::move(cut.tetrahedra), {m, 4}), record,
+                                              volume.manifold->property("coordinate_system"), ids["mesh"].get<std::string>());
+  std::vector<std::string> names;
+  if (parameters.contains("region_names")) for (const auto& x : parameters["region_names"]) names.push_back(x.get<std::string>());
+  Made made;
+  made.push_back(mesh);
+  made.push_back(cl::Field::labelling(mesh, cl::memory_source(std::move(cut.region), {m}), names, 3, "tissue", ids["tissue"].get<std::string>()));
+  made.push_back(cl::Field::made(mesh, cl::memory_source(std::move(quality), {m, 2}), "dihedral angles (least, greatest)", "scalar", "degree", ids["quality"].get<std::string>(), 3));
+  return made;
+}
+
 
 }  // namespace
 
 bool is_lattice_make(const std::string& name) { return name == kFourier || name == kBank || name == kEigen || name == kArgmax || name == kMonogenic || name == kClip || name == kPosition || name == kWidth || name == kFill || name == kConduction ||
-                                                    name == kBiotSavart || name == kReadPoints || name == kStreamlines || name == kGain; }
+                                                    name == kBiotSavart || name == kReadPoints || name == kStreamlines || name == kGain || name == kTetrahedra; }
 
 std::string lattice_library_row(const std::string& name) {
   if (name == kFourier) return "L-B01";
@@ -892,10 +949,11 @@ std::string lattice_library_row(const std::string& name) {
   if (name == kBiotSavart) return "L-M33";
   if (name == kReadPoints) return "L-M25";
   if (name == kStreamlines) return "L-DR04";
+  if (name == kTetrahedra) return "L-M45";
   throw std::invalid_argument(name + " is no lattice make");
 }
 
-std::vector<std::string> lattice_make_names() { return {kFourier, kBank, kEigen, kArgmax, kMonogenic, kClip, kPosition, kWidth, kFill, kConduction, kBiotSavart, kReadPoints, kStreamlines, kGain}; }
+std::vector<std::string> lattice_make_names() { return {kFourier, kBank, kEigen, kArgmax, kMonogenic, kClip, kPosition, kWidth, kFill, kConduction, kBiotSavart, kReadPoints, kStreamlines, kGain, kTetrahedra}; }
 
 namespace {
 std::vector<std::string> lattice_roles_of(const std::string& name, const Json& a);
@@ -939,6 +997,7 @@ std::vector<std::string> lattice_roles_of(const std::string& name, const Json& a
   if (name == kBiotSavart) return {"vector_potential", "magnetic"};
   if (name == kReadPoints) return {"values"};
   if (name == kStreamlines) return {"paths", "line", "magnitude"};
+  if (name == kTetrahedra) return {"mesh", "tissue", "quality"};
   return {};
 }
 }  // namespace
@@ -965,6 +1024,7 @@ Json derived_ids(const std::string& name, const Json& a) {
   if (name == kBiotSavart) return derived(name, a, {"current"}, biot_savart_parameters(a));
   if (name == kReadPoints) return derived(name, a, {"field", "points"}, read_points_parameters(a));
   if (name == kStreamlines) return derived(name, a, {"field", "seeds"}, streamlines_parameters(a));
+  if (name == kTetrahedra) return derived_lists(name, a, {"volume"}, {"surfaces"}, tetrahedra_parameters(a));
   throw std::invalid_argument(name + " is no lattice make");
 }
 }  // namespace
@@ -995,6 +1055,7 @@ Made lattice_make(const std::string& name, const Object& object, const Json& a) 
   if (name == kBiotSavart) return biot_savart_make(object, a);
   if (name == kReadPoints) return read_points_make(object, a);
   if (name == kStreamlines) return streamlines_make(object, a);
+  if (name == kTetrahedra) return tetrahedra_make(object, a);
   throw std::invalid_argument(name + " is no lattice make");
 }
 

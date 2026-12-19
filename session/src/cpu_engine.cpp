@@ -108,7 +108,20 @@ Index block_of(Index row_values, std::size_t value_bytes, std::size_t bytes = st
   return std::clamp<Index>(static_cast<Index>(bytes / (std::max<Index>(1, row_values) * value_bytes)), 16, 4096);
 }
 
-std::int64_t cells_of(const Json& manifold, int rank = 0) {
+std::string bidegree_key(const Json& bidegree) {   // a bidegree's ranks joined by ',' (the cell key: "3,1")
+  std::string key;
+  for (const auto& r : bidegree) key += (key.empty() ? "" : ",") + std::to_string(r.get<int>());
+  return key;
+}
+std::vector<int> bidegree_of_field(const Json& field) {
+  std::vector<int> b;
+  if (field.contains("bidegree") && field["bidegree"].is_array())
+    for (const auto& r : field["bidegree"]) b.push_back(r.get<int>());
+  return b;
+}
+std::int64_t cells_of(const Json& manifold, int rank = 0, const Json& bidegree = Json()) {
+  if (bidegree.is_array() && !bidegree.empty())   // a product's cells of one bidegree: the manifold's count of them (check_fits: recorded)
+    return manifold.at("bidegrees").at(bidegree_key(bidegree)).get<std::int64_t>();
   if (manifold.at("kind") == "lattice") {
     std::int64_t n = 1;
     for (const auto& d : manifold.at("shape")) n *= d.get<std::int64_t>();
@@ -118,7 +131,7 @@ std::int64_t cells_of(const Json& manifold, int rank = 0) {
   return manifold.at("cells").at(static_cast<std::size_t>(rank)).get<std::int64_t>();   // checked by check_fits: recorded
 }
 // a field's count of cells: its manifold's cells of the field's rank
-std::int64_t cells_of_field(const Json& field) { return cells_of(field.at("manifold"), field.value("rank", 0)); }
+std::int64_t cells_of_field(const Json& field) { return cells_of(field.at("manifold"), field.value("rank", 0), field.value("bidegree", Json())); }
 
 // a variable of an expression that names a field its step reads (an input that is no array of the document's positions), not a coordinate
 bool is_field_variable(const Json& inputs, const std::string& variable) { return variable != "positions" && inputs.contains(variable); }
@@ -969,13 +982,14 @@ std::map<std::string, std::shared_ptr<cl::Instance>> run(const Composition& comp
     auto& v = field_values(id);
     const std::int64_t cells = cells_of_field(f), channels = f.at("channels");
     const std::string name = f.value("name", id);
+    const std::vector<int> bidegree = bidegree_of_field(f);   // a product's cells above rank 3 (or of one bidegree): named by it, the rank their sum
     if (binary.count(id)) {   // a threshold's output: the selection of the cells it keeps (any channel's 1)
       std::vector<std::int64_t> kept;
       for (std::int64_t c = 0; c < cells; ++c)
         for (std::int64_t ch = 0; ch < channels; ++ch)
           if (v[static_cast<std::size_t>(c * channels + ch)] != 0) { kept.push_back(c); break; }
       const std::int64_t k = static_cast<std::int64_t>(kept.size());
-      held[id] = cl::Selection::cells(on, cl::memory_source(std::move(kept), {k}), f.value("rank", 0), name, id);
+      held[id] = cl::Selection::cells(on, cl::memory_source(std::move(kept), {k}), bidegree.empty() ? f.value("rank", 0) : 0, name, id, bidegree);
       continue;
     }
     if (labelled.count(id)) {   // an expression declared a labelling: its values are the integer codes (-1: none)
@@ -984,7 +998,7 @@ std::map<std::string, std::shared_ptr<cl::Instance>> run(const Composition& comp
         if (!std::isfinite(static_cast<double>(v[k]))) throw std::invalid_argument("the labelling '" + name + "': its formula gave a value that is no code (" + std::to_string(static_cast<double>(v[k])) + " at cell " + std::to_string(k) + ")");
         codes[k] = static_cast<std::int32_t>(std::lround(static_cast<double>(v[k])));
       }
-      held[id] = cl::Field::labelling(on, cl::memory_source(std::move(codes), {cells}), {}, f.value("rank", 0), name, id);
+      held[id] = cl::Field::labelling(on, cl::memory_source(std::move(codes), {cells}), {}, bidegree.empty() ? f.value("rank", 0) : 0, name, id, bidegree);
       continue;
     }
     std::vector<float> f32;
@@ -993,7 +1007,7 @@ std::map<std::string, std::shared_ptr<cl::Instance>> run(const Composition& comp
     f32.resize(static_cast<std::size_t>(cells * channels));
     std::vector<std::int64_t> shape{cells};
     if (channels > 1) shape.push_back(channels);
-    held[id] = cl::Field::made(on, cl::memory_source(std::move(f32), shape), name, f.value("value_type", std::string("scalar")), f.value("unit", std::string()), id, f.value("rank", 0));
+    held[id] = cl::Field::made(on, cl::memory_source(std::move(f32), shape), name, f.value("value_type", std::string("scalar")), f.value("unit", std::string()), id, bidegree.empty() ? f.value("rank", 0) : 0, bidegree);
   }
   return held;
 }

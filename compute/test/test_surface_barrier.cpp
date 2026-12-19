@@ -244,6 +244,18 @@ void flow_toward_targets() {
     const auto k = sb::flowToward(start.V, start.F, target, capped);
     CHECK(!k.settled && k.steps == 2);
     CHECK(k.gridSeconds > 0 && k.pairSeconds > 0);
+    // THE STALL STOP (off by default): the count of vertices at their target stays at the white's from the first step, so it ends after stallSteps steps without
+    // improvement, unsettled and stalled; off it never reports a stall
+    CHECK(!r.stalled && !k.stalled);
+    sb::Flow stall = flow;
+    stall.stallSteps = 2;
+    const auto s = sb::flowToward(start.V, start.F, target, stall);
+    CHECK(s.stalled && !s.settled && s.steps == 2);
+    sb::Flow badStall = flow;
+    badStall.stallSteps = -1;
+    bool refusedStall = false;
+    try { sb::flowToward(start.V, start.F, target, badStall); } catch (const std::invalid_argument&) { refusedStall = true; }
+    CHECK(refusedStall);
     sb::Flow bad = flow;
     bad.moveTolerance = 0;
     bool refused = false;

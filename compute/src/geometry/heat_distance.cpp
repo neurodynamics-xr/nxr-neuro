@@ -11,6 +11,9 @@
 #include <Eigen/Dense>
 #include <Eigen/SparseCholesky>
 
+#include "nxr/core/parallel.h"
+#include "nxr/linear_algebra/pcg.h"
+
 
 namespace nxr::geometry::heat_distance {
 
@@ -405,15 +408,39 @@ struct Solver::Impl {
   Boundary boundary = Boundary::neumann;
   Eigen::SimplicialLLT<Sparse> heatNeumann, heatDirichlet;
   Eigen::SimplicialLLT<Sparse> poisson;
+  SolveOptions solve;                          // iterative: the matrices and their incomplete factors stand in for the three factors above
+  Sparse heatNeumannMatrix, heatDirichletMatrix, poissonMatrix;
+  optimisation::PcgPreconditioner heatNeumannIc, heatDirichletIc, poissonIc;
   std::vector<std::int32_t> interior;          // the 0-cells off the boundary (the Dirichlet system's unknowns)
   std::vector<std::int32_t> interiorIndex;     // [n0] its row in the Dirichlet system, -1 on the boundary
   std::vector<std::int32_t> piece;             // [n0] the connected piece of each 0-cell
   Eigen::VectorXd pointWeights;                // [components Q] each component's row weighted by its point's measure
 };
 
-Solver::Solver(HeatComplex complex, double timeCoefficient, Boundary boundary, Mass mass) : impl_(std::make_unique<Impl>()) {
+const char* solveMethodName(SolveOptions::Method method) { return method == SolveOptions::Method::iterative ? "iterative" : "factor"; }
+SolveOptions::Method solveMethodOf(const std::string& name) {
+  if (name == "factor") return SolveOptions::Method::factor;
+  if (name == "iterative") return SolveOptions::Method::iterative;
+  throw std::invalid_argument("heat distance: the solve method '" + name + "' is not factor or iterative");
+}
+
+Solver::Solver(HeatComplex complex, double timeCoefficient, Boundary boundary, Mass mass, SolveOptions solve) : impl_(std::make_unique<Impl>()) {
   if (!(timeCoefficient > 0) || !std::isfinite(timeCoefficient)) throw std::invalid_argument("heat distance: the time coefficient is not above 0");
+  if (solve.method == SolveOptions::Method::iterative && (!(solve.tolerance > 0) || !std::isfinite(solve.tolerance) || solve.maxIterations < 1))
+    throw std::invalid_argument("heat distance: the iterative solve needs a tolerance above 0 and at least one iteration");
   Impl& I = *impl_;
+  I.solve = solve;
+  const bool iterative = solve.method == SolveOptions::Method::iterative;
+  // the factored path factors; the iterative one keeps the matrix and builds its incomplete Cholesky preconditioner (no fill)
+  auto prepare = [&](const Sparse& matrix, Eigen::SimplicialLLT<Sparse>& factor, Sparse& kept, optimisation::PcgPreconditioner& ic, const char* what) {
+    if (iterative) {
+      kept = matrix;
+      ic.build(kept, optimisation::PcgOptions::Preconditioner::IncompleteCholesky);
+    } else {
+      factor.compute(matrix);
+      if (factor.info() != Eigen::Success) throw std::runtime_error(what);
+    }
+  };
   I.complex = std::move(complex);
   I.boundary = boundary;
   I.time = timeCoefficient * I.complex.meanEdgeLength * I.complex.meanEdgeLength;
@@ -425,9 +452,7 @@ Solver::Solver(HeatComplex complex, double timeCoefficient, Boundary boundary, M
   const auto n = I.complex.vertices();
   const bool dirichlet = boundary != Boundary::neumann && !I.complex.boundary.empty();
   if (boundary != Boundary::dirichlet || !dirichlet) {
-    I.heatNeumann.compute(A);
-    if (I.heatNeumann.info() != Eigen::Success)
-      throw std::runtime_error("heat distance: the heat operator M + t L does not factor (its mass is not positive definite on this complex)");
+    prepare(A, I.heatNeumann, I.heatNeumannMatrix, I.heatNeumannIc, "heat distance: the heat operator M + t L does not factor (its mass is not positive definite on this complex)");
   }
   if (dirichlet) {
     I.interiorIndex.assign(static_cast<std::size_t>(n), -1);
@@ -450,16 +475,14 @@ Solver::Solver(HeatComplex complex, double timeCoefficient, Boundary boundary, M
     Sparse Aii(ni, ni);
     Aii.setFromTriplets(ii.begin(), ii.end());
     if (ni > 0) {
-      I.heatDirichlet.compute(Aii);
-      if (I.heatDirichlet.info() != Eigen::Success) throw std::runtime_error("heat distance: the Dirichlet heat operator does not factor");
+      prepare(Aii, I.heatDirichlet, I.heatDirichletMatrix, I.heatDirichletIc, "heat distance: the Dirichlet heat operator does not factor");
     }
   }
   // the Poisson step: L + eps I (L is singular on each piece's constants; the divergence has no constant part), eps = 1e-8 as every Laplacian factor of
   // the toolbox (exterior_calculus/factorization.h)
   Sparse identity(n, n);
   identity.setIdentity();
-  I.poisson.compute(I.complex.stiffness + 1e-8 * identity);
-  if (I.poisson.info() != Eigen::Success) throw std::runtime_error("heat distance: the Laplacian does not factor");
+  prepare(I.complex.stiffness + 1e-8 * identity, I.poisson, I.poissonMatrix, I.poissonIc, "heat distance: the Laplacian does not factor");
   I.piece = components(I.complex.stiffness);
   I.pointWeights = componentWeights(I.complex.gradient);
 }
@@ -471,14 +494,38 @@ std::int64_t Solver::vertices() const { return impl_->complex.vertices(); }
 double Solver::time() const { return impl_->time; }
 std::int64_t Solver::factorNonZeros() const {
   const Impl& I = *impl_;
+  if (I.solve.method == SolveOptions::Method::iterative) return I.poissonIc.nonZeros() + I.heatNeumannIc.nonZeros() + I.heatDirichletIc.nonZeros();
   std::int64_t nnz = I.poisson.matrixL().nestedExpression().nonZeros();
   if (I.heatNeumann.rows() > 0) nnz += I.heatNeumann.matrixL().nestedExpression().nonZeros();
   if (I.heatDirichlet.rows() > 0) nnz += I.heatDirichlet.matrixL().nestedExpression().nonZeros();
   return nnz;
 }
 
-Eigen::MatrixXd Solver::distances(const std::vector<std::vector<std::int32_t>>& sourceSets) const {
+Eigen::MatrixXd Solver::distances(const std::vector<std::vector<std::int32_t>>& sourceSets, SolveReport* report) const {
   const Impl& I = *impl_;
+  SolveReport done;
+  // every column of `rhs` solved: back-substitution on the factor, or the preconditioned conjugate gradients, the columns apart on the workers (each writes its own column)
+  auto solveColumns = [&](const Eigen::SimplicialLLT<Sparse>& factor, const Sparse& matrix, const optimisation::PcgPreconditioner& ic, const Eigen::MatrixXd& rhs) -> Eigen::MatrixXd {
+    if (I.solve.method == SolveOptions::Method::factor) return factor.solve(rhs);
+    Eigen::MatrixXd x(rhs.rows(), rhs.cols());
+    std::vector<optimisation::PcgInfo> info(static_cast<std::size_t>(rhs.cols()));
+    optimisation::PcgOptions options;
+    options.tolerance = I.solve.tolerance;
+    options.maxIterations = I.solve.maxIterations;
+    options.preconditioner = optimisation::PcgOptions::Preconditioner::IncompleteCholesky;
+    core::forRanges(rhs.cols(), core::processThreads(), [&](std::int64_t begin, std::int64_t end) {
+      for (std::int64_t s = begin; s < end; ++s)
+        x.col(s) = optimisation::pcg(matrix, rhs.col(s), Eigen::VectorXd(), ic, options, &info[static_cast<std::size_t>(s)]);
+    });
+    for (const auto& i : info) {
+      if (!i.converged)
+        throw std::runtime_error("heat distance: the iterative solve did not reach the tolerance " + std::to_string(I.solve.tolerance) + " in " + std::to_string(I.solve.maxIterations) +
+                                 " iterations (residual " + std::to_string(i.residual) + ")");
+      done.iterations += i.iterations;
+      done.worstResidual = std::max(done.worstResidual, i.residual);
+    }
+    return x;
+  };
   const auto n = I.complex.vertices();
   const auto S = static_cast<Eigen::Index>(sourceSets.size());
   Eigen::MatrixXd delta = Eigen::MatrixXd::Zero(n, S);
@@ -494,13 +541,13 @@ Eigen::MatrixXd Solver::distances(const std::vector<std::vector<std::int32_t>>& 
   // 1. heat: every source set in one batched back-substitution
   const bool dirichlet = I.boundary != Boundary::neumann && !I.interiorIndex.empty();
   Eigen::MatrixXd u;
-  if (!dirichlet || I.boundary == Boundary::average) u = I.heatNeumann.solve(delta);
+  if (!dirichlet || I.boundary == Boundary::average) u = solveColumns(I.heatNeumann, I.heatNeumannMatrix, I.heatNeumannIc, delta);
   if (dirichlet) {   // u = 0 on the boundary's 0-cells: the interior solved alone (a source on the boundary contributes nothing: its solution is 0)
     Eigen::MatrixXd ud = Eigen::MatrixXd::Zero(n, S);
     if (!I.interior.empty()) {
       Eigen::MatrixXd rhs(static_cast<Eigen::Index>(I.interior.size()), S);
       for (std::size_t r = 0; r < I.interior.size(); ++r) rhs.row(static_cast<Eigen::Index>(r)) = delta.row(I.interior[r]);
-      const Eigen::MatrixXd ui = I.heatDirichlet.solve(rhs);
+      const Eigen::MatrixXd ui = solveColumns(I.heatDirichlet, I.heatDirichletMatrix, I.heatDirichletIc, rhs);
       for (std::size_t r = 0; r < I.interior.size(); ++r) ud.row(I.interior[r]) = ui.row(static_cast<Eigen::Index>(r));
     }
     u = I.boundary == Boundary::average ? Eigen::MatrixXd(0.5 * (u + ud)) : ud;
@@ -518,7 +565,7 @@ Eigen::MatrixXd Solver::distances(const std::vector<std::vector<std::int32_t>>& 
   X.array().colwise() *= I.pointWeights.array();
   // 3. the integrated divergence and the Poisson solve
   const Eigen::MatrixXd divergence = I.complex.gradient.gradient.transpose() * X;
-  Eigen::MatrixXd phi = I.poisson.solve(divergence);
+  Eigen::MatrixXd phi = solveColumns(I.poisson, I.poissonMatrix, I.poissonIc, divergence);
   // the shift: the mean over each piece's sources is 0; a piece with none is +inf
   const double inf = std::numeric_limits<double>::infinity();
   for (Eigen::Index s = 0; s < S; ++s) {
@@ -538,6 +585,7 @@ Eigen::MatrixXd Solver::distances(const std::vector<std::vector<std::int32_t>>& 
       phi(v, s) = it == sums.end() ? inf : phi(v, s) - it->second.first / it->second.second;
     }
   }
+  if (report) *report = done;
   return phi;
 }
 

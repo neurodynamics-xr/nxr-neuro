@@ -33,6 +33,7 @@
     "errors.mjs",
     "errors.d.ts",
     "web.mjs",
+    "http.mjs",
     "web.d.ts",
     "nxr_session.mjs",
     "nxr_session.wasm",

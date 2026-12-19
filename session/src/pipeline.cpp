@@ -107,7 +107,7 @@ Objects intrinsic(const Objects& in, const Json& with, const std::map<std::strin
 
   Objects out;
   const auto triangulation = cl::Manifold::surface(positions, cl::memory_source(cx.faces, {nF, 3}), name, nullptr, Json(),
-                                                   cs.is_object() && cs.contains("name") ? cs : Json(), ids.at("triangulation"), cl::memory_source(cx.edges, {nE, 2}));
+                                                   cs.is_object() && cs.contains("name") ? cs : Json(), ids.at("triangulation"), cl::memory_source(cx.edges, {nE, 2}), Json(), true);
   out["triangulation"] = triangulation;
   out["d0"] = sparse(triangulation, hd.d0, name + "_d0", "0", "1", ids.at("d0"));
   out["d1"] = sparse(triangulation, hd.d1, name + "_d1", "1", "2", ids.at("d1"));
@@ -199,10 +199,20 @@ Realisation product_node(const std::string& library_id, const std::string& make)
   r.run_ordered = [make](const Objects& in, const Json& with, const std::vector<std::pair<std::string, std::string>>& outs) {
     Json a = with.is_object() ? with : Json::object();
     std::map<std::string, std::shared_ptr<cl::Instance>> by_id;
+    std::map<std::string, std::map<std::size_t, std::string>> listed;   // a list port's elements, wired `<port>.<index>`, by index
     for (const auto& [port, object] : in) {
       if (!object) continue;
-      a[port] = object->id();
       by_id[object->id()] = object;
+      const auto dot = port.rfind('.');
+      if (dot != std::string::npos && dot + 1 < port.size() && port.find_first_not_of("0123456789", dot + 1) == std::string::npos)
+        listed[port.substr(0, dot)][static_cast<std::size_t>(std::stoul(port.substr(dot + 1)))] = object->id();
+      else
+        a[port] = object->id();
+    }
+    for (const auto& [port, elements] : listed) {   // the list, in the order of its indices
+      Json ids = Json::array();
+      for (const auto& [index, id] : elements) ids.push_back(id);
+      a[port] = std::move(ids);
     }
     const std::vector<std::string> roles = makes::product_roles(make, a);
     Json made = Json::object();
@@ -349,6 +359,7 @@ const std::map<std::string, Realisation>& realisations() {
       {"geometry.product_near_diagonal", product_node("L-M42", "near_diagonal")},
       {"geometry.product_gain", product_node("L-E15", "product_gain")},
       {"geometry.product_laplacian", product_node("L-E13", "product_laplacian")},
+      {"geometry.product_complex", product_node("L-M40", "product_complex")},
   };
   return r;
 }

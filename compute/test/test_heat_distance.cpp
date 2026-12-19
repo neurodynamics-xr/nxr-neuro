@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <limits>
 #include <random>
+#include <string>
 
 #include <Eigen/Dense>
 
@@ -28,6 +29,12 @@
 #include "geometrycentral/surface/manifold_surface_mesh.h"
 #include "geometrycentral/surface/vertex_position_geometry.h"
 
+#ifndef ITERATIVE_TOLERANCE
+#define ITERATIVE_TOLERANCE 1e-12
+#endif
+#ifndef ITERATIVE_AGREEMENT
+#define ITERATIVE_AGREEMENT 1e-5
+#endif
 namespace hd = nxr::geometry::heat_distance;
 namespace vc = nxr::geometry::volume;
 using Clock = std::chrono::steady_clock;
@@ -371,6 +378,56 @@ int main() {
     refused = false;
     try { hd::Solver(hd::fromVolume(one, hd::Metric::whitney), 1.0, hd::Boundary::neumann, hd::Mass::consistent).distances({{}}); } catch (const std::invalid_argument&) { refused = true; }
     CHECK(refused);
+  }
+  // ── 8. the iterative solve (conjugate gradients, incomplete Cholesky) against the factored one, on a surface, a tetrahedral volume and a prism shell, both metrics ──
+  {
+    hd::SolveOptions iterative;
+    iterative.method = hd::SolveOptions::Method::iterative;
+    iterative.tolerance = ITERATIVE_TOLERANCE;
+    iterative.maxIterations = 2000;
+    auto compare = [&](const char* name, const hd::HeatComplex& complex, hd::Boundary boundary, hd::Mass mass, const std::vector<std::vector<std::int32_t>>& sets) {
+      hd::Solver factored(complex, 1.0, boundary, mass);
+      hd::Solver conjugate(complex, 1.0, boundary, mass, iterative);
+      hd::SolveReport report;
+      const Eigen::MatrixXd a = factored.distances(sets), b = conjugate.distances(sets, &report);
+      double worst = 0, scale = 0;
+      for (Eigen::Index k = 0; k < a.size(); ++k)
+        if (std::isfinite(a.data()[k])) { worst = std::max(worst, std::abs(a.data()[k] - b.data()[k])); scale = std::max(scale, a.data()[k]); }
+      std::printf("iterative %s: max |iterative - factor| %.3e of a largest distance %.3f; %lld iterations over %zu sets, worst residual %.2e; incomplete factors %lld nonzeros against %lld\n",
+                  name, worst, scale, static_cast<long long>(report.iterations), sets.size(), report.worstResidual, static_cast<long long>(conjugate.factorNonZeros()),
+                  static_cast<long long>(factored.factorNonZeros()));
+      CHECK(worst <= ITERATIVE_AGREEMENT * scale);
+      CHECK(report.worstResidual <= iterative.tolerance);
+    };
+    const Mesh s = icosphere(3);
+    const auto surface = nxr::geometry::surfaceArrays(s.V.data(), s.nV(), s.F.data(), s.nF());
+    compare("sphere (surface, cotangent)", hd::fromSurface(surface, false), hd::Boundary::neumann, hd::Mass::lumped, {{0}, {100, 200}});
+    const vc::VolumeComplex cube = kuhnCube(8);
+    for (const hd::Metric metric : {hd::Metric::circumcentric, hd::Metric::whitney})
+      compare((std::string("Kuhn cube 8 (") + hd::metricName(metric) + ")").c_str(), hd::fromVolume(cube, metric), hd::Boundary::neumann,
+              metric == hd::Metric::whitney ? hd::Mass::consistent : hd::Mass::lumped, {{0}, {static_cast<std::int32_t>(cube.count(0) / 2)}});
+    const Mesh t = icosphere(2);
+    vc::Positions inner(t.nV(), 3), outer(t.nV(), 3);
+    for (int v = 0; v < t.nV(); ++v) {
+      inner.row(v) << t.V[3 * v], t.V[3 * v + 1], t.V[3 * v + 2];
+      outer.row(v) = 1.25 * inner.row(v);
+    }
+    const vc::VolumeComplex shell = vc::prismLayer(inner, outer, t.F, 3);
+    for (const hd::Metric metric : {hd::Metric::circumcentric, hd::Metric::whitney})
+      compare((std::string("prism shell (") + hd::metricName(metric) + ")").c_str(), hd::fromVolume(shell, metric), hd::Boundary::neumann, hd::Mass::consistent, {{0}, {5}});
+    // a solve that cannot reach its tolerance is refused, never returned; the options are checked
+    hd::SolveOptions few = iterative;
+    few.maxIterations = 1;
+    bool refused = false;
+    try { hd::Solver(hd::fromVolume(cube, hd::Metric::circumcentric), 1.0, hd::Boundary::neumann, hd::Mass::lumped, few).distances({{0}}); } catch (const std::runtime_error&) { refused = true; }
+    CHECK(refused);
+    refused = false;
+    few.tolerance = 0;
+    try { hd::Solver(hd::fromVolume(cube, hd::Metric::circumcentric), 1.0, hd::Boundary::neumann, hd::Mass::lumped, few); } catch (const std::invalid_argument&) { refused = true; }
+    CHECK(refused);
+    refused = false;
+    try { hd::solveMethodOf("cholmod"); } catch (const std::invalid_argument&) { refused = true; }
+    CHECK(refused && hd::solveMethodOf("iterative") == hd::SolveOptions::Method::iterative && std::string(hd::solveMethodName(hd::SolveOptions::Method::factor)) == "factor");
   }
   return nxrtest::finish("test_heat_distance");
 }

@@ -2,6 +2,7 @@
 #include "nxr/io/classes/object_file.h"
 
 #include <algorithm>
+#include <fstream>
 #include <mutex>
 #include <set>
 
@@ -92,10 +93,28 @@ std::map<std::string, std::weak_ptr<Node>>& opened_files() {
   return m;
 }
 
+// what an object names, each under the key its file records it by: a field's or selection's manifold, an operator's two ends, a product manifold's factors
+// (`factor0`, `factor1`, ... in order: they are manifolds that are object files of their own, as a field's manifold is)
+std::vector<std::pair<std::string, std::shared_ptr<Node>>> named_by(const Node& o, const std::string& cls);
+
 std::shared_ptr<Instance> related_of(const Node& o, const std::string& relation) {
   const Related r = o.relation(relation == "from" ? "from_manifold" : relation == "to" ? "to_manifold" : relation);
   if (const auto* m = std::get_if<std::shared_ptr<Manifold>>(&r)) return *m;
   return nullptr;
+}
+
+std::vector<std::pair<std::string, std::shared_ptr<Node>>> named_by(const Node& o, const std::string& cls) {
+  std::vector<std::pair<std::string, std::shared_ptr<Node>>> out;
+  if (const auto* m = dynamic_cast<const Manifold*>(&o)) {
+    if (const auto by = m->made_by()) {
+      std::size_t k = 0;
+      for (const auto& f : by->of) out.emplace_back("factor" + std::to_string(k++), f);
+    }
+    return out;
+  }
+  for (const auto& rel : relations_of(cls))
+    if (const auto target = std::dynamic_pointer_cast<Node>(related_of(o, rel))) out.emplace_back(rel, target);
+  return out;
 }
 
 // the content hashes of objects saved or opened as files in this process, by id (an object never changes, so neither does its hash)
@@ -126,8 +145,7 @@ std::string hash_of(const Node& o) {
   if (const auto h = known_hash(o.id())) return *h;
   const Json d = description_of(o);
   Json references = Json::object();
-  for (const auto& rel : relations_of(schema::table_of(o.class_of())))
-    if (const auto target = std::dynamic_pointer_cast<Node>(related_of(o, rel))) references[rel] = Json{{"id", target->id()}, {"content_hash", hash_of(*target)}};
+  for (const auto& [rel, target] : named_by(o, schema::table_of(o.class_of()))) references[rel] = Json{{"id", target->id()}, {"content_hash", hash_of(*target)}};
   Json digests = Json::object();
   for (const auto& [name, meta] : Items(member(d, "arrays"))) {
     const auto src = o.array(name);
@@ -200,13 +218,33 @@ ObjectRecord object_record_from_json(const Json& j) {
   return r;
 }
 
-Json save_object(const Node& o, const fs::path& path, const SaveOptions& opt) {
+static Json save_object_file(const Node& o, const fs::path& path, const SaveOptions& opt);
+
+// REPLACE: the object is written beside the old file first (the object may be one opened from that very file, whose arrays are still to be read), and the
+// new file takes its place only when it is complete; a refusal or a failure leaves the old file as it was
+static Json replace_object_file(const Node& o, const fs::path& path, const SaveOptions& opt) {
+  fs::path beside = path;
+  beside += ".replacing";
+  fs::remove_all(beside);
+  SaveOptions inner = opt;
+  inner.replace = false;
+  Json attributes;
+  try {
+    attributes = save_object_file(o, beside, inner);
+  } catch (...) {
+    fs::remove_all(beside);
+    throw;
+  }
+  fs::remove_all(path);
+  fs::rename(beside, path);
+  return attributes;
+}
+
+static Json save_object_file(const Node& o, const fs::path& path, const SaveOptions& opt) {
   const std::string cls = schema::table_of(o.class_of());
-  if (const auto* m = dynamic_cast<const Manifold*>(&o); m && m->made_by())
-    throw Error(code::invalid_argument, "'" + o.name() + "' is made by a product: its object file names its factors, which is not built yet");
   if (fs::exists(path)) {
     if (!opt.replace) throw Error(code::invalid_argument, path.string() + " exists: give `replace` to write over it");
-    fs::remove_all(path);
+    return replace_object_file(o, path, opt);
   }
   const Json description = description_of(o);
 
@@ -215,9 +253,7 @@ Json save_object(const Node& o, const fs::path& path, const SaveOptions& opt) {
   std::set<std::string> theirs;   // the ids of the records those files hold
   std::map<std::string, std::string> embedded_at;   // id -> the child key it is embedded at
   fs::create_directories(path);
-  for (const auto& rel : relations_of(cls)) {
-    const auto target = std::dynamic_pointer_cast<Node>(related_of(o, rel));
-    if (!target) continue;
+  for (const auto& [rel, target] : named_by(o, cls)) {
     for (const auto& r : records_for(target->id())) theirs.insert(r.id());
     for (const auto& r : placement_records(target->id())) theirs.insert(r.id());
     std::string at, hash;
@@ -226,7 +262,7 @@ Json save_object(const Node& o, const fs::path& path, const SaveOptions& opt) {
         at = known->second;
       } else {
         at = rel;
-        save_object(*target, path / at, SaveOptions{});
+        save_object_file(*target, path / at, SaveOptions{});
         embedded_at[target->id()] = at;
       }
     }
@@ -286,6 +322,29 @@ Json save_object(const Node& o, const fs::path& path, const SaveOptions& opt) {
                   {"arrays", digests}};
   store.set("zarr.json", group_document(Json{{kAttributes, attributes}}).dump(1));   // last: a reader never sees attributes naming arrays not written
   remember_hash(o.id(), attributes["content_hash"].get<std::string>());
+  return attributes;
+}
+
+std::vector<std::string> object_file_names(const fs::path& folder) {
+  std::vector<std::string> names;
+  for (const auto& e : fs::directory_iterator(folder))
+    if (e.is_directory() && fs::is_regular_file(e.path() / "zarr.json")) names.push_back(e.path().filename().string());
+  std::sort(names.begin(), names.end());
+  return names;
+}
+
+void write_folder_index(const fs::path& folder) {
+  Json entries = Json::array();
+  for (const auto& n : object_file_names(folder)) entries.push_back(Json{{"name", n}, {"kind", "directory"}});
+  const Json index{{"format", kFolderIndexFormat}, {"format_version", 1}, {"entries", entries}};
+  std::ofstream out(folder / kFolderIndexFile, std::ios::binary | std::ios::trunc);
+  if (!out) throw Error(code::io, (folder / kFolderIndexFile).string() + ": cannot be written");
+  out << index.dump(1);
+}
+
+Json save_object(const Node& object, const fs::path& path, const SaveOptions& options) {
+  Json attributes = save_object_file(object, path, options);
+  write_folder_index(path.has_parent_path() ? path.parent_path() : fs::path("."));   // the listing a read-only store over HTTP has (a static file)
   return attributes;
 }
 

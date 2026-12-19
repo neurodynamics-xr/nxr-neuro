@@ -60,6 +60,20 @@ int main() {
     EXPECT(refuses([&] { goodChannelsOfType(types, three, "EEG"); }), "fewer than four good channels of the type are refused");
     EXPECT(refuses([&] { goodChannelsOfType(types, std::vector<std::string>(11, "good"), "MEG"); }), "types and qualities of different lengths are refused");
   }
+  // good_channels: the good channels of the types asked (the node meeg.good_channels' rule: several types, none is every type, no quality is every channel good)
+  {
+    using nxr::meeg::goodChannels;
+    const std::vector<std::string> types = {"MEG", "MEG GRAD", "EEG", "EOG", "MEG REF", "EEG"};
+    std::vector<std::string> quality(types.size(), "good");
+    quality[1] = "bad";
+    EXPECT((goodChannels(types, quality, {"MEG", "MEG GRAD", "EEG"}) == std::vector<std::int32_t>{0, 2, 5}), "the good channels of the types asked, a bad one left out");
+    EXPECT((goodChannels(types, quality, {"EEG"}) == std::vector<std::int32_t>{2, 5}), "one type");
+    EXPECT((goodChannels(types, quality, {}) == std::vector<std::int32_t>{0, 2, 3, 4, 5}), "no types asked: every type");
+    EXPECT((goodChannels(types, {}, {"EEG"}) == std::vector<std::int32_t>{2, 5}), "no quality: every channel good");
+    EXPECT(refuses([&] { goodChannels(types, quality, {"SEEG"}); }), "no good channel of the types asked is refused");
+    EXPECT(refuses([&] { goodChannels(types, std::vector<std::string>(5, "good"), {"EEG"}); }), "types and qualities of different lengths are refused");
+    EXPECT(refuses([&] { goodChannels({}, {}, {}); }), "no channel is refused");
+  }
   std::cout << (fails ? "FAILED " : "OK ") << fails << "\n";
   return fails ? 1 : 0;
 }

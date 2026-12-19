@@ -19,6 +19,7 @@ target_sources(nxr_compute PRIVATE
   src/geometry/intrinsic_surface.cpp
   src/geometry/lattice.cpp
   src/geometry/lattice_fill.cpp
+  src/geometry/lattice_tetrahedra.cpp
   src/geometry/lattice_spectrum.cpp
   src/geometry/lattice_pointwise.cpp
   src/geometry/lattice_sheets.cpp
@@ -30,6 +31,7 @@ target_sources(nxr_compute PRIVATE
   src/geometry/parametrization.cpp
   src/geometry/cell_domains.cpp
   src/geometry/point_set_mesh.cpp
+  src/geometry/point_transform.cpp
   src/geometry/query_measure.cpp
   src/geometry/regions.cpp
   src/geometry/riesz.cpp
@@ -154,6 +156,9 @@ if(NOT EMSCRIPTEN AND NXR_COMPUTE_BUILD_TESTS)
   add_executable(test_point_set_mesh test/test_point_set_mesh.cpp)
   target_link_libraries(test_point_set_mesh PRIVATE nxr_compute)
   add_test(NAME test_point_set_mesh COMMAND test_point_set_mesh)
+  add_executable(test_point_transform test/test_point_transform.cpp)
+  target_link_libraries(test_point_transform PRIVATE nxr_compute)
+  add_test(NAME test_point_transform COMMAND test_point_transform)
   add_executable(test_glue test/test_glue.cpp)
   target_link_libraries(test_glue PRIVATE nxr_compute)
   target_compile_definitions(test_glue PRIVATE NXR_TEST_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/golden")

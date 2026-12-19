@@ -28,6 +28,23 @@ using nxr::io::Error;
 using nxr::io::Json;
 namespace code = nxr::io::code;
 
+CellKey parse_cell_key(const std::string& key) {
+  CellKey k;
+  std::size_t at = 0;
+  while (at <= key.size()) {
+    const std::size_t comma = key.find(',', at);
+    k.bidegree.push_back(std::stoi(key.substr(at, comma == std::string::npos ? std::string::npos : comma - at)));
+    if (comma == std::string::npos) break;
+    at = comma + 1;
+  }
+  if (k.bidegree.size() == 1) {
+    k.rank = k.bidegree.front();
+    k.bidegree.clear();
+  } else {
+    for (const int r : k.bidegree) k.rank += r;
+  }
+  return k;
+}
 namespace {
 
 template <class T>
@@ -85,11 +102,11 @@ sel::Selection value_of(const cl::Selection& s) {
   throw Error(code::invalid_argument, "'" + s.name() + "' is a " + type + " selection: the algebra takes cells (indices) or spans on a line; pick a labelling's members as cells first");
 }
 
-std::shared_ptr<cl::Selection> made_of(const sel::Selection& v, const std::shared_ptr<cl::Manifold>& on, int rank, const std::string& name) {
+std::shared_ptr<cl::Selection> made_of(const sel::Selection& v, const std::shared_ptr<cl::Manifold>& on, const CellKey& key, const std::string& name) {
   if (v.type == sel::Type::indices) {
     std::vector<std::int64_t> cells(v.indices.begin(), v.indices.end());
     const auto n = static_cast<std::int64_t>(cells.size());
-    return cl::Selection::cells(on, cl::memory_source(std::move(cells), {n}), rank, name);
+    return cl::Selection::cells(on, cl::memory_source(std::move(cells), {n}), key.bidegree.empty() ? key.rank : 0, name, "", key.bidegree);
   }
   std::vector<double> spans;
   auto add = [&](const sel::Selection& m) {
@@ -120,7 +137,7 @@ std::shared_ptr<cl::Selection> combine(const std::shared_ptr<cl::Selection>& a, 
   } catch (const std::invalid_argument& e) {
     throw Error(code::invalid_argument, e.what());
   }
-  return made_of(v, on, std::stoi(ra), name.empty() ? a->name() + " " + sign + " " + b->name() : name);
+  return made_of(v, on, parse_cell_key(ra), name.empty() ? a->name() + " " + sign + " " + b->name() : name);
 }
 
 nxr::operators::Space space_of(const cl::Operator& op, const std::string& which, std::int64_t size) {

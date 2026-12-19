@@ -90,7 +90,8 @@ void coefficients_into(Json& type, const std::string& vt, std::int64_t n_compone
   static const std::map<std::string, std::tuple<const char*, const char*, int>> table{
       {"scalar", {"ordered_vector_space", "real", 1}}, {"integer", {"ordered_group", "integer", 1}}, {"complex", {"vector_space", "complex", 1}},
       {"vector2", {"vector_space", "real", 2}},       {"vector3", {"vector_space", "real", 3}},     {"quaternion", {"group", "real", 4}},
-      {"matrix3", {"vector_space", "real", 9}},       {"hermitian3", {"vector_space", "complex", 9}}};
+      {"matrix3", {"vector_space", "real", 9}},       {"hermitian3", {"vector_space", "complex", 9}},
+      {"features", {"vector_space", "real", 1}}};   // features: its channels are its n_components (above three), no element shape of its own
   const auto it = table.find(vt);
   if (it == table.end()) throw Error(code::invalid_argument, "the value type '" + vt + "' has no place in the store");
   type["value_structure"] = std::get<0>(it->second);

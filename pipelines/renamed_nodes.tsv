@@ -128,7 +128,8 @@ instrument.minimum_norm_factors	meeg.minimum_norm_factors	2026-12-15
 instrument.minimum_norm	meeg.minimum_norm	2026-12-15
 instrument.lcmv	meeg.lcmv	2026-12-15
 instrument.noise_covariance	meeg.noise_covariance	2026-12-15
-instrument.positions_transition	meeg.positions_transition	2026-12-15
+instrument.positions_transition	geometry.positions_transition	2026-12-15
 instrument.pointspread	meeg.pointspread	2026-12-15
 geometry.hodge_dirac	geometry.hodge_dirac_eigensolve	2026-12-15
 geometry.graph_hodge_dirac	geometry.graph_hodge_dirac_eigensolve	2026-12-15
+meeg.positions_transition	geometry.positions_transition	2026-12-19

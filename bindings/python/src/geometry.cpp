@@ -392,7 +392,7 @@ nb::dict remove_self_intersections(const Array2<double>& positions, const Array2
 }
 
 nb::dict repair_white_pial(const Array2<double>& white, const Array2<double>& pial, const Array2<int32_t>& faces, double gap, std::int64_t max_rounds,
-                           const std::vector<double>& smoothing_times, std::int64_t smoothing_rings, double share, double least, double step_share, double tolerance, double move_tolerance, std::int64_t max_steps) {
+                           const std::vector<double>& smoothing_times, std::int64_t smoothing_rings, double share, double least, double step_share, double tolerance, double move_tolerance, std::int64_t max_steps, std::int64_t stall_steps) {
   check3(white, faces);
   check3(pial, faces);
   sr::Smoothing smoothing;
@@ -405,6 +405,7 @@ nb::dict repair_white_pial(const Array2<double>& white, const Array2<double>& pi
   flow.tolerance = tolerance;
   flow.moveTolerance = move_tolerance;
   flow.maxSteps = max_steps;
+  flow.stallSteps = stall_steps;
   sr::RepairedPair r;
   { nb::gil_scoped_release release; r = sr::repairWhitePial(flat(white), flat(pial), flat(faces), gap, max_rounds, smoothing, flow); }
   const size_t n = r.white.size() / 3;
@@ -412,6 +413,7 @@ nb::dict repair_white_pial(const Array2<double>& white, const Array2<double>& pi
   out["white"] = own_array(std::move(r.white), {n, 3});
   out["pial"] = own_array(std::move(r.pial), {n, 3});
   out["settled"] = r.settled;
+  out["stalled"] = r.stalled;
   out["last_largest_move"] = r.lastLargestMove;
   out["grid_seconds"] = r.gridSeconds;
   out["pair_seconds"] = r.pairSeconds;
@@ -499,7 +501,7 @@ void bind_geometry(nb::module_& m) {
   m.def("geometry_surfaceDistance", &surface_distance, arg("a_positions"), arg("a_faces"), arg("b_positions"), arg("b_faces"), arg("points"), arg("seed"));
   m.def("geometry_removeSelfIntersections", &remove_self_intersections, arg("positions"), arg("faces"), arg("max_rounds"));
   m.def("geometry_repairWhitePial", &repair_white_pial, arg("white"), arg("pial"), arg("faces"), arg("gap"), arg("max_rounds"), arg("smoothing_times"),
-        arg("smoothing_rings"), arg("share"), arg("least"), arg("step_share"), arg("tolerance"), arg("move_tolerance"), arg("max_steps"));
+        arg("smoothing_rings"), arg("share"), arg("least"), arg("step_share"), arg("tolerance"), arg("move_tolerance"), arg("max_steps"), arg("stall_steps"));
   m.def("geometry_limitStep", &limit_step, arg("positions"), arg("faces"), arg("step"), arg("separation"), arg("share"), arg("least"), arg("reach"), arg("max_rounds"), arg("max_iterations"));
   m.def("geometry_sampleMillimetres", &sample_millimetres, arg("values"), arg("counts"), arg("voxel_to_mm"), arg("points"), arg("interpolation"), arg("outside"), arg("fill"));
   m.def("geometry_sampleWithGradient", &sample_with_gradient, arg("values"), arg("counts"), arg("voxel_to_mm"), arg("points"), arg("outside"), arg("fill"));

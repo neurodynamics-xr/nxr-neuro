@@ -4,6 +4,8 @@
 export const P = Float64Array.from([1, 0, 0, -1, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 1, 0, 0, -1]);
 export const F = Int32Array.from([0, 2, 4, 2, 1, 4, 1, 3, 4, 3, 0, 4, 2, 0, 5, 1, 2, 5, 3, 1, 5, 0, 3, 5]);
 export const VALUES = Float64Array.from({ length: 6 }, (_, i) => Math.cos(0.7 * i));
+/** a stored surface states the frame its positions are in (a store is refused without one) */
+export const FRAME = { name: 'scs', unit: 'mm' };
 export const MEASURED = [10, 20, 30];   // the measurements read back, one a part
 
 /** store a made manifold, a field on it, a labelling and a measurement of its parts (a field on them); undo and redo across the stores. Returns their ids. */
@@ -13,7 +15,7 @@ export async function store(nxr, root, check) {
   const s = new nxr.Session();
   new nxr.Replica(s, 'sequencer');   // standalone: it orders its own operations and writes through a writer of its own a store
   check((await s.open_subject_io(root, 'S1')).result === 'applied', 'the subject opens');
-  const surface = nxr.Manifold.surface(nxr.array(P, [6, 3]), nxr.array(F, [8, 3]), 'octahedron');
+  const surface = nxr.Manifold.surface(nxr.array(P, [6, 3]), nxr.array(F, [8, 3]), 'octahedron', null, FRAME);
   const stored = await s.store_io(surface);
   check(stored.result === 'applied', `the manifold is stored (${stored.result})`);
   const front = s.make_selection(surface, [0, 1, 2], 'front');

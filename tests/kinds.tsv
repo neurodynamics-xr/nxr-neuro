@@ -135,6 +135,7 @@ test_frame_tiling	unit
 test_frames	golden
 test_frames_pipeline	integration
 test_gabor	unit
+test_sphere_fit	unit
 test_gabor_bursts	integration
 test_gabor_golden	golden
 test_gauge_workflow	unit
@@ -143,6 +144,7 @@ test_geometry_central_extras	unit
 test_global_bursts	integration
 test_glue	golden
 test_point_set_mesh	unit
+test_point_transform	unit
 test_channel_positions	unit
 test_glued_form	golden
 test_expression	unit
@@ -436,9 +438,11 @@ test_make_views	unit
 test_stored_forward_forms	unit
 test_lattice_conduction	unit
 test_make_lattice_conduction	unit	slow
+test_make_volume_conduction	unit	slow
 test_product_complex	unit
 test_product_fields	unit
 test_volume_complex	unit
+test_lattice_tetrahedra	unit
 test_make_product	unit
 test_make_volume	unit
 test_pipeline_surface_fit	unit

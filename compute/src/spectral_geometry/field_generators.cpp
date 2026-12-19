@@ -11,6 +11,7 @@
 #include "nxr/spectral_geometry/eigen.h"
 #include "nxr/exterior_calculus/assembled.h"
 #include "nxr/spectral_geometry/fields.h"
+#include "nxr/signal/graphfilterbank.h"
 
 #include <algorithm>
 #include <cmath>
@@ -118,16 +119,17 @@ Eigen::MatrixXf heatDiffusion(
     // Assumes U is M-orthonormal (caller's responsibility).
     Eigen::VectorXd c0 = eig.eigenvectors.transpose() * (M * u0_zm);
 
-    Eigen::MatrixXf output(T, n);
-    for (int ti = 0; ti < T; ti++) {
-        double t = timesteps[ti];
-        Eigen::VectorXd attenuation = (-alpha * t * eig.eigenvalues.array()).exp();
-        Eigen::VectorXd ct = c0.cwiseProduct(attenuation.matrix());
-        Eigen::VectorXd u_t = eig.eigenvectors * ct;
-        u_t.array() += u_mean;
-        output.row(ti) = u_t.cast<float>().transpose();
-    }
-    return output;
+    // THE HEAT BANK: one member of the gain library's heat shape a time (e^(-lambda alpha t_j): the library's gain, nothing evaluated here), its gains on every mode at once
+    // [K x T]; the frames are ONE product, output = (U (c0 .* gains))^T, never a loop over times.
+    if (T == 0) return Eigen::MatrixXf(0, n);
+    std::vector<spectral::shapes::Parameters> members;
+    members.reserve(static_cast<std::size_t>(T));
+    for (int ti = 0; ti < T; ti++) members.push_back({{"t", alpha * timesteps[ti]}});
+    const Eigen::MatrixXd gains = spectral::graphfilterbank::gains(spectral::graphfilterbank::shapeBank("heat", members), eig.eigenvalues);   // [K x T]
+    const Eigen::MatrixXd coefficients = gains.array().colwise() * c0.array();                                                                  // [K x T]
+    Eigen::MatrixXd frames = (eig.eigenvectors * coefficients).transpose();                                                                      // [T x n]
+    frames.array() += u_mean;
+    return frames.cast<float>();
 }
 
 Eigen::MatrixXf dampedWave(

@@ -52,4 +52,16 @@ std::vector<std::int32_t> goodChannelsOfType(const std::vector<std::string>& cha
   return chosen;
 }
 
+std::vector<std::int32_t> goodChannels(const std::vector<std::string>& channelTypes, const std::vector<std::string>& channelQuality, const std::vector<std::string>& types) {
+  if (channelTypes.empty()) throw std::invalid_argument("goodChannels: no channel types");
+  if (!channelQuality.empty() && channelTypes.size() != channelQuality.size())
+    throw std::invalid_argument("goodChannels: " + std::to_string(channelTypes.size()) + " channel types for " + std::to_string(channelQuality.size()) + " channel qualities");
+  std::vector<std::int32_t> chosen;
+  for (std::size_t channel = 0; channel < channelTypes.size(); ++channel)
+    if ((channelQuality.empty() || channelQuality[channel] == "good") && (types.empty() || std::find(types.begin(), types.end(), channelTypes[channel]) != types.end()))
+      chosen.push_back(static_cast<std::int32_t>(channel));
+  if (chosen.empty()) throw std::invalid_argument("goodChannels: no good channel of the types asked");
+  return chosen;
+}
+
 }  // namespace nxr::meeg
