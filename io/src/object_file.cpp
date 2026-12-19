@@ -93,10 +93,28 @@ std::map<std::string, std::weak_ptr<Node>>& opened_files() {
   return m;
 }
 
+// what an object names, each under the key its file records it by: a field's or selection's manifold, an operator's two ends, a product manifold's factors
+// (`factor0`, `factor1`, ... in order: they are manifolds that are object files of their own, as a field's manifold is)
+std::vector<std::pair<std::string, std::shared_ptr<Node>>> named_by(const Node& o, const std::string& cls);
+
 std::shared_ptr<Instance> related_of(const Node& o, const std::string& relation) {
   const Related r = o.relation(relation == "from" ? "from_manifold" : relation == "to" ? "to_manifold" : relation);
   if (const auto* m = std::get_if<std::shared_ptr<Manifold>>(&r)) return *m;
   return nullptr;
+}
+
+std::vector<std::pair<std::string, std::shared_ptr<Node>>> named_by(const Node& o, const std::string& cls) {
+  std::vector<std::pair<std::string, std::shared_ptr<Node>>> out;
+  if (const auto* m = dynamic_cast<const Manifold*>(&o)) {
+    if (const auto by = m->made_by()) {
+      std::size_t k = 0;
+      for (const auto& f : by->of) out.emplace_back("factor" + std::to_string(k++), f);
+    }
+    return out;
+  }
+  for (const auto& rel : relations_of(cls))
+    if (const auto target = std::dynamic_pointer_cast<Node>(related_of(o, rel))) out.emplace_back(rel, target);
+  return out;
 }
 
 // the content hashes of objects saved or opened as files in this process, by id (an object never changes, so neither does its hash)
@@ -127,8 +145,7 @@ std::string hash_of(const Node& o) {
   if (const auto h = known_hash(o.id())) return *h;
   const Json d = description_of(o);
   Json references = Json::object();
-  for (const auto& rel : relations_of(schema::table_of(o.class_of())))
-    if (const auto target = std::dynamic_pointer_cast<Node>(related_of(o, rel))) references[rel] = Json{{"id", target->id()}, {"content_hash", hash_of(*target)}};
+  for (const auto& [rel, target] : named_by(o, schema::table_of(o.class_of()))) references[rel] = Json{{"id", target->id()}, {"content_hash", hash_of(*target)}};
   Json digests = Json::object();
   for (const auto& [name, meta] : Items(member(d, "arrays"))) {
     const auto src = o.array(name);
@@ -203,8 +220,6 @@ ObjectRecord object_record_from_json(const Json& j) {
 
 static Json save_object_file(const Node& o, const fs::path& path, const SaveOptions& opt) {
   const std::string cls = schema::table_of(o.class_of());
-  if (const auto* m = dynamic_cast<const Manifold*>(&o); m && m->made_by())
-    throw Error(code::invalid_argument, "'" + o.name() + "' is made by a product: its object file names its factors, which is not built yet");
   if (fs::exists(path)) {
     if (!opt.replace) throw Error(code::invalid_argument, path.string() + " exists: give `replace` to write over it");
     fs::remove_all(path);
@@ -216,9 +231,7 @@ static Json save_object_file(const Node& o, const fs::path& path, const SaveOpti
   std::set<std::string> theirs;   // the ids of the records those files hold
   std::map<std::string, std::string> embedded_at;   // id -> the child key it is embedded at
   fs::create_directories(path);
-  for (const auto& rel : relations_of(cls)) {
-    const auto target = std::dynamic_pointer_cast<Node>(related_of(o, rel));
-    if (!target) continue;
+  for (const auto& [rel, target] : named_by(o, cls)) {
     for (const auto& r : records_for(target->id())) theirs.insert(r.id());
     for (const auto& r : placement_records(target->id())) theirs.insert(r.id());
     std::string at, hash;
