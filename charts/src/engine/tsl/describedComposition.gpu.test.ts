@@ -113,19 +113,19 @@ describe('the TSL engine runs a described composition as its plan states', () =>
     expect(Array.from(await engine.read('p'))).toEqual(Array.from(intensity).flatMap((v) => [2 * v, 3 * v]))
     engine.dispose()
   })
-  it('a graph convolution layer fused into two steps (stacked maps, the neighbour sum gathered in the root maps\' thread, the epilogue) gives the unfused chain\'s values', async () => {
-    const n = 2000, K = 6, d = graphLayer(n, K)
+  /** a graph convolution layer with `Co` channels out of inputs of `ci` channels, on n cells: fused, unfused and the host's value (in double) agree */
+  async function graphLayerAgrees(n: number, K: number, Co: number, ci: [number, number]) {
+    const d = graphLayer(n, K, Co, ci)
     const arrays: Record<string, Float32Array | Int32Array> = {}
     for (const a of d.arrays) arrays[a.id] = a.dtype === 'int32' ? Int32Array.from({ length: n * K }, (_, i) => (i % K === K - 1 ? -1 : Math.floor((rnd() + 0.5) * n) % n)) : values(a.shape.reduce((x, y) => x * y, 1))
-    const inputs = { x1: values(n * 3), x2: values(n * 2) }
-    // the host's value, in double
-    const map = (w: string, x: Float32Array, ci: number) => { const W = arrays[w]!, y = new Float64Array(n * 4); for (let c = 0; c < n; c++) for (let o = 0; o < 4; o++) for (let i = 0; i < ci; i++) y[c * 4 + o] += W[o * ci + i]! * x[c * ci + i]!; return y }
-    const r = map('rel1/weights', inputs.x1, 3).map((v, k) => v + map('rel2/weights', inputs.x2, 2)[k]!)
-    const table = arrays['ns/table']!, want = new Float64Array(n * 4), root1 = map('root1/weights', inputs.x1, 3), root2 = map('root2/weights', inputs.x2, 2)
-    for (let c = 0; c < n; c++) for (let o = 0; o < 4; o++) {
-      let v = root1[c * 4 + o]! + root2[c * 4 + o]! + arrays['root1/bias']![o]!
-      for (let k = 0; k < K; k++) { const j = table[c * K + k]!; if (j >= 0) v += r[j * 4 + o]! }
-      want[c * 4 + o] = Math.max(0, v * arrays['deg/y']![c]! + arrays['shift/y']![o]!)
+    const inputs = { x1: values(n * ci[0]), x2: values(n * ci[1]) }
+    const map = (w: string, x: Float32Array, c_in: number) => { const W = arrays[w]!, y = new Float64Array(n * Co); for (let c = 0; c < n; c++) for (let o = 0; o < Co; o++) for (let i = 0; i < c_in; i++) y[c * Co + o] += W[o * c_in + i]! * x[c * c_in + i]!; return y }
+    const rel2 = map('rel2/weights', inputs.x2, ci[1]), r = map('rel1/weights', inputs.x1, ci[0]).map((v, k) => v + rel2[k]!)
+    const table = arrays['ns/table']!, want = new Float64Array(n * Co), root1 = map('root1/weights', inputs.x1, ci[0]), root2 = map('root2/weights', inputs.x2, ci[1])
+    for (let c = 0; c < n; c++) for (let o = 0; o < Co; o++) {
+      let v = root1[c * Co + o]! + root2[c * Co + o]! + arrays['root1/bias']![o]!
+      for (let k = 0; k < K; k++) { const j = table[c * K + k]!; if (j >= 0) v += r[j * Co + o]! }
+      want[c * Co + o] = Math.max(0, v * arrays['deg/y']![c]! + arrays['shift/y']![o]!)
     }
     const fused = new DescribedComposition(h.renderer, d, { arrays, inputs })
     expect(fused.plan.steps.map((st) => [st.operator.form, st.gather ? 1 : 0, st.stacked.length, st.epilogue.length])).toEqual([['channel_map', 0, 1, 0], ['channel_map', 1, 1, 0], ['multiply', 0, 0, 2]])
@@ -133,8 +133,17 @@ describe('the TSL engine runs a described composition as its plan states', () =>
     expect(unfused.plan.steps).toHaveLength(d.operators.length)
     fused.run(); unfused.run()
     const got = await fused.read('out'), chain = await unfused.read('out')
-    expect(relative(got, want)).toBeLessThan(1e-5)
-    expect(relative(got, chain)).toBeLessThan(1e-6)
+    expect(relative(got, want), `${Co} channels from ${ci}`).toBeLessThan(1e-5)
+    expect(relative(got, chain), `${Co} channels from ${ci}`).toBeLessThan(1e-6)
     fused.dispose(); unfused.dispose()
+  }
+  it('a graph convolution layer fused into two steps (stacked maps, the neighbour sum gathered in the root maps\' thread, the epilogue) gives the unfused chain\'s values', async () => {
+    await graphLayerAgrees(2000, 6, 4, [3, 2])
+  })
+  it('the same layer through the TILED channel map (output channels a multiple of 8, at least 16): 64 channels from 64 and 17 (a partial round of 16), 16 from 3 and 8, 128 from 32 and 5 (two tiles of channels); cells not a whole number of tiles', async () => {
+    await graphLayerAgrees(2000, 6, 64, [64, 17])
+    await graphLayerAgrees(1000, 4, 16, [3, 8])
+    await graphLayerAgrees(130, 7, 128, [32, 5])
+    await graphLayerAgrees(70, 3, 40, [9, 1])
   })
 })

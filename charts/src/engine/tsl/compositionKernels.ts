@@ -17,8 +17,10 @@
  *   reduce          O(cells x C): a thread reads G = up to 8 contiguous channels of cells a whole grid of threads apart (one read an input value, no reuse to be had), the
  *                   workgroup combines its threads' extremes in workgroup memory, a second pass combines the workgroups' (at most 256 a channel)
  *   dense, over the channels  O(cells x Cout x Cin): a thread makes up to 16 output channels of a cell: each input value is read once for 16 products
- *   channel_map     O(cells x Cout x (sum of Cin) [+ cells x K x Cout]): as dense over the channels, over the stacked inputs of the channel_maps fused into it, with
- *                  the biases, the added field (or the neighbour sum that makes it, summed in the thread) and the rectifier in the same thread
+ *   channel_map     O(cells x Cout x (sum of Cin) [+ cells x K x Cout]): over the stacked inputs of the channel_maps fused into it, with the biases, the added field
+ *                  (or the neighbour sum that makes it, summed in the thread) and the rectifier in the same thread. Cout a multiple of 8 and at least 16: TILED
+ *                  (`mapChannelsTiled`): a workgroup stages a tile of 32 cells x 8 input channels and the weights' tile in workgroup memory, each value read from
+ *                  global memory once a tile, and a thread makes 4 cells x Cout/8 channels from workgroup memory; otherwise 16 channels of a cell a thread
  *   dense, over the cells     O(rows x cells x channels): a thread makes 4 rows of up to 4 adjacent channels: each input value is read once for 4 products,
  *                             each matrix value once for the channels' products
  * A form to come is one more entry of `KERNELS` and of `REALISED_FORMS` (compositionPlan.ts).
@@ -62,7 +64,7 @@ export const UNIFORM_PARAMS: Record<string, readonly string[]> = { restriction: 
 export const group = (count: number, most: number): number => { for (let g = Math.min(count, most); ; g--) if (count % g === 0) return g }
 const accumulators = (g: number, start: () => any): any[] => Array.from({ length: g }, () => start().toVar())
 
-/** the outputs a thread makes, by kind of step. Measured for channel_map on 655,368 cells x 64 channels (Apple GPU, 2026-12-18): 16 channels x 1 cell (2.8 s for the
+/** the outputs a thread makes, by kind of step (a channel map to fewer than 16 channels, or a count not a multiple of 8; the others are tiled: MAP_TILE). Measured for channel_map on 655,368 cells x 64 channels (Apple GPU, 2026-12-18): 16 channels x 1 cell (2.8 s for the
  *  network's 254 map steps) beat 8 x 1 (4.1 s), 32 x 1 (3.0 s), 16 x 4 cells (3.4 s) and 16 x 4 cells with a workgroup on one group of channels (6.0 s) */
 export const GROUPS = { denseChannels: 16, denseCells: 1, convolutionChannels: 16, convolutionVoxels: 2, denseRows: 4, denseChannelsOfCells: 4, gather: 8, reduceChannels: 8 }
 
@@ -446,6 +448,7 @@ type Added = null | { field: any } | { gather: any; table: any; neighbours: numb
  *  adjacent cells, so each input value is read once for G products and each weight once for V products (G + V reads for G x V products a input channel). A gathered
  *  add reads each cell's table row once for its G channels. */
 function mapChannels(c: KernelContext, o: { out: PlannedField; parts: { source: any; channels: number; weights: any }[]; biases: any[]; added: Added; relu: boolean }): void {
+  if (tiledOutputs(o.out.channels) !== null) { mapChannelsTiled(c, o); return }
   const Co = o.out.channels, G = group(Co, GROUPS.denseChannels), groups = Co / G, V = group(o.out.cells, GROUPS.denseCells), tiles = o.out.cells / V
   c.pass(tiles * groups, (t) => {
     const cell0 = t.div(int(groups)).mul(V), o0 = groups === 1 ? int(0) : t.mod(int(groups)).mul(G)
@@ -478,6 +481,86 @@ function mapChannels(c: KernelContext, o: { out: PlannedField; parts: { source: 
       c.write(i, o.relu ? max(value, float(0)) : value)
     }))
   })
+}
+
+/** THE TILE of the tiled channel map: a workgroup's 64 threads make `cells` cells x up to 64 output channels, `inputs` input channels a round staged in workgroup
+ *  memory. A thread makes (cells / 8) cells x (output channels of the tile / 8) channels: 8 x 8 threads over the tile. Measured on the released network's 254 maps
+ *  (655,368 cells, 64 channels; Apple M4, 2026-12-19): untiled 16 channels a thread 2.6 s; tiles of cells x inputs 32 x 8 1.84 s, 16 x 4 1.80 s, 32 x 4 1.80 s,
+ *  32 x 16 2.00 s, 16 x 16 1.95 s, 64 x 16 2.14 s, 64 x 8 2.40 s, 8 x 8 2.39 s, 32 x 32 2.82 s, 64 x 32 3.7 s. A map without a neighbour sum went from 8.8 to
+ *  4.6 ms (its bytes' floor about 2.8 ms); one with the gathered neighbour sum from 16.0 to 12.3 ms (the gather's K reads of 64 channels a cell bound it) */
+export const MAP_TILE = { cells: 32, inputs: 8, outputs: 64 }
+
+/** the output channels of a workgroup's tile for a map to `Co` channels, or null when the tiled map does not apply (Co not a multiple of 8, or under 16) */
+export function tiledOutputs(Co: number): number | null {
+  if (Co < 16 || Co % 8 !== 0) return null
+  if (Co <= MAP_TILE.outputs) return Co
+  return Co % MAP_TILE.outputs === 0 ? MAP_TILE.outputs : null
+}
+
+/** the channel map as a TILED matrix product (compute rule 12): y[cells x Co] = sum over parts X_p[cells x Ci_p] W_p^T. A workgroup takes a tile of TC cells x TO output
+ *  channels; for each round of TK input channels of each part its threads copy the input tile [TC x TK] and the weight tile [TO x TK] from global memory into workgroup
+ *  memory (every value read from global memory ONCE for the whole tile, the copies coalesced: adjacent threads read adjacent channels), wait, and each thread adds the
+ *  products of its RC cells x RO channels from RC + RO reads of workgroup memory a input channel (RC x RO products). Reads from global memory an output: Ci / TO inputs and
+ *  Ci / TC weights (against Ci / 16 inputs and Ci weights a thread before). The biases, the gathered neighbour sum or the added field, the rectifier and the plan's
+ *  epilogue are applied to the thread's outputs before they are written. Every thread runs every barrier (the thread count is whole workgroups; a cell past the end is
+ *  loaded as zero and not written). */
+function mapChannelsTiled(c: KernelContext, o: { out: PlannedField; parts: { source: any; channels: number; weights: any }[]; biases: any[]; added: Added; relu: boolean }): void {
+  const Co = o.out.channels, cells = o.out.cells, TO = tiledOutputs(Co)!, TC = MAP_TILE.cells, TK = MAP_TILE.inputs, side = 8
+  const RC = TC / side, RO = TO / side, outTiles = Co / TO, cellTiles = Math.ceil(cells / TC), threads = WORKGROUP_THREADS
+  const inputTile = workgroupArray('float', TK * TC), weightTile = workgroupArray('float', TK * TO)   // [k][cell] and [k][channel]
+  c.pass(cellTiles * outTiles * threads, (t) => {
+    const local = t.mod(int(threads)).toVar(), workgroup = t.div(int(threads)).toVar()
+    const cell0 = workgroup.div(int(outTiles)).mul(TC).toVar(), o0 = outTiles === 1 ? int(0) : workgroup.mod(int(outTiles)).mul(TO).toVar()
+    // this thread's cells cell0 + cg + 8 r and channels o0 + og + 8 s: adjacent threads take adjacent channels, then adjacent cells
+    const og = local.mod(int(side)).toVar(), cg = local.div(int(side)).toVar()
+    const acc = Array.from({ length: RC * RO }, () => float(0).toVar())
+    for (const part of o.parts) {
+      const Ci = part.channels, rounds = Math.ceil(Ci / TK)
+      Loop({ start: int(0), end: int(rounds), type: 'int', name: 'round' }, ({ round }: any) => {
+        const k0 = round.mul(TK)
+        // the input tile: element e = cell x TK + k of the tile, (TC x TK) / 64 a thread
+        for (let r = 0; r < (TC * TK) / threads; r++) {
+          const e = local.add(r * threads), cl = e.div(int(TK)), k = e.mod(int(TK)), cell = cell0.add(cl), ch = k0.add(k)
+          const inside = cell.lessThan(int(cells)).and(ch.lessThan(int(Ci)))
+          inputTile.element(k.mul(TC).add(cl)).assign(select(inside, part.source.element(select(inside, cell.mul(Ci).add(ch), int(0))), float(0)))
+        }
+        // the weight tile: W[o, i] row-major [Co x Ci]; element e = channel x TK + k
+        for (let r = 0; r < Math.ceil((TO * TK) / threads); r++) {
+          const e = local.add(r * threads), ol = e.div(int(TK)), k = e.mod(int(TK)), ch = k0.add(k)
+          const inside = e.lessThan(int(TO * TK)).and(ch.lessThan(int(Ci)))
+          If(e.lessThan(int(TO * TK)), () => {
+            weightTile.element(k.mul(TO).add(ol)).assign(select(inside, part.weights.element(select(inside, o0.add(ol).mul(Ci).add(ch), int(0))), float(0)))
+          })
+        }
+        workgroupBarrier()
+        Loop({ start: int(0), end: int(TK), type: 'int', name: 'k' }, ({ k }: any) => {
+          const xs = Array.from({ length: RC }, (_, r) => inputTile.element(k.mul(TC).add(cg).add(r * side)).toVar())
+          const ws = Array.from({ length: RO }, (_, s) => weightTile.element(k.mul(TO).add(og).add(s * side)).toVar())
+          for (let r = 0; r < RC; r++) for (let s = 0; s < RO; s++) acc[r * RO + s]!.addAssign(xs[r].mul(ws[s]))
+        })
+        workgroupBarrier()
+      })
+    }
+    const added = o.added
+    for (let r = 0; r < RC; r++) {
+      const cell = cell0.add(cg).add(r * side).toVar()
+      If(cell.lessThan(int(cells)), () => {
+        if (added && 'gather' in added) {
+          Loop({ start: int(0), end: int(added.neighbours), type: 'int', name: 'slot' }, ({ slot }: any) => {
+            const j = added.table.element(cell.mul(added.neighbours).add(slot)).toVar()
+            If(j.greaterThanEqual(0), () => { for (let s = 0; s < RO; s++) acc[r * RO + s]!.addAssign(added.gather.element(j.mul(Co).add(o0).add(og).add(s * side))) })
+          })
+        }
+        for (let s = 0; s < RO; s++) {
+          const channel = o0.add(og).add(s * side), i = cell.mul(Co).add(channel)
+          let value: any = acc[r * RO + s]
+          for (const bias of o.biases) value = value.add(bias.element(channel))
+          if (added && 'field' in added) value = value.add(added.field.element(i))
+          c.write(i, o.relu ? max(value, float(0)) : value)
+        }
+      })
+    }
+  }, false)
 }
 
 function pointwiseKernel(c: KernelContext): void {
