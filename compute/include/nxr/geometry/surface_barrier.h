@@ -33,6 +33,8 @@ struct Options {
   double reach = 0;               // the broad phase's reach (> 2 separation): a pair further apart than this all along the step is not tested; 0: 2 separation + the mean edge
   std::int64_t maxRounds = 16;    // rounds of shares before the vertices of unresolved pairs are held still
   std::int64_t maxIterations = 64;   // advancement steps of one pair's time of impact (what it returns when they run out is still safe)
+  std::vector<std::int32_t> surface; // THE SURFACES TOLD APART (empty: not): a label a vertex [n]; then `separation` is kept between two surfaces only (a pair whose four vertices
+                                     // carry one label keeps the floor of separation 0: it still never crosses, and `least` holds)
 };
 
 struct Limited {

@@ -63,6 +63,9 @@ struct RepairFlow {
   double moveTolerance = 1e-3;     // THE STOPPING RULE, a share of the mean edge: the flow ends after the first step in which no vertex moved further than this (or when every vertex is on its input), or after `maxSteps`
   std::int64_t maxSteps = 500;
   std::int64_t stallSteps = 0;     // STALL STOP (0: off): the flow also ends when the count of vertices on their inputs has not improved over this many steps
+  bool gapWithinSurface = true;    // true: the gap is kept by every pair, within the white, within the pial and between them; false: between the white and the pial only (a pair
+                                   // within one surface still never crosses and keeps `least`). With a gap near the mesh's edge length, the pairs within one surface hold most
+                                   // vertices short of their inputs and every step tests them again
 };
 
 /** a white and pial pair of one topology (`faces`) put in order with no crossing: a pair with nothing to repair (no face crossing its own surface or the other, no

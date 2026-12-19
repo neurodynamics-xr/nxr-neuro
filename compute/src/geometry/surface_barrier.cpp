@@ -69,6 +69,7 @@ void check(const std::vector<double>& P, const std::vector<std::int32_t>& F, con
   if (!(o.reach >= 0) || !std::isfinite(o.reach) || (o.reach > 0 && !(o.reach > 2 * o.separation)))
     throw std::invalid_argument("surface_barrier: `reach` is 0 (its default) or above twice the separation");
   if (o.maxRounds < 0 || o.maxIterations < 1) throw std::invalid_argument("surface_barrier: `maxRounds` is 0 or more and `maxIterations` 1 or more");
+  if (!o.surface.empty() && o.surface.size() != P.size() / 3) throw std::invalid_argument("surface_barrier: `surface` names one surface a vertex (or is empty)");
 }
 
 // one pair: kind 0 a point (q[0]) against a face (q[1..3]); kind 1 an edge (q[0], q[1]) against an edge (q[2], q[3])
@@ -115,18 +116,26 @@ double relativeMotion(std::uint8_t kind, const std::array<V3, 4>& u) {
 // a pair further apart than `least` keeps at least `least`; a pair already closer keeps at least a millionth of `least` (so a pair started near contact and
 // pulled together does not close tenfold a step down to rounding); a pair closer still does not close at all
 constexpr double kTouching = 1e-6;
-double floorOf(double d0, const Options& o, double reach, double least) {
-  double f = d0 > o.separation ? o.separation + (1 - o.share) * (d0 - o.separation) : (1 - o.share) * d0;
+// `separation` is the pair's: the options' between two surfaces (or when no surfaces are told apart), 0 within one surface when they are (Options::surface)
+double floorOf(double d0, const Options& o, double separation, double reach, double least) {
+  double f = d0 > separation ? separation + (1 - o.share) * (d0 - separation) : (1 - o.share) * d0;
   if (d0 > least) f = std::max(f, least);
   else if (d0 > kTouching * least) f = std::max(f, kTouching * least);
   else f = d0;
   return std::min(f, 0.5 * reach);
 }
 
+// the separation a pair keeps: the options', unless the surfaces are told apart (Options::surface) and its four vertices lie on one surface (then 0)
+double separationOf(const Options& o, const std::array<std::int32_t, 4>& q) {
+  if (o.surface.empty()) return o.separation;
+  const std::int32_t s = o.surface[static_cast<std::size_t>(q[0])];
+  return o.surface[static_cast<std::size_t>(q[1])] == s && o.surface[static_cast<std::size_t>(q[2])] == s && o.surface[static_cast<std::size_t>(q[3])] == s ? 0.0 : o.separation;
+}
+
 // the floor every share keeps, and the floor a pair stopped short is stopped at (above it), of a pair at distance d0 (computed where used: not stored in the pair list)
 struct Floors { double accept, stop; };
-Floors floorsOf(double d0, const Options& o, double reach, double least) {
-  const double accept = floorOf(d0, o, reach, least);
+Floors floorsOf(double d0, const Options& o, double separation, double reach, double least) {
+  const double accept = floorOf(d0, o, separation, reach, least);
   return {accept, accept + kStopBack * (d0 - accept)};
 }
 
@@ -281,7 +290,7 @@ struct Consider {
     ++counts[static_cast<std::size_t>(worker)].exact;
     const double d0 = distance(kind, x);
     if (!(d0 > 0)) return;   // touching or crossing at the start: nothing a limit on the step can keep
-    if (!(d0 - fall < floorOf(d0, o, reach, least))) return;
+    if (!(d0 - fall < floorOf(d0, o, separationOf(o, q), reach, least))) return;
     into.push_back({q, kind, d0});
   }
 };
@@ -363,7 +372,7 @@ std::int64_t rounds(const std::vector<double>& P, const std::vector<double>& ste
           }
           const double d0 = pr.d0;
           const double bound = relativeMotion(pr.kind, u);
-          const Floors floors = floorsOf(d0, o, reach, least);
+          const Floors floors = floorsOf(d0, o, separationOf(o, pr.q), reach, least);
           const double accepted = advance(pr.kind, x, u, bound, d0, floors.accept, o.maxIterations);
           const double t = accepted >= 1 ? 1.0 : advance(pr.kind, x, u, bound, d0, floors.stop, o.maxIterations);
           if (t < 1)

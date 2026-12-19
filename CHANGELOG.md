@@ -3,6 +3,11 @@
 ## Unreleased (0.5.26 to 0.5.39)
 
 ### Added
+- THE REPAIR'S GAP BETWEEN THE SURFACES ONLY (L-M29): `repair_white_pial` takes `gap_within_surface` (default true, as before: every pair keeps the gap, within the white, within the pial and
+  between them; false: the gap is kept between the white and the pial only, a pair within one surface still never crossing and keeping `least`). The barrier's `Options::surface` (a label a
+  vertex) carries it. With a gap near the mesh's edge length (the reconstruction app's 0.5 mm on surfaces of about 0.6 mm edges) the pairs within one surface hold most vertices short of their
+  inputs: on a synthetic folded pair of 163,842 vertices a surface at gap 0.5, false brought 319,962 of 327,684 vertices back onto their inputs in 110 s where true brought 230,489 in 994 s. The
+  derivation text is `repair_white_pial 5`; the Python face and the web typings take it.
 - DERIVED IDS FOR WHAT THE RECONSTRUCTION APP BRINGS BACK FROM THE PAGE (#447): the server's `/api/describe` takes the held outputs' roles (`outputs`) and returns `made`, the ids
   `run_stored_composition` gives those outputs for the same subject, composition, transition and input fields; `/api/fieldvalues` takes that `id` and returns the field already in play
   under it; `/api/surface` gives the surface made from a field's rows an id derived from its arguments. A second Reconstruct of the same image in one session finds the four surfaces,

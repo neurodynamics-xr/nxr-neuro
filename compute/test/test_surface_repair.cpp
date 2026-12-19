@@ -254,6 +254,28 @@ void smoothing_refused() {
 
 }  // namespace
 
+// THE GAP BETWEEN THE SURFACES ONLY (RepairFlow::gapWithinSurface false), at a gap near the mesh's mean edge: the pairs within one surface no longer hold its vertices
+// a gap apart, so at least as many vertices come back onto their inputs and they move less, and still nothing crosses and the white stays inside the pial
+void gap_between_surfaces_only() {
+  const Pair p = tightFolds(4, 24, 0.10, 2);
+  double edge = 0;
+  for (std::size_t f = 0; f < p.faces.size(); f += 3) {
+    const auto a = static_cast<std::size_t>(p.faces[f]), b = static_cast<std::size_t>(p.faces[f + 1]);
+    edge += std::sqrt(std::pow(p.white[3 * a] - p.white[3 * b], 2) + std::pow(p.white[3 * a + 1] - p.white[3 * b + 1], 2) + std::pow(p.white[3 * a + 2] - p.white[3 * b + 2], 2));
+  }
+  edge /= double(p.faces.size() / 3);
+  sr::RepairFlow flow;
+  flow.maxSteps = 200;
+  const auto within = sr::repairWhitePial(p.white, p.pial, p.faces, 0.8 * edge, 100, {}, flow);
+  flow.gapWithinSurface = false;
+  const auto between = sr::repairWhitePial(p.white, p.pial, p.faces, 0.8 * edge, 100, {}, flow);
+  for (const auto* r : {&within, &between})
+    CHECK(r->betweenCrossingAfter == 0 && r->whiteCrossingAfter == 0 && r->pialCrossingAfter == 0 && r->whiteOutsideAfter == 0 && r->pialInsideAfter == 0);
+  CHECK(between.reached >= within.reached && between.meanMoved <= within.meanMoved);
+  std::printf("gap %.3f between the surfaces only: reached %lld (within each surface too: %lld), mean moved %.4f (%.4f), %lld steps (%lld)\n", 0.8 * edge, (long long)between.reached,
+              (long long)within.reached, between.meanMoved, within.meanMoved, (long long)between.steps, (long long)within.steps);
+}
+
 int main() {
   clean_sphere_unchanged();
   active_faces_only();
@@ -264,6 +286,7 @@ int main() {
   sizes_refused();
   noisy_pairs_golden();
   tight_folds_repaired();
+  gap_between_surfaces_only();
   smoothing_refused();
   return nxrtest::finish("test_surface_repair");
 }
