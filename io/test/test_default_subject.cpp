@@ -13,6 +13,7 @@
 
 #include "check.h"
 #include "store_at.h"
+#include "nxr/convert/templates.h"
 #include "nxr/io/array_reader.h"
 #include "nxr/io/default_subject.h"
 #include "nxr/io/npy.h"
@@ -176,6 +177,33 @@ int main() {
     SubjectWriter s1 = SubjectWriter::create(ds, "S1");
     s1.complete();
     CHECK(is_null(*ds.subject("S1"), "template_id"));
+  }
+
+  // ── ONE FREESURFER READER (#343): the converter's reader, which the default subject calls with its choices; an annotation with no file is refused naming it, or left out when asked ──
+  {
+    namespace cv = nxr::convert;
+    const auto file_of = [&](const std::string& relative) {
+      const fs::path p = fsdir / relative;
+      if (!fs::is_regular_file(p)) throw Error(code::not_found, relative + ": not found");
+      return p;
+    };
+    cv::FreeSurferSource src;
+    src.folder = fsdir;
+    src.annotations = {"aparc"};   // the folder has no label/ at all
+    {
+      DatasetWriter ds = create_dataset(root / "store-one-refused", "one");
+      SubjectWriter sub = SubjectWriter::create(ds, "T");
+      CHECK_EQ(code_of([&] { sub.compose([&] { cv::write_freesurfer_surfaces(sub, src, file_of); }); }), std::string(code::not_found));
+    }
+    DatasetWriter ds = create_dataset(root / "store-one", "one");
+    SubjectWriter sub = SubjectWriter::create(ds, "T");
+    src.skip_missing_annotations = true;
+    src.structures = true;
+    Json r;
+    sub.compose([&] { r = cv::write_freesurfer_surfaces(sub, src, file_of); });
+    CHECK_EQ(r["surfaces"].size(), std::size_t(3));
+    const auto set = ds.db().one("SELECT * FROM selection WHERE path = 'source/cortex_pial_atlases'");
+    CHECK(set.has_value() && integer(*set, "n_members") == 1);   // Structures alone, as the default subject writes it
   }
 
   // ── a refusal that leaves NO default subject (one composition): a templates folder with no surf/ ──
