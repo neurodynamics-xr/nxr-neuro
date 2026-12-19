@@ -49,3 +49,16 @@ export function sampleVolume(g: VolumeGrid, u: number, v: number, w: number, int
   const ly = (z: number) => lx(Y.a, z) * (1 - Y.f) + lx(Y.b, z) * Y.f
   return ly(Z.a) * (1 - Z.f) + ly(Z.b) * Z.f
 }
+
+/**
+ * A VOID VOXEL — a value that is not a number (a field read outside the conductor, outside the mesh): the shader's comparisons and weighted reads give no answer on NaN, so a
+ * volume holding some is read with `voidValue` in their place. The copy is made only when there is one; the array given is never written.
+ */
+export function withVoidValue(values: Float32Array, voidValue: number): Float32Array {
+  let first = -1
+  for (let k = 0; k < values.length; k++) if (!Number.isFinite(values[k]!)) { first = k; break }
+  if (first < 0) return values
+  const out = new Float32Array(values)
+  for (let k = first; k < out.length; k++) if (!Number.isFinite(out[k]!)) out[k] = voidValue
+  return out
+}
