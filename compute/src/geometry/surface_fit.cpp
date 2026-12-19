@@ -9,6 +9,7 @@
 #include <string>
 
 #include "nxr/core/parallel.h"
+#include "nxr/geometry/frames.h"
 #include "nxr/geometry/lattice_spectrum.h"
 #include "nxr/geometry/nonuniform_fourier.h"
 
@@ -82,24 +83,13 @@ inline void area_vector(const double* V, const std::int32_t* f, double orientati
   out[2] = 0.5 * orientation * (u[0] * w[1] - u[1] * w[0]);
 }
 
+// the area-weighted unit vertex normals and lumped vertex areas: the shared function (frames.h), the normals turned by the orientation
 void normals_areas(const std::vector<double>& V, const std::vector<std::int32_t>& F, double orientation, std::vector<double>& n, std::vector<double>& area) {
   const std::size_t nv = V.size() / 3;
-  n.assign(3 * nv, 0);
-  area.assign(nv, 0);
-  for (std::size_t f = 0; f < F.size() / 3; ++f) {
-    double an[3];
-    area_vector(V.data(), F.data() + 3 * f, orientation, an);
-    const double A = std::sqrt(an[0] * an[0] + an[1] * an[1] + an[2] * an[2]);
-    for (int r = 0; r < 3; ++r) {
-      const auto v = static_cast<std::size_t>(F[3 * f + static_cast<std::size_t>(r)]);
-      for (int x = 0; x < 3; ++x) n[3 * v + static_cast<std::size_t>(x)] += an[x];
-      area[v] += A / 3;
-    }
-  }
-  for (std::size_t v = 0; v < nv; ++v) {
-    const double L = std::max(1e-12, std::sqrt(n[3 * v] * n[3 * v] + n[3 * v + 1] * n[3 * v + 1] + n[3 * v + 2] * n[3 * v + 2]));
-    for (int x = 0; x < 3; ++x) n[3 * v + static_cast<std::size_t>(x)] /= L;
-  }
+  const Mat3 normals = vertexNormals(V.data(), static_cast<int>(nv), F.data(), static_cast<int>(F.size() / 3), VertexNormalWeight::area, &area);
+  n.resize(3 * nv);
+  for (std::size_t v = 0; v < nv; ++v)
+    for (std::size_t x = 0; x < 3; ++x) n[3 * v + x] = orientation * normals(static_cast<Eigen::Index>(v), static_cast<Eigen::Index>(x));
 }
 
 double enclosed_volume(const std::vector<double>& V, const std::vector<std::int32_t>& F, double orientation) {

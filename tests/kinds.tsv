@@ -453,3 +453,5 @@ test_store_without_frame	unit
 test_store_made_eigensolve	unit
 test_dataset_absent_subject	unit
 test_delete_object	unit
+test_pipeline_product	integration
+test_vertex_normal_weights	unit

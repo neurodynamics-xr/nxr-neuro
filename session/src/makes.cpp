@@ -740,7 +740,13 @@ Json register_affine_parameters(const Json& a) {
 Json register_affine_ids(const Json& a) {
   const std::string op = "register_affine";
   const io::Inputs inputs{{"moving", {text_argument(a, "moving", op)}}, {"template", {text_argument(a, "template", op)}}, {"brain", {text_argument(a, "brain", op)}}};
-  return derived_ids("L-M28", inputs, register_affine_parameters(a), "register_affine 1", op);
+  const Json derived = derived_ids("L-M28", inputs, register_affine_parameters(a), "register_affine 1", op);
+  if (a.contains("made") && a["made"].is_object()) {   // a pipeline names the ids itself (the ids its step's derivation gives), as the lattice and product makes do
+    bool every = true;
+    for (const auto& [role, id] : derived.items()) every = every && a["made"].contains(role) && a["made"][role].is_string();
+    if (every) return a["made"];
+  }
+  return derived;
 }
 
 Json run_stored_composition_ids(const Json& a) {

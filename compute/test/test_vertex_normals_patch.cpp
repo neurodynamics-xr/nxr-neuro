@@ -1,4 +1,4 @@
-// nxr::geometry::vertexNormalsPatch against Brainstorm's tess_normals of the release of 2018-10-12 (golden/gen_vertex_normals_golden.m: an uneven convex mesh); and that it differs from the
+// nxr::geometry::vertexNormals with the weight `brainstorm` against Brainstorm's tess_normals of the release of 2018-10-12 (golden/gen_vertex_normals_golden.m: an uneven convex mesh); and that it differs from the
 // corner-angle normals (nxr::geometry::vertexNormals) in direction, not only in sign. Error = max |a - b| (unit vectors).
 #include <cmath>
 #include <cstdio>
@@ -32,7 +32,7 @@ int main() {
   }
   const int nV = rows["V"], nF = rows["F"];
   std::vector<std::int32_t> F(g["F"].begin(), g["F"].end());
-  const nxr::geometry::Mat3 N = nxr::geometry::vertexNormalsPatch(g["V"].data(), nV, F.data(), nF);
+  const nxr::geometry::Mat3 N = nxr::geometry::vertexNormals(g["V"].data(), nV, F.data(), nF, nxr::geometry::VertexNormalWeight::brainstorm);
   const nxr::geometry::Mat3 C = nxr::geometry::vertexNormals(g["V"].data(), nV, F.data(), nF);
   double err = 0, apart = 0;
   for (int i = 0; i < nV; ++i)

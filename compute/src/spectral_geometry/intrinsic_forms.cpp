@@ -130,32 +130,52 @@ MatrixXd flat(const IntrinsicComplex& c, const MatrixXd& J) {
     return w;
 }
 
-Eigen::SparseMatrix<double> sharpOperator(const IntrinsicComplex& c) {
+Eigen::SparseMatrix<double> sharpOperator(int nV, const std::int32_t* edges, int nE, const double* length, const std::vector<Eigen::Vector3d>& tangent, const Eigen::MatrixXd& normals) {
   // sharp at vertex v: x_v = A_v⁻¹ Σ_e t_e (w_e / L_e) in the tangent basis, A_v = Σ_e t_e t_eᵀ, then E1 x0 + E2 x1: linear in each w_e, so its weights are a sparse [3V x E]
-  std::vector<Eigen::Matrix2d> normal(static_cast<std::size_t>(c.nV), Eigen::Matrix2d::Zero());
-  std::vector<Eigen::Vector3d> first(static_cast<std::size_t>(c.nV)), second(static_cast<std::size_t>(c.nV));
-  for (int v = 0; v < c.nV; ++v) basisAt(c, v, first[static_cast<std::size_t>(v)], second[static_cast<std::size_t>(v)]);
-  std::vector<Eigen::Vector2d> direction(static_cast<std::size_t>(2 * c.nE));
-  for (int e = 0; e < c.nE; ++e)
+  if (normals.rows() != nV || normals.cols() != 3 || static_cast<int>(tangent.size()) != 2 * nE) throw std::invalid_argument("sharpOperator: one normal a vertex [V x 3] and one tangent at each end of every edge [2 E]");
+  std::vector<Eigen::Matrix2d> normal(static_cast<std::size_t>(nV), Eigen::Matrix2d::Zero());
+  std::vector<Eigen::Vector3d> first(static_cast<std::size_t>(nV)), second(static_cast<std::size_t>(nV));
+  for (int v = 0; v < nV; ++v) {
+    Eigen::Vector3d n = row3(normals, v);
+    if (!(n.norm() > 0)) n = Eigen::Vector3d(0, 0, 1);   // a vertex in no face: any plane
+    n.normalize();
+    const Eigen::Vector3d a = std::abs(n.x()) < 0.9 ? Eigen::Vector3d(1, 0, 0) : Eigen::Vector3d(0, 1, 0);
+    first[static_cast<std::size_t>(v)] = (a - a.dot(n) * n).normalized();
+    second[static_cast<std::size_t>(v)] = n.cross(first[static_cast<std::size_t>(v)]);
+  }
+  std::vector<Eigen::Vector2d> direction(static_cast<std::size_t>(2 * nE));
+  for (int e = 0; e < nE; ++e) {
+    if (!(length[e] > 0)) continue;   // a zero-length edge says nothing about a direction
     for (int end = 0; end < 2; ++end) {
-      const std::size_t v = static_cast<std::size_t>(c.edges[static_cast<std::size_t>(2 * e + end)]);
-      const Eigen::Vector3d t = tangentAt(c, e, end == 1);
+      const std::size_t v = static_cast<std::size_t>(edges[2 * e + end]);
+      const Eigen::Vector3d& t = tangent[static_cast<std::size_t>(2 * e + end)];
       const Eigen::Vector2d inPlane(t.dot(first[v]), t.dot(second[v]));
       direction[static_cast<std::size_t>(2 * e + end)] = inPlane;
       normal[v] += inPlane * inPlane.transpose();
     }
+  }
   std::vector<Eigen::Triplet<double>> entries;
-  entries.reserve(static_cast<std::size_t>(6 * c.nE * 2));
-  for (int e = 0; e < c.nE; ++e)
+  entries.reserve(static_cast<std::size_t>(6 * nE * 2));
+  for (int e = 0; e < nE; ++e) {
+    if (!(length[e] > 0)) continue;
     for (int end = 0; end < 2; ++end) {
-      const std::size_t v = static_cast<std::size_t>(c.edges[static_cast<std::size_t>(2 * e + end)]);
-      const Eigen::Vector2d x = normal[v].ldlt().solve(direction[static_cast<std::size_t>(2 * e + end)]) / c.length(e);
+      const std::size_t v = static_cast<std::size_t>(edges[2 * e + end]);
+      if (std::abs(normal[v].determinant()) < 1e-12) continue;   // the edges at v do not span its plane: no vector there
+      const Eigen::Vector2d x = normal[v].ldlt().solve(direction[static_cast<std::size_t>(2 * e + end)]) / length[e];
       const Eigen::Vector3d weight = first[v] * x(0) + second[v] * x(1);
       for (int k = 0; k < 3; ++k) entries.emplace_back(static_cast<int>(3 * v) + k, e, weight(k));
     }
-  Eigen::SparseMatrix<double> out(3 * c.nV, c.nE);
+  }
+  Eigen::SparseMatrix<double> out(3 * nV, nE);
   out.setFromTriplets(entries.begin(), entries.end());
   return out;
+}
+
+Eigen::SparseMatrix<double> sharpOperator(const IntrinsicComplex& c) {
+  std::vector<Eigen::Vector3d> tangent(static_cast<std::size_t>(2 * c.nE));
+  for (int e = 0; e < c.nE; ++e)
+    for (int end = 0; end < 2; ++end) tangent[static_cast<std::size_t>(2 * e + end)] = tangentAt(c, e, end == 1);
+  return sharpOperator(c.nV, c.edges.data(), c.nE, c.length.data(), tangent, c.normals);
 }
 
 MatrixXd sharp(const IntrinsicComplex& c, const MatrixXd& w) {

@@ -85,7 +85,7 @@ int main() {
   const double sfreq = 250.0;
   std::vector<std::string> types;
   for (int i = 0; i < M; ++i) types.push_back(i < 8 ? "MEG MAG" : "MEG GRAD");
-  const nxr::geometry::Mat3 nrm = nxr::geometry::vertexNormalsPatch(V.data(), static_cast<int>(nv), F.data(), static_cast<int>(F.size() / 3));
+  const nxr::geometry::Mat3 nrm = nxr::geometry::vertexNormals(V.data(), static_cast<int>(nv), F.data(), static_cast<int>(F.size() / 3), nxr::geometry::VertexNormalWeight::brainstorm);
   MatrixXd normals(nv, 3);
   for (int i = 0; i < nv; ++i) normals.row(i) = Eigen::RowVector3d(nrm(i, 0), nrm(i, 1), nrm(i, 2)).normalized();
   MatrixXd gain(M, 3 * nv);

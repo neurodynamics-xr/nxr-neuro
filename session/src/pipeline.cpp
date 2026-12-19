@@ -502,6 +502,11 @@ PipelineRun run_pipeline(const std::shared_ptr<cl::Subject>& subject, const std:
     const std::string cls = class_of(spec);
     const std::string kind = spec[cls].is_string() ? spec[cls].get<std::string>() : std::string("any");
     const Json where = substitute(spec.value("where", Json::object()), params);
+    // an OPTIONAL input named by a parameter that is null (or `none`) is absent: a null name matches nothing, never "any object" (the finder's rule for a null filter of an optional input)
+    if (spec.value("required", true) == false && spec.contains("where") && spec["where"].contains("name") && spec["where"]["name"].is_string() &&
+        spec["where"]["name"].get<std::string>().size() > 1 && spec["where"]["name"].get<std::string>()[0] == '$' &&
+        (where["name"].is_null() || (where["name"].is_string() && where["name"].get<std::string>() == "none")))
+      continue;
     const Json wanted = where.value("name", Json());
     std::shared_ptr<cl::Instance> found;
     auto look = [&] {
