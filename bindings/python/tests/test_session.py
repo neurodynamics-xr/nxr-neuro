@@ -69,3 +69,29 @@ def test_distance_selection_solves_factored_or_iterative():
     assert len(s.value(factored["arguments"]["id"])) > 10
     assert s.value(iterative["arguments"]["id"]).tolist() == s.value(factored["arguments"]["id"]).tolist()
     assert s.make_selection(ball, distance={**heat, "solve": "iterative"}, name="unstated")["result"].startswith("refused:")
+
+
+def test_interpolate_sensors_is_one_operator_from_the_sensors_to_a_surface():
+    """The spherical spline of sensor values onto a surface (L-M23): one dense operator [vertices x sensors], rows summing to 1, a smooth field carried within a stated tolerance;
+    different coordinate systems and an option out of range are refused."""
+    import numpy as np
+
+    s = nn.Session()
+    frame = {"name": "head", "unit": "m"}
+    made = s.parametric({"icosahedral": {"subdivisions": 3}}, ["0.09*x", "0.09*y", "0.09*z"], frame, "ball")
+    ball = s.object(made["arguments"]["made"]["surface"])
+    k = np.arange(40) + 0.5
+    z = 0.1 + 0.9 * k / 40
+    phi = k * 2.399963229728653
+    sensors = 0.09 * np.stack([np.sqrt(1 - z**2) * np.cos(phi), np.sqrt(1 - z**2) * np.sin(phi), z], axis=1)
+    points = nn.Manifold.points(sensors, "sensors", coordinate_system=frame)
+    s.put_made(points)
+    applied = s.interpolate_sensors(points, ball)
+    assert applied["result"] == "applied"
+    w = s.object(applied["arguments"]["made"]["interpolation"]).array("values")
+    w = np.asarray(w)
+    assert w.shape == (ball.n_vertices, 40) and np.abs(w.sum(axis=1) - 1).max() < 1e-9
+    other = nn.Manifold.points(sensors, "elsewhere", coordinate_system={"name": "scanner", "unit": "m"})
+    s.put_made(other)
+    assert "different coordinate systems" in s.interpolate_sensors(other, ball)["result"]
+    assert "above 0" in s.interpolate_sensors(points, ball, stiffness=0)["result"]

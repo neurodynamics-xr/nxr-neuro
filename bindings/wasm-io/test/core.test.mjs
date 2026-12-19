@@ -387,3 +387,28 @@ test("a product's cells above rank 3 are named by their bidegree: a selection, a
   assert.equal(made.result, 'applied');
   assert.notEqual(s.make_selection(spacetime, [120], 'past', '', 0, [3, 1]).result, 'applied');
 });
+
+test('interpolate_sensors: one operator from the sensors to a surface (the spherical spline), refused across coordinate systems', { skip }, async () => {
+  const { nxr } = await load();
+  const s = new nxr.Session();
+  const frame = { name: 'head', unit: 'm' };
+  const made = s.parametric({ icosahedral: { subdivisions: 2 } }, ['0.09*x', '0.09*y', '0.09*z'], frame, 'ball');
+  const ball = s.object(made.arguments.made.surface);
+  const positions = new Float64Array(24 * 3);
+  for (let i = 0; i < 24; ++i) {
+    const z = 0.1 + 0.9 * (i + 0.5) / 24, r = Math.sqrt(1 - z * z), phi = i * 2.399963229728653;
+    positions.set([0.09 * r * Math.cos(phi), 0.09 * r * Math.sin(phi), 0.09 * z], 3 * i);
+  }
+  const sensors = nxr.Manifold.points(nxr.array(positions, [24, 3]), 'sensors', frame);
+  s.put_made(sensors);
+  const applied = s.interpolate_sensors(sensors, ball);
+  assert.equal(applied.result, 'applied');
+  const operator = s.object(applied.arguments.made.interpolation);
+  const w = operator.array('values');
+  assert.deepEqual(Array.from(w.shape), [ball.n_vertices, 24]);
+  const row = Array.from(w.data ?? w).slice(0, 24).reduce((a, b) => a + b, 0);
+  assert.ok(Math.abs(row - 1) < 1e-9);
+  const elsewhere = nxr.Manifold.points(nxr.array(positions, [24, 3]), 'elsewhere', { name: 'scanner', unit: 'm' });
+  s.put_made(elsewhere);
+  assert.match(s.interpolate_sensors(elsewhere, ball).result, /different coordinate systems/);
+});
