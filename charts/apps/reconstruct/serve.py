@@ -18,6 +18,8 @@ Routes (JSON unless stated):
     GET  /api/objects?container=C            the container's manifolds, fields, operators and selections, from their rows: id, class, name, properties,
                                              arrays (shape, dtype); no array is read
     GET  /api/object?id=I                    one object in play (stored or made), described the same way
+    GET  /api/named?container=C&class=K&name=N   one object of an open container by its class (manifold, field, operator, selection) and name, described
+                                             the same way (its row only: the container's other objects are not listed)
     GET  /api/array?id=I&name=N[&start=a&stop=b]   the array's bytes (its own dtype, C order); headers X-Shape, X-Dtype
     POST /api/do         {operation, arguments}                         a session operation: propose, resolve, apply (the first applied, or the refusal),
                                                                          with the objects it made described
@@ -150,6 +152,15 @@ class App:
         return {"manifolds": [self.describe(m) for m in s.manifolds()], "fields": [self.describe(f) for f in s.fields()],
                 "operators": [self.describe(o) for o in s.operators()], "selections": [self.describe(x) for x in s.selections()]}
 
+    def named(self, container: str, cls: str, name: str) -> dict:
+        """one object of an open container by class and name, from its row"""
+        if cls not in ("manifold", "field", "operator", "selection"):
+            raise ValueError(f"no class {cls}: manifold, field, operator or selection")
+        if not self._open(container):
+            raise KeyError(f"{container} is not open in the session")
+        subject = self.session.subject(container)
+        return self.describe(getattr(subject, cls)(name))
+
     def _open(self, subject: str) -> bool:
         try:
             return self.session.subject(subject) is not None
@@ -258,6 +269,8 @@ class Handler(BaseHTTPRequestHandler):
                                             "package": self.app.package})
                 if url.path == "/api/objects":
                     return self._json(200, self.app.objects(q.get("container") or q["subject"]))
+                if url.path == "/api/named":
+                    return self._json(200, self.app.named(q["container"], q["class"], q["name"]))
                 if url.path == "/api/object":
                     obj = self.app.session.object(q["id"])
                     if obj is None:

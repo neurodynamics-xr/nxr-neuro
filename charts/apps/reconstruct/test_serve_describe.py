@@ -68,6 +68,9 @@ def test_a_stored_composition_is_described_and_its_values_served_by_id(app):
     assert np.allclose(np.asarray(made.array("values")), app.expected)
     with pytest.raises(ValueError):
         app.field_from_values(made.manifold.id, "uneven", 4, "scalar", np.zeros(6, np.float32).tobytes())
+    assert app.named("tiny", "field", "start")["id"] == start.id and app.named("tiny", "operator", "mix")["class"] == "operator"   # one object by name
+    with pytest.raises(ValueError):
+        app.named("tiny", "statistic", "start")
     app.described.pop(out["key"])
     with pytest.raises(KeyError):
         app.described_values(out["key"], app.given.id)

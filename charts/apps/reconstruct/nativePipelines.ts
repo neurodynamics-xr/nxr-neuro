@@ -239,12 +239,10 @@ export async function runStoredOnPage(renderer: WebGPURenderer, native: NativeSe
 function pageNetworkSteps(o: NativeOptions): Step<ReconstructionContext>[] {
   return [
     { name: 'register the image (register_affine)', engine: 'native', async run(c) {
-      const native = need(c.native, 'the native session')
-      const [subject, pkg] = await Promise.all([native.objects(need(c.subject, 'the subject')), native.objects(need(c.packageName, 'the package'))])
-      const field = (list: Described[], name: string, where: string) => need(list.find((f) => f.name === name), `the field ${name} of ${where}`)
-      c.image = field(subject.fields, o.image, 'the subject')
-      const made = await native.do('register_affine', { moving: c.image.id, template: field(pkg.fields, o.registrationTarget, 'the package').id,
-        brain: field(pkg.fields, o.registrationBrain, 'the package').id, ...o.registration })
+      const native = need(c.native, 'the native session'), subject = need(c.subject, 'the subject'), pkg = need(c.packageName, 'the package')
+      const [image, target, brain] = await Promise.all([native.named(subject, 'field', o.image), native.named(pkg, 'field', o.registrationTarget), native.named(pkg, 'field', o.registrationBrain)])
+      c.image = image
+      const made = await native.do('register_affine', { moving: image.id, template: target.id, brain: brain.id, ...o.registration })
       c.transition = need(made.made.find((m) => m.role === 'transition'), 'the transition')
     } },
     { name: 'the network on the TSL engine (the core describes it)', engine: 'page', async run(c) {

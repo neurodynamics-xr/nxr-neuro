@@ -62,6 +62,11 @@ export class NativeSession implements ObjectSource {
 
   object(id: string): Promise<Described> { return this.#call(`/api/object?id=${encodeURIComponent(id)}`) }
 
+  /** one object of an open container by its class and name, from its row (the container's other objects are not listed) */
+  named(container: string, cls: 'manifold' | 'field' | 'operator' | 'selection', name: string): Promise<Described> {
+    return this.#call(`/api/named?container=${encodeURIComponent(container)}&class=${cls}&name=${encodeURIComponent(name)}`)
+  }
+
   /** a session operation (propose, resolve, apply); refused with the core's reason */
   async do(operation: string, args: Record<string, unknown>): Promise<{ applied: any; made: Described[]; seconds: number }> {
     const out = await this.#call('/api/do', { operation, arguments: args })
