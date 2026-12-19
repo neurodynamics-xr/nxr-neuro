@@ -567,14 +567,14 @@ EMSCRIPTEN_BINDINGS(nxr_neuro_core) {
     });
   });
   function("manifold_points", +[](val positions, const std::string& name) { return guard([&] { return js_instance(cl::Manifold::points(source_of(positions), name)); }); });
-  function("field_made", +[](const Instance& on, val values, const std::string& name, const std::string& value_type, const std::string& unit) {
-    return guard([&] { return js_instance(cl::Field::made(on.as<cl::Manifold>("manifold"), source_of(values), name, value_type, unit)); });
+  function("field_made", +[](const Instance& on, val values, const std::string& name, const std::string& value_type, const std::string& unit, int rank, val bidegree) {
+    return guard([&] { return js_instance(cl::Field::made(on.as<cl::Manifold>("manifold"), source_of(values), name, value_type, unit, "", rank, emscripten::vecFromJSArray<int>(bidegree))); });
   });
-  function("selection_cells", +[](const Instance& on, val cells, int rank, const std::string& name) {
-    return guard([&] { return js_instance(cl::Selection::cells(on.as<cl::Manifold>("manifold"), source_of(cells), rank, name)); });
+  function("selection_cells", +[](const Instance& on, val cells, int rank, const std::string& name, val bidegree) {
+    return guard([&] { return js_instance(cl::Selection::cells(on.as<cl::Manifold>("manifold"), source_of(cells), rank, name, "", emscripten::vecFromJSArray<int>(bidegree))); });
   });
-  function("field_labelling", +[](const Instance& on, val codes, val names, int rank, const std::string& name) {
-    return guard([&] { return js_instance(cl::Field::labelling(on.as<cl::Manifold>("manifold"), source_of(codes), emscripten::vecFromJSArray<std::string>(names), rank, name)); });
+  function("field_labelling", +[](const Instance& on, val codes, val names, int rank, const std::string& name, val bidegree) {
+    return guard([&] { return js_instance(cl::Field::labelling(on.as<cl::Manifold>("manifold"), source_of(codes), emscripten::vecFromJSArray<std::string>(names), rank, name, "", emscripten::vecFromJSArray<int>(bidegree))); });
   });
   function("selection_spans", +[](const Instance& on, val spans, val names, const std::string& name) {
     return guard([&] { return js_instance(cl::Selection::spans(on.as<cl::Manifold>("manifold"), source_of(spans), emscripten::vecFromJSArray<std::string>(names), name)); });

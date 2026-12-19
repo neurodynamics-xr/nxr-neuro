@@ -42,7 +42,14 @@ std::int64_t product(const Json& shape) {
 }
 
 // a manifold's count of cells of a rank (0 vertices, 1 edges, 2 faces, 3 volumes): a lattice's voxels are its only cells
-std::int64_t cells_on(const Json& m, int rank) {
+std::int64_t cells_on(const Json& m, int rank, const Json& bidegree = Json()) {
+  if (bidegree.is_array() && !bidegree.empty()) {   // a product's cells of one bidegree (rank above 3 possible): the manifold's count, from its factors' counts
+    std::string key;
+    for (const auto& r : bidegree) key += (key.empty() ? "" : ",") + std::to_string(r.get<int>());
+    const Json n = m.contains("bidegrees") && m["bidegrees"].is_object() && m["bidegrees"].contains(key) ? m["bidegrees"][key] : Json();
+    if (!n.is_number_integer()) throw std::invalid_argument("the manifold '" + m.value("id", std::string()) + "' does not record its count of cells of bidegree (" + key + ")");
+    return n.get<std::int64_t>();
+  }
   if (m.at("kind") == "lattice") {
     if (rank != 0) throw std::invalid_argument("a lattice's cells are its voxels (rank 0), not cells of rank " + std::to_string(rank));
     return product(m.at("shape"));
@@ -55,7 +62,7 @@ std::int64_t cells_on(const Json& m, int rank) {
 
 int rank_of(const Json& field) { return field.value("rank", 0); }
 
-std::int64_t cells_of(const Json& field) { return cells_on(field.at("manifold"), rank_of(field)); }
+std::int64_t cells_of(const Json& field) { return cells_on(field.at("manifold"), rank_of(field), field.value("bidegree", Json())); }
 
 // the rank of the cells a cell key names ({key, parts: [{rank, dual}], stacked}, as an object's `cells`, `from_cells`, `to_cells` give it): one part of primal cells
 int rank_in(const Json& cells, const std::string& whose) {
@@ -64,6 +71,19 @@ int rank_in(const Json& cells, const std::string& whose) {
   if (cells.value("stacked", false) || parts.size() != 1 || parts[0].value("dual", false))
     throw std::invalid_argument(whose + " lies on the cells '" + cells.value("key", std::string()) + "': a description holds values on one rank of primal cells");
   return parts[0].value("rank", 0);
+}
+
+// the ranks, one a factor, of the primal cells a cell key names when it names a product's bidegree ("3,1": more than one part), else empty
+Json bidegree_in(const Json& cells) {
+  if (!cells.is_object()) return Json::array();
+  const Json& parts = cells.value("parts", Json::array());
+  if (cells.value("stacked", false) || parts.size() < 2) return Json::array();
+  Json b = Json::array();
+  for (const auto& part : parts) {
+    if (part.value("dual", false)) throw std::invalid_argument("the cells '" + cells.value("key", std::string()) + "' are dual: a description holds values on primal cells");
+    b.push_back(part.value("rank", 0));
+  }
+  return b;
 }
 
 std::int64_t size_of(const Json& field) { return field.at("channels").get<std::int64_t>() * cells_of(field); }
@@ -78,7 +98,9 @@ std::shared_ptr<cl::Manifold> end_of(const cl::Operator& op, const std::string& 
 // a manifold's count of cells of each rank (vertices, edges, faces, volumes), null when not recorded
 Json cells_doc(const cl::Manifold& m) {
   Json cells = Json::array();
-  for (int r = 0; r <= 3; ++r) {
+  const Json top = m.kind() ? Json() : m.property("rank");   // a product's cells go up to the sum of its factors' ranks (volume x line: 4)
+  const int last = top.is_number_integer() ? std::max(3, top.get<int>()) : 3;
+  for (int r = 0; r <= last; ++r) {
     const auto c = m.cells(r);
     cells.push_back(c ? Json(*c) : Json());
   }
@@ -92,7 +114,19 @@ Json manifold_doc(const cl::Manifold& m) {
   if (cl::is_lattice_volume(m)) return Json{{"id", m.id()}, {"kind", "lattice"}, {"shape", m.property("shape")}, {"cell_type", m.property("cell_type")}, {"signature", m.property("signature")}, {"basis", m.property("basis")}};
   const auto n = m.cells(0);
   if (!n) throw std::invalid_argument("the manifold '" + m.name() + "' does not record its count of vertices");
-  return Json{{"id", m.id()}, {"kind", kind}, {"count", *n}, {"cells", cells_doc(m)}, {"cell_type", m.property("cell_type")}, {"signature", m.property("signature")}, {"basis", m.property("basis")}};
+  Json doc{{"id", m.id()}, {"kind", kind}, {"count", *n}, {"cells", cells_doc(m)}, {"cell_type", m.property("cell_type")}, {"signature", m.property("signature")}, {"basis", m.property("basis")}};
+  if (!m.kind()) {   // a product: its cells' counts by bidegree (key "3,1"), from its factors' counts, so a field of one bidegree is counted without a read
+    Json by = Json::object();
+    const Json fv = m.property("f_vector");
+    if (fv.is_object() && fv.contains("by_bidegree"))
+      for (const auto& entry : fv["by_bidegree"]) {
+        std::string key;
+        for (const auto& r : entry.at("bidegree")) key += (key.empty() ? "" : ",") + std::to_string(r.get<int>());
+        if (entry.at("count").is_number_integer()) by[key] = entry.at("count");
+      }
+    doc["bidegrees"] = std::move(by);
+  }
+  return doc;
 }
 
 // an input field's attributes: [cells x channels] from its values' shape (nothing read)
@@ -101,8 +135,13 @@ Json field_doc(const cl::Field& f) {
   const auto shape = f.array("values")->shape();
   std::int64_t channels = 1;
   for (std::size_t k = 1; k < shape.size(); ++k) channels *= shape[k];
-  Json doc{{"id", f.id()}, {"name", f.name()}, {"manifold", manifold_doc(*m)}, {"rank", rank_in(f.property("cells"), "the field '" + f.name() + "'")},
+  const Json bidegree = bidegree_in(f.property("cells"));   // a product's cells of one bidegree: the rank is their sum (above 3 possible)
+  int rank = 0;
+  if (bidegree.empty()) rank = rank_in(f.property("cells"), "the field '" + f.name() + "'");
+  else for (const auto& r : bidegree) rank += r.get<int>();
+  Json doc{{"id", f.id()}, {"name", f.name()}, {"manifold", manifold_doc(*m)}, {"rank", rank},
            {"channels", channels}, {"components", channels}, {"value_type", f.property("value_type")}};
+  if (!bidegree.empty()) doc["bidegree"] = bidegree;
   if (shape.empty() || shape[0] != cells_of(doc))
     throw std::invalid_argument("the field '" + f.name() + "' (" + f.id() + ") does not hold one row of values a cell of its manifold");
   return doc;
@@ -629,6 +668,8 @@ Json check(const Written& w) {
       }
       result = made_field(output, n.at("output_name"), x["manifold"], x["channels"], x["value_type"], rank_of(x));
     }
+    // a result that stays on the input's own cells (a gain, a threshold, a sum with a neighbour: same manifold, same rank) keeps the input's bidegree
+    if (main.contains("bidegree") && result["manifold"] == main["manifold"] && rank_of(result) == rank_of(main) && !result.contains("bidegree")) result["bidegree"] = main["bidegree"];
     if (result["manifold"] != to) fail("makes a field on " + result["manifold"].dump() + ", its to manifold is " + to.dump());
     fields[output] = result;
     out.push_back(result);

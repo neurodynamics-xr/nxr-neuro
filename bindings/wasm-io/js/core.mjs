@@ -235,9 +235,9 @@ export function coreApi(M, NxrError) {
   }
   class Field extends Node {
     /** A MADE field on any manifold from its values [n] or [n x components ...]; complex values (complex64, complex128) are kept as given */
-    static made(manifold, values, name = 'field', value_type = 'scalar', unit = '') { return call(() => wrap(M.field_made(unwrap(manifold, 'manifold'), spec(values, 'values'), name, value_type, unit))); }
+    static made(manifold, values, name = 'field', value_type = 'scalar', unit = '', rank = 0, bidegree = []) { return call(() => wrap(M.field_made(unwrap(manifold, 'manifold'), spec(values, 'values'), name, value_type, unit, rank, bidegree))); }
     /** A MADE labelling: a code a cell [n] (int32 or int64, -1 none) and the codes' names; an integer field into its lookup table (`parts`) */
-    static labelling(manifold, codes, names = [], rank = 0, name = 'labelling') { return call(() => wrap(M.field_labelling(unwrap(manifold, 'manifold'), spec(codes, 'codes'), names, rank, name))); }
+    static labelling(manifold, codes, names = [], rank = 0, name = 'labelling', bidegree = []) { return call(() => wrap(M.field_labelling(unwrap(manifold, 'manifold'), spec(codes, 'codes'), names, rank, name, bidegree))); }
     /** a labelling's parts: its lookup table, a points manifold whose point k is code k (what its parts' measurements lie on) */
     get parts() { return call(() => wrap(this._h.parts())); }
     get values() { return this.array('values'); }
@@ -246,7 +246,7 @@ export function coreApi(M, NxrError) {
   }
   class Selection extends Node {
     /** A MADE selection of cells [k] (int32 or int64) of a rank of a manifold */
-    static cells(manifold, cells, rank = 0, name = 'selection') { return call(() => wrap(M.selection_cells(unwrap(manifold, 'manifold'), spec(cells, 'cells'), rank, name))); }
+    static cells(manifold, cells, rank = 0, name = 'selection', bidegree = []) { return call(() => wrap(M.selection_cells(unwrap(manifold, 'manifold'), spec(cells, 'cells'), rank, name, bidegree))); }
     /** MADE spans on a line: [k x 2] (start, stop) or [k x 3] (with a code), float32 or float64, in the line's unit */
     static spans(line, spans, names = [], name = 'spans') { return call(() => wrap(M.selection_spans(unwrap(line, 'line'), spec(spans, 'spans'), names, name))); }
     get made_by() { return call(() => { const m = this._h.made_by(); return m && { ...m, of: wrapAll(m.of) }; }); }
@@ -470,8 +470,9 @@ export function coreApi(M, NxrError) {
       return this.run_io('store', given({ id: idOf(made), name, subject }));
     }
     close_subject(subject) { return this.run('close_subject', { subject }); }
-    make_selection(manifold, cells, name = null, gesture = '') {
-      const op = this.propose('make_selection', given({ manifold: idOf(manifold), name }), gesture);
+    /** `rank` (0 to 3) or a product's `bidegree` (one rank a factor, a volume x a line's [3, 1]): the cells picked are of that rank, vertices by default */
+    make_selection(manifold, cells, name = null, gesture = '', rank = 0, bidegree = null) {
+      const op = this.propose('make_selection', given({ manifold: idOf(manifold), name, rank: rank || null, bidegree: bidegree && bidegree.length ? bidegree : null }), gesture);
       this.put_array(op.arguments.id, cells);
       return this.apply(op);
     }

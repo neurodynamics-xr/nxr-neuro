@@ -92,15 +92,15 @@ export declare class Manifold extends Node {
   filterbank(mode?: Partial<GridMode> | null, half_width?: number): Filterbank;
 }
 export declare class Field extends Node {
-  static made(manifold: Manifold, values: ArrayIn, name?: string, value_type?: string, unit?: string): Field;
-  static labelling(manifold: Manifold, codes: ArrayIn, names?: string[], rank?: number, name?: string): Field;
+  static made(manifold: Manifold, values: ArrayIn, name?: string, value_type?: string, unit?: string, rank?: number, bidegree?: number[]): Field;
+  static labelling(manifold: Manifold, codes: ArrayIn, names?: string[], rank?: number, name?: string, bidegree?: number[]): Field;
   readonly parts: Manifold;
   readonly values: NxrArray;
   time_line(): Manifold | null;
   channels(): Manifold | null;
 }
 export declare class Selection extends Node {
-  static cells(manifold: Manifold, cells: ArrayIn, rank?: number, name?: string): Selection;
+  static cells(manifold: Manifold, cells: ArrayIn, rank?: number, name?: string, bidegree?: number[]): Selection;
   static spans(line: Manifold, spans: ArrayIn, names?: string[], name?: string): Selection;
   readonly made_by: MadeBy<Selection> | null;
   measurements(measure: string, field?: Field | null): Field;
@@ -238,7 +238,7 @@ export declare class Session {
   open_subject(dataset: string, subject: string): Applied;
   close_subject(subject: string): Applied;
   /** `gesture`: the gesture it belongs to (with a host's display-layer change, one undo step) */
-  make_selection(manifold: Manifold | string, cells: ArrayLike<number>, name?: string | null, gesture?: string): Applied;
+  make_selection(manifold: Manifold | string, cells: ArrayLike<number>, name?: string | null, gesture?: string, rank?: number, bidegree?: number[] | null): Applied;
   /** a parametric surface made on the CPU: the cells of `domain` with positions given by three formulas of the domain's coordinates, evaluated once. `domain`: a
    *  triangulated lattice (L-M26, coordinates u v; origin [0, 0] and spacing [1, 1] by default) or an icosahedral subdivision of the unit sphere (L-M27, coordinates x y z);
    *  `positions`: the formulas of x, y and z of the coordinate system (a sphere of radius 50: `['50*x', '50*y', '50*z']`). The same domain and formulas make the same

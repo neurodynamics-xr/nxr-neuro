@@ -15,6 +15,14 @@
 
 namespace nxr::session {
 
+// THE CELLS A CELL KEY NAMES (a selection's or a field's `cell`): a rank ("2"), or a product's bidegree ("3,1": one rank a factor, `rank` their sum, above 3 possible).
+// `bidegree` is empty for a rank. std::invalid_argument for text that is no list of integers.
+struct CellKey {
+  int rank = 0;
+  std::vector<int> bidegree;
+};
+CellKey parse_cell_key(const std::string& key);
+
 // THE SELECTION ALGEBRA (compute's nxr/grids/combine.h): two selections of one manifold, both cells (indices) or both spans on a line; the result a made
 // selection of the same kind on the same manifold. `toggle` flips the cells (or the stretches) of `b` in `a`: (a − b) ∪ (b − a). A labelling is refused (pick
 // its members as cells first). `name` empty: one written from the operands' names.

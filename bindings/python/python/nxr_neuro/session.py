@@ -193,8 +193,11 @@ class Session:
     def close_subject(self, subject: str) -> dict:
         return self.do("close_subject", subject=subject)
 
-    def make_selection(self, manifold, cells, name: str | None = None, gesture: str = "") -> dict:
-        op = self.propose("make_selection", gesture=gesture, manifold=_id(manifold), **({} if name is None else {"name": name}))
+    def make_selection(self, manifold, cells, name: str | None = None, gesture: str = "", rank: int = 0, bidegree=None) -> dict:
+        """The cells picked are vertices by default; `rank` (1 to 3) names cells of that rank, `bidegree` (a product only: one rank a factor, a volume x a line's
+        [3, 1]) the product's cells of that bidegree, above rank 3 (their numbers below that bidegree's count)."""
+        given = {**({} if name is None else {"name": name}), **({"rank": int(rank)} if rank else {}), **({"bidegree": [int(r) for r in bidegree]} if bidegree else {})}
+        op = self.propose("make_selection", gesture=gesture, manifold=_id(manifold), **given)
         self.put_array(op["arguments"]["id"], cells)
         return self.apply(op)
 
