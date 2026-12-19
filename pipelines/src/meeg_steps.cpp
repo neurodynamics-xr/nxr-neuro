@@ -1822,7 +1822,7 @@ const ng::Array& handed(const ng::Arrays& constants, const char* port, const cha
   return it->second;
 }
 // the unit vertex normals of a surface handed as a constant (vertices [n x 3], faces in meta): the orientation of each source of a fixed-orientation model. `normals`: brainstorm (the
-// reference's VertNormals, nxr::geometry::vertexNormalsPatch) | corner_angle (nxr::geometry::vertexNormals)
+// reference's VertNormals, nxr::geometry::VertexNormalWeight::brainstorm) | corner_angle (nxr::geometry::vertexNormals)
 std::string normals_choice(const Json& p, const char* who) {
   const std::string c = p.value("normals", std::string("brainstorm"));
   if (c != "brainstorm" && c != "corner_angle") ng::refuse(std::string(who) + ": normals is brainstorm or corner_angle (not " + c + ")");
@@ -1832,7 +1832,7 @@ Eigen::MatrixXd surface_normals(const ng::Array& S, const char* who, const std::
   const std::vector<std::int32_t> faces = S.meta.value("faces", std::vector<std::int32_t>());
   if (S.cols != 3 || faces.empty() || faces.size() % 3) ng::refuse(std::string(who) + ": the source surface (" + S.meta.value("name", std::string()) + ") has no faces to orient its vertices");
   const int nV = static_cast<int>(S.rows), nF = static_cast<int>(faces.size() / 3);
-  const nxr::geometry::Mat3 n = choice == "corner_angle" ? nxr::geometry::vertexNormals(S.data.data(), nV, faces.data(), nF) : nxr::geometry::vertexNormalsPatch(S.data.data(), nV, faces.data(), nF);
+  const nxr::geometry::Mat3 n = choice == "corner_angle" ? nxr::geometry::vertexNormals(S.data.data(), nV, faces.data(), nF) : nxr::geometry::vertexNormals(S.data.data(), nV, faces.data(), nF, nxr::geometry::VertexNormalWeight::brainstorm);
   Eigen::MatrixXd out(n.rows(), 3);
   for (Eigen::Index i = 0; i < n.rows(); ++i) {
     const Eigen::Vector3d v(n(i, 0), n(i, 1), n(i, 2));
