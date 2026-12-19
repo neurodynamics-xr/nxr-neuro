@@ -3,6 +3,8 @@
 ## Unreleased (0.5.26 to 0.5.39)
 
 ### Added
+- THE REPAIR FLOW'S STALL STOP (L-M29): `flowToward` and `repair_white_pial` take `stall_steps` (a whole number of 0 or more, default 0: off): the flow also ends when the count of vertices at their
+  inputs has not improved over that many steps (`stalled` says so). The make's derivation text is `repair_white_pial 4` (the parameter is stated back); the Python face takes `stall_steps` and returns `stalled`.
 - THE NON-CROSSING FLOW'S STOPPING RULE (L-M29): `flowToward` and `repair_white_pial` take `move_tolerance` (a share of the mean edge, default 0.001, above 0): the flow ends after
   the first step in which no vertex moved further than that, or when every vertex is on its target, or after `max_steps`. (`tolerance` served for this before and still says when
   a vertex is on its target, counted in `reached`; both defaults are as before.) The result says whether the rule ended it (`settled`), the last step's largest move and the
