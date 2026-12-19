@@ -51,6 +51,7 @@
 #include "nxr/geometry/frames.h"
 #include "nxr/meeg/kernels/forward.h"
 #include "nxr/meeg/kernels/sphere.h"
+#include "nxr/optimisation/sphere_fit.h"
 #include "nxr/bst/inverse.h"
 #include "nxr/bst/projectors.h"
 
@@ -668,12 +669,12 @@ ng::NodeSpec minimum_norm_factors() {
 // Brainstorm's default), EEG in three concentric shells fitted to the EEG surface (Berg-Scherg or the series). The sources are the vertices of the source surface (x y z
 // moments); the sensors are the channels' coils with their weights when stored, else one point a channel. Channels of no computed type keep zero rows.
 using MatRM = Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
-Json sphere_record(const nxr::meeg::Sphere& s) { return Json{{"centre", Json::array({s.centre(0), s.centre(1), s.centre(2)})}, {"radius", s.radius}}; }
+Json sphere_record(const nxr::optimisation::Sphere& s) { return Json{{"centre", Json::array({s.centre(0), s.centre(1), s.centre(2)})}, {"radius", s.radius}}; }
 Json minimiser_record(const nxr::optimisation::NelderMeadOptions& m) {
   return Json{{"reflection", m.reflection}, {"expansion", m.expansion}, {"contraction", m.contraction}, {"shrink", m.shrink}, {"relative_step", m.relativeStep}, {"zero_step", m.zeroStep},
               {"x_tolerance", m.xTolerance}, {"f_tolerance", m.fTolerance}, {"max_evaluations", m.maxEvaluations}};
 }
-Json fit_record(const nxr::meeg::SphereFitOptions& f) { return Json{{"cost", f.cost == nxr::meeg::SphereCost::Geometric ? "geometric" : "algebraic"}, {"minimiser", minimiser_record(f.minimiser)}}; }
+Json fit_record(const nxr::optimisation::SphereFitOptions& f) { return Json{{"cost", f.cost == nxr::optimisation::SphereCost::Geometric ? "geometric" : "algebraic"}, {"minimiser", minimiser_record(f.minimiser)}}; }
 Json vector_record(const Eigen::VectorXd& v) { return Json(std::vector<double>(v.data(), v.data() + v.size())); }
 
 struct HeadPrepared {
@@ -682,7 +683,7 @@ struct HeadPrepared {
   std::string meg = "overlapping_spheres";
   bool eeg = true, project = true;
   nxr::meeg::SarvasOptions sarvas;
-  nxr::meeg::SphereFitOptions fit;
+  nxr::optimisation::SphereFitOptions fit;
   nxr::meeg::SensorSphereOptions sensor;
   nxr::meeg::EegSphereOptions shells;
 };
@@ -741,7 +742,7 @@ ng::NodeSpec spherical_head_model() {
     for (const ng::Array* s : {&pr.sources, pr.meg_surface ? &*pr.meg_surface : nullptr, pr.eeg_surface ? &*pr.eeg_surface : nullptr})
       if (s && !cs.empty() && !s->meta.value("cs_id", std::string()).empty() && s->meta.value("cs_id", std::string()) != cs)
         ng::refuse("meeg.spherical_head_model: " + s->meta.value("name", std::string()) + " and " + pr.channels.meta.value("name", std::string()) + " are not in the same coordinate system");
-    const SphereCost cost = p.value("sphere_cost", std::string("geometric")) == "algebraic" ? SphereCost::Algebraic : SphereCost::Geometric;
+    const nxr::optimisation::SphereCost cost = p.value("sphere_cost", std::string("geometric")) == "algebraic" ? nxr::optimisation::SphereCost::Algebraic : nxr::optimisation::SphereCost::Geometric;
     pr.fit.cost = cost; pr.sensor.fit.cost = cost;
     pr.sensor.weightExponent = p.value("sensor_weight_exponent", 4.0);
     if (p.value("eeg_layers", std::string("brainstorm")) == "mne") pr.shells = mneEegSphereOptions();
@@ -835,18 +836,18 @@ ng::NodeSpec spherical_head_model() {
       Eigen::MatrixXd Gm;
       Json mj = Json{{"model", meg_name}, {"surface", pr.meg_surface->meta.value("name", std::string())}, {"channels", static_cast<int>(meg_ch.size())}};
       if (pr.meg == "single_sphere") {
-        const Sphere s = fitSphere(P, Eigen::VectorXd(), pr.fit);
+        const nxr::optimisation::Sphere s = nxr::optimisation::fitSphere(P, Eigen::VectorXd(), pr.fit);
         Gm = sarvasGain(src, k, s.centre, pr.sarvas);
         mj["sphere"] = sphere_record(s);
         int outside = 0;
         for (std::int64_t i = 0; i < N; ++i) if ((src.row(i).transpose() - s.centre).norm() > s.radius) ++outside;
         mj["sources_outside_sphere"] = outside;
       } else {
-        const std::vector<Sphere> sp = sensorSpheres(P, k.position, k.weight, k.channel, k.channels, pr.sensor);
+        const std::vector<nxr::optimisation::Sphere> sp = sensorSpheres(P, k.position, k.weight, k.channel, k.channels, pr.sensor);
         std::vector<Eigen::Vector3d> centres;
         Json sj = Json::array();
         int outside = 0;
-        for (const Sphere& s : sp) centres.push_back(s.centre);
+        for (const nxr::optimisation::Sphere& s : sp) centres.push_back(s.centre);
         for (std::size_t c = 0; c < sp.size(); ++c) {
           sj.push_back(Json{{"channel", meg_ch[c]}, {"centre", Json::array({sp[c].centre(0), sp[c].centre(1), sp[c].centre(2)})}, {"radius", sp[c].radius}});
           for (std::int64_t i = 0; i < N; ++i) if ((src.row(i).transpose() - sp[c].centre).norm() > sp[c].radius) { ++outside; break; }
@@ -860,7 +861,7 @@ ng::NodeSpec spherical_head_model() {
     }
     if (do_eeg) {
       const Eigen::MatrixXd P = points(*pr.eeg_surface);
-      const Sphere s = fitSphere(P, Eigen::VectorXd(), pr.fit);
+      const nxr::optimisation::Sphere s = nxr::optimisation::fitSphere(P, Eigen::VectorXd(), pr.fit);
       Coils k = coils_of(eeg_ch, false);
       if (pr.project)
         for (Eigen::Index q = 0; q < k.position.rows(); ++q) {
