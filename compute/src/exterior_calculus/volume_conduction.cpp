@@ -77,15 +77,15 @@ Locator::Locator(const std::vector<double>& positions, const std::vector<std::in
   }
 }
 
-void Locator::barycentric(std::int64_t t, const Triple& p, std::array<double, 4>& lambda, std::array<double, 12>* gradients) const {
+namespace {
+// the inverse of the matrix of edges from vertex 0 of tetrahedron t, the edges scaled by `scale`: its rows are the gradients of lambda_1..3; returns the determinant
+double edgeInverse(const std::vector<double>& positions, const std::vector<std::int32_t>& tetrahedra, std::size_t t, double scale, double inv[3][3]) {
   const double* x[4];
-  for (int r = 0; r < 4; ++r) x[r] = &positions_[3 * static_cast<std::size_t>(tetrahedra_[4 * static_cast<std::size_t>(t) + static_cast<std::size_t>(r)])];
-  // the matrix of edges from vertex 0, and its inverse: lambda_1..3 = inv (p - x0)
-  double e[3][3];
+  for (int r = 0; r < 4; ++r) x[r] = &positions[3 * static_cast<std::size_t>(tetrahedra[4 * t + static_cast<std::size_t>(r)])];
+  double e[3][3];   // e[a][c]: axis a of the edge from vertex 0 to vertex c + 1
   for (int c = 0; c < 3; ++c)
-    for (int a = 0; a < 3; ++a) e[a][c] = x[c + 1][a] - x[0][a];
+    for (int a = 0; a < 3; ++a) e[a][c] = (x[c + 1][a] - x[0][a]) * scale;
   const double det = e[0][0] * (e[1][1] * e[2][2] - e[1][2] * e[2][1]) - e[0][1] * (e[1][0] * e[2][2] - e[1][2] * e[2][0]) + e[0][2] * (e[1][0] * e[2][1] - e[1][1] * e[2][0]);
-  double inv[3][3];
   inv[0][0] = (e[1][1] * e[2][2] - e[1][2] * e[2][1]) / det;
   inv[0][1] = (e[0][2] * e[2][1] - e[0][1] * e[2][2]) / det;
   inv[0][2] = (e[0][1] * e[1][2] - e[0][2] * e[1][1]) / det;
@@ -95,7 +95,15 @@ void Locator::barycentric(std::int64_t t, const Triple& p, std::array<double, 4>
   inv[2][0] = (e[1][0] * e[2][1] - e[1][1] * e[2][0]) / det;
   inv[2][1] = (e[0][1] * e[2][0] - e[0][0] * e[2][1]) / det;
   inv[2][2] = (e[0][0] * e[1][1] - e[0][1] * e[1][0]) / det;
-  const double d[3] = {p[0] - x[0][0], p[1] - x[0][1], p[2] - x[0][2]};
+  return det;
+}
+}  // namespace
+
+void Locator::barycentric(std::int64_t t, const Triple& p, std::array<double, 4>& lambda, std::array<double, 12>* gradients) const {
+  double inv[3][3];
+  edgeInverse(positions_, tetrahedra_, static_cast<std::size_t>(t), 1.0, inv);
+  const double* x0 = &positions_[3 * static_cast<std::size_t>(tetrahedra_[4 * static_cast<std::size_t>(t)])];
+  const double d[3] = {p[0] - x0[0], p[1] - x0[1], p[2] - x0[2]};
   double sum = 0;
   for (int r = 0; r < 3; ++r) {
     lambda[static_cast<std::size_t>(r) + 1] = inv[r][0] * d[0] + inv[r][1] * d[1] + inv[r][2] * d[2];
@@ -139,22 +147,10 @@ Locator::Found Locator::locate(const Triple& p, const std::vector<std::uint8_t>&
 namespace {
 // the barycentric gradients (1/m, [4 x 3]) and the volume (m^3) of tetrahedron t
 double gradientsOf(const std::vector<double>& positions, const std::vector<std::int32_t>& tetrahedra, std::size_t t, double g[4][3]) {
-  const double* x[4];
-  for (int r = 0; r < 4; ++r) x[r] = &positions[3 * static_cast<std::size_t>(tetrahedra[4 * t + static_cast<std::size_t>(r)])];
-  double e[3][3];   // e[a][c]: axis a of the edge from vertex 0 to vertex c + 1, in metres
-  for (int c = 0; c < 3; ++c)
-    for (int a = 0; a < 3; ++a) e[a][c] = (x[c + 1][a] - x[0][a]) * 1e-3;
-  const double det = e[0][0] * (e[1][1] * e[2][2] - e[1][2] * e[2][1]) - e[0][1] * (e[1][0] * e[2][2] - e[1][2] * e[2][0]) + e[0][2] * (e[1][0] * e[2][1] - e[1][1] * e[2][0]);
-  // the rows of the inverse are the gradients of lambda_1..3
-  g[1][0] = (e[1][1] * e[2][2] - e[1][2] * e[2][1]) / det;
-  g[1][1] = (e[0][2] * e[2][1] - e[0][1] * e[2][2]) / det;
-  g[1][2] = (e[0][1] * e[1][2] - e[0][2] * e[1][1]) / det;
-  g[2][0] = (e[1][2] * e[2][0] - e[1][0] * e[2][2]) / det;
-  g[2][1] = (e[0][0] * e[2][2] - e[0][2] * e[2][0]) / det;
-  g[2][2] = (e[0][2] * e[1][0] - e[0][0] * e[1][2]) / det;
-  g[3][0] = (e[1][0] * e[2][1] - e[1][1] * e[2][0]) / det;
-  g[3][1] = (e[0][1] * e[2][0] - e[0][0] * e[2][1]) / det;
-  g[3][2] = (e[0][0] * e[1][1] - e[0][1] * e[1][0]) / det;
+  double inv[3][3];
+  const double det = edgeInverse(positions, tetrahedra, t, 1e-3, inv);   // metres
+  for (int r = 0; r < 3; ++r)
+    for (int a = 0; a < 3; ++a) g[r + 1][a] = inv[r][a];
   for (int a = 0; a < 3; ++a) g[0][a] = -(g[1][a] + g[2][a] + g[3][a]);
   return std::abs(det) / 6;
 }

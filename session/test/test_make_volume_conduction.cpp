@@ -105,9 +105,13 @@ struct Head {
   std::vector<double> radii, sigma;   // mm, S/m (the regions inside the surfaces; the air is 0)
   std::vector<std::pair<const char*, Eigen::Vector3d>> dipoles;
 };
+// NXR_DIPOLE_SHIFT (mm, by hand): both dipoles moved by it along (1, 1, 1) / sqrt 3, to see how the error depends on where a dipole sits in its cell
 Head head(int shells) {
-  if (shells == 3) return {"three_shells", {74.8, 79.05, 85}, {0.33, 0.0042, 0.33}, {{"deep", {18, -9, 41}}, {"superficial", {21, 30, 58}}}};
-  return {"four_shells", {81, 82.8, 87.3, 90}, {0.33, 1.0, 0.004, 0.33}, {{"deep", {18, -9, 41}}, {"superficial", {22, 31, 62}}}};
+  Head h = shells == 3 ? Head{"three_shells", {74.8, 79.05, 85}, {0.33, 0.0042, 0.33}, {{"deep", {18, -9, 41}}, {"superficial", {21, 30, 58}}}}
+                       : Head{"four_shells", {81, 82.8, 87.3, 90}, {0.33, 1.0, 0.004, 0.33}, {{"deep", {18, -9, 41}}, {"superficial", {22, 31, 62}}}};
+  if (const char* shift = std::getenv("NXR_DIPOLE_SHIFT"))
+    for (auto& d : h.dipoles) d.second.array() += std::atof(shift) / std::sqrt(3.0);
+  return h;
 }
 const Eigen::Vector3d kMoment(12e-9, 5e-9, 4e-9);
 
@@ -139,7 +143,7 @@ void references(const Head& h, const Eigen::Vector3d& dipole, const char* dipole
   const std::string key = std::string(h.name) + "_" + dipole_name;
   const auto found = g.find(key);
   CHECK(found != g.end());
-  if (found != g.end()) {
+  if (found != g.end() && !std::getenv("NXR_DIPOLE_SHIFT")) {
     const double parity = (want_v - found->second).norm() / found->second.norm();
     CHECK(parity < 1e-9);
     if (parity >= 1e-9) std::printf("  the series against its MNE golden (%s): %.2e\n", key.c_str(), parity);
