@@ -7,6 +7,7 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 namespace nxr::geometry::surface_measures {
@@ -55,6 +56,28 @@ std::vector<double> signedDistanceGrid(const std::vector<double>& positions, con
 std::vector<std::uint8_t> selfIntersections(const std::vector<double>& positions, const std::vector<std::int32_t>& faces);
 /** the same, testing only the pairs with a face marked in `active` [f] (a pair of unmarked faces is not tested and not reported) */
 std::vector<std::uint8_t> selfIntersections(const std::vector<double>& positions, const std::vector<std::int32_t>& faces, const std::vector<std::uint8_t>& active);
+
+/** the self-intersection test kept between the rounds of a repair that moves few faces: the faces' grid is made once, from the positions given here;
+ *  `move` boxes again only the faces named (after their vertices moved), and `crossing` tests only the pairs with a face named. Each round then costs
+ *  the moved faces and their cells, never the whole surface. The faces found are those `selfIntersections` finds on the same positions (a pair is
+ *  tested in the first cell both boxes share; a box outside the first positions' extent is clamped to the grid's edge cells, which keeps overlaps). */
+class SelfIntersectionSearch {
+ public:
+  SelfIntersectionSearch(const std::vector<double>& positions, const std::vector<std::int32_t>& faces);
+  ~SelfIntersectionSearch();
+  SelfIntersectionSearch(const SelfIntersectionSearch&) = delete;
+  SelfIntersectionSearch& operator=(const SelfIntersectionSearch&) = delete;
+  /** every crossing face at the positions given at construction (the whole surface tested once), in increasing order */
+  std::vector<std::int32_t> all() const;
+  /** the faces `moved` boxed again at `positions` (the faces of every vertex that moved since the last call) */
+  void move(const std::vector<double>& positions, const std::vector<std::int32_t>& moved);
+  /** the faces of every crossing pair with a face in `active` (distinct faces), at `positions`, in increasing order; pairs of faces not named are not tested */
+  std::vector<std::int32_t> crossing(const std::vector<double>& positions, const std::vector<std::int32_t>& active) const;
+
+ private:
+  struct State;
+  std::unique_ptr<State> state_;
+};
 
 /** the distance between two surfaces from `points` points sampled by area on each (seeded): the mean of the two directions' mean distances (ASSD)
  *  and the larger of the two 90th percentiles (HD90) */

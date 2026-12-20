@@ -54,54 +54,98 @@ Neighbours neighbours(std::int64_t n, const std::vector<std::int32_t>& F) {
 
 std::int64_t ones(const std::vector<std::uint8_t>& v) { return std::count(v.begin(), v.end(), std::uint8_t(1)); }
 
-// rounds of local averaging over the crossing faces' neighbourhoods
+// rounds of local averaging over the crossing faces' neighbourhoods. A round costs only the crossing places and their patches: the vertices are kept as
+// lists, the faces' grid is kept between rounds (the moved faces boxed again) and only the pairs with a moved face are tested again
 Untangled untangle(std::vector<double> P, const std::vector<std::int32_t>& F, const Neighbours& nb, std::int64_t maxRounds) {
   const std::size_t n = P.size() / 3, nf = F.size() / 3;
-  Untangled out;
-  std::vector<std::uint8_t> bad = sm::selfIntersections(P, F);
-  out.crossingBefore = ones(bad);
-  std::vector<std::uint8_t> marked(n), moved(n, 0), active(nf);
-  std::vector<std::int64_t> persisted(n, 0), reach(n), nextReach(n);   // rounds a vertex has been on a crossing face, one after another
-  std::vector<double> before;
-  while (ones(bad) > 0 && out.rounds < maxRounds) {
-    std::fill(marked.begin(), marked.end(), 0);
+  // each vertex's faces (compressed rows)
+  std::vector<std::int64_t> faceStart(n + 1, 0);
+  for (std::int32_t v : F) ++faceStart[static_cast<std::size_t>(v) + 1];
+  for (std::size_t v = 0; v < n; ++v) faceStart[v + 1] += faceStart[v];
+  std::vector<std::int32_t> facesOf(F.size());
+  {
+    std::vector<std::int64_t> fill(faceStart.begin(), faceStart.end() - 1);
     for (std::size_t f = 0; f < nf; ++f)
-      if (bad[f]) for (int k = 0; k < 3; ++k) marked[static_cast<std::size_t>(F[3 * f + static_cast<std::size_t>(k)])] = 1;
+      for (int k = 0; k < 3; ++k) facesOf[static_cast<std::size_t>(fill[static_cast<std::size_t>(F[3 * f + static_cast<std::size_t>(k)])]++)] = static_cast<std::int32_t>(f);
+  }
+  Untangled out;
+  sm::SelfIntersectionSearch search(P, F);
+  std::vector<std::int32_t> bad = search.all();
+  out.crossingBefore = static_cast<std::int64_t>(bad.size());
+  std::vector<std::uint8_t> crossingVertex(n, 0), moved(n, 0), faceNamed(nf, 0);
+  std::vector<std::int64_t> persisted(n, 0), reach(n, -1);   // rounds a vertex has been on a crossing face, one after another
+  std::vector<std::int32_t> crossing, previous, marked, sources, activeFaces;
+  std::vector<std::int64_t> sourceReach;
+  std::vector<double> averaged;
+  while (!bad.empty() && out.rounds < maxRounds) {
+    // the crossing faces' vertices; a vertex no longer on one starts its count again
+    crossing.clear();
+    for (std::int32_t f : bad)
+      for (int k = 0; k < 3; ++k) {
+        const auto v = static_cast<std::size_t>(F[3 * static_cast<std::size_t>(f) + static_cast<std::size_t>(k)]);
+        if (!crossingVertex[v]) { crossingVertex[v] = 1; crossing.push_back(static_cast<std::int32_t>(v)); }
+      }
+    for (std::int32_t v : previous)
+      if (!crossingVertex[static_cast<std::size_t>(v)]) persisted[static_cast<std::size_t>(v)] = 0;
     // each crossing place reaches its own rings: 1, one more every 5 rounds it persists, at most kMaxRings
-    for (std::size_t v = 0; v < n; ++v) {
-      persisted[v] = marked[v] ? persisted[v] + 1 : 0;
-      reach[v] = marked[v] ? std::min<std::int64_t>(1 + (persisted[v] - 1) / 5, kMaxRings) : -1;
+    marked.clear();
+    for (std::int32_t v : crossing) {
+      const auto u = static_cast<std::size_t>(v);
+      ++persisted[u];
+      reach[u] = std::min<std::int64_t>(1 + (persisted[u] - 1) / 5, kMaxRings);
+      marked.push_back(v);
     }
     for (std::int64_t r = 0; r < kMaxRings; ++r) {
-      nextReach = reach;
-      for (std::size_t v = 0; v < n; ++v)
-        if (reach[v] > 0)
-          for (std::int64_t j = nb.start[v]; j < nb.start[v + 1]; ++j) {
-            auto& u = nextReach[static_cast<std::size_t>(nb.of[static_cast<std::size_t>(j)])];
-            u = std::max(u, reach[v] - 1);
+      // from the reaches before this step (every source's, then the neighbours raised to one less)
+      sources.clear();
+      sourceReach.clear();
+      for (std::int32_t v : marked)
+        if (reach[static_cast<std::size_t>(v)] > 0) { sources.push_back(v); sourceReach.push_back(reach[static_cast<std::size_t>(v)]); }
+      if (sources.empty()) break;
+      for (std::size_t s = 0; s < sources.size(); ++s) {
+        const auto v = static_cast<std::size_t>(sources[s]);
+        for (std::int64_t j = nb.start[v]; j < nb.start[v + 1]; ++j) {
+          const auto u = static_cast<std::size_t>(nb.of[static_cast<std::size_t>(j)]);
+          if (reach[u] < sourceReach[s] - 1) {
+            if (reach[u] < 0) marked.push_back(static_cast<std::int32_t>(u));
+            reach[u] = sourceReach[s] - 1;
           }
-      reach.swap(nextReach);
+        }
+      }
     }
-    for (std::size_t v = 0; v < n; ++v) marked[v] = reach[v] >= 0;
-    before = P;   // one umbrella step from the round's old positions
-    for (std::size_t v = 0; v < n; ++v) {
-      if (!marked[v]) continue;
+    // one umbrella step from the round's old positions
+    averaged.assign(3 * marked.size(), 0.0);
+    for (std::size_t i = 0; i < marked.size(); ++i) {
+      const auto v = static_cast<std::size_t>(marked[i]);
       const std::int64_t deg = nb.start[v + 1] - nb.start[v];
       if (deg == 0) continue;
       double mean[3] = {0, 0, 0};
       for (std::int64_t j = nb.start[v]; j < nb.start[v + 1]; ++j)
-        for (int a = 0; a < 3; ++a) mean[a] += before[3 * static_cast<std::size_t>(nb.of[static_cast<std::size_t>(j)]) + static_cast<std::size_t>(a)];
-      for (int a = 0; a < 3; ++a) P[3 * v + static_cast<std::size_t>(a)] = 0.5 * before[3 * v + static_cast<std::size_t>(a)] + 0.5 * mean[a] / double(deg);
-      moved[v] = 1;
+        for (int a = 0; a < 3; ++a) mean[a] += P[3 * static_cast<std::size_t>(nb.of[static_cast<std::size_t>(j)]) + static_cast<std::size_t>(a)];
+      for (int a = 0; a < 3; ++a) averaged[3 * i + static_cast<std::size_t>(a)] = 0.5 * P[3 * v + static_cast<std::size_t>(a)] + 0.5 * mean[a] / double(deg);
     }
+    activeFaces.clear();
+    for (std::size_t i = 0; i < marked.size(); ++i) {
+      const auto v = static_cast<std::size_t>(marked[i]);
+      if (nb.start[v + 1] > nb.start[v]) {
+        for (int a = 0; a < 3; ++a) P[3 * v + static_cast<std::size_t>(a)] = averaged[3 * i + static_cast<std::size_t>(a)];
+        if (!moved[v]) { moved[v] = 1; ++out.moved; }
+      }
+      for (std::int64_t j = faceStart[v]; j < faceStart[v + 1]; ++j) {
+        const auto f = static_cast<std::size_t>(facesOf[static_cast<std::size_t>(j)]);
+        if (!faceNamed[f]) { faceNamed[f] = 1; activeFaces.push_back(static_cast<std::int32_t>(f)); }
+      }
+      reach[v] = -1;
+    }
+    for (std::int32_t f : activeFaces) faceNamed[static_cast<std::size_t>(f)] = 0;
+    for (std::int32_t v : crossing) crossingVertex[static_cast<std::size_t>(v)] = 0;
+    previous.swap(crossing);
     // a pair of faces neither of which moved was not crossing (every crossing face's vertices moved) and still is not
-    for (std::size_t f = 0; f < nf; ++f)
-      active[f] = marked[static_cast<std::size_t>(F[3 * f])] || marked[static_cast<std::size_t>(F[3 * f + 1])] || marked[static_cast<std::size_t>(F[3 * f + 2])];
-    bad = sm::selfIntersections(P, F, active);
+    search.move(P, activeFaces);
+    bad = search.crossing(P, activeFaces);
     ++out.rounds;
   }
-  out.crossingAfter = ones(bad);
-  out.moved = ones(moved);
+  out.crossingAfter = static_cast<std::int64_t>(bad.size());
   out.positions = std::move(P);
   return out;
 }

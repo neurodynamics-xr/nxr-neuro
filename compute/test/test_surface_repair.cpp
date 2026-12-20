@@ -82,6 +82,22 @@ void active_faces_only() {
   CHECK(count(full) > 0);
   CHECK(sm::selfIntersections(s.V, s.F, std::vector<std::uint8_t>(s.F.size() / 3, 1)) == full);
   CHECK_EQ(count(sm::selfIntersections(s.V, s.F, std::vector<std::uint8_t>(s.F.size() / 3, 0))), 0);
+  // the kept search, made on the clean sphere and then told which faces moved, finds the same faces
+  const Mesh clean = scaled(icosphere(3), 10);
+  sm::SelfIntersectionSearch search(clean.V, clean.F);
+  CHECK(search.all().empty());
+  std::vector<std::int32_t> moved, every(s.F.size() / 3);
+  for (std::size_t f = 0; f < every.size(); ++f) {
+    every[f] = static_cast<std::int32_t>(f);
+    for (int k = 0; k < 3; ++k) if (s.F[3 * f + k] == highest(clean)) { moved.push_back(static_cast<std::int32_t>(f)); break; }
+  }
+  search.move(s.V, moved);
+  std::vector<std::uint8_t> found(every.size(), 0);
+  for (std::int32_t f : search.crossing(s.V, moved)) found[static_cast<std::size_t>(f)] = 1;
+  CHECK(found == full);
+  found.assign(every.size(), 0);
+  for (std::int32_t f : search.crossing(s.V, every)) found[static_cast<std::size_t>(f)] = 1;
+  CHECK(found == full);
 }
 
 // a vertex pushed through the far side: repaired, and the vertices near the equator (far from both places) never move
