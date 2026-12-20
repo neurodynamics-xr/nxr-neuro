@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "nxr/io/layout.h"
 #include "nxr/io/writer.h"
 
 namespace nxr::io {
@@ -41,8 +42,6 @@ struct FsAnnot {
   std::vector<std::string> names;
 };
 FsAnnot read_freesurfer_annot(const std::filesystem::path& path);
-// A node name: a run of non-alphanumeric characters (hyphen, dot and underscore are safe) collapses to one underscore; ends are trimmed.
-std::string sanitize_node_name(const std::string& name);
 
 // Face winding canonicalized to CCW-outward per connected component (a negative signed volume flips the component).
 std::vector<std::int32_t> canonicalize_winding(const std::vector<double>& vertices, const std::vector<std::int32_t>& faces, std::vector<std::int64_t>* flipped = nullptr);

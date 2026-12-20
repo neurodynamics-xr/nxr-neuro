@@ -28,7 +28,7 @@ std::string base_name(const std::string& path) {
     const std::string s = suf;
     if (n.size() > s.size() && n.compare(n.size() - s.size(), s.size(), s) == 0) { n.resize(n.size() - s.size()); break; }
   }
-  return nxr::io::sanitize_node_name(n.empty() ? "gifti" : n);
+  return nxr::io::safe_name(n.empty() ? "gifti" : n);
 }
 bool is_identity(const std::array<double, 16>& m) {
   for (int i = 0; i < 16; ++i) if (std::abs(m[i] - ((i % 5) == 0 ? 1.0 : 0.0)) > 1e-12) return false;
@@ -41,7 +41,7 @@ std::optional<double> number(const std::string* s) { if (!s) return std::nullopt
 Json import_gifti(nxr::io::DatasetWriter& w, nxr::io::SubjectWriter& sub, const std::string& path, const GiftiImport& opt) {
   if (!fs::exists(path)) throw nxr::io::Error(code::not_found, "no such file: " + path);
   const gii::Image img = gii::read_file(path);
-  const std::string name = opt.name.empty() ? base_name(path) : nxr::io::sanitize_node_name(opt.name);
+  const std::string name = opt.name.empty() ? base_name(path) : nxr::io::safe_name(opt.name);
   const gii::DataArray *pts = nullptr, *tri = nullptr;
   std::vector<const gii::DataArray*> values, labels;
   for (const auto& a : img.arrays) {

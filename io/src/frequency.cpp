@@ -105,6 +105,6 @@ Json band_ref(nxr::io::Database& db, const std::string& name, double lo_hz, doub
   return ref;
 }
 
-std::string band_field_name(const std::string& stem, const std::string& band) { return nxr::io::sanitize_node_name(stem + "_" + band); }
+std::string band_field_name(const std::string& stem, const std::string& band) { return nxr::io::safe_name(stem + "_" + band); }
 
 }  // namespace nxr::io

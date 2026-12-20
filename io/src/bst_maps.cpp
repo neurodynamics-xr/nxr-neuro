@@ -162,7 +162,7 @@ Json export_source_map(SubjectWriter& sub, const fs::path& p, const fs::path& bs
   const std::int64_t nv = nxr::io::integer(sr.row, "n_vertices");
   if (nv != static_cast<std::int64_t>(amp.rows)) value_error(fname + ": " + std::to_string(amp.rows) + " values for a " + std::to_string(nv) + "-vertex surface (" + sname + ")");
   const std::string comment = text_field(get(m, "Comment")).empty() ? p.stem().string() : text_field(get(m, "Comment"));
-  const std::string stem = nxr::io::sanitize_node_name(removeprefix(p.stem().string(), "results_"));
+  const std::string stem = nxr::io::safe_name(removeprefix(p.stem().string(), "results_"));
   if (const auto have = sub.db().one("SELECT * FROM field WHERE subject_id = ? AND name = ?", {sub.id(), stem})) {
     if (!replace) value_error(fname + ": the subject already holds " + nxr::io::text(*have, "path") + " (--replace)");
     sub.remove("field", nxr::io::text(*have, "id"));
@@ -228,9 +228,9 @@ Json export_matrix_series(SubjectWriter& sub, const fs::path& p, const std::opti
     value_error(fname + ": Value " + shape + " for " + std::to_string(names.size()) + " names \xc3\x97 " + std::to_string(t.size()) + " time points");
   }
   const std::string comment = text_field(get(m, "Comment")).empty() ? p.stem().string() : text_field(get(m, "Comment"));
-  const std::string stem = nxr::io::sanitize_node_name(removeprefix(p.stem().string(), "matrix_"));
+  const std::string stem = nxr::io::safe_name(removeprefix(p.stem().string(), "matrix_"));
   std::vector<std::string> fields;
-  for (const auto& nm : names) fields.push_back(nxr::io::sanitize_node_name(stem + "_" + nm));
+  for (const auto& nm : names) fields.push_back(nxr::io::safe_name(stem + "_" + nm));
   {
     std::set<std::string> uniq(fields.begin(), fields.end());
     if (uniq.size() != fields.size()) {
@@ -275,7 +275,7 @@ Json export_matrix_series(SubjectWriter& sub, const fs::path& p, const std::opti
 
 std::optional<std::tuple<std::vector<std::string>, std::vector<std::int64_t>, std::string>> atlas_regions(SubjectWriter& sub, const std::string& cortex_path, const fs::path& cortex_file,
                                                                                                           const std::string& atlas) {
-  const std::string fam = nxr::io::sanitize_node_name(atlas);
+  const std::string fam = nxr::io::safe_name(atlas);
   const auto atlases = sub.find("selection", cortex_path + "_atlases");
   std::optional<nxr::io::records::SelectionRow> member;
   if (atlases) member = nxr::io::selection::find_member(sub.db(), nxr::io::text(*atlases, "id"), fam);
@@ -285,7 +285,7 @@ std::optional<std::tuple<std::vector<std::string>, std::vector<std::int64_t>, st
   std::size_t entry_i = 0;
   if (at && at->is_struct() && at->has_field("Name"))
     for (std::size_t e = 0; e < at->numel() && !entry; ++e)
-      if (nxr::io::sanitize_node_name(py_str(at->field("Name", e))) == fam) { entry = at; entry_i = e; }
+      if (nxr::io::safe_name(py_str(at->field("Name", e))) == fam) { entry = at; entry_i = e; }
   if (!member || !entry) return std::nullopt;
   std::vector<std::string> levels = {"unassigned"};
   const Value* scouts = entry->field("Scouts", entry_i);
@@ -352,10 +352,10 @@ Json export_region_map(SubjectWriter& sub, const fs::path& p, const fs::path& bs
     value_error(fname + ": regions not in the atlas '" + aname + "': " + list + "]");
   }
   const std::string comment = text_field(get(m, "Comment")).empty() ? p.stem().string() : text_field(get(m, "Comment"));
-  const std::string stem = nxr::io::sanitize_node_name(removeprefix(p.stem().string(), "matrix_"));
+  const std::string stem = nxr::io::safe_name(removeprefix(p.stem().string(), "matrix_"));
   if (nxr::io::selection::has_measurement(sub.db(), sid, [&] { nxr::io::selection::MeasurementFilter f; f.measure = comment; f.of_field_none = true; f.whole_only = true; return f; }()))
     value_error(fname + ": the " + aname + " atlas already holds a measure '" + comment + "'");
-  const std::string fam = nxr::io::sanitize_node_name(aname);
+  const std::string fam = nxr::io::safe_name(aname);
   const auto unit = suvr_unit(stem, comment);
   std::vector<RegionValue> rows;
   for (std::size_t i = 0; i < labels.size(); ++i) {
