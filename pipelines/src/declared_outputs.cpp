@@ -614,9 +614,9 @@ std::vector<std::pair<task::Cls, std::string>> declared_places(const Plan& P, co
   } else if (k == "statistic") {
     const std::string of = statistic_of(P, spec, o, true);
     std::string path = "statistics/" + nxr::io::safe_name(name);
-    if (P.found.count(of) && P.found.at(of).row && P.found.at(of).cls == "field") path = text(*P.found.at(of).row, "path") + "_statistics/" + nxr::io::safe_name(name);
+    if (P.found.count(of) && P.found.at(of).row && P.found.at(of).cls == "field") path = nxr::io::node_folder_name(text(*P.found.at(of).row, "path") + "_statistics") + "/" + nxr::io::safe_name(name);
     else if (!P.found.count(of) && P.definition.outputs.contains(of) && kind_of(P.definition.outputs[of]) == "field")        // of a field this run makes: beside it, where it is (or will be) stored
-      for (const auto& [fcls, fpath] : declared_places(P, of, sub)) if (fcls == task::Cls::field) { path = fpath + "_statistics/" + nxr::io::safe_name(name); break; }
+      for (const auto& [fcls, fpath] : declared_places(P, of, sub)) if (fcls == task::Cls::field) { path = nxr::io::node_folder_name(fpath + "_statistics") + "/" + nxr::io::safe_name(name); break; }
     out.emplace_back(task::Cls::statistic, path);
     if (spec.contains("partition")) out.emplace_back(task::Cls::selection, ts.node_path(link_of(P, spec["partition"], "on", nullptr, o), nxr::io::safe_name(fill(P, spec["partition"]["tiling"].get<std::string>()))));
   } else if (k == "operator") {
@@ -880,7 +880,7 @@ Json store_declared(task::Unit& unit, nxr::io::SubjectWriter& sub, const Plan& P
       const std::string sref = spec["of_statistic"].get<std::string>();
       if (!P.found.count(sref) || !P.found.at(sref).row || P.found.at(sref).cls != "statistic") bad(o, "of_statistic: '" + sref + "' is not a statistic found as an input");
       own = true;
-      m.path = text(*P.found.at(sref).row, "path") + "_" + nxr::io::safe_name(over_name);
+      m.path = nxr::io::node_folder_name(text(*P.found.at(sref).row, "path") + "_" + nxr::io::safe_name(over_name));
     } else if (spec.contains("of")) {
       const std::string of = spec["of"].get<std::string>();
       if (made.count(of)) {
@@ -894,7 +894,7 @@ Json store_declared(task::Unit& unit, nxr::io::SubjectWriter& sub, const Plan& P
       } else if (P.found.count(of) && P.found.at(of).row && P.found.at(of).cls == "field") {
         own = true;
         m.of_field_id = text(*P.found.at(of).row, "id");
-        m.path = text(*P.found.at(of).row, "path") + "_" + nxr::io::safe_name(over_name);
+        m.path = nxr::io::node_folder_name(text(*P.found.at(of).row, "path") + "_" + nxr::io::safe_name(over_name));
       } else {
         bad(o, "of: '" + of + "' is neither a field output stored before it nor a field found");
       }

@@ -283,7 +283,7 @@ std::int64_t welch_hop(const nxr::spectral::welch::WelchOptions& wo) {
   const std::int64_t n = static_cast<std::int64_t>(wo.segmentSamples);
   return n - static_cast<std::int64_t>(std::floor(static_cast<double>(n) * wo.overlap));
 }
-std::string statistic_path(const RecordingInput& rec, const std::string& name) { return nxr::io::text(rec.field, "path") + "_statistics/" + nxr::io::safe_name(name); }
+std::string statistic_path(const RecordingInput& rec, const std::string& name) { return nxr::io::node_folder_name(nxr::io::text(rec.field, "path") + "_statistics") + "/" + nxr::io::safe_name(name); }
 std::string segments_path(SubjectWriter& sub, const RecordingInput& rec, const std::string& stem) { return nxr::io::node_path(sub.db(), rec.time_id, stem + "_segments"); }
 std::string welch_segments(SubjectWriter& sub, const RecordingInput& rec, const std::string& stem, const std::string& acq, std::int64_t s0, std::int64_t s1,
                            const nxr::spectral::welch::WelchOptions& wo, std::int64_t segments, std::int64_t skipped) {

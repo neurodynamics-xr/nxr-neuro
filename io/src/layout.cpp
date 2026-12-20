@@ -2,6 +2,8 @@
 
 #include <algorithm>
 
+#include "nxr/io/hash.h"
+
 namespace nxr::io {
 
 namespace {
@@ -71,7 +73,26 @@ std::string folder_of(const Database& db, const std::string& manifold_id) {
   nofolder(text(*m, "name"), t);
 }
 
-std::string node_path(const Database& db, const std::string& manifold_id, const std::string& name) { return folder_of(db, manifold_id) + "/" + name; }
+std::string node_path(const Database& db, const std::string& manifold_id, const std::string& name) { return folder_of(db, manifold_id) + "/" + node_folder_name(name); }
+
+std::string node_folder_name(const std::string& name_or_path) {
+  std::string out;
+  std::size_t begin = 0;
+  while (true) {
+    const std::size_t end = name_or_path.find('/', begin);
+    const std::string part = name_or_path.substr(begin, end == std::string::npos ? std::string::npos : end - begin);
+    if (part.size() <= kNodeFolderNameLimit) {
+      out += part;
+    } else {
+      std::size_t keep = kNodeFolderNameShortened - 17;                               // the readable beginning, then `~` and 16 hex digits
+      while (keep > 0 && (static_cast<unsigned char>(part[keep]) & 0xC0) == 0x80) --keep;   // never cut a UTF-8 character in two
+      out += part.substr(0, keep) + "~" + sha256_hex(part).substr(0, 16);
+    }
+    if (end == std::string::npos) return out;
+    out += '/';
+    begin = end + 1;
+  }
+}
 
 std::string folder_for(const std::string& type, const std::string& name, const std::optional<std::string>& role, const std::optional<std::string>& op) {
   if (type == "volume") return "mri";
@@ -99,7 +120,7 @@ std::string safe_name(const std::string& s) {
   }
   const auto a = out.find_first_not_of('_');
   if (a == std::string::npos) return "";
-  return out.substr(a, out.find_last_not_of('_') - a + 1);
+  return node_folder_name(out.substr(a, out.find_last_not_of('_') - a + 1));
 }
 
 std::string atlas_node(const Database& db, const std::string& manifold_id, const std::string& name) {

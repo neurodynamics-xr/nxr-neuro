@@ -767,7 +767,7 @@ std::string SubjectWriter::statistic(StatisticSpec spec) {
   std::string path = spec.path.value_or("");
   if (path.empty()) {
     const auto parent = spec.of_field_id ? db_->read("field", *spec.of_field_id) : std::nullopt;
-    path = (parent && !is_null(*parent, "path") ? text(*parent, "path") + "_statistics/" : std::string("statistics/")) + safe_name(spec.name);
+    path = (parent && !is_null(*parent, "path") ? node_folder_name(text(*parent, "path") + "_statistics") + "/" : std::string("statistics/")) + safe_name(spec.name);
   }
   const std::string sid = id_or_new(spec.id);
   Cols cols = acquired(Cols{}, spec.acquisition);
