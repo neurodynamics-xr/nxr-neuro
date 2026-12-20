@@ -1,5 +1,6 @@
 // `run rfft` STORES each chunk's FFT with its overlap, on the recording's channels, end to end on a tiny synthetic subject (6 channels, 2048 samples at 256 Hz in chunks of
 // 256; never a real dataset):
+//   0. the store option: `spectra=run` computes and writes nothing (reported with the option); a consumer with `missing: refuse` is refused, naming rfft; an unknown name refused;
 //   1. the statistic `rest_rfft` is stored with three axes (the chunks on the time line, the bins on the transform's frequency line, the coordinates on the channels,
 //      every channel in order), and each chunk's values equal numpy's: the chunk with its overlap (reflected where the recording ends) through one rfft, the bins of the span;
 //   2. a second run with the same parameters is a cache hit: nothing is computed again;
@@ -23,6 +24,7 @@
 #include "check.h"
 #include "nxr/bst/projectors.h"
 #include "nxr/io/statistic.h"
+#include "nxr/io/store_option.h"
 #include "nxr/io/subject_api.h"
 #include "nxr/io/task/task.h"
 #include "nxr/io/testing/probe.h"
@@ -84,8 +86,46 @@ int main() {
   const nxr::io::testing::Probe probe(sub);
   auto id_of = [&](const char* cls, const std::string& name) { const auto r = probe.rows(cls, {{"name", V(name)}}); return r.empty() ? std::string() : text(r.front(), "id"); };
 
-  // ── 1. stored, and each chunk equal to numpy's transform of the chunk with its overlap ──
   const Json run = Json{{"recording", "rest"}, {"overlap_samples", overlap}, {"transform_samples", transform}, {"frequency_span", Json::array({0.0, 60.0})}};
+  // ── 0. THE STORE OPTION (the caller's, never the definition's): `--store spectra=run` computes the spectra and writes nothing; a later run that needs them refuses under
+  //       `missing: refuse` (nothing computed) and recomputes otherwise (part 1, which then stores them); a name the definition does not make is refused ──
+  {
+    auto written_anywhere = [&](const std::string& name) {
+      if (!probe.rows("statistic", {{"name", V(name)}}).empty()) return true;
+      for (const auto& e : fs::recursive_directory_iterator(root)) if (e.path().filename().string().find(name) != std::string::npos) return true;
+      return false;
+    };
+    nxr::pipelines::expression::RunOptions held;
+    held.chunks = "all";
+    held.store.assign("spectra=run");
+    std::vector<Json> reps;
+    std::string refusal;
+    try { reps = nxr::pipelines::expression::run(ds, sub, nxr::pipelines::expression::load("rfft"), run, held); } catch (const std::exception& x) { refusal = x.what(); }
+    if (!refusal.empty()) std::printf("  rfft --store spectra=run: %s\n", refusal.substr(0, 300).c_str());
+    bool reported = false;
+    for (const auto& r : reps)
+      for (const auto& e : r.value("stored", Json::array()))
+        reported = reported || (e.value("output", std::string()) == "spectra" && e.value("stored", true) == false && e.value("why", std::string()).find("store option: run") != std::string::npos);
+    CHECK(refusal.empty() && reported);
+    CHECK(!written_anywhere("rest_rfft"));
+    nxr::pipelines::expression::RunOptions strict;
+    strict.chunks = "all";
+    strict.missing = nxr::io::Missing::refuse;
+    refusal.clear();
+    try { nxr::pipelines::expression::run(ds, sub, nxr::pipelines::expression::load("notch"), Json{{"recording", "rest"}, {"overlap_samples", overlap}, {"transform_samples", transform}}, strict); }
+    catch (const std::exception& x) { refusal = x.what(); }
+    std::printf("  notch, missing refuse: %s\n", refusal.substr(0, 300).c_str());
+    CHECK(refusal.find("missing: refuse") != std::string::npos && refusal.find("rfft") != std::string::npos);
+    CHECK(!written_anywhere("rest_rfft") && !written_anywhere("rest_notch"));
+    nxr::pipelines::expression::RunOptions unknown;
+    unknown.chunks = "all";
+    unknown.store.assign("nothing=run");
+    refusal.clear();
+    try { nxr::pipelines::expression::run(ds, sub, nxr::pipelines::expression::load("rfft"), run, unknown); } catch (const std::exception& x) { refusal = x.what(); }
+    CHECK(refusal.find("nothing") != std::string::npos && refusal.find("spectra") != std::string::npos);
+  }
+
+  // ── 1. stored, and each chunk equal to numpy's transform of the chunk with its overlap (a later run: the spectra held above are computed again, not found) ──
   std::string why;
   std::vector<Json> first;
   try { first = nxrtest::run_definition(ds, sub, "rfft", run); } catch (const std::exception& x) { why = x.what(); }

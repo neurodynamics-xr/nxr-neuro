@@ -123,6 +123,10 @@ R"TBL(--convention	scs|ras	Axes in which the surface's own coordinates are given
 --draws	N	Number of lag-free Wishart draws a burst (surrogate_lagfree_pairs)	1000	draws
 --dry-run		Report what would change (compact: files and folders before and after; run: inputs found and arrows checked) without changing or computing anything.	off	-
 --dry-run@compact dataset		Report the files and folders before and after compacting, without changing anything.	off	-
+--store@run	NAME=VALUE	Where an object the run makes goes, by the definition's name for it (an output or a step's out): subject (written to the subject package) or run (computed and handed on to the steps that need it, never written). Repeatable. Not part of the cache key: a later run that needs an object not written makes it again.	outputs subject, intermediates run	-
+--store-default@run	VALUE	Where the run's outputs go unless --store names them: subject or run.	subject	-
+--store-intermediates@run	VALUE	Where the objects the run makes that are not outputs go: run (held while the run lasts) or subject.	run	-
+--missing@run	recompute|refuse	An input made first by another pipeline (made_by) that the subject does not hold: recompute runs that pipeline first and says what it runs; refuse stops before anything is computed, naming the input and the pipeline that would make it.	recompute	-
 --dry-run@run		Print the plan (inputs found, every connection checked, every output's place) without reading data or writing anything.	off	-
 --edge-lag	frame|frame-normal|frame-tangent|axial|ambient	How each edge's phase lag is read: in the surface's own frame (frame), its normal or tangent part alone, modulo pi (axial), or from the x y z components as they are (ambient).	frame	-
 --eeg-conductivities	S1,S2,S3	Conductivities of the EEG sphere shells, innermost to outermost (brain, skull, scalp)	0.33,0.0042,0.33	S/m

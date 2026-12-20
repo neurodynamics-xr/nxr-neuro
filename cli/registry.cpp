@@ -145,12 +145,13 @@ void add_definition(Table& t, const std::string& noun, const std::string& defini
   };
   std::set<std::string> params;
   for (const auto& [k, _] : d.parameters.items()) params.insert(dashed(k));
-  for (const char* name : {"--dataset", "--subject", "--replace", "--dry-run", "--block-samples", "--block-frames", "--chunks", "--start", "--stop", "--projectors"}) {
+  for (const char* name : {"--dataset", "--subject", "--replace", "--dry-run", "--block-samples", "--block-frames", "--chunks", "--start", "--stop", "--projectors", "--store", "--store-default", "--store-intermediates", "--missing"}) {
     if (params.count(name + 2)) continue;   // a parameter of that name takes the option
     if (d.scope == "group" && std::string(name) == "--subject") continue;   // a group definition names its members (its parameter `subjects`), never one subject
     OptionUse u;
     u.name = name;
     u.required = std::string(name) == "--dataset" || std::string(name) == "--subject";
+    u.multi = std::string(name) == "--store";
     generic(name);
     c.options.push_back(u);
   }

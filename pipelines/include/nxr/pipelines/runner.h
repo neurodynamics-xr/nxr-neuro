@@ -20,6 +20,7 @@
 
 #include "nxr/expression/expression.h"
 #include "nxr/io/chunk_loop.h"
+#include "nxr/io/store_option.h"
 #include "nxr/io/database.h"
 #include "nxr/io/writer.h"
 #include "nxr/pipelines/definition.h"
@@ -85,6 +86,13 @@ struct RunOptions {
    *  Brainstorm's in_fread and MNE-Python read; none; or named), and a node that applies them as its reference does (the inverse's whitener, `meta.projectors`). It is NEVER applied to
    *  the samples by the runner: the chunk service reads them as recorded. What is handed (names and statuses) is in the cache key and the provenance. */
   nxr::io::Projectors projectors = nxr::io::Projectors::active;
+  /** WHERE EACH OBJECT GOES (the store option, nxr/io/store_option.h), the caller's: the outputs to the subject and the intermediates held for the run by default (today's
+   *  behaviour), an output by name otherwise (`run`: computed and handed on, never written; this runner holds nothing in a session and writes no object file). Never in the
+   *  cache key, a derivation or an id: where an object is stored does not change what it is. */
+  nxr::io::StoreOptions store;
+  /** AN INPUT MADE FIRST (`made_by`) THAT THE SUBJECT DOES NOT HOLD: recompute (the default: its pipeline is run first, the recipe stated) or refuse (before anything is computed,
+   *  naming the input and the recipe that would make it). */
+  nxr::io::Missing missing = nxr::io::Missing::recompute;
 };
 /** The per-subject inputs of a GROUP run (a definition of `scope: group`), stacked over the member subjects: for each `per_subject` selection input, the members' measurements (the measures the run's `measures`
  *  parameter names, of the field the member's `per_subject` field input found, when there is one) as ONE array [subjects x measures x rows x members]; the ids of what each member's input found, in the caller's order. */

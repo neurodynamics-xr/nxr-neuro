@@ -12,6 +12,9 @@
 //   --chunks / --start --stop   the span read (io's chunk service: one chunk by default)
 //   --projectors active|none|NAME[,NAME...]   the channels' projectors a pipeline's projector step applies (the samples are always read as recorded): the active ones (the default),
 //                none, or exactly the projectors named, whatever their stored status; the same choice selects the projectors handed to a node that applies them (the inverse kernel)
+//   --store NAME=VALUE   where an object the run makes goes, by the definition's name for it: subject (written to the subject), run (computed and handed on, never written);
+//                repeatable. --store-default VALUE: the outputs' (subject); --store-intermediates VALUE: the intermediates' (run). Never in the cache key.
+//   --missing recompute|refuse   an input made first (`made_by`) that the subject does not hold: made first (recompute, the default) or refused before anything is computed
 //   --replace    another job's outputs of the same names are moved aside (never deleted) and replaced; without it they are refused. A rerun with the same
 //                definition, parameters, inputs and span is a cache hit (nothing computed).
 //   --dry-run    the plan: inputs found, every arrow checked, every output's place known; nothing read beyond the rows, nothing written
@@ -41,7 +44,7 @@ namespace {
 int run_main(const std::vector<std::string>& rest) {
   const std::string prog = "nxr-neuro run";
   const bool list = std::find(rest.begin(), rest.end(), "--list") != rest.end();
-  const cli::Args a = cli::parse(prog, rest, {"--dataset", "--subject", "--chunks", "--start", "--stop", "--block-samples", "--block-frames", "--projectors"}, {"--dry-run", "--list", "--replace"}, {}, list ? 0 : 1, {"--set"}, "DEFINITION");
+  const cli::Args a = cli::parse(prog, rest, {"--dataset", "--subject", "--chunks", "--start", "--stop", "--block-samples", "--block-frames", "--projectors", "--store-default", "--store-intermediates", "--missing"}, {"--dry-run", "--list", "--replace"}, {}, list ? 0 : 1, {"--set", "--store"}, "DEFINITION");
   if (a.flag.count("--list")) {
     Json defs = Json::array(), all = Json::array();
     for (const auto& n : g::available()) defs.push_back(n);
@@ -111,6 +114,13 @@ int run_main(const std::vector<std::string>& rest) {
   if (const auto v = a.maybe("--projectors")) {
     try { o.projectors = nxr::io::projectors_from(*v); } catch (const nxr::io::Error& e) { usage(prog, std::string("--projectors: ") + e.what()); }
   }
+  // WHERE EACH OBJECT GOES (the store option): --store NAME=VALUE (repeatable), --store-default VALUE (the outputs'), --store-intermediates VALUE; --missing recompute|refuse
+  try {
+    if (const auto v = a.maybe("--store-default")) o.store.assign("default=" + *v);
+    if (const auto v = a.maybe("--store-intermediates")) o.store.assign("intermediates=" + *v);
+    if (a.multi.count("--store")) for (const auto& s : a.multi.at("--store")) o.store.assign(s);
+    if (const auto v = a.maybe("--missing")) o.missing = nxr::io::missing_from(*v);
+  } catch (const nxr::io::Error& e) { usage(prog, e.what()); }
   DatasetWriter ds = open_dataset(a);
   OpenSubjectOptions oo;
   oo.created_by = cli::stamp();

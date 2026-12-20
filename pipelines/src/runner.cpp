@@ -1387,6 +1387,7 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
     for (const auto& [o, ospec_o] : d.outputs.items()) {
       const Value& v = P.values.at(o);
       if (ospec_o.value("get_or_create", false) || not_stored_matched(P, ospec_o)) continue;
+      if (!opt.store.for_output(o).stored()) continue;                    // held for the run (the caller's store option): nothing of it is written
       if (is_declared(P, o)) {
         for (const auto& [cls, path] : declared_places(P, o, sub))
           if (sub.find(task::to_string(cls), path))
@@ -2081,8 +2082,12 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
     MadeIds made;
     // an output the node made none of: not in its arrays, or an array it marks `absent` (a step must hand every port; an optional output it does not make is such a placeholder)
     auto made_none = [&](const std::string& o) { const auto it = data.find(o); return it == data.end() || it->second.meta.value("absent", false); };
+    // THE CALLER'S STORE OPTION (RunOptions::store): an output held for the run is computed and handed on, never written; reported with the option that decided it
+    auto held = [&](const std::string& o) { return !opt.store.for_output(o).stored(); };
+    auto held_entry = [&](const std::string& o) { return Json{{"output", o}, {"stored", false}, {"why", "the caller's store option: " + opt.store.for_output(o).text()}}; };
     for (const auto& [o, ospec] : d.outputs.items())
       if (is_declared(P, o) && ospec["kind"] == "manifold") {
+        if (held(o)) { stored.push_back(held_entry(o)); continue; }
         if (made_none(o)) { stored.push_back(Json{{"output", o}, {"stored", false}, {"why", "its node made none (an optional output)"}}); continue; }
         stored.push_back(store_declared(unit, sub, P, o, data.at(o), span_json, made, opt.replace, replaced));
       }
@@ -2102,6 +2107,7 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
       const Value& v = P.values.at(o);
       if (declared_pass(o, spec, v) != ps) continue;
       if (spec.value("kind", std::string()) == "recording") continue;     // written as the loop ran
+      if (held(o)) { stored.push_back(held_entry(o)); continue; }
       if (const auto why = not_stored_matched(P, spec)) { stored.push_back(Json{{"output", o}, {"stored", false}, {"why", *why}}); continue; }
       if (is_declared(P, o) && made_none(o)) { stored.push_back(Json{{"output", o}, {"stored", false}, {"why", "its node made none (an optional output)"}}); continue; }
       if (is_declared(P, o)) {
@@ -2118,7 +2124,7 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
         const Array& a0 = data.at(o);
         for (const auto& [o2, _2] : d.outputs.items()) {
           const Value& v2 = P.values.at(o2);
-          if (o2 == o || packed.count(o2) || v2.cls != "measurement" || pass(v2) != ps || v2.facts.value("measure", std::string()) == "tile_crossings" || sel0.empty() || a0.cols == 0) continue;
+          if (o2 == o || packed.count(o2) || held(o2) || v2.cls != "measurement" || pass(v2) != ps || v2.facts.value("measure", std::string()) == "tile_crossings" || sel0.empty() || a0.cols == 0) continue;
           const Array& a2 = data.at(o2);
           if (over_selection(sub, P, v2) == sel0 && a2.rows == a0.rows && a2.cols == a0.cols && a2.meta["counts"] == a0.meta["counts"]) group.push_back(o2);
         }
@@ -2313,9 +2319,51 @@ std::vector<Json> run(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, c
 }
 
 namespace {
+// THE CALLER'S STORE OPTIONS checked against the definition before anything is read: every name one the definition makes (an output or a step's `out`); this runner holds
+// nothing in a session and writes no object file (subject or run only); a recording output is written as the loop streams it (subject only); what a stored output needs
+// on disk is stored with it: a manifold output or a selection output held for the run while another output is written is refused, naming both
+void check_store_options(const Definition& d, const nxr::io::StoreOptions& store) {
+  if (store.is_default()) return;
+  std::vector<std::string> made;
+  for (const auto& [o, _] : d.outputs.items()) made.push_back(o);
+  for (const auto& use : d.uses()) for (const auto& port : use.outs) made.push_back(port);
+  const std::vector<std::string> unknown = store.unknown(made);
+  if (!unknown.empty()) {
+    std::string names, list;
+    for (const auto& n : unknown) names += (names.empty() ? "" : ", ") + n;
+    for (const auto& [o, _] : d.outputs.items()) list += (list.empty() ? "" : ", ") + o;
+    refuse("run " + d.name + ": --store names " + names + ", which the definition does not make (its outputs: " + list + ")");
+  }
+  auto plain = [&](const std::string& what, const nxr::io::StoreOption& option) {
+    if (option.target == nxr::io::StoreTarget::session)
+      refuse("run " + d.name + ": --store " + what + "=session: a run of this runner holds nothing in a session (subject or run; the session's own runner holds objects in play)");
+    if (option.target == nxr::io::StoreTarget::file)
+      refuse("run " + d.name + ": --store " + what + "=" + option.text() + ": this runner writes no object file yet (subject or run)");
+  };
+  // this runner writes its outputs only: an intermediate asked written is refused (its outputs are what it writes; the session's runner keeps intermediates)
+  if (store.intermediates.stored()) refuse("run " + d.name + ": --store-intermediates " + store.intermediates.text() + ": this runner writes its outputs only (run)");
+  for (const auto& [n, option] : store.by_name)
+    if (option.stored() && !d.outputs.contains(n)) refuse("run " + d.name + ": --store " + n + "=" + option.text() + ": " + n + " is not an output; this runner writes its outputs only");
+  plain("default", store.outputs);
+  plain("intermediates", store.intermediates);
+  for (const auto& [n, option] : store.by_name) plain(n, option);
+  bool any_written = false;
+  for (const auto& [o, _] : d.outputs.items()) any_written = any_written || store.for_output(o).stored();
+  for (const auto& [o, spec] : d.outputs.items()) {
+    if (store.for_output(o).stored()) continue;
+    const std::string kind = spec.value("kind", std::string());
+    if (kind == "recording") refuse("run " + d.name + ": --store " + o + "=run: a recording output is written as the chunk loop streams it (subject only)");
+    if (!any_written) continue;
+    if (kind == "manifold") refuse("run " + d.name + ": --store " + o + "=run: the manifold " + o + " is not written while other outputs are (a written object's manifold is written with it)");
+    if (kind == "selection" || kind == "spans" || kind == "labelling")
+      refuse("run " + d.name + ": --store " + o + "=run: the selection " + o + " is not written while other outputs are (what is measured over it names it)");
+  }
+}
+
 std::vector<Json> run_or_plan(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Definition& d, const Json& set, const RunOptions& opt, bool dry_run,
                               const std::function<void(const Json&)>& progress) {
   if (d.outputs.empty()) refuse("run " + d.name + ": the definition stores nothing (its steps end in sink nodes): compile it instead; run has nothing to store");
+  check_store_options(d, opt.store);
   // AN INPUT MADE FIRST (`made_by`: the eigensolve's intrinsic triangulation, made by its own definition on the surface): when nothing matches, the runner runs that shipped definition as its OWN
   // run (its own provenance and cache key), says what it made and why, and finds again. Nothing is made hidden inside this run.
   Json made_first_inputs = Json::array();
@@ -2362,6 +2410,10 @@ std::vector<Json> run_or_plan(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter
       const bool whole_when_missing = spec["made_by"].value("span", std::string()) == "whole";   // made over the whole recording, only when none is stored, never replaced
       if (found && (!over_span || dry_run)) continue;                         // a dry run reads what is stored, never makes it again
       const std::string pipeline = spec["made_by"]["pipeline"].get<std::string>();
+      if (!found && !dry_run && opt.missing == nxr::io::Missing::refuse)     // the caller's `missing: refuse`: nothing computed, the recipe named
+        refuse("run " + d.name + ": its input `" + port + "` is not in the subject (missing: refuse); its recipe: the pipeline " + pipeline +
+               (spec["made_by"].contains("with") ? " with " + with_value(spec["made_by"]["with"], params).dump() : std::string()) + (over_span ? ", over the whole recording" : std::string()) +
+               "; run with missing recompute, or run " + pipeline + " first");
       const Json with_named = spec["made_by"].contains("with") ? with_value(spec["made_by"]["with"], params) : Json::object();
       // a value naming input X of this run (`{X}`, alone or inside a name: "{recording} atoms q12"; a composed chain's recording: the consumer's input) has X's name put in, the
       // pipeline run once per thing X matches; `${p}` inside a value is the parameter p's value
