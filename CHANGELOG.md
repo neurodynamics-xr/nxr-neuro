@@ -3,6 +3,8 @@
 ## Unreleased (0.5.26 to 0.5.39)
 
 ### Added
+- SURFACE_NONCROSSING'S GAP BETWEEN THE SURFACES ONLY (L-M29, #409): the make `surface_noncrossing` (node `geometry.surface_noncrossing`) takes `gap_within_surface` (default true, as
+  before), passed to the repair's flow. The definition `anatomy/surface_fit` states it false (`repair_gap_within_surface`), with its reason.
 - THE LINES OF A FIELD ON A TETRAHEDRAL MESH (L-DR04): the makes `volume_streamlines` and `volume_seeds` (`nxr::geometry::volume_field_lines`). `volume_streamlines` traces the lines of the volume current (`kind` current: a vector a tetrahedron,
   `interpolation` cell or vertex) or of the magnetic field (`kind` magnetic: B evaluated along the line from the current elements, with the primary dipole and the subtraction's interface currents as in `volume_biot_savart`), both ways from given
   seeds, by the fourth-order Runge-Kutta rule with steps of `step` mm of arc, each way cut at `max_length` or on leaving the mesh; a forward way that returns to its seed ends there, the line closed (`closing`). All lines advance together: four batched
