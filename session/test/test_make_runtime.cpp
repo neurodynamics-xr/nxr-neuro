@@ -13,6 +13,7 @@
 #include <complex>
 #include <cstdio>
 #include <cstring>
+#include <algorithm>
 #include <map>
 
 #include <Eigen/Sparse>
@@ -262,6 +263,141 @@ int main() {
     s.put_made(stray);
     CHECK(refused(s, "mode_power", {{"spectrum", cross.arguments["made"]["spectrum"]}, {"interpolation", stray->id()}, {"eigenvalues", sm["eigenvalues"]}, {"kinds", sm["kinds"]}, {"eigenvectors", sm["eigenvectors"]}, {"mass", cm["hodge0"]}}, "another manifold"));
     CHECK(refused(s, "mode_power", {{"spectrum", cross.arguments["made"]["spectrum"]}, {"interpolation", onto->id()}, {"eigenvalues", sm["eigenvalues"]}, {"kinds", sm["kinds"]}, {"eigenvectors", sm["eigenvectors"]}}, "`mass`"));
+  }
+
+  // ── phase_current carried to a surface, and flow_split (L-E10): the Hodge split of an edge current on an OPEN cap's stored modes ──
+  // the cap: the faces of a finer octahedral sphere above z = 0.3 (a disc), solved with its lowest 40 modes (so the part beyond them goes through the Poisson solves).
+  //   a pure gradient current (d0 of a known potential f) has no rotational part, and its gradient potential is f up to a constant;
+  //   a pure rotational current (the codifferential of a face function that is zero beyond the rim) has no gradient part;
+  //   on the rim, Neumann for the gradient potential and Dirichlet for the rotational stream function: the rotational part has no net flux out of ANY vertex, the rim's included
+  //   (d0^T star1 rotational = 0), and the gradient part is d0 of the potential exactly;
+  //   phase_current through the identity onto the cap equals Im(z_tip conj z_tail) summed over the draws.
+  // The tolerance, 1e-7 of the current, is the Poisson solves' ridges (1e-10 of the Laplacians' diagonals, which keep a closed surface's solves defined).
+  {
+    std::vector<double> Ps;
+    std::vector<std::int32_t> Fs;
+    sphere(3, Ps, Fs);
+    std::vector<std::int32_t> index(Ps.size() / 3, -1), capFaces;
+    std::vector<double> capPositions;
+    for (std::size_t t = 0; t < Fs.size(); t += 3) {
+      if (!(Ps[3 * Fs[t] + 2] > 0.3 && Ps[3 * Fs[t + 1] + 2] > 0.3 && Ps[3 * Fs[t + 2] + 2] > 0.3)) continue;
+      for (int k = 0; k < 3; ++k) {
+        const auto v = Fs[t + static_cast<std::size_t>(k)];
+        if (index[static_cast<std::size_t>(v)] < 0) {
+          index[static_cast<std::size_t>(v)] = static_cast<std::int32_t>(capPositions.size() / 3);
+          for (int a = 0; a < 3; ++a) capPositions.push_back(Ps[3 * static_cast<std::size_t>(v) + static_cast<std::size_t>(a)]);
+        }
+        capFaces.push_back(index[static_cast<std::size_t>(v)]);
+      }
+    }
+    const std::int64_t Vc = static_cast<std::int64_t>(capPositions.size() / 3), Fc = static_cast<std::int64_t>(capFaces.size() / 3);
+    const auto cap = cl::Manifold::surface(cl::memory_source(capPositions, {Vc, 3}), cl::memory_source(capFaces, {Fc, 3}), "cap");
+    s.put_made(cap);
+    const Operation capSolve = s.run("eigensolve", {{"surface", cap->id()}, {"modes", 40}, {"precision", "float64"}});
+    const Operation capCalculus = s.run("exterior_calculus", {{"surface", cap->id()}});
+    CHECK(capSolve.applied() && capCalculus.applied());
+    if (!capSolve.applied() || !capCalculus.applied()) std::printf("  %s %s\n", capSolve.result.c_str(), capCalculus.result.c_str());
+    else {
+      const Json cs = capSolve.arguments["made"], cc = capCalculus.arguments["made"];
+      const auto tri = std::dynamic_pointer_cast<cl::Manifold>(s.object(cs["triangulation"]));
+      const auto calcTri = std::dynamic_pointer_cast<cl::Manifold>(s.object(cc["triangulation"]));
+      const auto edges = values_of<std::int32_t>(*tri->array("edges"));
+      CHECK(edges == values_of<std::int32_t>(*calcTri->array("edges")));   // the calculus's operators are on the solve's edges (so its d0, d1 and stars serve the checks)
+      const std::int64_t Ec = static_cast<std::int64_t>(edges.size() / 2);
+      const auto csr = [&](const std::string& role) {
+        const auto op = std::dynamic_pointer_cast<cl::Operator>(s.object(cc[role]));
+        const auto data = values_of<double>(*op->array("data"));
+        const auto indices = values_of<std::int64_t>(*op->array("indices")), pointer = values_of<std::int64_t>(*op->array("indptr"));
+        std::vector<Eigen::Triplet<double>> t;
+        for (std::size_t r = 0; r + 1 < pointer.size(); ++r)
+          for (auto k = pointer[r]; k < pointer[r + 1]; ++k) t.emplace_back(static_cast<int>(r), static_cast<int>(indices[static_cast<std::size_t>(k)]), data[static_cast<std::size_t>(k)]);
+        Eigen::SparseMatrix<double> m(static_cast<Eigen::Index>(pointer.size() - 1), static_cast<Eigen::Index>(*std::max_element(indices.begin(), indices.end()) + 1));
+        m.setFromTriplets(t.begin(), t.end());
+        return m;
+      };
+      const Eigen::SparseMatrix<double> d0 = csr("d0"), d1 = csr("d1"), h1 = csr("hodge1"), h2 = csr("hodge2");
+      CHECK(d0.rows() == Ec && d1.rows() == Fc);
+      const auto split = [&](const Eigen::VectorXd& j, const std::string& name) {
+        auto f = cl::Field::made(tri, cl::memory_source(std::vector<double>(j.data(), j.data() + j.size()), {Ec}), name, "scalar", "a.u.", "", 1);
+        s.put_made(f);
+        return s.run("flow_split", {{"current", f->id()}, {"surface", cap->id()}, {"eigenvalues", cs["eigenvalues"]}, {"kinds", cs["kinds"]}, {"eigenvectors", cs["eigenvectors"]}});
+      };
+      const auto vec = [&](const Operation& op, const char* role) { const auto v = field_values(s, op.arguments["made"][role]); return Eigen::VectorXd(Eigen::Map<const Eigen::VectorXd>(v.data(), static_cast<Eigen::Index>(v.size()))); };
+      // a pure gradient current
+      Eigen::VectorXd f(Vc);
+      for (std::int64_t v = 0; v < Vc; ++v) f(v) = capPositions[3 * v] + 2.0 * capPositions[3 * v + 2] * capPositions[3 * v + 2] - capPositions[3 * v + 1] * capPositions[3 * v];
+      const Eigen::VectorXd gradientCurrent = d0 * f;
+      const Operation g = split(gradientCurrent, "a gradient current");
+      CHECK(g.applied());
+      if (!g.applied()) std::printf("  %s\n", g.result.c_str());
+      else {
+        const Eigen::VectorXd alpha = vec(g, "potential"), rot = vec(g, "rotational_part"), grad = vec(g, "gradient_part");
+        const double scale = gradientCurrent.cwiseAbs().maxCoeff();
+        const Eigen::VectorXd shift = alpha - f;
+        const double spread = shift.maxCoeff() - shift.minCoeff();
+        std::printf("flow_split, a gradient current: largest rotational part %.2e (current %.3g); gradient potential minus the known one varies by %.2e\n", rot.cwiseAbs().maxCoeff(), scale, spread);
+        CHECK(rot.cwiseAbs().maxCoeff() < 1e-7 * scale && (grad - gradientCurrent).cwiseAbs().maxCoeff() < 1e-7 * scale && spread < 1e-7 * f.cwiseAbs().maxCoeff());
+      }
+      // a pure rotational current: the codifferential of a face function (zero beyond the rim)
+      Eigen::VectorXd beta(Fc);
+      for (std::int64_t t = 0; t < Fc; ++t) beta(t) = std::sin(0.37 * static_cast<double>(t)) + 0.5;
+      const Eigen::VectorXd star1 = h1.diagonal(), star2 = h2.diagonal();
+      const Eigen::VectorXd rotationalCurrent = star1.cwiseInverse().asDiagonal() * (d1.transpose() * (star2.asDiagonal() * beta));
+      const Operation r = split(rotationalCurrent, "a rotational current");
+      CHECK(r.applied());
+      if (!r.applied()) std::printf("  %s\n", r.result.c_str());
+      else {
+        const Eigen::VectorXd grad = vec(r, "gradient_part"), rot = vec(r, "rotational_part");
+        const double scale = rotationalCurrent.cwiseAbs().maxCoeff();
+        // no flux out of any vertex, the rim's included (Dirichlet for the stream function: the rotational part runs along the rim)
+        const Eigen::VectorXd outflow = d0.transpose() * (star1.asDiagonal() * rot);
+        const double flux = outflow.cwiseAbs().maxCoeff() / (d0.transpose() * (star1.asDiagonal() * rot.cwiseAbs())).maxCoeff();
+        std::printf("flow_split, a rotational current: largest gradient part %.2e (current %.3g); largest net flux out of a vertex %.2e of the flux through it\n", grad.cwiseAbs().maxCoeff(), scale, flux);
+        CHECK(grad.cwiseAbs().maxCoeff() < 1e-7 * scale && (rot - rotationalCurrent).cwiseAbs().maxCoeff() < 1e-7 * scale && flux < 1e-7);
+      }
+      // a mixture: the parts are the two currents, and the rotational part of ANY current has no net flux out of a vertex (the potential is Neumann)
+      const Operation m = split(gradientCurrent + rotationalCurrent, "a mixed current");
+      CHECK(m.applied());
+      if (m.applied()) {
+        const Eigen::VectorXd grad = vec(m, "gradient_part"), rot = vec(m, "rotational_part"), mag = vec(m, "magnitude");
+        const double scale = (gradientCurrent + rotationalCurrent).cwiseAbs().maxCoeff();
+        std::printf("flow_split, the sum: gradient part off by %.2e, rotational part off by %.2e (current %.3g)\n", (grad - gradientCurrent).cwiseAbs().maxCoeff(), (rot - rotationalCurrent).cwiseAbs().maxCoeff(), scale);
+        CHECK((grad - gradientCurrent).cwiseAbs().maxCoeff() < 1e-7 * scale && (rot - rotationalCurrent).cwiseAbs().maxCoeff() < 1e-7 * scale);
+        CHECK(mag.size() == Vc && mag.minCoeff() >= 0 && mag.maxCoeff() > 0);
+        CHECK(field_values(s, m.arguments["made"]["coefficients"]).size() == field_values(s, cs["eigenvalues"]).size());   // one coefficient a stored mode
+      }
+      // another triangulation is refused
+      CHECK(refused(s, "flow_split", {{"current", g.arguments["made"]["gradient_part"]}, {"surface", surface->id()}, {"eigenvalues", cs["eigenvalues"]}, {"kinds", cs["kinds"]}, {"eigenvectors", cs["eigenvectors"]}}, "is not the triangulation"));
+      // phase_current carried through the identity onto the cap: Im(z_tip conj z_tail) summed over two draws
+      std::vector<double> at(capPositions);
+      const auto points = cl::Manifold::points(cl::memory_source(std::move(at), {Vc, 3}), "points at the cap's vertices");
+      s.put_made(points);
+      std::vector<double> identity(static_cast<std::size_t>(Vc * Vc), 0.0);
+      for (std::int64_t v = 0; v < Vc; ++v) identity[static_cast<std::size_t>(v * Vc + v)] = 1.0;
+      const auto onto = cl::Operator::made(points, tri, cl::memory_source(std::move(identity), {Vc, Vc}), "points to the cap");
+      s.put_made(onto);
+      auto draws = std::make_shared<std::vector<std::complex<double>>>(static_cast<std::size_t>(Vc * 2));
+      for (std::int64_t v = 0; v < Vc; ++v) for (int d = 0; d < 2; ++d) (*draws)[static_cast<std::size_t>(v * 2 + d)] = std::polar(1.0 + 0.1 * d, 3.0 * capPositions[3 * v] + d * capPositions[3 * v + 1]);
+      const void* data = draws->data();
+      auto z = cl::Field::made(points, cl::memory_source(std::shared_ptr<const void>(draws, data), data, "complex128", {Vc, 2}), "two draws", "complex", "fT");
+      s.put_made(z);
+      const Operation cross = s.run("cross_spectrum", {{"draws", z->id()}});
+      const Operation carried = s.run("phase_current", {{"spectrum", cross.arguments["made"]["spectrum"]}, {"interpolation", onto->id()}, {"triangulation", tri->id()}});
+      CHECK(cross.applied() && carried.applied());
+      if (carried.applied()) {
+        const auto j = field_values(s, carried.arguments["made"]["current"]);
+        double worst = 0, top = 0;
+        for (std::int64_t e = 0; e < Ec; ++e) {
+          std::complex<double> sum = 0;
+          for (int d = 0; d < 2; ++d) sum += (*draws)[static_cast<std::size_t>(edges[2 * e + 1] * 2 + d)] * std::conj((*draws)[static_cast<std::size_t>(edges[2 * e] * 2 + d)]);
+          worst = std::max(worst, std::abs(j[static_cast<std::size_t>(e)] - sum.imag()));
+          top = std::max(top, std::abs(sum.imag()));
+        }
+        std::printf("phase_current through the identity onto the cap: largest difference %.2e (largest %.3g)\n", worst, top);
+        CHECK(static_cast<std::int64_t>(j.size()) == Ec && worst < 1e-12 * top);
+      } else std::printf("  %s\n", carried.result.c_str());
+      CHECK(refused(s, "phase_current", {{"spectrum", cross.arguments["made"]["spectrum"]}, {"interpolation", onto->id()}}, "`triangulation`"));
+    }
   }
 
   // ── noise_field: stated seed and distribution ──

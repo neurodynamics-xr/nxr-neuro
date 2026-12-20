@@ -1860,6 +1860,7 @@
             "product_complex",
             "cross_spectrum_band",
             "mode_power",
+            "flow_split",
             "run",
             "lattice_gain",
             "lattice_fill",

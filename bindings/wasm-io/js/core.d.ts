@@ -317,7 +317,15 @@ export declare class Session {
   /** the pullback to the diagonal (L-M41), the power; `arguments.made`: power */
   diagonal_pullback(spectrum: Field | string): Applied;
   /** the phase current Im C(tip, tail) on the factor's named edges (L-D12); `arguments.made`: current */
-  phase_current(spectrum: Field | string): Applied;
+  /** with `interpolation` (a dense operator T from the spectrum's factor to a surface) and `triangulation` (that surface, naming its edges): the current carried there, Im (T C T^T)(tip, tail)
+   *  on the triangulation's edges (T applied to the draws, only the edges read) */
+  phase_current(spectrum: Field | string, interpolation?: Operator | string, triangulation?: Manifold | string): Applied;
+  /** THE HODGE SPLIT OF AN EDGE CURRENT (L-E10) on a surface's stored Hodge-Dirac modes: the coefficients on the stored edge rows (L-B05), the part beyond the kept modes by the two
+   *  Poisson solves (Neumann for the gradient potential, Dirichlet for the rotational stream function on an open surface). `surface`: the surface the solve was made from (its complex is
+   *  rebuilt with `options` mollify, flip_eps, star1_floor, the eigensolve's defaults, and must name the current's edges). `arguments.made`: potential, stream (at the vertices),
+   *  gradient_part, rotational_part (on the edges), vertex_current ([V x 3], the sharp), magnitude (|P| at the vertices), coefficients (on the solve's line) */
+  flow_split(current: Field | string, surface: Manifold | string, eigenvalues: Field | string, kinds: Field | string, eigenvectors: Operator | string,
+             options?: { mollify?: number; flip_eps?: number; star1_floor?: number }): Applied;
   /** the pairs of cells within `rings` edges of each other and the spectrum there (L-M42); `arguments.made`: pairs, values */
   near_diagonal(spectrum: Field | string, rings: number): Applied;
   /** a separable gain on the cells of a spectrum (L-E15); `arguments.made`: gained */

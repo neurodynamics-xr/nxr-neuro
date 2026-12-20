@@ -379,9 +379,18 @@ class Session:
         """THE PULLBACK TO THE DIAGONAL (L-M41), C(x, x): the power of a cross-spectrum, a field on M (real when Hermitian, else complex). `made`: `power`"""
         return self.do("diagonal_pullback", spectrum=_id(spectrum))
 
-    def phase_current(self, spectrum) -> dict:
-        """THE PHASE CURRENT (L-D12) Im C(tip, tail) on the oriented edges M names (a manifold that names none is refused), a real field on its edges: A^2 sin of the phase step of a wave. `made`: `current`"""
-        return self.do("phase_current", spectrum=_id(spectrum))
+    def phase_current(self, spectrum, interpolation=None, triangulation=None) -> dict:
+        """THE PHASE CURRENT (L-D12) Im C(tip, tail) on the oriented edges M names (a manifold that names none is refused), a real field on its edges: A^2 sin of the phase step of a wave. `made`: `current`.
+        With `interpolation` (a dense operator T from the factor to a surface) and `triangulation` (that surface, naming its edges): Im (T C T^T)(tip, tail) on its edges."""
+        if interpolation is None and triangulation is None:
+            return self.do("phase_current", spectrum=_id(spectrum))
+        return self.do("phase_current", spectrum=_id(spectrum), interpolation=_id(interpolation), triangulation=_id(triangulation))
+
+    def flow_split(self, current, surface, eigenvalues, kinds, eigenvectors, **options) -> dict:
+        """THE HODGE SPLIT OF AN EDGE CURRENT (L-E10) on a surface's stored Hodge-Dirac modes, the part beyond the kept modes by the two Poisson solves (Neumann for the gradient
+        potential, Dirichlet for the rotational stream function on an open surface). `options`: mollify, flip_eps, star1_floor (the solve's construction options). `made`: potential,
+        stream, gradient_part, rotational_part, vertex_current, magnitude, coefficients"""
+        return self.do("flow_split", current=_id(current), surface=_id(surface), eigenvalues=_id(eigenvalues), kinds=_id(kinds), eigenvectors=_id(eigenvectors), **options)
 
     def near_diagonal(self, spectrum, rings: int) -> dict:
         """THE CROSS-SPECTRUM NEAR THE DIAGONAL (L-M42): the pairs of cells within `rings` edges of each other (no default; both orders, the diagonal included; M's named edges). `made`: `pairs`

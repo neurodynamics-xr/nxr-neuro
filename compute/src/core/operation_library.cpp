@@ -122,6 +122,7 @@ const std::vector<OperationDeclaration> kLibrary = {
     {"C++", "splitPhases", "compute/include/nxr/spectral_geometry/intrinsic_forms.h"},
     {"C++", "spectral_splitPhase", "bindings/python/src/operators.cpp"},
     {"C++", "flowSplit", "compute/include/nxr/spectral_geometry/flow_readout.h"},
+    {"C++", "flow_split", "session/src/makes_product.cpp"},
     {"C++", "spectral.phase_split", "pipelines/src/form_steps.cpp"},
     {"C++", "networkFlow", "compute/include/nxr/spectral_geometry/tile_network.h"},
     {"C++", "spectral.network_flow", "pipelines/src/connectome_flow_steps.cpp"},

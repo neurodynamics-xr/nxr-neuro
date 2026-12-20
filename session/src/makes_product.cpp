@@ -15,6 +15,8 @@
 #include "nxr/io/identity.h"
 #include "nxr/signal/mode_power.h"
 #include "nxr/signal/shapes.h"
+#include "nxr/spectral_geometry/flow_readout.h"
+#include "nxr/spectral_geometry/intrinsic_forms.h"
 
 namespace nxr::session::makes {
 
@@ -35,6 +37,7 @@ const char* kLaplacian = "product_laplacian";
 const char* kComplex = "product_complex";
 const char* kBand = "cross_spectrum_band";
 const char* kModePower = "mode_power";
+const char* kSplit = "flow_split";
 
 [[noreturn]] void refuse(const std::string& operation, const std::string& why) { throw std::invalid_argument(operation + ": " + why); }
 
@@ -258,10 +261,10 @@ std::vector<std::pair<std::string, std::shared_ptr<const io::classes::ArraySourc
 }
 
 bool is_product_make(const std::string& name) {
-  return name == kCross || name == kSwap || name == kDiagonal || name == kCurrent || name == kNear || name == kGain || name == kLaplacian || name == kComplex || name == kBand || name == kModePower;
+  return name == kCross || name == kSwap || name == kDiagonal || name == kCurrent || name == kNear || name == kGain || name == kLaplacian || name == kComplex || name == kBand || name == kModePower || name == kSplit;
 }
 
-std::vector<std::string> product_make_names() { return {kCross, kSwap, kDiagonal, kCurrent, kNear, kGain, kLaplacian, kComplex, kBand, kModePower}; }
+std::vector<std::string> product_make_names() { return {kCross, kSwap, kDiagonal, kCurrent, kNear, kGain, kLaplacian, kComplex, kBand, kModePower, kSplit}; }
 
 std::string product_library_row(const std::string& name) {
   if (name == kCross) return "L-M40";
@@ -273,6 +276,7 @@ std::string product_library_row(const std::string& name) {
   if (name == kLaplacian) return "L-E13";
   if (name == kComplex) return "L-M40";
   if (name == kModePower) return "L-ME06";   // power per mode (the spatial spectrum): the diagonal of A C A^H (L-M18), A the analysis (L-B05) composed with a map (L-O02)
+  if (name == kSplit) return "L-E10";   // the Hodge split of an edge current: the coefficients on the stored edge rows (L-B05), the remainder by the two Poisson solves (L-E09)
   if (name == kBand) return "L-ME04";   // a cross-spectrum summed over a cell (a band is a cell in frequency): coarser reads are sums of the stored draws
   throw std::invalid_argument(name + " is no product make");
 }
@@ -288,6 +292,7 @@ std::vector<std::string> product_roles(const std::string& name, const Json&) {
   if (name == kComplex) return {"degrees", "cells", "betti", "residual"};
   if (name == kBand) return {"band"};
   if (name == kModePower) return {"modes", "eigenvalues", "power"};
+  if (name == kSplit) return {"potential", "stream", "gradient_part", "rotational_part", "vertex_current", "magnitude", "coefficients"};
   return {};
 }
 
@@ -333,18 +338,26 @@ Json band_parameters(const Json& a) {
   }
   return Json{{"shape", a["shape"].get<std::string>()}, {"parameters", parameters}};
 }
+// flow_split: the construction options of the solve's triangulation (the eigensolve's own, with its defaults), stated back
+Json split_parameters(const Json& a) {
+  Json p{{"mollify", a.value("mollify", 1e-6)}, {"flip_eps", a.value("flip_eps", 1e-6)}, {"star1_floor", a.value("star1_floor", 0.0)}};
+  for (const auto& [key, value] : p.items())
+    if (!value.is_number() || value.get<double>() < 0) refuse(kSplit, "`" + key + "` is a number of at least 0 (the option the solve's triangulation was made with)");
+  return p;
+}
 }  // namespace
 
 Json product_ids(const std::string& name, const Json& a) {
   Json from_inputs;
   if (name == kCross) from_inputs = has(a, "right_draws") ? derived(name, a, {"draws", "right_draws"}) : derived(name, a, {"draws"});
   else if (name == kSwap || name == kDiagonal) from_inputs = derived(name, a, {"spectrum"});
-  else if (name == kCurrent) from_inputs = derived(name, a, {"spectrum"});
+  else if (name == kCurrent) from_inputs = has(a, "interpolation") || has(a, "triangulation") ? derived(name, a, {"spectrum", "interpolation", "triangulation"}) : derived(name, a, {"spectrum"});
   else if (name == kNear) from_inputs = derived(name, a, {"spectrum"}, Json{{"rings", rings_of(a)}});
   else if (name == kGain) from_inputs = derived(name, a, {"spectrum", "left_gain", "right_gain"});
   else if (name == kLaplacian) from_inputs = derived(name, a, {"spectrum", "eigenvalues"});
   else if (name == kBand) from_inputs = derived(name, a, {"spectrum"}, band_parameters(a));
   else if (name == kModePower) from_inputs = derived(name, a, {"spectrum", "interpolation", "eigenvalues", "kinds", "eigenvectors", "mass"});
+  else if (name == kSplit) from_inputs = derived(name, a, {"current", "surface", "eigenvalues", "kinds", "eigenvectors"}, split_parameters(a));
   else if (name == kComplex) {
     io::Inputs inputs;
     inputs["factors"] = factor_ids_of(a);
@@ -427,25 +440,60 @@ Made diagonal_make(const Object& object, const Json& a) {
 }
 
 // the phase current j_e = Im C(tip, tail) on the factor's NAMED edges (L-D12): a field on the edges, one real value each. A surface that does not name its edges is refused: which
-// of its pairs of vertices are edges, and which end is the tail, is the orientation the manifold states, never a choice made here
+// of its pairs of vertices are edges, and which end is the tail, is the orientation the manifold states, never a choice made here.
+// CARRIED TO ANOTHER SURFACE: with `interpolation` (a dense operator T [V x n] from the factor to a surface) and `triangulation` (a surface of those V vertices that names its edges,
+// e.g. the one a solve is on), the current is read on the triangulation's edges: j_e = Im (T C T^T)(tip, tail) (L-M18 then L-D12; T is real). COMPOSE FIRST: T is applied to the draws
+// (or the dense C read through T once, [V x n]) and only the E edge pairs are read, as batched row reductions (geometry::product::readPairs); T C T^T [V x V] is never formed.
 Made current_make(const Object& object, const Json& a) {
   const Json ids = product_ids(kCurrent, a);
   const auto spectrum = field_of(object(text_of(a, "spectrum", kCurrent)), kCurrent, "spectrum");
   std::shared_ptr<cl::Manifold> factor;
   on_product(spectrum, kCurrent, &factor);
-  const std::vector<std::int32_t> edges = edges_of(factor, kCurrent);
-  const std::int64_t e = static_cast<std::int64_t>(edges.size() / 2);
-  Eigen::MatrixXd j;
-  try {
-    j = pr::transverseDerivative(*product_field_of(spectrum, factor, kCurrent, "spectrum"), edges);   // [E x 1]
-  } catch (const std::invalid_argument& err) {
-    refuse(kCurrent, err.what());
-  }
-  std::vector<double> values(static_cast<std::size_t>(e));
-  for (std::int64_t k = 0; k < e; ++k) values[static_cast<std::size_t>(k)] = j(k, 0);
   const std::string unit = spectrum->property("unit").is_string() ? spectrum->property("unit").get<std::string>() : std::string();
+  std::shared_ptr<cl::Manifold> on = factor;
+  std::vector<std::int32_t> edges;
+  Eigen::VectorXd j;
+  if (!has(a, "interpolation") && !has(a, "triangulation")) {
+    edges = edges_of(factor, kCurrent);
+    try {
+      j = pr::transverseDerivative(*product_field_of(spectrum, factor, kCurrent, "spectrum"), edges).col(0);   // [E]
+    } catch (const std::invalid_argument& err) {
+      refuse(kCurrent, err.what());
+    }
+  } else {
+    if (!has(a, "interpolation") || !has(a, "triangulation"))
+      refuse(kCurrent, "`interpolation` and `triangulation` are given together: the map from the spectrum's factor to a surface and the surface whose edges the current is read on");
+    const auto interpolation = std::dynamic_pointer_cast<cl::Operator>(object(text_of(a, "interpolation", kCurrent)));
+    if (!interpolation) refuse(kCurrent, "`interpolation` is an operator from the spectrum's factor to a surface (interpolate_sensors makes one)");
+    if (interpolation->row().value("from_manifold_id", std::string()) != factor->id())
+      refuse(kCurrent, "`interpolation` (" + interpolation->name() + ") maps from another manifold than the spectrum's factor '" + factor->name() + "'");
+    on = std::dynamic_pointer_cast<cl::Manifold>(object(text_of(a, "triangulation", kCurrent)));
+    if (!on || on->kind() != std::optional<std::string>("surface")) refuse(kCurrent, "`triangulation` is a surface that names its edges");
+    edges = edges_of(on, kCurrent);
+    const auto held = product_field_of(spectrum, factor, kCurrent, "spectrum");
+    const pr::ProductField& c = *held;
+    const std::int64_t n = c.leftCells(), V = on->array("positions")->shape()[0];
+    const auto map_values = interpolation->array("values");
+    if (!map_values || map_values->shape() != std::vector<std::int64_t>{V, n})
+      refuse(kCurrent, "`interpolation` (" + interpolation->name() + ") is a dense [" + std::to_string(V) + " x " + std::to_string(n) + "] matrix: one row a vertex of '" + on->name() + "', one column a cell of the spectrum's factor");
+    const std::vector<double> map = doubles_of(*map_values);
+    using RowMajor = Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
+    const Eigen::MatrixXd T = Eigen::Map<const RowMajor>(map.data(), V, n);
+    if (c.hermitian() && c.rest == 1 && c.leftBasis.size() == 0) {
+      try { j = pr::readPairs(c, {T}, 1, edges, false).current.col(0); } catch (const std::invalid_argument& e) { refuse(kCurrent, e.what()); }
+    } else if (c.storage == pr::ProductField::Storage::dense && c.values.size() == 1 && c.leftBasis.size() == 0) {   // read back from a store: the dense values once
+      const Eigen::Index E = static_cast<Eigen::Index>(edges.size() / 2);
+      Eigen::VectorXi tails(E), tips(E);
+      for (Eigen::Index e = 0; e < E; ++e) { tails(e) = edges[static_cast<std::size_t>(2 * e)]; tips(e) = edges[static_cast<std::size_t>(2 * e + 1)]; }
+      const Eigen::MatrixXd B = T * c.values[0].imag();   // [V x n] once: T real, so Im (T C T^T) = T Im(C) T^T
+      j = B(tips, Eigen::all).cwiseProduct(T(tails, Eigen::all)).rowwise().sum();
+    } else {
+      refuse(kCurrent, "`spectrum` (" + spectrum->name() + ") is not a Hermitian cross-spectrum of one cell of the rest on the cells of its factor (cross_spectrum and cross_spectrum_band make one)");
+    }
+  }
+  const std::int64_t e = j.size();
   Made made;
-  made.push_back(cl::Field::made(factor, cl::memory_source(std::move(values), {e}), spectrum->name() + " phase current", "scalar", unit, ids["current"].get<std::string>(), 1));
+  made.push_back(cl::Field::made(on, cl::memory_source(std::vector<double>(j.data(), j.data() + e), {e}), spectrum->name() + " phase current", "scalar", unit, ids["current"].get<std::string>(), 1));
   return made;
 }
 
@@ -750,6 +798,88 @@ Made mode_power_make(const Object& object, const Json& a) {
   return made;
 }
 
+// ── flow_split ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
+// THE HODGE SPLIT OF AN EDGE CURRENT (L-E10) on a surface's STORED Hodge-Dirac modes: `current` a real field on the edges of the solve's triangulation (phase_current makes one);
+// `surface` the surface the solve was made from, `eigenvalues`, `kinds`, `eigenvectors` the solve's (the mixed forms [(V + E + F) x K]: rows 0-forms, 1-forms, 2-forms), and the
+// options its triangulation was built with (`mollify`, `flip_eps`, `star1_floor`; the eigensolve's defaults). The complex is rebuilt from the surface with those options and must name
+// the current's edges exactly (else refused: another triangulation). THE PARTS FROM THE STORED EDGE ROWS (L-B05): the coefficients c = 2 X1^T star1 j (one product [K x E][E]), the
+// gradient potential alpha = sum over the exact modes of (c_k / mu_k) P_k and the rotational stream function psi = the coexact modes' 2-form parts read the same way, at the vertices
+// (spectral::flowSplit); the part beyond the kept modes by the two Poisson solves factored once (L-E09: Neumann for alpha, Dirichlet for psi on an open surface; spectral::OneFormRemainderSplit),
+// added. Made: `potential` alpha and `stream` psi at the vertices; `gradient_part` = d0 alpha and `rotational_part` = j - d0 alpha on the edges (no harmonic part: the solve refuses a
+// surface that has one); `vertex_current` the current at the vertices (the sharp, L-R02, one sparse product [3V x E]) and its `magnitude` |P|; `coefficients` on the solve's line.
+Made split_make(const Object& object, const Json& a) {
+  const Json ids = product_ids(kSplit, a), p = split_parameters(a);
+  const auto current = field_of(object(text_of(a, "current", kSplit)), kSplit, "current");
+  const auto on = manifold_under(current);
+  if (!on || on->kind() != std::optional<std::string>("surface")) refuse(kSplit, "`current` (" + current->name() + ") lies on the edges of a surface");
+  const auto surface = std::dynamic_pointer_cast<cl::Manifold>(object(text_of(a, "surface", kSplit)));
+  if (!surface || surface->kind() != std::optional<std::string>("surface")) refuse(kSplit, "`surface` is the surface the solve was made from");
+  const auto eigenvalues = field_of(object(text_of(a, "eigenvalues", kSplit)), kSplit, "eigenvalues");
+  const auto kinds = field_of(object(text_of(a, "kinds", kSplit)), kSplit, "kinds");
+  const auto eigenvectors = std::dynamic_pointer_cast<cl::Operator>(object(text_of(a, "eigenvectors", kSplit)));
+  if (!eigenvectors) refuse(kSplit, "`eigenvectors` is the eigenvectors operator of a solve");
+  // the complex, rebuilt with the solve's construction options; it must be the current's triangulation
+  const std::vector<double> P = doubles_of(*surface->array("positions"));
+  const std::vector<std::int32_t> F = ints_of(*surface->array("faces"));
+  geometry::DelaunayOptions delaunay;
+  delaunay.mollify = p["mollify"].get<double>();
+  delaunay.flipEps = p["flip_eps"].get<double>();
+  nxr::spectral::IntrinsicComplex complex;
+  try {
+    const geometry::SurfaceArrays arrays = geometry::surfaceArrays(P.data(), static_cast<int>(P.size() / 3), F.data(), static_cast<int>(F.size() / 3), geometry::intrinsicOptions(true, delaunay));
+    complex = nxr::spectral::intrinsicComplex(arrays, p["star1_floor"].get<double>());
+  } catch (const std::exception& e) { refuse(kSplit, e.what()); }
+  if (edges_of(on, kSplit) != complex.edges)
+    refuse(kSplit, "the current's surface '" + on->name() + "' is not the triangulation the construction makes from '" + surface->name() + "' with these options (its edges differ)");
+  const Eigen::Index V = complex.nV, E = complex.nE, Fn = complex.nF;
+  const auto stored = eigenvectors->array("values");
+  if (!stored || stored->shape().size() != 2 || stored->shape()[0] != V + E + Fn)
+    refuse(kSplit, "`eigenvectors` (" + eigenvectors->name() + ") is not [(V + E + F) x K] mixed forms of this complex (" + std::to_string(V + E + Fn) + " rows)");
+  const Eigen::Index K = stored->shape()[1];
+  const std::vector<double> lambda = doubles_of(*eigenvalues->array("values")), kind_values = doubles_of(*kinds->array("values"));
+  if (static_cast<Eigen::Index>(lambda.size()) != K || static_cast<Eigen::Index>(kind_values.size()) != K) refuse(kSplit, "the eigenvalues and the kinds are one value a mode (" + std::to_string(K) + " modes)");
+  const std::vector<double> stacked = doubles_of(*stored);
+  using RowMajor = Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
+  const Eigen::Map<const RowMajor> forms(stacked.data(), V + E + Fn, K);
+  nxr::spectral::Modes modes;
+  modes.P = forms.topRows(V);
+  modes.X1 = forms.middleRows(V, E).cast<float>();   // the stored edge rows, read as they are
+  modes.X2 = forms.bottomRows(Fn);
+  modes.mu = Eigen::Map<const Eigen::VectorXd>(lambda.data(), K).cwiseMax(0.0).cwiseSqrt();
+  modes.kind.resize(static_cast<std::size_t>(K));
+  for (Eigen::Index k = 0; k < K; ++k) {
+    const int kind = static_cast<int>(kind_values[static_cast<std::size_t>(k)]);
+    if (kind != 0 && kind != 2) refuse(kSplit, "mode " + std::to_string(k) + " is harmonic: the split reads exact and coexact modes (a surface with harmonic forms is not split here)");
+    if (!(modes.mu(k) > 0)) refuse(kSplit, "mode " + std::to_string(k) + " has mu 0");
+    modes.kind[static_cast<std::size_t>(k)] = kind;
+  }
+  const std::vector<double> values = doubles_of(*current->array("values"));
+  if (static_cast<Eigen::Index>(values.size()) != E) refuse(kSplit, "`current` (" + current->name() + ") is one value an edge (" + std::to_string(E) + ")");
+  const Eigen::Map<const Eigen::VectorXd> j(values.data(), E);
+  nxr::spectral::FlowSplit split;
+  try {
+    const nxr::spectral::OneFormRemainderSplit remainder(complex);
+    split = nxr::spectral::flowSplit(complex, modes, j, &remainder);
+  } catch (const std::exception& e) { refuse(kSplit, e.what()); }
+  const Eigen::VectorXd alpha = split.potential.col(0) + split.remainderPotential.col(0), psi = split.stream.col(0) + split.remainderStream.col(0);
+  const Eigen::VectorXd gradient = complex.d0 * alpha, rotational = j - gradient;
+  const Eigen::VectorXd vectors = nxr::spectral::sharpOperator(complex) * j;   // [3V] x y z a vertex
+  const Eigen::VectorXd magnitude = Eigen::Map<const RowMajor>(vectors.data(), V, 3).rowwise().norm();
+  const std::string unit = current->property("unit").is_string() ? current->property("unit").get<std::string>() : std::string();
+  auto vec = [](const Eigen::VectorXd& x) { return std::vector<double>(x.data(), x.data() + x.size()); };
+  auto line = manifold_under(eigenvalues);
+  const std::string stem = current->name();
+  Made made;
+  made.push_back(cl::Field::made(on, cl::memory_source(vec(alpha), {V}), stem + ": gradient potential", "scalar", unit, ids["potential"].get<std::string>()));
+  made.push_back(cl::Field::made(on, cl::memory_source(vec(psi), {V}), stem + ": rotational stream function", "scalar", unit, ids["stream"].get<std::string>()));
+  made.push_back(cl::Field::made(on, cl::memory_source(vec(gradient), {E}), stem + ": gradient part", "scalar", unit, ids["gradient_part"].get<std::string>(), 1));
+  made.push_back(cl::Field::made(on, cl::memory_source(vec(rotational), {E}), stem + ": rotational part", "scalar", unit, ids["rotational_part"].get<std::string>(), 1));
+  made.push_back(cl::Field::made(on, cl::memory_source(vec(vectors), {V, 3}), stem + " at the vertices", "vector3", unit, ids["vertex_current"].get<std::string>()));
+  made.push_back(cl::Field::made(on, cl::memory_source(vec(magnitude), {V}), stem + ": magnitude", "scalar", unit, ids["magnitude"].get<std::string>()));
+  made.push_back(cl::Field::made(line, cl::memory_source(vec(split.coefficients.col(0)), {K}), stem + ": coefficients on the modes", "scalar", unit, ids["coefficients"].get<std::string>()));
+  return made;
+}
+
 Made product_make(const std::string& name, const Object& object, const Json& a) {
   if (name == kCross) return cross_make(object, a);
   if (name == kSwap) return swap_make(object, a);
@@ -761,6 +891,7 @@ Made product_make(const std::string& name, const Object& object, const Json& a) 
   if (name == kComplex) return complex_make(object, a);
   if (name == kBand) return band_make(object, a);
   if (name == kModePower) return mode_power_make(object, a);
+  if (name == kSplit) return split_make(object, a);
   throw std::invalid_argument(name + " is no product make");
 }
 
