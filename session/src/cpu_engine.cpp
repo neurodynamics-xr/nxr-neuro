@@ -904,9 +904,15 @@ std::map<std::string, std::shared_ptr<cl::Instance>> run(const Composition& comp
           apply_all(epilogue, out, c0, c1, channels);
         });
         epilogue_done = true;
-      } else if (form == "barrier_flow") {   // L-M29: flowToward in double (surface_barrier.h), the result in the engine's precision
+      } else if (form == "barrier_flow") {   // L-M29: flowToward in double (surface_barrier.h), the result held in float32
         const std::vector<T>& start = field_values(x_id);
         const std::vector<T>& target = field_values(in.at("target").get<std::string>());
+        // THE RESULT IS HELD IN FLOAT32 (every held field is): a pair the flow brings closer than float32 can tell apart at these coordinates would cross when the
+        // positions are rounded to it, so the resolution is raised to 32 float32 spacings at the coordinates' largest magnitude (as the TSL engine does), and recorded
+        double largest = 0;
+        for (const T v : start) largest = std::max(largest, std::abs(static_cast<double>(v)));
+        for (const T v : target) largest = std::max(largest, std::abs(static_cast<double>(v)));
+        const double spacing = largest > 0 ? std::ldexp(1.0, std::ilogb(static_cast<float>(largest)) - 23) : std::ldexp(1.0, -149);
         nxr::geometry::surface_barrier::Flow flow;
         flow.barrier.separation = p.at("separation").get<double>();
         flow.barrier.share = p.at("share").get<double>();
@@ -915,7 +921,7 @@ std::map<std::string, std::shared_ptr<cl::Instance>> run(const Composition& comp
         flow.barrier.maxRounds = p.at("max_rounds").get<std::int64_t>();
         flow.barrier.maxIterations = p.at("max_iterations").get<std::int64_t>();
         flow.barrier.band = p.at("band").get<double>();
-        flow.barrier.resolution = p.at("resolution").get<double>();
+        flow.barrier.resolution = std::max(p.at("resolution").get<double>(), 32 * spacing);
         if (in.contains("surface")) flow.barrier.surface = array_indices(in["surface"].get<std::string>());
         flow.stepShare = p.at("step_share").get<double>();
         flow.tolerance = p.at("tolerance").get<double>();
@@ -927,7 +933,7 @@ std::map<std::string, std::shared_ptr<cl::Instance>> run(const Composition& comp
         y = acquire(size);
         for (std::size_t k = 0; k < size; ++k) y[k] = static_cast<T>(flowed.positions[k]);
         if (record) barrier_records.push_back(Json{{"output", main_out}, {"steps", flowed.steps}, {"reached", flowed.reached}, {"held", flowed.held}, {"settled", flowed.settled},
-                                                   {"stalled", flowed.stalled}, {"largest_left", flowed.largestLeft}, {"largest_move", flowed.largestMove},
+                                                   {"stalled", flowed.stalled}, {"largest_left", flowed.largestLeft}, {"largest_move", flowed.largestMove}, {"resolution", flow.barrier.resolution},
                                                    {"grid_seconds", flowed.gridSeconds}, {"pair_seconds", flowed.pairSeconds}, {"round_seconds", flowed.roundSeconds}});
       } else if (form == "reduce") {
         const auto r = reduce_cells(field_values(x_id).data(), cells_of_field(field_doc.at(x_id)), x_channels, p.at("rule").get<std::string>());

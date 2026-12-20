@@ -14,6 +14,7 @@
 #include "nxr/geometry/cell_domains.h"
 #include "nxr/geometry/surface_barrier.h"
 #include "nxr/geometry/surface_measures.h"
+#include "nxr/geometry/surface_repair.h"
 #include "nxr/io/classes/classes.h"
 #include "nxr/session/describe.h"
 
@@ -72,6 +73,8 @@ int main() {
   flow.barrier.separation = separation;
   flow.barrier.surface = labels;
   flow.maxSteps = 60;
+  // the engine holds its result in float32, so it raises the resolution to 32 float32 spacings at the coordinates' largest magnitude (1.35 here: 2^-23 each)
+  flow.barrier.resolution = 32 * std::ldexp(1.0, -23);
   const sb::Flowed want = sb::flowToward(start, faces, target, flow);
 
   const auto run = [&](bool single, Json params, std::map<std::string, std::shared_ptr<const cl::ArraySource>> arrays, Json* record = nullptr) {
@@ -104,7 +107,8 @@ int main() {
       double worst = 0;
       for (std::size_t k = 0; k < got.size(); ++k) worst = std::max(worst, std::abs(got[k] - static_cast<double>(static_cast<float>(want.positions[k]))));
       CHECK(worst == 0);
-      CHECK(record["barrier_flows"].size() == 1 && record["barrier_flows"][0]["steps"] == want.steps && record["barrier_flows"][0]["reached"] == want.reached);
+      CHECK(record["barrier_flows"].size() == 1 && record["barrier_flows"][0]["steps"] == want.steps && record["barrier_flows"][0]["reached"] == want.reached &&
+            record["barrier_flows"][0]["resolution"] == flow.barrier.resolution);
       const auto crossing = nxr::geometry::surface_measures::selfIntersections(want.positions, faces);
       CHECK(std::count(crossing.begin(), crossing.end(), 1) == 0);
       CHECK(want.reached > n && want.reached < 2 * n);   // most vertices reach their targets, the bulge's stop short
@@ -138,6 +142,63 @@ int main() {
     const auto op = cl::Operator::function("barrier_flow", both, both, params, {}, "flow");
     check_fits(Composition{{x}, {{op, {{"x", x->id()}, {"target", x->id()}, {"speed", x->id()}}, "flowed", "flowed"}}, {"flowed"}});
   }, "it reads no 'speed'"));
+
+  // THE TIGHT-FOLD PAIR (compute/test/test_surface_repair.cpp's, its noise from a linear congruential stream: the charts' browser check makes the same pair), its
+  // repair's start (max_steps 0), the flow back to the inputs as the form: nothing crosses, the white's and the pial's own faces and between them
+  for (const bool within : {false, true}) {
+    const auto unit = nxr::geometry::domain::icosahedral_subdivision(4);
+    const std::size_t m = unit.points.size() / 3;
+    std::vector<double> white(3 * m), pial(3 * m);
+    const double R = 10, depth = 4, half = 0.25, thickness = 0.3, period = 2 * M_PI / 24;
+    for (std::size_t v = 0; v < m; ++v) {
+      const double* u = &unit.points[3 * v];
+      const double colatitude = std::acos(std::clamp(u[2], -1.0, 1.0)), longitude = std::atan2(u[1], u[0]);
+      double offset = std::fmod(longitude + M_PI / 24, period);
+      if (offset < 0) offset += period;
+      const double d = R * std::abs(offset - period / 2) * std::sin(colatitude), fade = std::pow(std::sin(colatitude), 2);
+      const double rp = R - depth * fade * std::exp(-std::pow(d / half, 8)), rw = R - thickness - depth * fade * std::exp(-std::pow(d / (half + thickness), 8));
+      for (int a = 0; a < 3; ++a) { pial[3 * v + a] = rp * u[a]; white[3 * v + a] = rw * u[a]; }
+    }
+    double edge = 0;
+    for (std::size_t f = 0; f < unit.faces.size(); f += 3)
+      for (int k = 0; k < 3; ++k) {
+        const auto a = static_cast<std::size_t>(unit.faces[f + k]), b = static_cast<std::size_t>(unit.faces[f + (k + 1) % 3]);
+        edge += std::hypot(pial[3 * a] - pial[3 * b], pial[3 * a + 1] - pial[3 * b + 1], pial[3 * a + 2] - pial[3 * b + 2]);
+      }
+    edge /= double(unit.faces.size());   // every edge twice over the faces: the mean of the unique edges
+    std::uint32_t state = 2;
+    const auto uniform = [&] { state = state * 1664525u + 1013904223u; return (state + 0.5) / 4294967296.0; };
+    const auto gauss = [&] { const double a = uniform(), b = uniform(); return std::sqrt(-2 * std::log(a)) * std::cos(2 * M_PI * b); };
+    for (double& x : pial) x += 0.1 * edge * gauss();
+    for (double& x : white) x += 0.1 * edge * gauss();
+    nxr::geometry::surface_repair::RepairFlow none;
+    none.maxSteps = 0;
+    none.gapWithinSurface = within;
+    const auto begun = nxr::geometry::surface_repair::repairWhitePial(white, pial, unit.faces, 0.1, 100, {}, none);
+    std::vector<double> begin = begun.white, inputs = white;
+    begin.insert(begin.end(), begun.pial.begin(), begun.pial.end());
+    inputs.insert(inputs.end(), pial.begin(), pial.end());
+    std::vector<std::int32_t> pair = unit.faces, sides(2 * m, 0);
+    for (const std::int32_t v : unit.faces) pair.push_back(v + static_cast<std::int32_t>(m));
+    std::fill(sides.begin() + static_cast<std::ptrdiff_t>(m), sides.end(), 1);
+    const auto mesh = cl::Manifold::surface(cl::memory_source(std::vector<double>(begin), {static_cast<std::int64_t>(2 * m), 3}),
+                                            cl::memory_source(std::vector<std::int32_t>(pair), {static_cast<std::int64_t>(pair.size() / 3), 3}), "white and pial");
+    const auto x = cl::Field::made(mesh, cl::memory_source(std::vector<double>(begin), {static_cast<std::int64_t>(2 * m), 3}), "start", "vector3", "1");
+    const auto t = cl::Field::made(mesh, cl::memory_source(std::vector<double>(inputs), {static_cast<std::int64_t>(2 * m), 3}), "inputs", "vector3", "1");
+    std::map<std::string, std::shared_ptr<const cl::ArraySource>> labelled;
+    if (!within) labelled["surface"] = cl::memory_source(std::vector<std::int32_t>(sides), {static_cast<std::int64_t>(2 * m)});
+    const auto op = cl::Operator::function("barrier_flow", mesh, mesh, Json{{"separation", 0.1}}, labelled, "flow back");
+    const Composition c{{x, t}, {{op, {{"x", x->id()}, {"target", t->id()}}, "flowed", "flowed"}}, {"flowed"}};
+    Json record;
+    const auto got = doubles_of(std::dynamic_pointer_cast<cl::Field>(execute(c, &record).at("flowed")));
+    const auto start_crossing = nxr::geometry::surface_measures::selfIntersections(begin, pair);
+    const auto crossing = nxr::geometry::surface_measures::selfIntersections(got, pair);
+    const auto crossed = std::count(crossing.begin(), crossing.end(), 1);
+    CHECK(std::count(start_crossing.begin(), start_crossing.end(), 1) == 0);
+    CHECK(crossed == 0);
+    std::printf("tight folds (gap %s): %zu vertices, %lld faces crossing at the start, %lld after; record %s\n", within ? "within each surface too" : "between the surfaces only",
+                2 * m, (long long)std::count(start_crossing.begin(), start_crossing.end(), 1), (long long)crossed, record["barrier_flows"][0].dump().c_str());
+  }
 
   if (failures == 0) std::printf("PASS test_form_barrier_flow\n");
   else std::printf("FAIL test_form_barrier_flow (%d check(s) failed)\n", failures);
