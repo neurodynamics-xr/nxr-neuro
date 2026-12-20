@@ -705,7 +705,9 @@ system's: `class`, `domain` with its factor manifolds (`kind`, `topology`, `coor
 vocabulary, and the same stored field has the same `type` in `read subject` and in `compile`. The storage words (`value_type`, `cells`, `data_type`, and a domain, unit or components of
 their own) are not keys: `type` says them; an operator's cells at each end are its type's `domain.cells` and `target.cells` (d0 `0` to `1`; the Hodge-Dirac eigenvectors the line's `0` to the
 triangulation's `0+1+2`). An operator's `layout` is a key: it says how its values are read (`dense`: one array; `csr` or `csc`: data, indices, indptr; `analytic`: no values, evaluated from its
-`method` and `parameters`, D93). `kind` is the stored kind (a field's, an operator's, a selection's type, a manifold's type); `type.quantity` is the typed quantity. The other keys:
+`method` and `parameters`, D93). A field's `layout` is `dense` (one array), `csc`, or `factored`: several parts whose product is the value (a cross-spectrum kept as
+its `draws`, with `right_draws` when it is not Hermitian and `weights` when they are not 1 each), each at the path its `parts` say, its values read for a region as the sum over the
+weighted draws (no dense array is stored). `kind` is the stored kind (a field's, an operator's, a selection's type, a manifold's type); `type.quantity` is the typed quantity. The other keys:
 
 | class | description (besides `id`, `name`, `kind`, `type`) |
 |---|---|

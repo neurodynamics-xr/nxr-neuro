@@ -1264,9 +1264,10 @@ struct FieldRow {
   std::optional<std::string> created_by;
   std::optional<std::string> modified_utc;
   std::optional<std::string> modified_by;
+  Json parts_json;
   static constexpr const char* kTable = "field";
   static const std::vector<std::string>& columns() {
-    static const std::vector<std::string> c = {"id", "status", "subject_id", "name", "path", "kind", "label", "acquisition_id", "description", "manifold_id", "cell", "value_type", "n_components", "unit", "data_type", "layout", "nnz", "chunk_shape_json", "codecs_json", "fill_value_json", "of_field_id", "of_operator_id", "by_operator_id", "function", "derived_from_id", "comment", "source", "producer_json", "created_utc", "created_by", "modified_utc", "modified_by"};
+    static const std::vector<std::string> c = {"id", "status", "subject_id", "name", "path", "kind", "label", "acquisition_id", "description", "manifold_id", "cell", "value_type", "n_components", "unit", "data_type", "layout", "nnz", "chunk_shape_json", "codecs_json", "fill_value_json", "of_field_id", "of_operator_id", "by_operator_id", "function", "derived_from_id", "comment", "source", "producer_json", "created_utc", "created_by", "modified_utc", "modified_by", "parts_json"};
     return c;
   }
   static FieldRow from_row(const Row& r) {
@@ -1303,6 +1304,7 @@ struct FieldRow {
     x.created_by = detail::take_opt<std::string>(r, "created_by");
     x.modified_utc = detail::take_opt<std::string>(r, "modified_utc");
     x.modified_by = detail::take_opt<std::string>(r, "modified_by");
+    x.parts_json = detail::take_json(r, "parts_json");
     return x;
   }
   static FieldRow from_json(const Json& j) {
@@ -1339,6 +1341,7 @@ struct FieldRow {
     x.created_by = detail::get_opt<std::string>(j, "created_by");
     x.modified_utc = detail::get_opt<std::string>(j, "modified_utc");
     x.modified_by = detail::get_opt<std::string>(j, "modified_by");
+    x.parts_json = detail::get_json(j, "parts_json");
     return x;
   }
   Json to_json() const {
@@ -1375,6 +1378,7 @@ struct FieldRow {
     detail::put(j, "created_by", created_by);
     detail::put(j, "modified_utc", modified_utc);
     detail::put(j, "modified_by", modified_by);
+    detail::put_json(j, "parts_json", parts_json);
     return j;
   }
 };

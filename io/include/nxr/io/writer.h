@@ -233,6 +233,10 @@ struct FieldSpec {
   Populate populate;
   std::vector<ContributionSpec> contributions;
   std::optional<SparseArrays> sparse;
+  // A FACTORED layout (the store's `factored`): several parts whose product is the value, kept in place of the values, each an array at `<path>/<part>`:
+  // `draws` [T x n] or [T x F x n] (complex, as a last axis of two parts), `right_draws` the same with m cells (only when not Hermitian), `weights` [T]
+  // float64 (only when not 1 each). The row's `parts_json` says where each lives; its values are read as the sum over the draws of a region (Field::array).
+  std::optional<SparseArrays> factored;
   std::optional<std::string> acquisition;
   std::optional<std::string> id;
   std::optional<std::string> created_utc;

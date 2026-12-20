@@ -904,18 +904,27 @@ std::vector<std::string> Manifold::stored_array_names() const {
     for (auto it = keys.begin(); it != keys.end(); ++it) if (it.value().is_string()) out.push_back(it.key());
   return out;
 }
+namespace {
+// A FACTORED field's parts by name, each at its own path: the object store's `paths`, or a subject package row's `parts_json` (the same object)
+Json factored_paths(const Json& row) {
+  if (const Json p = row.value("paths", Json()); p.is_object()) return p;
+  Json p = row.value("parts_json", Json());
+  if (p.is_string()) p = Json::parse(p.get<std::string>(), nullptr, false);
+  return p.is_object() ? p : Json::object();
+}
+}  // namespace
 std::string Field::array_key(const std::string& name) const {
   if (row().value("layout", std::string()) == "factored") {   // a factored layout: each part at its own path
-    const Json paths = row().value("paths", Json::object());
-    return paths.is_object() && paths.contains(name) && paths[name].is_string() ? paths[name].get<std::string>() : std::string();
+    const Json paths = factored_paths(row());
+    return paths.contains(name) && paths[name].is_string() ? paths[name].get<std::string>() : std::string();
   }
   return name == "values" && row().value("layout", std::string()) == "dense" && row().contains("path") && row()["path"].is_string() ? row()["path"].get<std::string>() : std::string();
 }
 std::vector<std::string> Field::stored_array_names() const {
   if (row().value("layout", std::string()) == "factored") {
     std::vector<std::string> out;
-    if (const Json paths = row().value("paths", Json::object()); paths.is_object())
-      for (auto it = paths.begin(); it != paths.end(); ++it) out.push_back(it.key());
+    const Json paths = factored_paths(row());
+    for (auto it = paths.begin(); it != paths.end(); ++it) out.push_back(it.key());
     return out;
   }
   return array_key("values").empty() ? std::vector<std::string>{} : std::vector<std::string>{"values"};

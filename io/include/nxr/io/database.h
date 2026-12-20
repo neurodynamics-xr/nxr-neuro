@@ -152,6 +152,11 @@ constexpr const char* kStatusTables[] = {"statistic", "manifold", "selection", "
 // (SQLite's procedure for a constraint change that leaves the data valid: writable_schema, the schema_version bumped, an integrity check), and noted
 // in `meta` (`value_type:<type>`). Called by the writer before it writes a row of that type. Returns true when it relaxed something.
 bool allow_value_type(Database& db, const std::string& value_type);
+// THE FACTORED LAYOUT (a field kept as several parts whose product is its value: a cross-spectrum's draws, right draws and weights), added ADDITIVELY
+// as `allow_value_type` adds a value type: a database made before it has the older `field.layout` list ('dense', 'csc') and no `parts_json` column. Both are
+// relaxed IN PLACE on the writer's first factored field (the CHECK widened with writable_schema, the column added with ALTER TABLE, the field view made
+// again with it), the stored rows untouched, noted in `meta` (`layout:factored`). Returns true when it relaxed something.
+bool allow_factored_layout(Database& db);
 
 // A FOLDER removed, tolerating entries that vanish while it goes (what FolderStore's erase_prefix does for a key prefix; for the folders that are not store keys).
 void remove_folder(const std::filesystem::path& p);
