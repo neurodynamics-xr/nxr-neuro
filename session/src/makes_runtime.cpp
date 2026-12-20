@@ -3,7 +3,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <complex>
 #include <cstring>
 #include <limits>
 #include <random>
@@ -14,8 +13,6 @@
 #include "nxr/io/classes/made_objects.h"
 #include "nxr/io/identity.h"
 #include "nxr/signal/shapes.h"
-#include "nxr/signal/timefilterbank.h"
-#include "nxr/signal/wavelet.h"
 #include "nxr/spectral_geometry/mode_spectrum.h"
 
 namespace nxr::session::makes {
@@ -28,7 +25,6 @@ namespace {
 const char* kGain = "eigenmode_gain";
 const char* kNoise = "noise_field";
 const char* kDelta = "delta_field";
-const char* kBand = "band_analytic";
 
 [[noreturn]] void refuse(const std::string& operation, const std::string& why) { throw std::invalid_argument(operation + ": " + why); }
 
@@ -104,24 +100,6 @@ Json noise_parameters(const Json& a) {
 
 Json delta_parameters(const Json& a) {
   return Json{{"rank", whole_of(a, "rank", kDelta, 0, false)}, {"cell", whole_of(a, "cell", kDelta, 0, true)}, {"amplitude", number_of(a, "amplitude", kDelta, 1.0, false)}};
-}
-
-// band_analytic: the bands (each [lo, hi] in Hz, no default), the shape (no default), the channel (optional: every channel when absent)
-Json band_parameters(const Json& a) {
-  if (!a.contains("bands") || !a["bands"].is_array() || a["bands"].empty()) refuse(kBand, "`bands` is a list of at least one [lo, hi] in Hz (it has no default)");
-  Json bands = Json::array();
-  for (const auto& b : a["bands"]) {
-    if (!b.is_array() || b.size() != 2 || !b[0].is_number() || !b[1].is_number()) refuse(kBand, "a band is [lo, hi] in Hz, not " + b.dump());
-    const double lo = b[0].get<double>(), hi = b[1].get<double>();
-    if (!(lo > 0) || !(hi > lo)) refuse(kBand, "a band is [lo, hi] with 0 < lo < hi, not " + b.dump());
-    bands.push_back(Json::array({lo, hi}));
-  }
-  if (!a.contains("shape") || !a["shape"].is_string()) refuse(kBand, "`shape` is morlet or power_partition (it has no default)");
-  const std::string shape = a["shape"].get<std::string>();
-  try { (void)nxr::spectral::timefilterbank::bandFamilyOf(shape); } catch (const std::invalid_argument& e) { refuse(kBand, e.what()); }
-  Json p{{"bands", bands}, {"shape", shape}};
-  if (a.contains("channel") && !a["channel"].is_null()) p["channel"] = whole_of(a, "channel", kBand, 0, true);
-  return p;
 }
 
 std::string name_of(const Json& a, const std::string& fallback) {
@@ -253,86 +231,15 @@ Made delta_make(const Object& object, const Json& a) {
   return made;
 }
 
-// ── band_analytic ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-// L-B02 (time filterbank analysis) giving L-T02 (the analytic signal of each band): `field` a recording (a real field on the product of a sensor set and a time line, the sensors
-// fastest: values [T x C]) or a real field on a time line [T]; ONE transform of the field's whole span shared by every band (spectral::bandAnalytic: the rfft once, each band's
-// one-sided gain on its bins, the inverse a band), so the coefficients are periodic on the span (its ends carry the edge effect). The rate is the time line's (1 / spacing, the
-// line in seconds). Made: `coefficients`, complex, [T x B] on the time line (one channel: `channel`, or a field on a time line) or [T C x B] on the recording's manifold (every channel),
-// `envelope`, |coefficients| (real, the same layout), and `bands`, a points manifold of one point a band (its position the band's centre, sqrt(lo hi) Hz, then lo and hi), on which the columns lie.
-Made band_make(const Object& object, const Json& a) {
-  const Json ids = runtime_ids(kBand, a), p = band_parameters(a);
-  const auto field = held<cl::Field>(object, a, "field", kBand, "a field");
-  const auto on = manifold_under(field);
-  if (!on) refuse(kBand, "`field` (" + field->name() + ") lies on no manifold");
-  std::shared_ptr<cl::Manifold> line, sensors;
-  const auto is_time_line = [](const std::shared_ptr<cl::Manifold>& m) {
-    if (!m || m->property("kind") != Json("line")) return false;
-    const Json dims = m->property("dimensions");
-    return dims.is_array() && !dims.empty() && dims[0].value("name", Json()) == Json("time");
-  };
-  if (is_time_line(on)) line = on;
-  else {
-    const auto factors = cl::factor(on);
-    if (factors.size() == 2 && is_time_line(factors[1])) { sensors = factors[0]; line = factors[1]; }
-  }
-  if (!line) refuse(kBand, "`field` (" + field->name() + ") lies on neither a time line nor the product of a sensor set and a time line");
-  const Json unit_of_line = line->property("unit");
-  if (!(unit_of_line == Json("s"))) refuse(kBand, "the time line '" + line->name() + "' is in " + unit_of_line.dump() + ", not seconds: the bands are in Hz");
-  const double spacing = line->property("spacing").get<double>();
-  if (!(spacing > 0)) refuse(kBand, "the time line's spacing must be positive");
-  const double rate = 1.0 / spacing;
-  const std::int64_t T = line->property("n_vertices").get<std::int64_t>();
-  const std::int64_t C = sensors ? sensors->property("n_vertices").get<std::int64_t>() : 1;
-  const auto values = field->array("values");
-  if (!values || values->size() != T * C) refuse(kBand, "`field` (" + field->name() + ") holds " + std::to_string(values ? values->size() : 0) + " values, not " + std::to_string(T * C) + " (one a sample a channel)");
-  if (values->dtype().rfind("complex", 0) == 0) refuse(kBand, "`field` (" + field->name() + ") is complex: the analytic signal is made of a real field");
-  std::vector<std::pair<double, double>> bands;
-  for (const auto& b : p["bands"]) {
-    bands.emplace_back(b[0].get<double>(), b[1].get<double>());
-    if (!(bands.back().second < rate / 2)) refuse(kBand, "the band " + b.dump() + " reaches the Nyquist frequency (" + std::to_string(rate / 2) + " Hz)");
-  }
-  const bool one = p.contains("channel");
-  const std::int64_t channel = one ? p["channel"].get<std::int64_t>() : 0;
-  if (one && channel >= C) refuse(kBand, "the channel " + std::to_string(channel) + " is outside the " + std::to_string(C) + " channels");
-  const std::vector<double> x = doubles_of(*values);   // [T x C], the channels fastest
-  const std::int64_t K = one ? 1 : C;
-  Eigen::MatrixXd input(T, K);
-  for (std::int64_t t = 0; t < T; ++t)
-    for (std::int64_t k = 0; k < K; ++k) input(t, k) = x[static_cast<std::size_t>(t * C + (one ? channel : k))];
-  nxr::spectral::timefilterbank::Coefficients W;
-  try { W = nxr::spectral::bandAnalytic(input, rate, bands, nxr::spectral::timefilterbank::bandFamilyOf(p["shape"].get<std::string>())); }
-  catch (const std::invalid_argument& e) { refuse(kBand, e.what()); }
-  const std::int64_t B = static_cast<std::int64_t>(bands.size());
-  std::vector<std::complex<double>> out(static_cast<std::size_t>(T * K * B));   // [T K x B], row-major: the bands fastest
-  for (std::int64_t b = 0; b < B; ++b)
-    for (std::int64_t t = 0; t < T; ++t)
-      for (std::int64_t k = 0; k < K; ++k) out[static_cast<std::size_t>((t * K + k) * B + b)] = W[static_cast<std::size_t>(b)](t, k);
-  std::vector<double> envelope(out.size());   // |coefficients|: the envelope of each band (L-T02), the same layout
-  for (std::size_t i = 0; i < out.size(); ++i) envelope[i] = std::abs(out[i]);
-  std::vector<double> positions;
-  for (const auto& [lo, hi] : bands) positions.insert(positions.end(), {std::sqrt(lo * hi), lo, hi});
-  Made made;
-  made.push_back(cl::Manifold::points(cl::memory_source(std::move(positions), {B, 3}), field->name() + " bands", Json{{"name", "frequency"}}, ids["bands"].get<std::string>()));
-  const std::string unit = field->property("unit").is_string() ? field->property("unit").get<std::string>() : std::string();
-  auto held_values = std::make_shared<std::vector<std::complex<double>>>(std::move(out));
-  const auto source = cl::memory_source(std::shared_ptr<const void>(held_values, held_values.get()), held_values->data(), "complex128", {T * K, B});
-  made.push_back(cl::Field::made(one ? line : on, source, name_of(a, field->name() + (one ? " channel " + std::to_string(channel) : std::string()) + " analytic signal"), "complex", unit,
-                                 ids["coefficients"].get<std::string>()));
-  made.push_back(cl::Field::made(one ? line : on, cl::memory_source(std::move(envelope), {T * K, B}), name_of(a, field->name() + (one ? " channel " + std::to_string(channel) : std::string()) + " analytic signal") + " envelope",
-                                 "scalar", unit, ids["envelope"].get<std::string>()));
-  return made;
-}
-
 }  // namespace
 
-bool is_runtime_make(const std::string& name) { return name == kGain || name == kNoise || name == kDelta || name == kBand; }
+bool is_runtime_make(const std::string& name) { return name == kGain || name == kNoise || name == kDelta; }
 
-std::vector<std::string> runtime_make_names() { return {kGain, kNoise, kDelta, kBand}; }
+std::vector<std::string> runtime_make_names() { return {kGain, kNoise, kDelta}; }
 
 std::string runtime_library_row(const std::string& name) {
   if (name == kGain) return "L-F02";
   if (name == kNoise || name == kDelta) return "L-C04";
-  if (name == kBand) return "L-B02";
   throw std::invalid_argument(name + " is no runtime make");
 }
 
@@ -340,7 +247,6 @@ std::vector<std::string> runtime_roles(const std::string& name, const Json&) {
   if (name == kGain) return {"filtered"};
   if (name == kNoise) return {"noise"};
   if (name == kDelta) return {"delta"};
-  if (name == kBand) return {"bands", "coefficients", "envelope"};
   return {};
 }
 
@@ -353,9 +259,6 @@ Json runtime_ids(const std::string& name, const Json& a) {
   } else if (name == kNoise || name == kDelta) {
     inputs["manifold"] = {text_of(a, "manifold", name, "a manifold")};
     parameters = name == kNoise ? noise_parameters(a) : delta_parameters(a);
-  } else if (name == kBand) {
-    inputs["field"] = {text_of(a, "field", name, "a field")};
-    parameters = band_parameters(a);
   } else {
     throw std::invalid_argument(name + " is no runtime make");
   }
@@ -374,7 +277,6 @@ Made runtime_make(const std::string& name, const Object& object, const Json& a) 
   if (name == kGain) return gain_make(object, a);
   if (name == kNoise) return noise_make(object, a);
   if (name == kDelta) return delta_make(object, a);
-  if (name == kBand) return band_make(object, a);
   throw std::invalid_argument(name + " is no runtime make");
 }
 

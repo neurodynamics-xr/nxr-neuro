@@ -723,7 +723,6 @@ const std::vector<OperationDeclaration> kLibrary = {
     {"C++", "bandSignal", "compute/include/nxr/signal/fourier.h"},
     {"C++", "spectral_bandSignal", "bindings/python/src/compute.cpp"},
     {"C++", "filterbankAnalysis", "compute/include/nxr/spectral_geometry/linear_forms.h"},
-    {"C++", "band_analytic", "session/src/makes_runtime.cpp"},
     {"C++", "wtDecimated", "compute/include/nxr/signal/wavelet.h"},
     {"TS CPU", "bandSignals", ""},
     {"WebGPU", "FilterbankAnalysis", ""},
