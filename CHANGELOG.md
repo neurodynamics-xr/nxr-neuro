@@ -6,6 +6,9 @@
 - THE FORM `barrier_flow` (L-M29): the flow toward targets under the non-crossing barrier as a described form, the vertices' start `x` and `target` on a surface (several as
   one mesh), its faces an array of the description and an optional `surface` labelling, every option stated (the separation has no default). The C++ engine runs flowToward
   in double and records each flow's measures (`barrier_flows`); the type schema's forms list it. Test: `test_form_barrier_flow`.
+  Its result is held in float32, so it raises the resolution to 32 float32 spacings at the coordinates' largest magnitude (recorded), and rounding cannot make a crossing.
+  The charts' TSL engine runs the same description (`runBarrierFlow`, nine compute programs, the state on the device); browser test `apps/reconstruct/barrier.gpu.test.ts`.
+- The parallel helpers (`forRanges`, `orderedPieces`) start no thread in a WebAssembly build, whatever count the caller asks for (the white and pial repair was refused there).
 - THE BARRIER'S BAND AT THE GAP AND ITS RESOLUTION (L-M29, #455): `surface_barrier::Options` takes `band` (relative, default 1e-6) and `resolution` (a distance, default 0). A pair with
   separation (1 - band) <= d0 <= separation counts as at the separation and keeps the gap (its floor the band's lower end): before, the floor jumped at d0 = separation from the
   separation to a tenth of it, so a pair regrown at the gap kept it or closed to a tenth of it by the last bit of its distance, and a double and a float32 realisation kept different
