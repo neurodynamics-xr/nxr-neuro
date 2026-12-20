@@ -28,7 +28,7 @@
  *      5c. rows back       each surface's rows made a field and a surface in the native session                           (object construction)
  *      5d. the check       the surfaces made checked for crossings (each surface's own and between the two) by the native
  *                          session, while the page flows the next hemisphere                                              (session: check_shells)
- *      both hemispheres' starts are asked for at once: the native session makes the second while the page flows the first
+ *      the right hemisphere's start is asked for when the left's returns: the native session makes it while the page flows the left
  *   6. fit                 the named pipeline `surface_fit` (L-C07): white first, the pial re-grown, kept from crossing;
  *                          the start surfaces are stored in the subject first, since a pipeline finds its inputs by name   (session: store, run_pipeline)
  *   7. thickness           each hemisphere's thickness (L-ME18) on the fitted pair                                          (session: thickness)
@@ -238,9 +238,11 @@ export function networkSteps(options: Partial<NativeOptions> = {}): Step<Reconst
       const out: Described[] = []
       c.repairRecords = []
       const page = o.repairEngine === 'page', pairs = [[wl!, pl!], [wr!, pr!]] as const
-      // both starts asked for at once: the native session makes them in turn, the second while the page flows the first
+      // the second start asked for when the first returns (the server's lock does not keep the order of requests sent together), so the native session
+      // makes the left first and the right while the page flows the left
       const asked = performance.now()
-      const starts = pairs.map(([white, pial]) => native.do('repair_white_pial', { white: white.id, pial: pial.id, gap: o.gap, gap_within_surface: o.gapWithinSurface, ...(page ? { max_steps: 0 } : {}) }))
+      const ask = ([white, pial]: (typeof pairs)[number]) => native.do('repair_white_pial', { white: white.id, pial: pial.id, gap: o.gap, gap_within_surface: o.gapWithinSurface, ...(page ? { max_steps: 0 } : {}) })
+      const first = ask(pairs[0]), starts = [first, first.then(() => ask(pairs[1]), () => ask(pairs[1]))]
       for (const p of starts) p.catch(() => undefined)   // a refusal is thrown where its start is awaited
       const checks: Promise<void>[] = []
       for (const [k, [white, pial]] of pairs.entries()) {
