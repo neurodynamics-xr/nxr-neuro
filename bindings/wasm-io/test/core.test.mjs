@@ -413,6 +413,33 @@ test('interpolate_sensors: one operator from the sensors to a surface (the spher
   assert.match(s.interpolate_sensors(elsewhere, ball).result, /different coordinate systems/);
 });
 
+test('fit_sphere: the sphere points lie on, answered in the note (nothing made); too few points and an unknown cost refused', { skip }, async () => {
+  const { nxr } = await load();
+  const s = new nxr.Session();
+  const frame = { name: 'head', unit: 'm' }, centre = [0.004, -0.012, 0.041], radius = 0.093;
+  const positions = new Float64Array(30 * 3);
+  for (let i = 0; i < 30; ++i) {   // a cap of points (the upper part of the sphere only, as a helmet's), off the origin
+    const z = 0.1 + 0.9 * (i + 0.5) / 30, r = Math.sqrt(1 - z * z), phi = i * 2.399963229728653;
+    positions.set([centre[0] + radius * r * Math.cos(phi), centre[1] + radius * r * Math.sin(phi), centre[2] + radius * z], 3 * i);
+  }
+  const cap = nxr.Manifold.points(nxr.array(positions, [30, 3]), 'cap', frame);
+  s.put_made(cap);
+  const answer = (args) => s.apply(s.propose('fit_sphere', args));
+  for (const cost of ['geometric', 'algebraic']) {
+    const done = answer({ points: cap.id, cost });
+    assert.equal(done.result, 'applied');
+    assert.deepEqual(Object.keys(done.arguments.made ?? {}), []);
+    const sphere = JSON.parse(String(done.note));
+    assert.equal(sphere.cost, cost);
+    assert.ok(Math.abs(sphere.radius - radius) < 1e-9 * radius, `${cost}: radius ${sphere.radius}`);
+    for (let a = 0; a < 3; ++a) assert.ok(Math.abs(sphere.centre[a] - centre[a]) < 1e-9 * radius, `${cost}: centre ${sphere.centre}`);
+  }
+  const three = nxr.Manifold.points(nxr.array(positions.slice(0, 9), [3, 3]), 'three', frame);
+  s.put_made(three);
+  assert.match(answer({ points: three.id }).result, /^refused: .*at least 4/);
+  assert.match(answer({ points: cap.id, cost: 'least' }).result, /^refused: .*geometric/);
+});
+
 test('the lines of a field on a tetrahedral mesh: the magnetic field of a centred dipole closes round its axis; outside the mesh a read is NaN', { skip }, async () => {
   const { nxr } = await load();
   const s = new nxr.Session();
