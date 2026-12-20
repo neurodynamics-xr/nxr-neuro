@@ -742,10 +742,18 @@ bool counts_as_content(const char* table) {
 bool is_node_table(const std::string& t) {
   return t == "manifold" || t == "field" || t == "selection" || t == "operator" || t == "coordinate_system" || t == "statistic";
 }
+// what a write's rows give the store, made before its commit and kept after it
+struct Prepared {
+  std::set<std::pair<std::string, std::string>> rows;   // (the table the id is a row of, the id): put back when the keep fails, for the next keep
+  std::set<std::string> gone;                          // rows deleted: their names are forgotten
+  Mapped56 mapped;                                     // the rows that stay, mapped
+  bool any_live = false;                               // some rows stay (mapped, perhaps to factors only)
+};
 struct Written {
   bool changed = false;
   std::set<std::pair<std::string, std::string>> rows;   // (table, the id the row stands for)
   std::map<std::string, int> id_column;                // table -> the column of that id
+  std::optional<Prepared> prepared;                    // mapped before the commit, kept after it
 };
 void on_row_change(void* written, sqlite3* db, int op, const char*, const char* table, sqlite3_int64, sqlite3_int64) {
   auto& w = *static_cast<Written*>(written);
@@ -757,31 +765,62 @@ void on_row_change(void* written, sqlite3* db, int op, const char*, const char* 
   for (const bool old : {true, false}) {   // an update can move a row to another selection: both
     if ((old && op == SQLITE_INSERT) || (!old && op == SQLITE_DELETE)) continue;
     if ((old ? sqlite3_preupdate_old(db, column->second, &v) : sqlite3_preupdate_new(db, column->second, &v)) == SQLITE_OK && v && sqlite3_value_type(v) == SQLITE_TEXT)
-      w.rows.emplace(table, reinterpret_cast<const char*>(sqlite3_value_text(v)));
+      w.rows.emplace(is_node_table(table) ? table : "selection", reinterpret_cast<const char*>(sqlite3_value_text(v)));
   }
 }
-// the rows written since the last time into the package's object store (`root`/store.sqlite); the rows are taken (cleared) once the store has them. Nothing
-// while the package has no store yet (its creation): they wait for the next commit or the close
-void keep_written_objects(Database& db, const fs::path& root, std::set<std::pair<std::string, std::string>>& rows) {
+// MAP the rows written since the last keep (rows only: each read by its id; the rows they name resolved in the package's store, `root`/store.sqlite).
+// A row that cannot be mapped (a complete row whose array is missing) is the writer's fault: with `refuse`, the write is refused, naming each such row
+// with its reason (the caller's transaction rolls back, so the store, which held the state before the write, stays right); without it (the close, when
+// nothing can be refused) each such row is reported and left out, and every other row is mapped. Nothing while the package has no store yet (its
+// creation): the rows wait for the next commit or the close.
+void prepare_written(Database& db, const fs::path& root, Written& w, bool refuse) {
   const fs::path file = root / "store.sqlite";
-  if (rows.empty() || !fs::exists(file)) return;
-  std::set<std::string> live, gone;
-  for (const auto& [table, id] : rows) {
-    const std::string home = is_node_table(table) ? table : "selection";
-    (db.one("SELECT 1 FROM " + home + " WHERE id = ?", {V(id)}) ? live : gone).insert(id);
+  w.prepared.reset();   // what an earlier transaction that did not commit prepared
+  if (w.rows.empty() || !fs::exists(file)) return;
+  Prepared p;
+  p.rows = std::move(w.rows);
+  w.rows.clear();
+  std::set<std::string> live;
+  for (const auto& [home, id] : p.rows) (db.one("SELECT 1 FROM " + home + " WHERE id = ?", {V(id)}) ? live : p.gone).insert(id);
+  p.any_live = !live.empty();
+  if (!live.empty()) {
+    const ObjectStore store = ObjectStore::open(file, true);
+    try {
+      p.mapped = map_rows_56(db, root, live, store);
+    } catch (const std::exception& whole) {
+      // which rows: each mapped on its own (only when the whole write failed to map)
+      std::vector<std::string> failing;
+      std::set<std::string> mappable;
+      for (const auto& id : live) {
+        try { (void)map_rows_56(db, root, {id}, store); mappable.insert(id); } catch (const std::exception& e) { failing.push_back(id + ": " + e.what()); }
+      }
+      if (failing.empty()) failing.push_back(whole.what());
+      std::string why;
+      for (const auto& f : failing) why += (why.empty() ? "" : "; ") + f;
+      if (refuse) throw Error(code::invalid_argument, root.string() + ": the write is refused: the object store cannot keep a row it wrote (" + why + ")");
+      std::cerr << "nxr-neuro: " << root.string() << ": rows left out of the object store (nxr-neuro migrate store makes it again): " << why << "\n";
+      p.mapped = map_rows_56(db, root, mappable, store);
+    }
   }
-  rows.clear();
+  w.prepared = std::move(p);
+}
+// KEEP what was mapped in the package's store, after the write's commit. Never throws (the write stands): a keep that fails is reported with its
+// reason, the store stays in use, and the write's rows are tried again at the next keep (mapping a row again gives the same objects).
+void keep_prepared(Database& db, const fs::path& root, Written& w) noexcept {
+  if (!w.prepared) return;
+  Prepared p = std::move(*w.prepared);
+  w.prepared.reset();
   try {
-    ObjectStore store = ObjectStore::open(file);
-    if (!gone.empty()) forget_rows_56(store, gone);
-    if (!live.empty()) keep_mapped(store, map_rows_56(db, root, live, store), db);
+    ObjectStore store = ObjectStore::open(root / "store.sqlite");
+    if (!p.gone.empty()) forget_rows_56(store, p.gone);
+    if (p.any_live) keep_mapped(store, p.mapped, db);
     store.close();
-  } catch (const std::exception& e) {   // the package's write stands; a store that could not follow is set aside, never left stale
-    std::error_code ec;
-    fs::rename(file, root / "store.sqlite.stale", ec);
-    std::cerr << "nxr-neuro: " << root.string() << ": the object store could not keep this write and was set aside as store.sqlite.stale "
-              << "(nxr-neuro migrate store makes it again): " << e.what() << "\n";
-  }
+  } catch (const std::exception& e) {
+    try {
+      w.rows.insert(p.rows.begin(), p.rows.end());
+      std::cerr << "nxr-neuro: " << root.string() << ": the object store did not keep this write; it is tried again at the next write or the close: " << e.what() << "\n";
+    } catch (...) {}
+  } catch (...) {}
 }
 
 // THE OBJECT STORE FOLLOWS EACH WRITE AT ITS COMMIT (and what is left at the close): the rows a write changed reach the package's object store when the
@@ -797,12 +836,20 @@ std::function<void(DatasetWriter&)> close_hook(Database& opened, const fs::path&
   }
   written->id_column.emplace("statistic", 0);   // a package made before the table: the first statistic adds it (ensure_statistics), its id first
   sqlite3_preupdate_hook(static_cast<sqlite3*>(opened.handle()), &on_row_change, written.get());
-  opened.on_commit([written, folder](Database& db) { keep_written_objects(db, folder, written->rows); });
+  opened.before_commit([written, folder](Database& db) { prepare_written(db, folder, *written, true); });
+  opened.on_commit([written, folder](Database& db) { keep_prepared(db, folder, *written); });
   return [written](DatasetWriter& w) {
     Database& db = w.db();
     sqlite3_preupdate_hook(static_cast<sqlite3*>(db.handle()), nullptr, nullptr);
+    db.before_commit(nullptr);
     db.on_commit(nullptr);
-    keep_written_objects(db, w.root(), written->rows);
+    try {
+      prepare_written(db, w.root(), *written, false);
+    } catch (const std::exception& e) {
+      written->prepared.reset();
+      std::cerr << "nxr-neuro: " << w.root().string() << ": the object store did not keep the last rows written (nxr-neuro migrate store makes it again): " << e.what() << "\n";
+    }
+    keep_prepared(db, w.root(), *written);
     auto changed = std::make_shared<bool>(written->changed);
     const std::string cookie = std::to_string(schema_cookie(db));
     const auto seen = db.one("SELECT value FROM meta WHERE key = ?", {std::string(kClosedSchemaKey)});

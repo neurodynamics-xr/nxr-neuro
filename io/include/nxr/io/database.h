@@ -95,6 +95,9 @@ class Database {
   // committed rows (a subject package's object store) sees them at the write's commit, not only at the writer's close. Not run again from inside itself;
   // null removes it.
   void on_commit(std::function<void(Database&)> hook) { on_commit_ = std::move(hook); }
+  // A HOOK RUN BEFORE EACH OUTERMOST COMMIT, inside the transaction (it sees the rows about to be committed): a throw rolls the transaction back and
+  // propagates, so the write is refused with the hook's reason. Not run again from inside itself; null removes it.
+  void before_commit(std::function<void(Database&)> hook) { before_commit_ = std::move(hook); }
 
   std::vector<Row> all(const std::string& sql, const std::vector<Value>& params = {}) const;
   std::optional<Row> one(const std::string& sql, const std::vector<Value>& params = {}) const;
@@ -121,6 +124,7 @@ class Database {
   void* db_ = nullptr;  // sqlite3*
   int depth_ = 0;
   std::function<void(Database&)> on_commit_;
+  std::function<void(Database&)> before_commit_;
   bool in_commit_hook_ = false;
   mutable std::map<std::string, void*> stmts_;   // the prepared-statement cache: SQL text -> sqlite3_stmt*, kept for the life of the connection, reset after every use
   void* prepared(const std::string& sql) const;

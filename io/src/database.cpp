@@ -151,7 +151,7 @@ void bind(sqlite3_stmt* st, const std::vector<Value>& params) {
 }  // namespace
 
 Database::Database(Database&& o) noexcept
-    : path_(std::move(o.path_)), read_only_(o.read_only_), db_(o.db_), depth_(o.depth_), on_commit_(std::move(o.on_commit_)), stmts_(std::move(o.stmts_)), cols_(std::move(o.cols_)), pk_(std::move(o.pk_)) {
+    : path_(std::move(o.path_)), read_only_(o.read_only_), db_(o.db_), depth_(o.depth_), on_commit_(std::move(o.on_commit_)), before_commit_(std::move(o.before_commit_)), stmts_(std::move(o.stmts_)), cols_(std::move(o.cols_)), pk_(std::move(o.pk_)) {
   o.db_ = nullptr;
   o.stmts_.clear();
 }
@@ -163,6 +163,7 @@ Database& Database::operator=(Database&& o) noexcept {
     db_ = o.db_;
     depth_ = o.depth_;
     on_commit_ = std::move(o.on_commit_);
+    before_commit_ = std::move(o.before_commit_);
     stmts_ = std::move(o.stmts_);
     o.stmts_.clear();
     cols_ = std::move(o.cols_);
@@ -561,6 +562,17 @@ void Database::tx_commit() {
   sqlite3* db = H(db_);
   --depth_;
   if (depth_ == 0) {
+    if (before_commit_ && !in_commit_hook_) {   // refused before the commit: the transaction is rolled back
+      in_commit_hook_ = true;
+      try {
+        before_commit_(*this);
+      } catch (...) {
+        in_commit_hook_ = false;
+        try { exec(db, "ROLLBACK"); } catch (...) {}
+        throw;
+      }
+      in_commit_hook_ = false;
+    }
     try {
       exec(db, "COMMIT");
     } catch (const Error& e) {

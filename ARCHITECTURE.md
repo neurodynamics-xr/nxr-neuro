@@ -299,8 +299,9 @@ library's table is written from the declarations (`libraryTable`), and the bindi
 
 Each subject package holds an OBJECT STORE beside its schema-56 database (`store.sqlite`, `io/schema/store.sql`, format 103;
 `io/include/nxr/io/object_store.h`). Schema 56 is still written beside it and the classes read the store; its tables `statistic` and `selection_measurement` are retired in the last step of the class switch. The writers keep the store when they close
-(`subject_package.cpp`), and `nxr-neuro migrate store` makes or remakes it for a package written before. A store that cannot follow a write
-is set aside (`store.sqlite.stale`), never deleted.
+(`subject_package.cpp`): each write's changed rows are mapped before its commit and kept after it. A write with a row the store cannot keep (a
+complete row whose array is missing) is refused at its commit, naming the row and the reason; a keep that fails after a commit is reported and tried
+again at the next one. The store is never set aside for one row. `nxr-neuro migrate store` makes or remakes it for a package written before.
 - **Four classes, one base.** Every row of `object` is a Manifold, Field, Selection or Operator, and is either MADE (the Operator that made it, its
   `input` rows by slot, its `parameters`, `code_version` and `output`) or IMPORTED (`import_source`): exactly one, enforced by CHECKs. How an object
   was made is part of the object; there is no separate derivation or realisation table. Names are `ref` rows (subject, acquisition, name);

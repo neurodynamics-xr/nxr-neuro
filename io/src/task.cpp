@@ -604,7 +604,7 @@ const By& Unit::by() const { return by_; }
 void Unit::commit() {
   if (!open_) throw Error(code::not_writable, "unit: already committed or rolled back");
   try {
-    impl_->writer->complete();
+    impl_->writer->complete(true);   // what a replace moved aside is remembered until the transaction commits
   } catch (...) {
     rollback();
     throw;
@@ -612,10 +612,11 @@ void Unit::commit() {
   open_ = false;
   try {
     impl_->db->tx_commit();
-  } catch (...) {
+  } catch (...) {   // the transaction rolled back (a refused or failed commit): the arrays moved aside go back with the rows (issue 476)
     try { impl_->writer->abort(); } catch (...) {}
     throw;
   }
+  impl_->writer->committed();
   // drop on update (the CRUD rule): the new rows are committed, so each copy this unit moved aside goes once its new node reads. A failure here leaves the copy, never the unit.
   SubjectWriter& w = *impl_->writer;
   const std::vector<std::string> moved = std::move(w.moved_aside);
