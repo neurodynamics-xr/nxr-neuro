@@ -275,6 +275,16 @@ Json field_properties(const Database& db, const std::string& id) {
   p["layout"] = a ? Json(a->layout) : Json();
   p["nnz"] = a ? or_null(a->nnz) : Json();
   p["shape"] = a ? Json::parse(a->shape) : Json();
+  if (!a)
+    if (const auto draws = orm::array_key(db, id, "draws"); draws && draws->layout == "factored") {
+      // A FACTORED LAYOUT (a cross-spectrum kept as its draws [D x n], with right draws [D x m] when not Hermitian): its values are complex128 [n m], from the rows
+      const Json left = Json::parse(draws->shape);
+      const auto right = orm::array_key(db, id, "right_draws");
+      const Json other = right ? Json::parse(right->shape) : left;
+      p["layout"] = "factored";
+      p["data_type"] = "complex128";
+      if (left.is_array() && left.size() >= 2 && other.is_array() && other.size() >= 2) p["shape"] = Json::array({left[1].get<std::int64_t>() * other[1].get<std::int64_t>()});
+    }
   p["rate"] = rate;
   p["n_samples"] = n_samples;
   p["n_channels"] = n_channels;

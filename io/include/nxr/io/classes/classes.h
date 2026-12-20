@@ -98,6 +98,10 @@ class ArraySource {
   std::int64_t bytes() const;               // its count of bytes (size x the dtype's)
   // THE DEVICE its values are on: empty for a memory or a store source (the host), else the executor's device ("webgpu", "cuda:0", "mps")
   virtual std::string device() const { return {}; }
+  // THE PARTS OF A FACTORED LAYOUT (the store's layout `factored`: several parts whose product is the value), by name in the order they are kept: a
+  // cross-spectrum's `draws` [D x n] (n fastest), `right_draws` (only when not Hermitian) and `weights` [D] (only when not 1 each). Empty for any other source:
+  // a made field whose values name parts is kept as its parts, never as its values
+  virtual std::vector<std::pair<std::string, std::shared_ptr<const ArraySource>>> parts() const { return {}; }
 };
 // A DEVICE BUFFER (THE GPU SOURCE, the third kind): values held by an EXECUTOR in a buffer on a device (a WebGPU buffer, a CUDA or MPS tensor). The source
 // holds the executor's reference (`owner`: the buffer lives while the source does) and the metadata; nothing is copied when it is made. A read copies ONLY

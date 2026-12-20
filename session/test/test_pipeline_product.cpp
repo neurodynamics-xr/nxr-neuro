@@ -153,6 +153,40 @@ outputs:
     for (std::int64_t x = 0; x < n; ++x)
       for (std::int64_t y = 0; y < n; ++y) asymmetry = std::max(asymmetry, std::abs(values[static_cast<std::size_t>(x * n + y)] - std::conj(values[static_cast<std::size_t>(y * n + x)])));
     CHECK(values.size() == static_cast<std::size_t>(n * n) && asymmetry < 1e-12);
+    // THE FACTORED LAYOUT (#427): the spectrum is kept as its draws [D x n] (16 n D bytes), never as its n x n values; read back, its values sum the draws
+    const auto kept = std::dynamic_pointer_cast<cl::Field>(cl::Dataset::open(folder)->subject("S1")->field(run.names.at("spectrum")));
+    std::vector<std::string> parts;   // the parts the stored values are read from
+    for (const auto& [part, source] : kept->array("values")->parts()) parts.push_back(part);
+    CHECK(kept->row().value("layout", std::string()) == "factored" && parts == std::vector<std::string>{"draws"});
+    const auto kept_draws = kept->array("draws");
+    CHECK(kept_draws->shape() == (std::vector<std::int64_t>{D, n}) && kept_draws->dtype() == "complex128");
+    double worst = 0;
+    for (std::int64_t x = 0; x < n; ++x)
+      for (std::int64_t y = 0; y < n; ++y) {
+        cd expected = 0;
+        for (std::int64_t k = 0; k < D; ++k) expected += draws[static_cast<std::size_t>(x * D + k)] * std::conj(draws[static_cast<std::size_t>(y * D + k)]);
+        worst = std::max(worst, std::abs(values[static_cast<std::size_t>(x + n * y)] - expected));
+      }
+    std::printf("  the factored spectrum read back: parts %zu, worst difference from the sum of the draws %.2e\n", parts.size(), worst);
+    CHECK(worst < 1e-12);
+  }
+  // the factored layout of a field that is not Hermitian (two different draws): kept as `draws` and `right_draws`, read back as C(x, y) = l(x) conj(r(y))
+  {
+    std::vector<cd> other(draws.size());
+    for (std::size_t k = 0; k < other.size(); ++k) other[k] = std::conj(draws[k]) * cd(0.5, 0.25 * double(k % 3));
+    add("draws right", "complex", "float64", {n, 2}, other.data(), other.size() * sizeof(cd));
+    const fs::path optional_yaml = root / "optional_right.yaml";
+    const auto run = nxr::session::run_pipeline(cl::Dataset::open(folder)->subject("S1"), optional_yaml.string(), Json{{"right", "draws right"}});
+    const auto kept = std::dynamic_pointer_cast<cl::Field>(cl::Dataset::open(folder)->subject("S1")->field(run.names.at("spectrum")));
+    CHECK(kept->row().value("layout", std::string()) == "factored" && kept->array("values")->parts().size() == 2 &&
+          kept->array("values")->parts()[1].first == "right_draws");
+    const auto values = values_of<cd>(kept);
+    double worst = 0;
+    for (std::int64_t x = 0; x < n; ++x)
+      for (std::int64_t y = 0; y < n; ++y)
+        worst = std::max(worst, std::abs(values[static_cast<std::size_t>(x + n * y)] - draws[static_cast<std::size_t>(x)] * std::conj(other[static_cast<std::size_t>(y)])));
+    std::printf("  the factored spectrum with right draws read back: worst difference %.2e\n", worst);
+    CHECK(values.size() == static_cast<std::size_t>(n * n) && worst < 1e-12);
   }
   // #427: a cross-spectrum a LATER run finds by its derivation reads back as a field on a product, and the step after it accepts it. One definition, run twice: its outputs first name only
   // the spectrum (the gain is computed from the spectrum made in memory, and not kept), then the gain too (the spectrum is found, the gain is computed from the spectrum as the store gives it back)

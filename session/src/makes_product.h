@@ -23,6 +23,9 @@ class FactoredSource : public io::classes::ArraySource {
   std::string dtype() const override { return "complex128"; }
   std::vector<std::uint8_t> read(const std::vector<std::int64_t>& start, const std::vector<std::int64_t>& stop) const override;
   bool in_memory() const override { return false; }
+  /** THE FACTORED LAYOUT it is kept as (held factored): `draws` [D x n] (n fastest), `right_draws` [D x m] when not Hermitian, `weights` [D] when not 1 each;
+   *  empty for dense values (kept as they are) */
+  std::vector<std::pair<std::string, std::shared_ptr<const io::classes::ArraySource>>> parts() const override;
   const geometry::product::ProductField& field() const { return field_; }
 
  private:

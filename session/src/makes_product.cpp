@@ -73,6 +73,42 @@ MatrixXcd draws_of(const std::shared_ptr<cl::Field>& field, const std::string& o
 std::shared_ptr<const pr::ProductField> product_field_of(const std::shared_ptr<cl::Field>& field, const std::shared_ptr<cl::Manifold>& factor, const std::string& operation, const char* role) {
   const auto values = field->array("values");
   if (const auto source = std::dynamic_pointer_cast<const FactoredSource>(values)) return std::shared_ptr<const pr::ProductField>(source, &source->field());
+  if (values) {
+    // READ BACK FROM THE STORE AS ITS FACTORED LAYOUT (its draws, right draws, weights): the factored field again, no dense values read
+    const auto parts = values->parts();
+    if (!parts.empty()) {
+      MatrixXcd left, right;
+      Eigen::VectorXd weights;
+      const auto as_matrix = [&](const cl::ArraySource& a) {   // [D x n] complex (or its two parts) -> [n x D]
+        const auto shape = a.shape();
+        const auto bytes = a.read();
+        const std::string dt = a.dtype();
+        const bool wide = dt == "complex128" || dt == "float64";
+        if (shape.size() < 2 || !(wide || dt == "complex64" || dt == "float32"))
+          refuse(operation, std::string("`") + role + "` (" + field->name() + ") has draws that are not [draws x cells] complex");
+        MatrixXcd out(shape[1], shape[0]);
+        for (Eigen::Index k = 0; k < out.size(); ++k) {
+          if (wide) std::memcpy(&out.data()[k], bytes.data() + 16 * static_cast<std::size_t>(k), 16);
+          else { std::complex<float> c; std::memcpy(&c, bytes.data() + 8 * static_cast<std::size_t>(k), 8); out.data()[k] = std::complex<double>(c); }
+        }
+        return out;
+      };
+      for (const auto& [part, source] : parts) {
+        if (part == "draws") left = as_matrix(*source);
+        else if (part == "right_draws") right = as_matrix(*source);
+        else if (part == "weights") {
+          const auto bytes = source->read();
+          weights.resize(static_cast<Eigen::Index>(bytes.size() / 8));
+          std::memcpy(weights.data(), bytes.data(), bytes.size());
+        }
+      }
+      try {
+        return std::make_shared<const pr::ProductField>(pr::factoredField(std::move(left), std::move(right), std::move(weights), {}, 1));
+      } catch (const std::invalid_argument& e) {
+        refuse(operation, std::string("`") + role + "` (" + field->name() + "): " + e.what());
+      }
+    }
+  }
   const Json cells = factor->property("n_vertices");
   const std::int64_t n = cells.is_number_integer() ? cells.get<std::int64_t>() : 0;
   std::int64_t count = 1;
@@ -169,6 +205,25 @@ std::vector<std::uint8_t> FactoredSource::read(const std::vector<std::int64_t>& 
     for (Eigen::Index s = 0; s < l.cols(); ++s) v += field_.weights(s) * l(x, s) * std::conj(r(y, s));
     std::memcpy(out.data() + 16 * static_cast<std::size_t>(k - k0), &v, 16);
   }
+  return out;
+}
+
+namespace {
+// a [cells x draws] matrix (column-major: a draw's cells contiguous) as [draws x cells] complex128, the cells fastest: the same bytes
+std::shared_ptr<const cl::ArraySource> draws_source(const MatrixXcd& m) {
+  auto held = std::make_shared<std::vector<std::complex<double>>>(m.data(), m.data() + m.size());
+  const void* data = held->data();
+  return cl::memory_source(std::shared_ptr<const void>(held, held.get()), data, "complex128", {static_cast<std::int64_t>(m.cols()), static_cast<std::int64_t>(m.rows())});
+}
+}  // namespace
+
+std::vector<std::pair<std::string, std::shared_ptr<const io::classes::ArraySource>>> FactoredSource::parts() const {
+  if (field_.storage != pr::ProductField::Storage::factored) return {};
+  std::vector<std::pair<std::string, std::shared_ptr<const io::classes::ArraySource>>> out{{"draws", draws_source(field_.left)}};
+  if (field_.right.size()) out.emplace_back("right_draws", draws_source(field_.right));
+  bool ones = true;
+  for (Eigen::Index s = 0; s < field_.weights.size(); ++s) ones = ones && field_.weights(s) == 1.0;
+  if (!ones) out.emplace_back("weights", cl::memory_source(std::vector<double>(field_.weights.data(), field_.weights.data() + field_.weights.size()), {field_.weights.size()}));
   return out;
 }
 
