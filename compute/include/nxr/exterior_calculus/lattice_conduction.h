@@ -101,7 +101,8 @@ std::vector<double> readAtPoints(const Lattice& g, const std::vector<double>& va
  *  the elements listed for it alone (items[start[q] .. start[q + 1]]), by the four steps' stencils summed directly (no transform: the same linear map, exact to
  *  rounding). The near-field correction of particle-particle particle-mesh methods subtracts it and adds the listed elements' exact field. `moments` (A.m,
  *  [E x 3]) and `centres` (m, [E x 3]) as depositElements; `atPoints` (mm, [P x 3]) inside the lattice; out [P x 3] (T with scale mu_0). Threaded over the
- *  points; O(listed elements) a point, the kernel read from a table of the offsets the lists reach */
+ *  points; composed first: a point's read stencil and curl are applied to the kernel once over the box of deposit nodes its elements reach (three two-tap
+ *  passes), so an element costs 48 table reads (its deposit's eight nodes for each of six component-axis pairs) */
 std::vector<double> latticeShareOfElements(const Lattice& g, const std::vector<double>& moments, const std::vector<double>& centres, const std::vector<double>& atPoints,
                                            const std::vector<std::int64_t>& start, const std::vector<std::int32_t>& items, double scale);
 

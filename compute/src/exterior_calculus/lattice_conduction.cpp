@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <complex>
+#include <limits>
 #include <stdexcept>
 #include <string>
 
@@ -527,80 +528,122 @@ std::vector<double> latticeShareOfElements(const Lattice& g, const std::vector<d
         kernel[static_cast<std::size_t>(((i + L) * side + (j + L)) * side + (l + L))] = d > 0 ? 1 / (4 * kPi * d) : kCubeMeanInverseDistance / (4 * kPi * cell);
       }
   const auto K = [&](std::int64_t i, std::int64_t j, std::int64_t l) { return kernel[static_cast<std::size_t>(((i + L) * side + (j + L)) * side + (l + L))]; };
+  // composed first: per point, the read stencil of component c and the curl's difference along the third axis are applied to the kernel ONCE over the box of
+  // deposit nodes its elements reach (table G_{c,a}(n), the field at the point of a unit potential on edge n of axis a); an element then costs its deposit's
+  // eight nodes for each of the six (c, a) pairs: 48 table reads, against 768 kernel reads stencil by stencil. The read stencil is a product of one-axis
+  // weights, so its table is three passes of two taps over the kernel box.
   std::vector<double> out(3 * P, 0.0);
   core::forRanges(static_cast<std::int64_t>(P), core::processThreads(), [&](std::int64_t begin, std::int64_t end) {
+    std::vector<double> box, pass, smoothed, table[3][3];
+    // the deposit of element e along axis a: its lower node and the fractions (depositOne's trilinear stencil among the edge midpoints of axis a)
+    const auto deposit = [&](std::size_t e, int a, std::int64_t base[3], double t[3]) {
+      for (int y = 0; y < 3; ++y) {
+        const double f = (centres[3 * e + static_cast<std::size_t>(y)] / kMetre - g.origin[y] - (y == a ? g.spacing[a] / 2 : 0)) / g.spacing[y];
+        base[y] = static_cast<std::int64_t>(std::floor(f));
+        t[y] = f - static_cast<double>(base[y]);
+      }
+    };
     for (std::int64_t q = begin; q < end; ++q) {
+      const std::int64_t first = start[static_cast<std::size_t>(q)], last = start[static_cast<std::size_t>(q) + 1];
+      if (first == last) continue;
       const double* x = &at[3 * static_cast<std::size_t>(q)];
-      // the read: each component's eight faces and weights (trilinear on its staggered sub-lattice, clamped as readAtPoints does)
-      std::int64_t face[3][8][3];
-      double weight[3][8];
+      // the box of deposit nodes the listed elements reach (every axis' deposit, both nodes of each stencil)
+      constexpr std::int64_t kNone = std::numeric_limits<std::int64_t>::max();
+      std::int64_t lo[3] = {kNone, kNone, kNone}, hi[3] = {-kNone, -kNone, -kNone};
+      for (std::int64_t k = first; k < last; ++k) {
+        const std::size_t e = static_cast<std::size_t>(items[static_cast<std::size_t>(k)]);
+        for (int a = 0; a < 3; ++a) {
+          if (moments[3 * e + static_cast<std::size_t>(a)] == 0) continue;
+          std::int64_t base[3];
+          double t[3];
+          deposit(e, a, base, t);
+          for (int y = 0; y < 3; ++y) { lo[y] = std::min(lo[y], base[y]); hi[y] = std::max(hi[y], base[y] + 1); }
+        }
+      }
+      if (lo[0] > hi[0]) continue;
+      const std::int64_t nb[3] = {hi[0] - lo[0] + 1, hi[1] - lo[1] + 1, hi[2] - lo[2] + 1};
+      const std::size_t boxSize = static_cast<std::size_t>(nb[0] * nb[1] * nb[2]);
       for (int c = 0; c < 3; ++c) {
+        // the read of component c: its lower face and one-axis weights (trilinear on its staggered sub-lattice, clamped as readAtPoints does)
         const Block b = faceBlock(g, c);
         const auto s = spanning(c);
-        std::int64_t base[3];
-        double t[3];
+        std::int64_t faceBase[3];
+        double w[3][2];
         for (int y = 0; y < 3; ++y) {
           const double shift = (y == s[0] || y == s[1]) ? g.spacing[y] / 2 : 0;
           const double f = (x[y] - g.origin[y] - shift) / g.spacing[y];
-          const std::int64_t last = b.dims[y] - 1;
-          if (last == 0) { base[y] = 0; t[y] = 0; continue; }
-          const double clamped = std::clamp(f, 0.0, static_cast<double>(last));
-          base[y] = std::min<std::int64_t>(static_cast<std::int64_t>(std::floor(clamped)), last - 1);
-          t[y] = clamped - static_cast<double>(base[y]);
-        }
-        for (int corner = 0; corner < 8; ++corner) {
-          double w = 1;
-          for (int y = 0; y < 3; ++y) {
-            const int up = (corner >> y) & 1;
-            face[c][corner][y] = base[y] + (b.dims[y] > 1 ? up : 0);
-            w *= up ? t[y] : 1 - t[y];
+          const std::int64_t lastFace = b.dims[y] - 1;
+          double t = 0;
+          faceBase[y] = 0;
+          if (lastFace > 0) {
+            const double clamped = std::clamp(f, 0.0, static_cast<double>(lastFace));
+            faceBase[y] = std::min<std::int64_t>(static_cast<std::int64_t>(std::floor(clamped)), lastFace - 1);
+            t = clamped - static_cast<double>(faceBase[y]);
           }
-          weight[c][corner] = w;
+          w[y][0] = 1 - t;
+          w[y][1] = t;   // 0 on an axis of one face: its upper tap adds nothing
+        }
+        // smoothed(m) = sum_u w(u) K(m + u) for offsets m = faceBase - n, n in the box; one more along each axis for the curl's far edge
+        const std::int64_t ns[3] = {nb[0] + 1, nb[1] + 1, nb[2] + 1}, nk[3] = {nb[0] + 2, nb[1] + 2, nb[2] + 2};
+        const std::int64_t mlo[3] = {faceBase[0] - hi[0], faceBase[1] - hi[1], faceBase[2] - hi[2]};
+        box.resize(static_cast<std::size_t>(nk[0] * nk[1] * nk[2]));
+        for (std::int64_t i = 0; i < nk[0]; ++i)
+          for (std::int64_t j = 0; j < nk[1]; ++j)
+            for (std::int64_t l = 0; l < nk[2]; ++l) box[static_cast<std::size_t>((i * nk[1] + j) * nk[2] + l)] = K(mlo[0] + i, mlo[1] + j, mlo[2] + l);
+        pass.resize(static_cast<std::size_t>(ns[0] * nk[1] * nk[2]));
+        for (std::int64_t i = 0; i < ns[0]; ++i)
+          for (std::int64_t r = 0; r < nk[1] * nk[2]; ++r)
+            pass[static_cast<std::size_t>(i * nk[1] * nk[2] + r)] = w[0][0] * box[static_cast<std::size_t>(i * nk[1] * nk[2] + r)] + w[0][1] * box[static_cast<std::size_t>((i + 1) * nk[1] * nk[2] + r)];
+        box.resize(static_cast<std::size_t>(ns[0] * ns[1] * nk[2]));
+        for (std::int64_t i = 0; i < ns[0]; ++i)
+          for (std::int64_t j = 0; j < ns[1]; ++j)
+            for (std::int64_t l = 0; l < nk[2]; ++l)
+              box[static_cast<std::size_t>((i * ns[1] + j) * nk[2] + l)] = w[1][0] * pass[static_cast<std::size_t>((i * nk[1] + j) * nk[2] + l)] + w[1][1] * pass[static_cast<std::size_t>((i * nk[1] + j + 1) * nk[2] + l)];
+        smoothed.resize(static_cast<std::size_t>(ns[0] * ns[1] * ns[2]));
+        for (std::int64_t i = 0; i < ns[0]; ++i)
+          for (std::int64_t j = 0; j < ns[1]; ++j)
+            for (std::int64_t l = 0; l < ns[2]; ++l)
+              smoothed[static_cast<std::size_t>((i * ns[1] + j) * ns[2] + l)] = w[2][0] * box[static_cast<std::size_t>((i * ns[1] + j) * nk[2] + l)] + w[2][1] * box[static_cast<std::size_t>((i * ns[1] + j) * nk[2] + l + 1)];
+        // G_{c,a}(n) = sign (smoothed(faceBase - n) - smoothed(faceBase - n + e_other)) h_a / (h_s0 h_s1): d1's circulation of the face normal to c
+        for (const int a : {s[0], s[1]}) {
+          const int other = s[0] == a ? s[1] : s[0];
+          const double coefficient = (s[0] == a ? 1.0 : -1.0) * hm[a] / (hm[s[0]] * hm[s[1]]);
+          const std::int64_t step = other == 0 ? ns[1] * ns[2] : other == 1 ? ns[2] : 1;
+          std::vector<double>& G = table[c][a];
+          G.resize(boxSize);
+          for (std::int64_t i = 0; i < nb[0]; ++i)
+            for (std::int64_t j = 0; j < nb[1]; ++j)
+              for (std::int64_t l = 0; l < nb[2]; ++l) {
+                // offset index of m = faceBase - n is hi - n
+                const std::int64_t near = ((nb[0] - 1 - i) * ns[1] + (nb[1] - 1 - j)) * ns[2] + (nb[2] - 1 - l);
+                G[static_cast<std::size_t>((i * nb[1] + j) * nb[2] + l)] = coefficient * (smoothed[static_cast<std::size_t>(near)] - smoothed[static_cast<std::size_t>(near + step)]);
+              }
         }
       }
+      // each element: its deposit's eight nodes of each axis read from the two tables of that axis
       double B[3] = {0, 0, 0};
-      for (std::int64_t k = start[static_cast<std::size_t>(q)]; k < start[static_cast<std::size_t>(q) + 1]; ++k) {
+      for (std::int64_t k = first; k < last; ++k) {
         const std::size_t e = static_cast<std::size_t>(items[static_cast<std::size_t>(k)]);
         for (int a = 0; a < 3; ++a) {
           const double m = moments[3 * e + static_cast<std::size_t>(a)];
           if (m == 0) continue;
-          // the deposit (depositOne): the edges of axis a round the element, trilinear among their midpoints
           std::int64_t base[3];
           double t[3];
-          for (int y = 0; y < 3; ++y) {
-            const double f = (centres[3 * e + static_cast<std::size_t>(y)] / kMetre - g.origin[y] - (y == a ? g.spacing[a] / 2 : 0)) / g.spacing[y];
-            base[y] = static_cast<std::int64_t>(std::floor(f));
-            t[y] = f - static_cast<double>(base[y]);
+          deposit(e, a, base, t);
+          const std::int64_t origin = ((base[0] - lo[0]) * nb[1] + (base[1] - lo[1])) * nb[2] + (base[2] - lo[2]);
+          const int c0 = (a + 1) % 3, c1 = (a + 2) % 3;
+          const double* G0 = table[c0][a].data() + origin;
+          const double* G1 = table[c1][a].data() + origin;
+          double sum0 = 0, sum1 = 0;
+          for (int corner = 0; corner < 8; ++corner) {
+            const int up0 = corner & 1, up1 = (corner >> 1) & 1, up2 = (corner >> 2) & 1;
+            const double u = (up0 ? t[0] : 1 - t[0]) * (up1 ? t[1] : 1 - t[1]) * (up2 ? t[2] : 1 - t[2]);
+            const std::int64_t o = (up0 * nb[1] + up1) * nb[2] + up2;
+            sum0 += u * G0[o];
+            sum1 += u * G1[o];
           }
-          // the potential on edge p of axis a: scale h_a^2 (m / h_a) sum_q u_q K(p - q); d1 takes it into the faces normal to the two other axes
-          const double potential = scale * hm[a] * m;
-          for (int c = 0; c < 3; ++c) {
-            if (c == a) continue;
-            const auto s = spanning(c);
-            const int other = s[0] == a ? s[1] : s[0];
-            const double sign = s[0] == a ? 1 : -1;   // the face's circulation: + A_s0(p) - A_s0(p + e_s1), - A_s1(p) + A_s1(p + e_s0)
-            double sum = 0;
-            for (int f = 0; f < 8; ++f) {
-              if (weight[c][f] == 0) continue;
-              double inner = 0;
-              for (int corner = 0; corner < 8; ++corner) {
-                double u = 1;
-                std::int64_t d[3];
-                for (int y = 0; y < 3; ++y) {
-                  const int up = (corner >> y) & 1;
-                  u *= up ? t[y] : 1 - t[y];
-                  d[y] = face[c][f][y] - base[y] - up;
-                }
-                double far = 0;
-                d[other] += 1;
-                far = K(d[0], d[1], d[2]);
-                d[other] -= 1;
-                inner += u * (K(d[0], d[1], d[2]) - far);
-              }
-              sum += weight[c][f] * inner;
-            }
-            B[c] += sign * potential * sum / (hm[s[0]] * hm[s[1]]);
-          }
+          B[c0] += scale * m * sum0;
+          B[c1] += scale * m * sum1;
         }
       }
       for (int c = 0; c < 3; ++c) out[3 * static_cast<std::size_t>(q) + static_cast<std::size_t>(c)] = B[c];

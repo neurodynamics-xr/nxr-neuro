@@ -182,7 +182,7 @@ int main() {
       largest = std::max(largest, std::abs(read[k]));
     }
     std::printf("  the lattice's share of listed elements against the transform: %.2e of the largest component\n", worst / largest);
-    CHECK(worst < 1e-10 * largest);
+    CHECK(worst < 1e-12 * largest);
   }
   return nxrtest::finish("test_lattice_conduction");
 }

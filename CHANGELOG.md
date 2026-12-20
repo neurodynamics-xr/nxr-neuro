@@ -8,7 +8,10 @@
 - THE GRID'S NEAR FIELD (#464): `volume_biot_savart` and the magnetic `volume_streamlines` with `field: grid` take `grid_exact_within` (lattice spacings, default 0:
   the grid alone): the tetrahedra whose centroid is within it of a read point are summed in closed form and their share of the grid removed
   (particle-particle particle-mesh; `latticeShareOfElements` gives the grid's share by its stencils, exact to rounding against the transform). Inside a 40 mm
-  sphere at 3 mm against Ampere: 4.5% / 106% (median / 95th percentile) alone; 4 spacings 2.5% / 19%; 6 spacings 1.0% / 3.1%, about 2 ms a point.
+  sphere at 3 mm against Ampere: 4.5% / 106% (median / 95th percentile) alone; 4 spacings 2.5% / 19%; 6 spacings 1.0% / 3.1%. The grid's share is composed
+  first: per point, its read stencil and the curl are applied to the kernel once over the box of deposit nodes its elements reach (three two-tap passes), so an
+  element costs 48 table reads instead of 768 kernel reads (the share at 6 spacings: about 2 ms a point before, 0.09 ms now, equal to the transform to 1e-15).
+  At 6 spacings the correction now costs about 0.5 ms a point, most of it the closed-form tetrahedra (0.34 ms) and their lists (0.05 ms); the default stays 0.
 - THE FORM `barrier_flow` (L-M29): the flow toward targets under the non-crossing barrier as a described form, the vertices' start `x` and `target` on a surface (several as
   one mesh), its faces an array of the description and an optional `surface` labelling, every option stated (the separation has no default). The C++ engine runs flowToward
   in double and records each flow's measures (`barrier_flows`); the type schema's forms list it. Test: `test_form_barrier_flow`.
