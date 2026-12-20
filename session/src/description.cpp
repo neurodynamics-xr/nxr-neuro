@@ -373,7 +373,7 @@ Written write(const Composition& c) {
     }
     w.operators.push_back(Json{{"id", op.id()}, {"name", op.name()}, {"form", form}, {"library", op.property("library")}, {"linear", op.property("linear")},
                                {"stored", op.stored()}, {"from", from->id()}, {"to", to->id()}, {"inputs", inputs}, {"params", params},
-                               {"output", output}, {"output_name", s.name}, {"cpu_only", form == "sparse"}});   // sparse: run by the CPU engine only
+                               {"output", output}, {"output_name", s.name}, {"cpu_only", form == "sparse" || form == "chebyshev"}});   // sparse (and a series in a sparse operator): run by the CPU engine only
     w.ops.push_back(s.op);
     w.to_docs.push_back(manifold_doc(*to));
     w.from_ids.push_back(from->id());
@@ -683,6 +683,33 @@ Json check(const Written& w) {
       if (interval == codes) fail("states either an interval (low, high) or codes, not both nor neither");
       if (codes && !p["codes"].is_array()) fail("its codes are not a list");
       result = made_field(output, n.at("output_name"), main["manifold"], main["channels"], "binary", rank_of(main));
+    } else if (form == "chebyshev") {   // L-F02: g(M^-1 S) x by its Chebyshev series on [lower, upper], on the cells x lies on (the endomorphism of one rank)
+      if (n.at("from") != n.at("to")) fail("maps the cells of one manifold to themselves: its from and to are one manifold");
+      if (main.at("manifold").at("id") != n.at("from")) fail("its x lies on another manifold than its own");
+      if (main.at("value_type") == "complex") fail("applies a real series: give the real and imaginary parts apart");
+      for (const char* key : {"lower", "upper"})
+        if (!p.contains(key) || !p[key].is_number() || !std::isfinite(p[key].get<double>())) fail(std::string("params.") + key + " is a finite number (the series' interval), not " + p.value(key, Json()).dump());
+      if (!(p["upper"].get<double>() > p["lower"].get<double>())) fail("params.upper is above params.lower");
+      if (!p.contains("order") || !p["order"].is_number_integer() || p["order"].get<std::int64_t>() < 0) fail("params.order is a whole number of at least 0, not " + p.value("order", Json()).dump());
+      const std::int64_t rows = cells_of(main);
+      const Json& mass = array("mass");
+      if ((mass.at("dtype") != "float32" && mass.at("dtype") != "float64") || mass.at("shape") != Json::array({rows}))
+        fail("its mass " + shape_text(mass.at("shape")) + " " + mass.at("dtype").get<std::string>() + " is not real [" + std::to_string(rows) + "] (one a cell of the field's rank)");
+      const Json& c = array("coefficients");
+      if ((c.at("dtype") != "float32" && c.at("dtype") != "float64") || c.at("shape") != Json::array({p["order"].get<std::int64_t>() + 1}))
+        fail("its coefficients " + shape_text(c.at("shape")) + " are not real [order + 1 = " + std::to_string(p["order"].get<std::int64_t>() + 1) + "]");
+      const Json& indptr = array("indptr");
+      const Json& indices = array("indices");
+      const Json& data = array("data");
+      if ((indptr.at("dtype") != "int32" && indptr.at("dtype") != "int64") || indptr.at("shape") != Json::array({rows + 1}))
+        fail("its stiffness' indptr " + shape_text(indptr.at("shape")) + " is not int32 or int64 [" + std::to_string(rows + 1) + "] (compressed rows of the field's cells)");
+      if ((indices.at("dtype") != "int32" && indices.at("dtype") != "int64") || (data.at("dtype") != "float32" && data.at("dtype") != "float64") ||
+          indices.at("shape").size() != 1 || indices.at("shape") != data.at("shape"))
+        fail("its stiffness' indices " + shape_text(indices.at("shape")) + " and data " + shape_text(data.at("shape")) + " are not one entry each (integer indices, real data)");
+      for (const auto& [role, ref] : inputs.items())
+        if (role != "x" && role != "indptr" && role != "indices" && role != "data" && role != "mass" && role != "coefficients")
+          fail("it reads no '" + role + "' (its roles: x, indptr, indices, data, mass, coefficients)");
+      result = made_field(output, n.at("output_name"), main["manifold"], main["channels"], main["value_type"], rank_of(main));
     } else if (form == "laplacian") {   // L = D - A of a line's or a lattice's grid graph, from its shape
       const std::string k = main["manifold"]["kind"];
       if (k != "line" && k != "lattice") fail("is the grid Laplacian of a line or a lattice, not of a " + k);

@@ -38,7 +38,7 @@ export interface Description {
     id: string;
     name: string;
     /** the declared form an engine runs */
-    form: "dense" | "sparse" | "convolution" | "sample_at_points" | "channel_map" | "reduce" | "neighbour_sum" | "restriction" | "add" | "multiply" | "maximum" | "expression" | "threshold" | "laplacian" | "barrier_flow";
+    form: "dense" | "sparse" | "convolution" | "sample_at_points" | "channel_map" | "reduce" | "neighbour_sum" | "restriction" | "add" | "multiply" | "maximum" | "expression" | "threshold" | "laplacian" | "barrier_flow" | "chebyshev";
     /** the operation's library id (L-...) */
     library: string;
     /** its declaration's: only linear Operators compose */
@@ -51,10 +51,10 @@ export interface Description {
     to: string;
     /** role -> field or array id (an expression's roles are the names of the variables of its formulas that read a field: read at each cell when the field lies on the expression's manifold, broadcast to every cell when its manifold has one cell) */
     inputs: { [key: string]: string };
-    /** its numbers, every one stated (a dense one's over: channels or cells; a convolution's kernel, stride, pad, transpose, relu; a channel map's relu; a reduction's rule; a sample's outside and coordinates or affine; an expression's formulas and unit; a threshold's interval (low, high) or codes; the grid Laplacian's none; a barrier flow's separation (no default), share, least, reach, max_rounds, max_iterations, band, resolution, step_share, tolerance, move_tolerance, max_steps and stall_steps) */
+    /** its numbers, every one stated (a dense one's over: channels or cells; a convolution's kernel, stride, pad, transpose, relu; a channel map's relu; a reduction's rule; a sample's outside and coordinates or affine; an expression's formulas and unit; a threshold's interval (low, high) or codes; the grid Laplacian's none; a Chebyshev series' lower, upper and order; a barrier flow's separation (no default), share, least, reach, max_rounds, max_iterations, band, resolution, step_share, tolerance, move_tolerance, max_steps and stall_steps) */
     params: { [key: string]: unknown };
     output: string;
-    /** run by the CPU engine only (a sparse operator): refused on a GPU device */
+    /** run by the CPU engine only (a sparse operator, a Chebyshev series in one): refused on a GPU device */
     cpu_only?: boolean;
   }>;
   /** what was composed first */

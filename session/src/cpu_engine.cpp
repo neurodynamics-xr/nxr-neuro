@@ -34,11 +34,13 @@
 #include <vector>
 
 #include <Eigen/Dense>
+#include <Eigen/Sparse>
 
 #include "nxr/core/parallel.h"
 #include "nxr/geometry/lattice.h"
 #include "nxr/geometry/surface_barrier.h"
 #include "nxr/grids/roll_up.h"
+#include "nxr/signal/graphtransforms.h"
 #include "nxr/io/classes/classes.h"
 #include "nxr/linear_algebra/expression.h"
 #include "nxr/session/describe.h"
@@ -53,7 +55,7 @@ namespace {
 using Index = std::int64_t;
 
 const std::set<std::string>& realised() {
-  static const std::set<std::string> forms = {"expression", "threshold", "laplacian", "add", "multiply", "maximum", "dense", "sparse", "neighbour_sum", "restriction", "convolution", "sample_at_points", "channel_map", "reduce", "barrier_flow"};
+  static const std::set<std::string> forms = {"expression", "threshold", "laplacian", "add", "multiply", "maximum", "dense", "sparse", "neighbour_sum", "restriction", "convolution", "sample_at_points", "channel_map", "reduce", "barrier_flow", "chebyshev"};
   return forms;
 }
 const std::set<std::string>& pointwise_forms() {
@@ -940,6 +942,23 @@ std::map<std::string, std::shared_ptr<cl::Instance>> run(const Composition& comp
       } else if (form == "reduce") {
         const auto r = reduce_cells(field_values(x_id).data(), cells_of_field(field_doc.at(x_id)), x_channels, p.at("rule").get<std::string>());
         y.assign(r.begin(), r.end());
+      } else if (form == "chebyshev") {   // L-F02: the one recurrence (graphtransforms::chebyshevSeries) in M^-1 S over every channel at once, in double
+        const auto& indptr = array_indices(in.at("indptr").get<std::string>());
+        const auto& indices = array_indices(in.at("indices").get<std::string>());
+        const auto& data = array_doubles(in.at("data").get<std::string>());
+        const auto& mass = array_doubles(in.at("mass").get<std::string>());
+        const auto& c = array_doubles(in.at("coefficients").get<std::string>());
+        const Eigen::Map<const Eigen::SparseMatrix<double, Eigen::RowMajor, std::int32_t>> stiffness(cells, cells, static_cast<Index>(data.size()), indptr.data(),
+                                                                                                     indices.data(), data.data());
+        const Eigen::VectorXd inverseMass = Eigen::Map<const Eigen::VectorXd>(mass.data(), cells).cwiseInverse();
+        const std::vector<T>& xv = field_values(x_id);
+        // the field's values are [cells x channels], channels fastest: a row-major matrix, copied once into double
+        const Eigen::MatrixXd x = Eigen::Map<const Eigen::Matrix<T, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>>(xv.data(), cells, channels).template cast<double>();
+        const Eigen::MatrixXd series = nxr::spectral::graphtransforms::chebyshevSeries(
+            [&](const Eigen::MatrixXd& Y) -> Eigen::MatrixXd { return inverseMass.asDiagonal() * (stiffness * Y); },
+            Eigen::Map<const Eigen::VectorXd>(c.data(), static_cast<Index>(c.size())), p.at("lower").get<double>(), p.at("upper").get<double>(), x);
+        y = acquire(size);
+        Eigen::Map<Eigen::Matrix<T, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>>(y.data(), cells, channels) = series.template cast<T>();
       } else if (form == "laplacian") {
         y = acquire(size);
         grid_laplacian(out_doc.at("manifold"), field_values(x_id).data(), channels, y.data());
