@@ -1840,6 +1840,7 @@
             "check_shells",
             "thickness",
             "interpolate_sensors",
+            "fit_sphere",
             "homology",
             "lattice_fourier",
             "lattice_bank",

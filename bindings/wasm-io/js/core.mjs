@@ -531,6 +531,9 @@ export function coreApi(M, NxrError) {
      *  manifold in the same coordinate system), as one dense operator [to cells x sensors]; options stiffness (4), legendre_terms (50), regularization (1e-5) and centre (three numbers;
      *  omitted: the sphere fitted to the sensors); the made id in the result's arguments.made: interpolation */
     interpolate_sensors(from, to, options = {}) { return this.run('interpolate_sensors', given({ from: idOf(from), to: idOf(to), ...options })); }
+    /** the sphere a set of points lies on (L-M23, nxr::optimisation::fitSphere): `points` a manifold with positions; `options.cost` "geometric" (the default) or "algebraic". Nothing
+     *  is made: the answer is the applied operation's `note`, the JSON {centre, radius, cost, rms_distance, unit, coordinate_system, points}, in the points' frame and unit */
+    fit_sphere(points, options = {}) { return this.run('fit_sphere', given({ points: idOf(points), ...options })); }
     /** a white and pial pair repaired (L-M29) made in the session: `white` and `pial` surfaces of one topology, `gap` (above 0, no default) and the options (max_rounds and
      *  the white's smoothing fallback, smoothing_times and smoothing_rings; the flow back toward the inputs under the non-crossing barrier, share, least, step_share, tolerance, move_tolerance,
      *  max_steps, stall_steps: 0 off, else the flow also ends when the count of vertices at their inputs has not improved over that many steps; gap_within_surface: true, the gap

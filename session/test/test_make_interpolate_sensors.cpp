@@ -5,6 +5,8 @@
 //              the sensors cover it is the field itself, to a stated tolerance
 //   options    stated back in the operator's producer; another stiffness or a given centre makes another operator (another id); the same make again the same id
 //   refusals   a coordinate system that differs, `from` that is no points manifold, an option out of range, fewer than four sensors
+// THE MAKE `fit_sphere` (L-M23, the sphere the points lie on): sensors on a cap of a sphere about an offset centre give back that centre and radius (the geometric and
+// the algebraic cost), in the note; nothing is made; refusals: fewer than four points, an unknown cost.
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -99,6 +101,32 @@ int main() {
   const auto few = cl::Manifold::points(cl::memory_source(std::vector<double>(sensors.begin(), sensors.begin() + 9), {3, 3}), "few", frame);
   session.put_made(few);
   CHECK(refusal(Json{{"from", few->id()}, {"to", surface->id()}}, "at least 4 sensors"));
+
+  // fit_sphere: the cap's sensors moved to an offset centre; the sphere comes back (both costs), nothing is made
+  const double offset[3] = {0.01, -0.02, 0.03};
+  std::vector<double> moved(sensors);
+  for (std::size_t i = 0; i < moved.size(); ++i) moved[i] += offset[i % 3];
+  const auto shifted = cl::Manifold::points(cl::memory_source(std::vector<double>(moved), {S, 3}), "shifted sensors", frame);
+  session.put_made(shifted);
+  for (const char* cost : {"geometric", "algebraic"}) {
+    const Operation fit = session.run("fit_sphere", Json{{"points", shifted->id()}, {"cost", cost}});
+    CHECK(fit.applied());
+    if (!fit.applied()) { std::printf("  %s\n", fit.result.c_str()); continue; }
+    const Json sphere = Json::parse(fit.note);
+    double error = std::abs(sphere["radius"].get<double>() - R);
+    for (int d = 0; d < 3; ++d) error = std::max(error, std::abs(sphere["centre"][d].get<double>() - offset[d]));
+    std::printf("  fit_sphere (%s): centre and radius within %.2e m, rms distance %.2e m\n", cost, error, sphere["rms_distance"].get<double>());
+    CHECK(error < 1e-6 && sphere["rms_distance"].get<double>() < 1e-6 && sphere["unit"] == "m" && sphere["cost"] == cost);
+    CHECK(!fit.arguments.contains("made") || fit.arguments["made"].empty());
+  }
+  const auto fit_refused = [&](Json args, const std::string& words) {
+    const Operation r = session.run("fit_sphere", args);
+    const bool found = !r.applied() && r.result.find(words) != std::string::npos;
+    if (!found) std::printf("  wanted a refusal with \"%s\", got: %s\n", words.c_str(), r.result.c_str());
+    return found;
+  };
+  CHECK(fit_refused(Json{{"points", few->id()}}, "at least 4"));
+  CHECK(fit_refused(Json{{"points", shifted->id()}, {"cost", "robust"}}, "`cost`"));
 
   if (failures == 0) std::printf("PASS test_make_interpolate_sensors\n");
   return failures == 0 ? 0 : 1;

@@ -1218,6 +1218,8 @@ const std::vector<OperationDeclaration> kLibrary = {
     {"C++", "carry_by_transition", "session/src/makes.cpp"},
     {"C++", "sphericalSplineMatrix", "compute/include/nxr/meeg/sensors/spherical_spline.h"},
     {"C++", "interpolate_sensors", "session/src/makes.cpp"},
+    {"C++", "fitSphere", "compute/include/nxr/optimisation/sphere_fit.h"},
+    {"C++", "fit_sphere", "session/src/makes.cpp"},
     {"C++", "tenFive", "compute/include/nxr/meeg/sensors/montage.h"},
     {"C++", "meeg.eeg_montage_1005", "pipelines/src/montage_steps.cpp"},
     {"C++", "meeg.inion_from_landmarks", "pipelines/src/montage_steps.cpp"},

@@ -295,6 +295,11 @@ class Session:
         Equal to MNE-Python's interpolation matrix. Refused: different coordinate systems, fewer than four sensors, an option out of range."""
         return self.do("interpolate_sensors", **{"from": _id(from_points), "to": _id(to)}, **options)
 
+    def fit_sphere(self, points, **options) -> dict:
+        """The sphere a set of points lies on (L-M23, nxr::optimisation::fitSphere): ``points`` a manifold with positions; ``cost`` "geometric" (the default) or
+        "algebraic". Nothing is made: the answer is the applied operation's ``note``, the JSON {centre, radius, cost, rms_distance, unit, coordinate_system, points}."""
+        return self.do("fit_sphere", points=_id(points), **options)
+
     def repair_white_pial(self, white, pial, gap: float, **options) -> dict:
         """A WHITE AND PIAL PAIR REPAIRED (L-M29) made in the session: `white` and `pial`, surface manifolds of one topology (the same faces), `gap` (above 0, in the
         positions' unit: it has no default). A pair with nothing to repair is made as it was; otherwise the white is untangled (`max_rounds`, 100; then, when crossings

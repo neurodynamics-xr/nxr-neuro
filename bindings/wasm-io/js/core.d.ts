@@ -267,6 +267,8 @@ export declare class Session {
    *  manifold in the same coordinate system), as one dense operator [to cells x sensors] (`arguments.made.interpolation`); options: stiffness (4), legendre_terms (50),
    *  regularization (1e-5), centre (three numbers in the points' frame; omitted: the sphere fitted to the sensors) */
   interpolate_sensors(from: Manifold | string, to: Manifold | string, options?: { stiffness?: number; legendre_terms?: number; regularization?: number; centre?: [number, number, number] }): Applied;
+  /** the sphere a set of points lies on (L-M23): nothing is made; the applied operation's `note` is the JSON {centre, radius, cost, rms_distance, unit, coordinate_system, points} */
+  fit_sphere(points: Manifold | string, options?: { cost?: 'geometric' | 'algebraic' }): Applied;
   /** a white and pial pair repaired (L-M29), made in the session: `white` and `pial` surfaces of one topology (the same faces), `gap` (above 0, in the positions' unit; no default).
    *  A pair with nothing to repair is made as it was; otherwise the white is untangled and the pial regrown from it under the non-crossing barrier. `options`: max_rounds (100) and
    *  the white's smoothing fallback, smoothing_times (above 0, increasing; default 1, 2, 4, 8, 16, 32, 64; the empty list: none) and smoothing_rings (2); the flow's share (0.9), least (0: a thousandth of

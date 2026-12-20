@@ -29,6 +29,7 @@
 #include "nxr/geometry/surface_arrays.h"
 #include "nxr/geometry/surface_measures.h"
 #include "nxr/meeg/sensors/spherical_spline.h"
+#include "nxr/optimisation/sphere_fit.h"
 #include "nxr/geometry/surface_repair.h"
 #include "nxr/geometry/volume_registration.h"
 #include "nxr/io/identity.h"
@@ -115,7 +116,7 @@ std::vector<std::int64_t> members_of(const Json& a, std::int64_t size) {
 
 std::vector<std::string> make_names() {
   std::vector<std::string> names{"eigensolve", "filterbank_design", "exterior_calculus", "parametric", "slice", "register_affine", "carry_by_transition", "repair_white_pial", "repair_shells",
-                                 "check_shells", "thickness", "interpolate_sensors", "homology", "run_stored_composition"};
+                                 "check_shells", "thickness", "interpolate_sensors", "fit_sphere", "homology", "run_stored_composition"};
   for (auto* part : {&lattice_make_names, &views_make_names, &product_make_names, &runtime_make_names, &volume_make_names, &surface_fit_make_names}) {
     const auto more = (*part)();
     names.insert(names.end(), more.begin(), more.end());
@@ -170,6 +171,7 @@ std::vector<std::string> roles(const std::string& operation, const Json& argumen
   }
   if (operation == "thickness") return {"thickness"};
   if (operation == "interpolate_sensors") return {"interpolation"};
+  if (operation == "fit_sphere") return {};   // the sphere is the answer (the note): nothing is made
   if (operation == "homology") return arguments.contains("field") ? std::vector<std::string>{"record", "b0", "b1", "b2"} : std::vector<std::string>{};   // a manifold's numbers are its rows: nothing is made
   if (operation == "run_stored_composition") {   // one role a held output of the definition, named by `outputs` (default held_0, held_1: as many as `count`)
     std::vector<std::string> r;
@@ -1275,6 +1277,30 @@ Made interpolate_sensors(const std::shared_ptr<cl::Manifold>& from, const std::s
   made.push_back(cl::Operator::made(from, to, cl::memory_source(std::move(matrix), {T, S}), from->name() + " to " + to->name() + " spherical spline", "0", "0", "scalar",
                                     interpolate_sensors_ids(a)["interpolation"].get<std::string>(), producer));
   return made;
+}
+
+// FIT_SPHERE (L-M23): the sphere the points lie on, the answer of the make (nothing is made)
+Json fit_sphere(const std::shared_ptr<cl::Manifold>& points, const Json& a) {
+  const std::string op = "fit_sphere: ";
+  if (!points) throw std::invalid_argument(op + "`points` is a manifold with positions");
+  const std::string cost = a.value("cost", std::string("geometric"));
+  if (cost != "geometric" && cost != "algebraic") throw std::invalid_argument(op + "`cost` is \"geometric\" (the distances to the sphere) or \"algebraic\" (closed form), not \"" + cost + "\"");
+  const auto source = points->array("positions");
+  if (!source) throw std::invalid_argument(op + "'" + points->name() + "' has no positions");
+  const std::vector<double> p = doubles_of(*source);
+  if (p.size() % 3 != 0) throw std::invalid_argument(op + "positions are [n x 3]");
+  const Eigen::Index n = static_cast<Eigen::Index>(p.size() / 3);
+  if (n < 4) throw std::invalid_argument(op + "'" + points->name() + "' has " + std::to_string(n) + " points: a sphere is fitted to at least 4");
+  Eigen::MatrixXd x(n, 3);
+  for (Eigen::Index i = 0; i < n; ++i) for (int d = 0; d < 3; ++d) x(i, d) = p[static_cast<std::size_t>(3 * i + d)];
+  optimisation::SphereFitOptions options;
+  options.cost = cost == "algebraic" ? optimisation::SphereCost::Algebraic : optimisation::SphereCost::Geometric;
+  const optimisation::Sphere sphere = optimisation::fitSphere(x, Eigen::VectorXd(), options);
+  double sum = 0;
+  for (Eigen::Index i = 0; i < n; ++i) sum += std::pow((x.row(i).transpose() - sphere.centre).norm() - sphere.radius, 2);
+  const Json frame = points->property("coordinate_system");
+  return Json{{"centre", {sphere.centre[0], sphere.centre[1], sphere.centre[2]}}, {"radius", sphere.radius}, {"cost", cost}, {"rms_distance", std::sqrt(sum / static_cast<double>(n))},
+              {"unit", frame.is_object() ? frame.value("unit", Json()) : Json()}, {"coordinate_system", frame}, {"points", points->id()}};
 }
 
 namespace {

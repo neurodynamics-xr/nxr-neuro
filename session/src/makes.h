@@ -182,6 +182,12 @@ Made interpolate_sensors(const std::shared_ptr<io::classes::Manifold>& from, con
 Json interpolate_sensors_parameters(const Json& arguments);
 Json interpolate_sensors_ids(const Json& arguments);
 
+/** FIT_SPHERE (L-M23, the sphere a set of points lies on; nxr::optimisation::fitSphere): `points`, a manifold with positions (a points manifold: the sensors; a surface).
+ *  Option `cost`: "geometric" (the default: the sum of squared distances to the sphere, minimised by the Nelder-Mead simplex from the algebraic start) or
+ *  "algebraic" (|x|^2 - 2 c.x - k in closed form). Nothing is made: the sphere is the answer, the JSON {centre, radius, cost, rms_distance, unit, coordinate_system}
+ *  (rms_distance the root mean square of |x - c| - R), the applied operation's note; in the points' frame and unit. std::invalid_argument with the reason. */
+Json fit_sphere(const std::shared_ptr<io::classes::Manifold>& points, const Json& arguments);
+
 /** THICKNESS (L-ME18 composite, nxr::geometry::surface_measures::thickness): `white` and `pial`, surface manifolds of one topology, and `cap` (> 0, in the positions' unit: it has no
  *  default). Made: a scalar field (role "thickness") on the pial's vertices, the mean of the distance from each white vertex to the pial and from the pial vertex to the white,
  *  capped at `cap` (the mean is capped, as the function does), in the positions' unit (the pial's coordinate system unit). std::invalid_argument with the reason. */
