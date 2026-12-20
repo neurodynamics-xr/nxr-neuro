@@ -19,6 +19,7 @@
 #include "nxr/io/task/commands.h"
 #include "nxr/io/task/handle.h"
 #include "nxr/session/pipeline.h"
+#include "nxr/session/session.h"
 
 namespace fs = std::filesystem;
 namespace cl = nxr::io::classes;
@@ -212,6 +213,30 @@ outputs:
     if (later.names.count("gained")) {
       const auto gained = values_of<cd>(cl::Dataset::open(folder)->subject("S1")->field(later.names.at("gained")));
       CHECK(gained.size() == static_cast<std::size_t>(n * n) && std::abs(gained[0] - cd(9 * 2.25, 0)) < 1e-9);   // 3 x 3 x |1.5|^2 on the first cell (0, 0)
+    }
+  }
+  // SESSION::STORE of a made cross-spectrum: kept as its factored layout (draws), never dense; read back, its values the sum of the draws
+  {
+    nxr::session::Session session;
+    CHECK(session.run("open_subject", {{"dataset", folder}, {"subject", "S1"}}).applied());
+    const std::string draws_id = cl::Dataset::open(folder)->subject("S1")->field("draws")->id();
+    const auto cross = session.run("cross_spectrum", {{"draws", draws_id}});
+    CHECK(cross.applied());
+    if (!cross.applied()) std::printf("  %s\n", cross.result.c_str());
+    else {
+      const std::string id = cross.arguments["made"]["spectrum"].get<std::string>();
+      const auto stored = session.run("store", {{"id", id}, {"name", "session spectrum"}});
+      CHECK(stored.applied());
+      if (!stored.applied()) std::printf("  %s\n", stored.result.c_str());
+      const auto kept = std::dynamic_pointer_cast<cl::Field>(cl::Dataset::open(folder)->subject("S1")->field("session spectrum"));
+      const auto parts = kept->array("values")->parts();
+      CHECK(kept->row().value("layout", std::string()) == "factored" && parts.size() == 1 && parts[0].first == "draws");
+      const auto values = values_of<cd>(kept);
+      double worst = 0;
+      for (std::int64_t x = 0; x < n; ++x)
+        for (std::int64_t y = 0; y < n; ++y) worst = std::max(worst, std::abs(values[static_cast<std::size_t>(x + n * y)] - draws[static_cast<std::size_t>(x)] * std::conj(draws[static_cast<std::size_t>(y)])));
+      std::printf("  Session::store, factored: worst difference %.2e\n", worst);
+      CHECK(values.size() == static_cast<std::size_t>(n * n) && worst < 1e-12);
     }
   }
   // THE LIST PORT (geometry.product_complex): `factors` takes any number of manifolds, wired `factors.0`, `factors.1`, ... in the list's order. A disk (the patch) times itself: five degrees,
