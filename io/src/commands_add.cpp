@@ -536,7 +536,8 @@ CommandResult add_measurements(const AddMeasurementsRequest& rq, const Progress&
     Json declared = Json::array();
     for (const auto& d : declarations) declared.push_back(u.declare_measure(d));   // in the unit: refused declarations store nothing
     std::optional<std::string> rows_on;   // the manifold an array's rows lie on (issue #264)
-    if (rq.rows_on) rows_on = require_manifold(ts, *rq.rows_on, "--rows-on").id;
+    std::optional<std::int64_t> rows_on_size;   // its vertices: an array's rows are checked against them (issue #332)
+    if (rq.rows_on) { const Node rm = require_manifold(ts, *rq.rows_on, "--rows-on"); rows_on = rm.id; rows_on_size = rm.n_vertices; }
     const auto sel = ts.by_id_or_name(Cls::selection, rq.selection);
     if (!sel) throw Error(code::no_such_row, "the subject holds no selection named '" + rq.selection + "' (--selection)");
     std::optional<Node> field;
@@ -561,6 +562,8 @@ CommandResult add_measurements(const AddMeasurementsRequest& rq, const Progress&
         throw Refused("--measure " + measure + "=" + file_name(file) + " is " + shape_text(v.shape) + "; the values of '" + sel->name + "' are [" + std::to_string(n_members) +
                       "] (one a member), [" + std::to_string(n_members) + " x N] (an array a member: a value a vertex, an edge, a mode) or [" + std::to_string(n_members) + " x N x C] (C components a value)");
       if (rows_on && v.shape.size() < 2) throw Refused("--rows-on names the manifold an array's rows lie on: --measure " + measure + " is one value a member");
+      if (rows_on && rows_on_size && v.shape[1] != *rows_on_size)
+        throw Refused("--measure " + measure + "=" + file_name(file) + " has " + std::to_string(v.shape[1]) + " rows a member; --rows-on " + *rq.rows_on + " has " + std::to_string(*rows_on_size) + " vertices");
       if (ts.has_measure(sel->id, measure, field ? std::optional<std::string>(field->id) : std::nullopt, std::nullopt, rows_on)) {
         if (!rq.replace) throw Error(code::already_exists, "'" + sel->name + "' already holds the measure '" + measure + "'" + (field ? " of " + field->name : std::string()) + (rows_on ? " on " + *rq.rows_on : std::string()) + ": pass --replace");
         u.remove_measurements(sel->id, field ? std::optional<std::string>(field->id) : std::nullopt, measure, std::nullopt, rows_on);

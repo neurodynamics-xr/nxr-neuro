@@ -417,6 +417,25 @@ Json roll_grid_of(const task::Subject& ts, const task::Node& sel) {
   else grid["level"] = static_cast<int>(sel.member_ordinal.value_or(grid["levels"].empty() ? 0 : static_cast<std::int64_t>(grid["levels"].size()) - 1));
   return grid;
 }
+// a product's factor named by the caller (`--factor`): the name of the factor's stored selection (io's record of the product: params.product[k].selection, its id), or its place
+// (0 the first); anything else is refused, naming the factors (issue #304: the grid JSON carried no names, so a name was never found)
+std::size_t product_factor_of(const task::Subject& ts, const task::Node& sel, const std::string& factor, std::size_t n_factors) {
+  const Json record = sel.params.is_object() && sel.params.contains("product") && sel.params["product"].is_array() ? sel.params["product"] : Json::array();
+  std::string names;
+  for (std::size_t k = 0; k < record.size(); ++k) {
+    const std::string id = record[k].value("selection", std::string());
+    const auto f = id.empty() ? std::nullopt : ts.by_id(task::Cls::selection, id);
+    const std::string name = f ? f->name : id;
+    if (name == factor || (!id.empty() && id == factor)) return k;
+    names += (k ? ", '" : "'") + name + "'";
+  }
+  if (!factor.empty() && std::all_of(factor.begin(), factor.end(), [](char c) { return std::isdigit(static_cast<unsigned char>(c)) != 0; })) {
+    const std::size_t k = std::stoul(factor);
+    if (k < n_factors) return k;
+  }
+  refuse("measurement query: the product has no factor '" + factor + "' (its factors: " + (names.empty() ? std::string("none recorded") : names) + "; or its place, 0 to " +
+         std::to_string(static_cast<long>(n_factors) - 1) + ")");
+}
 // the code shift io's SQL query rolls up by, from the selection's own level to `target` (kWhole: -1 is the whole, a shift no code survives)
 std::int64_t roll_shift(const Json& grid, int target) {
   const int from = grid.value("level", 0);
@@ -617,11 +636,7 @@ static Json measurement_query_once(const fs::path& dataset, const std::string& s
           const nxr::selection::Selection grid_selection = nxr::pipelines::made(nxr::io::selection::load(sub, sel->id).description);
           try {
             if (q.factor) {
-              // the factor by its place in the product (0 the first): a product's factors carry no names in its stored description
-              std::size_t factor = grid_selection.factors.size();
-              if (!q.factor->empty() && std::all_of(q.factor->begin(), q.factor->end(), [](char c) { return std::isdigit(static_cast<unsigned char>(c)) != 0; })) factor = std::stoul(*q.factor);
-              if (factor >= grid_selection.factors.size())
-                refuse("measurement query: the product has no factor '" + *q.factor + "' (name it by its place, 0 to " + std::to_string(static_cast<long>(grid_selection.factors.size()) - 1) + ")");
+              const std::size_t factor = product_factor_of(ts, *sel, *q.factor, grid_selection.factors.size());   // by its stored selection's name, or its place
               groups = nxr::selection::coarser_groups(grid_selection, factor, from_level, to_level);
             } else {
               groups = nxr::selection::coarser_groups(grid_selection, from_level, to_level);
@@ -701,7 +716,7 @@ static Json measurement_query_once(const fs::path& dataset, const std::string& s
     const int from_level = roll_grid_of(ts, *sel).value("level", 0);   // the level the selection is at (a time grid's own k), not the first of its dictionary
     const nxr::selection::Selection grid_selection = nxr::pipelines::made(nxr::io::selection::load(sub, sel->id).description);
     const nxr::selection::Elements groups = grid.value("kind", std::string()) == "product" && q.factor
-                                                ? nxr::selection::coarser_groups(grid_selection, [&] { const Json fs = grid.value("factors", Json::array()); for (std::size_t i = 0; i < fs.size(); ++i) if (fs[i].value("name", std::string()) == *q.factor) return i; refuse("measurement query: the product has no factor '" + *q.factor + "'"); }(), from_level, to_level)
+                                                ? nxr::selection::coarser_groups(grid_selection, product_factor_of(ts, *sel, *q.factor, grid_selection.factors.size()), from_level, to_level)
                                                 : nxr::selection::coarser_groups(grid_selection, from_level, to_level);
     ing = nxr::selection::roll_up(ing, groups, request);
     level_json = Json{{"level", to_level}, {"snapped", snapped}};

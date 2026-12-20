@@ -151,6 +151,37 @@ int main() {
     CHECK(why.find("not a member") == std::string::npos && why.find("ladder") != std::string::npos);
   }
 
+  // A BOX KERNEL SET x A PARTITION (`select_kernel_product`, #337): box, linear chart, absolute width, three centres on a frequency line, times a 3-member partition of the surface,
+  // is one selection of 9 members (it failed with a JSON type error: a box member records no width in Hz where the product's factor read one)
+  {
+    std::vector<std::int32_t> thirds(static_cast<std::size_t>(b.n));
+    for (int i = 0; i < b.n; ++i) { const double x = b.P[static_cast<std::size_t>(3 * i)]; thirds[static_cast<std::size_t>(i)] = x < -0.3 ? 0 : (x < 0.3 ? 1 : 2); }
+    sub.compose([&] {
+      ManifoldSpec fl;
+      fl.name = "FL"; fl.path = "spectrum/FL"; fl.type = "line"; fl.n_vertices = 120;
+      fl.topology = {"lattice", 1, 1, std::nullopt, {}};
+      fl.cols.set("n_edges", 119);
+      GeometrySpec fg; fg.form = "closed_form"; fg.cs_key = "frequency";
+      DimensionSpec dm; dm.name = "frequency"; dm.n_vertices = 120; dm.spacing = 0.5; dm.origin = 0.0; dm.unit = "Hz";
+      fg.dimensions.push_back(dm); fl.geometry = fg;
+      sub.manifold(std::move(fl));
+      DictionarySpec dsp; dsp.name = "thirds"; dsp.names = {"left", "middle", "right"};
+      const DictionaryResult dict = sub.dictionary(dsp);
+      SelectionSpec sel; sel.name = "thirds"; sel.path = "source/thirds"; sel.type = "set"; sel.manifold_id = tk::Subject::of(sub).find({.cls = tk::Cls::manifold, .name = "cortex", .type = "surface"})->id;
+      sel.data = view(thirds, {static_cast<std::int64_t>(b.n)});
+      sel.cols.set("dictionary_id", dict.id).set("cell", "0");
+      sub.selection(sel);
+    });
+    nxrtest::run_definition(ds, sub, "select_kernels", Json{{"line", "FL"}, {"quantity", "frequency"}, {"profile", "box"}, {"chart", "linear"}, {"width_rule", "absolute"}, {"width", 4.0},
+                                                           {"gain", 1.0}, {"centres", Json::array({3.0, 6.0, 10.0})}, {"name", "boxes"}});
+    std::string why;
+    try { nxrtest::run_definition(ds, sub, "select_kernel_product", Json{{"factors", 2}, {"first", "boxes"}, {"second", "thirds"}, {"name", "boxes x thirds"}}); }
+    catch (const std::exception& e) { why = e.what(); }
+    if (!why.empty()) std::printf("  boxes x thirds refused: %s\n", why.c_str());
+    const auto bt = ts.find({.cls = tk::Cls::selection, .name = "boxes x thirds"});
+    CHECK(why.empty() && bt.has_value() && bt->n_members.value_or(0) == 3 * 3);
+  }
+
   // rule transfer: the group tree carried onto the subject is stored as `<surface> tiles transfer`, BESIDE the subject's own `cortex tiles` (both were `<surface> tiles`, so the older grid blocked the other)
   {
     SubjectWriter tpl = SubjectWriter::open(ds, "default_template");
