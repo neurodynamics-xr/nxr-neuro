@@ -438,7 +438,11 @@ std::optional<Row> SubjectWriter::by_name(const std::string& table, const std::s
   if (table == "statistic" && !has_table(*db_, table)) return std::nullopt;
   return db_->one("SELECT * FROM " + table + " WHERE subject_id = ? AND name = ?", {id_, name});
 }
-void SubjectWriter::remove(const std::string& table, const std::string& id) { remove_node(*db_, ds_->node_store(), table, id); }
+void SubjectWriter::remove(const std::string& table, const std::string& id) {
+  remove_node(*db_, ds_->node_store(), table, id);
+  // a product made for what lies on it goes with the last of it (remove_node): the products remembered by their factors are looked up again, never handed out stale
+  if (table == "field" || table == "selection" || table == "manifold") products_.clear();
+}
 
 ArrayMeta SubjectWriter::write_array(const std::string& path, const ArrayView& data, const ArrayOptions& opt, const std::optional<ArrayMeta>& meta_in,
                                      const std::string& table, const std::string& id) {

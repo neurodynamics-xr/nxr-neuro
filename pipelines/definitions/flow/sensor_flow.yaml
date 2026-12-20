@@ -30,7 +30,7 @@ scope: subject
 inputs:
   recording:   {field: recording, each: true, where: {name: $recording}, read: shape}
   recording_channels: {manifold: any, is: recording.manifold.0, hint: "the recording's channels: their stored projectors (the projector step reads them)"}
-  channel_spectra: {statistic: any, where: {name: "${recording}_rfft"}, made_by: {pipeline: rfft, with: {recording: $recording, overlap_samples: $overlap_samples, transform_samples: $transform_samples}, span: recording}, region: {chunks: run, frequency_span: $frequency_span}, hint: "the recording's chunk FFT on its channels (`nxr-neuro run rfft`): found, or made first over this run's span when it is not stored for it"}
+  channel_spectra: {field: any, where: {name: "${recording}_rfft"}, made_by: {pipeline: rfft, with: {recording: $recording, overlap_samples: $overlap_samples, transform_samples: $transform_samples}, span: recording}, region: {chunks: run, frequency_span: $frequency_span}, hint: "the recording's chunk FFT on its channels (`nxr-neuro run rfft`): found, or made first over this run's span when it is not stored for it"}
   channel_map: {field: any, where: {name: $channel_map}, made_by: {pipeline: sensor_surface, with: {channels: "{recording_channels}", pick: $pick, name: $surface}}, hint: "the sensor surface's vertex-to-channel map: found, or made first by `sensor_surface` on the channels picked (--pick)"}
   package:     {operator: eigenvectors, where: {name: "${package}_eigenvectors"}, made_by: {pipeline: eigensolve, with: {surface: $surface, modes: $package_modes, star1_floor: $package_star1_floor}}, hint: "the sensor surface's Hodge-Dirac solve: found, or made first by `eigenmodes --surface $surface`"}
   atoms:       {selection: any, where: {name: $atoms}, made_by: {pipeline: select_kernels, with: {line: "{recording}_time_freq_L16", quantity: frequency, profile: gaussian, chart: linear, width: $atoms_width, width_rule: proportional, gain: 2, centres: $atoms_centres, name: $atoms}}, hint: "the frequency atoms, a kernel set: found, or made first by `select_kernels` on the stored FFT's frequency line"}
@@ -89,7 +89,7 @@ steps:
     - {node: statistics.aperiodic_fit, in: {power: power}, with: {knee: true, fit_range: $aperiodic_range, iterations: 3, threshold: 2.0}, out: aperiodic_fit_knee, when: {aperiodic: true, aperiodic_knee: true}}
 
 outputs:
-  spectra:        {kind: statistic, name: "{name}_chunk_spectra", of: recording, axes: [{name: chunk, on: recording.time}, {name: frequency, line: "{recording}_freq_overlapped", of_time: recording.time}, {name: coordinate, on: package.from}]}
+  spectra:        {kind: field, kind_name: cross_spectrum, name: "{name}_chunk_spectra", of: recording, on: "package.from x package.from x frequency", factors: {frequency: {line: "{recording}_freq_overlapped", of_time: recording.time}}, layout: factored}
   whole_vertices: {kind: measurement, rows: package.to, over: atoms, of: recording}
   whole_edges:    {kind: measurement, rows: package.to, over: atoms, of: recording}
   whole_modes:    {kind: measurement, rows: package.from, over: atoms, of: recording}

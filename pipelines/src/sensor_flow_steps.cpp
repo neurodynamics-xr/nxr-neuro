@@ -101,14 +101,14 @@ ng::NodeSpec chunk_spectra() {
   n.traits = ng::node_traits(ng::TimeBehaviour::stateful, ng::Precision::float32, ng::OutputPrecision::follows_input,
                              "each block's spectrum kept in time order (a measurement over the chunk partition: one value a member, nothing summed)");
   n.matches = "the flow analysis's served chunk spectra (each chunk's rfft in the field coordinates, stored); no reduction";
-  n.description = "the chunk spectra of a run gathered into one statistic: the cross-spectrum per bin is the sum over its chunks of each spectrum times its conjugate";
+  n.description = "the chunk spectra of a run gathered into the cross-spectrum field kept as its draws (layout factored): the cross-spectrum per bin is the sum over its chunks of each spectrum times its conjugate";
   n.plan = [](const ng::Types& in, const Json&) {
     const auto it = in.find("spectrum");
     if (it == in.end() || !it->second.per_block()) ng::refuse(std::string(kGather) + ": spectrum is a value made once per block (spectral.rfft)");
     for (const char* k : {"overlap_samples", "transform_samples", "frequency_span"})
       if (!it->second.facts.contains(k)) ng::refuse(std::string(kGather) + ": spectrum does not say its " + k + " (made by spectral.rfft with overlap_samples, transform_samples and frequency_span)");
     ng::Planned out;
-    out.out["spectra"] = constant_of("statistic");
+    out.out["spectra"] = constant_of("field");
     return out;
   };
   n.prepare = [](const ng::Types& in, const ng::Arrays& c, const Json&, ng::Shared&) {
@@ -213,7 +213,7 @@ ng::NodeSpec apply_to_spectra() {
     if (!in.count("spectra")) ng::refuse(std::string(kApply) + ": spectra is not given");
     if (!in.count("operator")) ng::refuse(std::string(kApply) + ": operator is not given");
     ng::Planned out;
-    out.out["spectra"] = constant_of("statistic");
+    out.out["spectra"] = constant_of("field");
     return out;
   };
   n.prepare = [](const ng::Types&, const ng::Arrays& c, const Json&, ng::Shared&) {
