@@ -242,6 +242,37 @@ int main() {
     pick.indices = npy(root / "in" / "pick5.npy", "int32", {1}, std::vector<std::int32_t>{5}).string();
     CHECK(has(thrown([&] { task::add_selection(pick); }), "element 5 is not one of the 3"));
 
+    {   // a roll-up along a product's factor NAMED by its stored selection (#304: a name was never found; only the place worked)
+      auto run = [&](const std::string& pipeline, const Json& parameters, bool all = true) { face::RunRequest r; r.pipeline = pipeline; r.parameters = parameters; r.all = all; return face::run(folder, "S1", r); };
+      run("select_bands", Json{{"rule", "frequency"}, {"bands", Json::array({"2-4 Hz", "5-7 Hz", "8-12 Hz"})}, {"names", Json::array({"d", "t", "a"})}, {"name", "b3"}}, false);
+      run("select_time_grid", Json{{"recording", "rest"}, {"rule", "tiles"}, {"duration", "1 s"}, {"name", "rest seconds"}});
+      run("select_product", Json{{"recording", "rest"}, {"time_grid", "rest seconds"}, {"band_set", "b3"}, {"kernels", "bands"}, {"name", "seconds x bands"}});
+      const std::int64_t members = [&] {
+        task::Lease lease = task::open_reader(D, std::string("S1"));
+        SubjectWriter sub = SubjectWriter::open(*lease, "S1");
+        return task::Subject::of(sub).by_id_or_name(task::Cls::selection, "seconds x bands")->n_members.value_or(0);
+      }();
+      std::printf("  seconds x bands: %lld members\n", static_cast<long long>(members));
+      task::AddMeasurementsRequest c;
+      c.dataset = D; c.subject = "S1"; c.created_by = by; c.selection = "seconds x bands";
+      c.declare = {R"J({"name": "tile_count", "merge": "sum", "description": "one a member"})J"};
+      c.measure = {"tile_count=" + npy(root / "in" / "ones.npy", "float64", {members}, std::vector<double>(static_cast<std::size_t>(members), 1.0)).string()};
+      task::add_measurements(c);
+      auto along = [&](const std::string& factor) {
+        face::MeasurementQuery q;
+        q.selection = "seconds x bands"; q.measure = "tile_count"; q.to = "whole"; q.factor = factor;
+        return face::measurement_query(folder, "S1", q);
+      };
+      std::string why;
+      Json by_name;
+      try { by_name = along("rest seconds"); } catch (const std::exception& e) { why = e.what(); }
+      if (!why.empty()) std::printf("  along 'rest seconds' refused: %s\n", why.c_str());
+      CHECK(why.empty() && !by_name.is_null() && by_name == along("0"));
+      if (why.empty()) CHECK(by_name["members"] == 3 && by_name["values"]["data"] == Json::array({members / 3.0, members / 3.0, members / 3.0}));   // the time tiles summed, a band each
+      std::string none;
+      try { along("no such factor"); } catch (const std::exception& e) { none = e.what(); }
+      CHECK(none.find("'rest seconds'") != std::string::npos && none.find("'b3'") != std::string::npos);
+    }
     task::AddMeasurementsRequest m;
     m.dataset = D; m.subject = "S1"; m.created_by = by;
     m.selection = "parts";
