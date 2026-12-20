@@ -134,6 +134,8 @@ struct FieldOut {
   struct Contribution { std::string subject_id; std::optional<std::string> source_field_id; double weight = 1; };
   std::vector<Contribution> contributions;
   Values data;                                     // [n_vertices] or [n_vertices x components]; empty: a field with no array (what measurements are of)
+  // a FACTORED field (layout `factored`, in place of `data`): its parts by name, `draws` (and `right_draws`, `weights` [T] float64 when present); see FieldSpec::factored
+  std::vector<std::pair<std::string, Values>> parts;
   std::optional<std::string> id;                   // the row's id when the maker already gave it one (an object made before it is stored keeps its id); default: a new UUIDv7
 };
 // a Statistic: what it is (measure, method), of what, from which partition, along which axes

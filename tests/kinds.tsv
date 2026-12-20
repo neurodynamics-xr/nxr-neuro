@@ -465,3 +465,5 @@ test_dataset_absent_subject	unit
 test_delete_object	unit
 test_pipeline_product	integration
 test_vertex_normal_weights	unit
+test_factored_field	unit
+test_chunk_spectra_region	unit

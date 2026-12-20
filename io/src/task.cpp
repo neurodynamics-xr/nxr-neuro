@@ -805,6 +805,11 @@ std::string Unit::field(const FieldOut& f) {
   fs.name = f.name; fs.path = path_of(f); fs.kind = f.kind; fs.manifold_id = f.manifold_id; fs.value_type = f.value_type;
   fs.id = f.id;
   if (!f.data.shape.empty()) fs.data = view_of(f.data, "field " + f.name);   // no data: a field with no array (its measurements carry the values)
+  if (!f.parts.empty()) {
+    if (!f.data.shape.empty()) throw Error(code::invalid_argument, "field " + f.name + ": a factored field gives its parts, not its values");
+    fs.factored = SparseArrays{};
+    for (const auto& [part, values] : f.parts) fs.factored->parts.emplace_back(part, view_of(values, "field " + f.name + " part " + part));
+  }
   fs.array.compress = false;
   if (f.kind == "recording" && f.data.shape.size() == 2) fs.array = recording_array_options(f.data.shape[0], f.data.shape[1]);   // the raw recording layout, as an importer stores one (#356)
   if (f.acquisition) fs.acquisition = *f.acquisition;

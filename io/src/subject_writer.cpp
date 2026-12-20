@@ -700,6 +700,25 @@ std::string SubjectWriter::field(FieldSpec spec) {
     for (const auto& p : spec.sparse->parts) if (p.first == "data") d = &p.second;
     cols.set("layout", "csc").set("nnz", d->size()).set("data_type", dtype_to_string(d->dtype));
   }
+  if (spec.factored) {
+    if (spec.data || spec.meta || spec.populate || spec.sparse) throw value_error("field '" + spec.name + "': factored, or data / meta / populate / sparse — not both");
+    if (!spec.path) throw value_error("field '" + spec.name + "': a factored field is stored at a path (its parts lie under it)");
+    const ArrayView* draws = nullptr;
+    Json parts = Json::object();
+    for (const auto& [part, arr] : spec.factored->parts) {
+      if (part != "draws" && part != "right_draws" && part != "weights") throw value_error("field '" + spec.name + "': a factored field's parts are draws, right_draws and weights, not '" + part + "'");
+      if (parts.contains(part)) throw value_error("field '" + spec.name + "': part '" + part + "' given twice");
+      parts[part] = *spec.path + "/" + part;
+      if (part == "draws") draws = &arr;
+      if (part == "weights" && arr.dtype != DType::Float64) throw value_error("field '" + spec.name + "': a factored field's weights are float64, one a draw");
+    }
+    if (!draws) throw value_error("field '" + spec.name + "': a factored field needs its draws");
+    Json ordered = Json::object();   // recorded in the layout's order: draws · right_draws · weights
+    for (const char* part : {"draws", "right_draws", "weights"}) if (parts.contains(part)) ordered[part] = parts[part];
+    parts = std::move(ordered);
+    allow_factored_layout(*db_);   // an older database: its layout list and the parts column added in place, once
+    cols.set("layout", "factored").set("data_type", dtype_to_string(draws->dtype)).json("parts_json", parts);
+  }
   const std::string value_type = spec.value_type;
   const int n = n_components_of(value_type);
   if (value_type == "hermitian3") allow_value_type(*db_, value_type);   // an older database: its CHECK relaxed in place, once
@@ -726,6 +745,13 @@ std::string SubjectWriter::field(FieldSpec spec) {
       for (const auto& p : spec.sparse->parts) if (p.first == part) sp.parts.push_back(p);
     const auto pop = spec.path ? Populate([this, spec_path = *spec.path, sp](Store&, const std::string&) { write_sparse(spec_path, sp); }) : Populate();
     return node("field", fid, rows, pop);
+  }
+  if (spec.factored) {
+    // each part an array under the field's path, in the order draws · right_draws · weights (the parts' own dtype and shape: the draws keep the input's precision)
+    SparseArrays fp;
+    for (const char* part : {"draws", "right_draws", "weights"})
+      for (const auto& p : spec.factored->parts) if (p.first == part) fp.parts.push_back(p);
+    return node("field", fid, rows, Populate([this, spec_path = *spec.path, fp](Store&, const std::string&) { write_sparse(spec_path, fp); }));
   }
   return node("field", fid, rows, spec.path ? array_populate("field", fid, meta, spec.data, spec.populate, spec.array.dense) : Populate());
 }
