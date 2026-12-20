@@ -426,6 +426,7 @@ test_store_query	unit
 test_store_statistics	integration
 test_delete_spaces	integration
 test_made_rows	unit
+test_store_option	unit
 test_pipeline_session	integration
 test_add_volume	integration
 test_store_volume	integration
