@@ -1,7 +1,7 @@
 // THE FILES A COLD DESCRIPTION READS FROM A RELEASED MODEL (issue #438): a model package holding 200 dense operators of [64, 64] float32 values and a stored
 // composition chaining them is released and opened by reference; describing the composition and reading every array it names (what an engine reads once)
-// is counted in files the store opens (nxr::io::files_read). Each small array is its own Zarr array today (a zarr.json and one chunk), so the count grows
-// with the arrays: two files an array. The test states that count; a release that groups the small arrays into a few files lowers the bound. Synthetic only.
+// is counted in files the store opens (nxr::io::files_read). Each array's layout is stated on its row, so a read opens its chunk and no zarr.json: one file an
+// array (402 files before, a zarr.json and a chunk each). Synthetic only.
 #include <unistd.h>
 
 #include <cstdio>
@@ -95,7 +95,7 @@ int main() {
   const auto files = nxr::io::files_read() - before;
   std::printf("  %zu stored arrays read: %llu files read\n", arrays, static_cast<unsigned long long>(files));
   CHECK(arrays >= static_cast<std::size_t>(kOperators));
-  // today: a zarr.json and a chunk an array, plus the definition's own
-  CHECK(files <= 2 * arrays + 8);
+  // one chunk an array: its layout comes from its row, no zarr.json is read (and a few for the definition)
+  CHECK(files <= arrays + 4);
   return nxrtest::finish("test_release_files_read");
 }

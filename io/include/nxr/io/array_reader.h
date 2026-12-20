@@ -8,6 +8,8 @@
 #include <memory>
 #include <vector>
 
+#include <nlohmann/json.hpp>
+
 #include "nxr/io/store.h"
 #include "nxr/io/types.h"
 
@@ -24,6 +26,8 @@ class ArrayReader {
  public:
   // Open the array whose `zarr.json` is at `<key>/zarr.json` in `store` (the store must outlive the reader). Throws ZarrIOError / ZarrFormatError.
   static ArrayReader open(const Store& store, const std::string& key);
+  // The array at `key` as `zarr_json` describes it (the document its zarr.json holds, made from the package's array row): no zarr.json is read, only chunks.
+  static ArrayReader open_described(const Store& store, const std::string& key, const nlohmann::json& zarr_json);
   // The same, the reader keeping the store alive (a store made for this one array).
   static ArrayReader open(std::shared_ptr<const Store> store, const std::string& key);
   ArrayReader(ArrayReader&&) noexcept;

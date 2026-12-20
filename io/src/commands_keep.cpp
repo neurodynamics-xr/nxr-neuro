@@ -33,10 +33,15 @@ CommandResult keep_object(const KeepObjectRequest& rq, const Progress& progress)
     if (in == rq.arrays.end()) throw Refused("keep object '" + rq.name + "': no values for its array '" + part + "'");
     if (!in->second.in_memory) throw Refused("keep object '" + rq.name + "': its array '" + part + "' is handed over in memory");
     const std::string path = "objects/" + rq.id + "/" + part;
-    sub.write_array(path, ArrayView{in->second.bytes.data(), dtype_from_string(in->second.dtype), in->second.shape});
+    const ArrayMeta meta = sub.write_array(path, ArrayView{in->second.bytes.data(), dtype_from_string(in->second.dtype), in->second.shape});
     a["path"] = path;
     a["dtype"] = in->second.dtype;
     a["shape"] = in->second.shape;
+    // ITS LAYOUT ON THE ROW (#438): the inner chunk, and in `codecs` everything else its zarr.json states (the codec chain, the chunk grid, the key separator, the
+    // data type), so a reader makes the array from the row and opens no zarr.json; the zarr.json stays the array's file for every other Zarr reader
+    a["chunks"] = meta.chunks;
+    a["codecs"] = Json{{"codecs", meta.codecs}, {"chunk_grid", meta.grid}, {"chunk_key_separator", meta.separator}, {"data_type", meta.data_type}};
+    a["fill_value"] = meta.fill_value;
     written.push_back(path);
   }
   ObjectStore store = ObjectStore::open(file);

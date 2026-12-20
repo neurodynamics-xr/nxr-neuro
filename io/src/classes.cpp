@@ -505,8 +505,9 @@ const Store& datastore_of(Subject& subject) {
 class StoreSource final : public ArraySource {
  public:
   // `known_dtype` and `known_shape` (empty: not known): what the package's array row states, answered without opening the array; a read opens it
-  StoreSource(std::shared_ptr<Subject> subject, std::string key, std::string known_dtype = {}, std::vector<std::int64_t> known_shape = {})
-      : subject_(std::move(subject)), key_(std::move(key)), known_dtype_(std::move(known_dtype)), known_shape_(std::move(known_shape)) {}
+  // `zarr_json` (null: not known): the array's zarr.json as its row states it (#438); a read then opens only its chunks
+  StoreSource(std::shared_ptr<Subject> subject, std::string key, std::string known_dtype = {}, std::vector<std::int64_t> known_shape = {}, Json zarr_json = Json())
+      : subject_(std::move(subject)), key_(std::move(key)), known_dtype_(std::move(known_dtype)), known_shape_(std::move(known_shape)), zarr_json_(std::move(zarr_json)) {}
   std::vector<std::int64_t> shape() const override { return known_dtype_.empty() ? reader().shape() : known_shape_; }
   std::string dtype() const override { return known_dtype_.empty() ? dtype_to_string(reader().dtype()) : known_dtype_; }
   std::vector<std::uint8_t> read(const std::vector<std::int64_t>& start, const std::vector<std::int64_t>& stop) const override { return reader().read(start, stop); }
@@ -516,8 +517,9 @@ class StoreSource final : public ArraySource {
   const ArrayReader& reader() const {
     std::call_once(opened_, [&] {
       Subject::Impl& i = subject_->impl();
-      if (i.store) { reader_ = std::make_unique<ArrayReader>(ArrayReader::open(*i.store, key_)); return; }
-      reader_ = std::make_unique<ArrayReader>(ArrayReader::open(datastore_of(*subject_), i.prefix + key_));
+      const Store& store = i.store ? *i.store : static_cast<const Store&>(datastore_of(*subject_));
+      const std::string key = i.store ? key_ : i.prefix + key_;
+      reader_ = std::make_unique<ArrayReader>(zarr_json_.is_object() ? ArrayReader::open_described(store, key, zarr_json_) : ArrayReader::open(store, key));
     });
     return *reader_;
   }
@@ -525,6 +527,7 @@ class StoreSource final : public ArraySource {
   std::string key_;
   std::string known_dtype_;
   std::vector<std::int64_t> known_shape_;
+  Json zarr_json_;
   mutable std::once_flag opened_;
   mutable std::unique_ptr<ArrayReader> reader_;
 };
@@ -633,17 +636,28 @@ std::shared_ptr<const ArraySource> Node::array(const std::string& name) const {
   // its dtype and shape from the package's array row, so that describing an object (listing a subject's objects) opens no array
   std::string dtype;
   std::vector<std::int64_t> shape;
+  Json zarr_json;
   if (const ObjectStore* o = objects_of(subject_->impl()))
-    if (const auto r = o->database().one("SELECT dtype, shape FROM array WHERE object_id = ? AND path = ?", {Value(id()), Value(key)}))
+    if (const auto r = o->database().one("SELECT dtype, shape, codecs, fill_value FROM array WHERE object_id = ? AND path = ?", {Value(id()), Value(key)}))
       if (const auto* d = std::get_if<std::string>(&r->at("dtype")); d && !d->empty())
         if (const auto* h = std::get_if<std::string>(&r->at("shape"))) {
           const Json parsed = Json::parse(*h, nullptr, false);
           if (parsed.is_array()) {
             dtype = *d;
             for (const auto& n : parsed) shape.push_back(n.get<std::int64_t>());
+            // a row that states the whole layout (kept since #438): its zarr.json made from the row; an older row's array opens its zarr.json
+            const auto* c = std::get_if<std::string>(&r->at("codecs"));
+            const Json layout = c ? Json::parse(*c, nullptr, false) : Json();
+            if (layout.is_object() && layout.contains("chunk_grid") && layout.contains("codecs") && layout.contains("chunk_key_separator") && layout.contains("data_type")) {
+              const auto* f = std::get_if<std::string>(&r->at("fill_value"));
+              zarr_json = Json{{"zarr_format", 3}, {"node_type", "array"}, {"shape", parsed}, {"data_type", layout["data_type"]},
+                               {"chunk_grid", Json{{"name", "regular"}, {"configuration", Json{{"chunk_shape", layout["chunk_grid"]}}}}},
+                               {"chunk_key_encoding", Json{{"name", "default"}, {"configuration", Json{{"separator", layout["chunk_key_separator"]}}}}},
+                               {"fill_value", f ? Json::parse(*f, nullptr, false) : Json()}, {"codecs", layout["codecs"]}};
+            }
           }
         }
-  return sources_[name] = std::make_shared<const StoreSource>(subject_, key, std::move(dtype), std::move(shape));
+  return sources_[name] = std::make_shared<const StoreSource>(subject_, key, std::move(dtype), std::move(shape), std::move(zarr_json));
 }
 
 int Node::copy_down() const {
