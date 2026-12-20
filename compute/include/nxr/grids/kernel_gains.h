@@ -3,7 +3,7 @@
 // (a frequency line in Hz, an eigenvalue line in mu). A kernel set is a selection (`selection.kernels` makes and stores it); the filterbanks are how its kernels are
 // designed: a kernel set is the STORED FORM of a bank's design: each family is a shape of the gain library (nxr/signal/shapes.h), evaluated there, never by a copy of its formula.
 //
-// FAMILIES (one per set; `Profile::params` holds its numbers, every one stated):
+// FAMILIES (one per set; `Profile::params` holds its numbers, every one stated; a number the family does not take is refused, named):
 //   gaussian        shapes::gaussian: g = gain exp(-u^2 / (2 sd^2)), sd = FWHM / (2 sqrt(2 ln 2)), u = c(x) - c(centre) in the chart (linear or log2); the FWHM is `fwhm`, or
 //                   `fwhm_per_centre` times the centre (constant Q on a linear chart). Exactly one of the two.
 //   box             shapes::box: g = gain where |u| <= FWHM / 2, else 0 (the same width parameters).

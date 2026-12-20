@@ -23,6 +23,26 @@ const char* chartOf(const std::string& family) {
   return nullptr;   // gaussian, box: linear or log2, the caller's
 }
 
+// THE PARAMETERS each family takes (the header's FAMILIES); any other number in a member's profile is refused, so a misnamed parameter is never silently unused
+std::vector<std::string> parametersOf(const std::string& family) {
+  if (family == "gaussian" || family == "box") return {"fwhm", "fwhm_per_centre"};
+  if (family == "meyer_band") return {"half_width"};
+  return {};   // cos2_partition, morlet_band, mexican_hat: no parameter
+}
+
+void refuseUnread(const nxr::selection::Profile& profile) {
+  const std::vector<std::string> taken = parametersOf(profile.family);
+  for (const auto& [name, value] : profile.params) {
+    (void)value;
+    bool read = false;
+    for (const auto& t : taken) read = read || t == name;
+    if (read) continue;
+    std::string list;
+    for (const auto& t : taken) list += (list.empty() ? "" : ", ") + t;
+    refuse("a " + profile.family + " profile does not take the parameter " + name + " (it takes " + (list.empty() ? std::string("no parameter") : list) + ")");
+  }
+}
+
 double parameter(const nxr::selection::Profile& profile, const char* name) {
   const auto it = profile.params.find(name);
   if (it == profile.params.end()) refuse("a " + profile.family + " profile states the parameter " + name);
@@ -60,6 +80,7 @@ KernelGains kernelGains(const nxr::selection::Selection& kernelSet, const Eigen:
     if (m.profile->family != out.family || m.profile->chart != out.chart) refuse("a kernel set's members have one family and one chart");
   const std::string& family = out.family;
   if (!anchoredAtCentre(family) && !isBand(family)) refuse("the family '" + family + "' is not one kernelGains holds (gaussian, box, cos2_partition, morlet_band, meyer_band, mexican_hat)");
+  for (const auto& m : members) refuseUnread(*m.profile);
   if (const char* chart = chartOf(family)) {
     if (out.chart != chart) refuse("a " + family + " profile lies in the " + chart + " chart");
   } else if (out.chart != "linear" && out.chart != "log2") {
