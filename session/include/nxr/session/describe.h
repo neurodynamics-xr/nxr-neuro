@@ -62,7 +62,9 @@ Description describe(const Composition& composition);
  *  Returns the held outputs by id: a Field (float32 [cells x channels], in memory), or for a threshold a Selection of the cells it keeps (its binary field's
  *  1s). An expression's formulas read the manifold's coordinates and the step's input fields, each bound to the variable of its role's name (read at each cell, or
  *  broadcast when its manifold has one cell). Forms run here: expression, threshold, laplacian, add, multiply, maximum, dense (over channels, or over the cells into as many cells), sparse,
- *  neighbour_sum, restriction, convolution (with its epilogue), sample_at_points, channel_map, reduce (minimum, maximum); any other is refused naming it
+ *  neighbour_sum, restriction, convolution (with its epilogue), sample_at_points, channel_map, reduce (minimum, maximum), barrier_flow (L-M29: the start
+ *  positions `x` flowed toward `target` under the non-crossing barrier on the from surface's faces, by flowToward in double; its measures in the record's
+ *  `barrier_flows`); any other is refused naming it
  *  (std::invalid_argument) before anything runs. Every parameter of a form is stated in the document: check_fits refuses a missing one with no default (a
  *  convolution's kernel, a sample's outside, a reduction's rule) and the document writes the defaults the others take (stride, pad, transpose, relu).
  *  Each field's values are freed after the last step that reads them unless held, so the engine's memory follows the description's workspace.

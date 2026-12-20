@@ -19,6 +19,7 @@
 #include "nxr/linear_algebra/expression.h"
 #include "nxr/io/uuid.h"
 #include "nxr/linear_algebra/linear_operator.h"
+#include "nxr/geometry/surface_barrier.h"
 #include "nxr/session/describe.h"
 #include "nxr/session/objects.h"
 
@@ -327,6 +328,25 @@ Written write(const Composition& c) {
       if (params.value("coordinates", Json()) == Json("mm") && from->property("voxel_to_mm").is_array()) params["voxel_to_mm"] = from->property("voxel_to_mm");
     }
     if (form == "channel_map" && !params.contains("relu")) params["relu"] = false;
+    if (form == "barrier_flow") {   // L-M29: the surface's faces as an array of the description, and every option stated (the separation alone has no default)
+      if (inputs.contains("faces")) throw std::invalid_argument("operator '" + op.id() + "' (barrier_flow): 'faces' names its surface's faces: give the field '" + inputs["faces"].get<std::string>() + "' another role");
+      const auto src = from->array("faces");
+      if (!src) throw std::invalid_argument("operator '" + op.id() + "' (barrier_flow): its surface '" + from->name() + "' holds no faces");
+      const std::string id = from->id() + "/faces";
+      if (!w.sources.count(id)) {
+        Json shape = Json::array();
+        for (const auto d : src->shape()) shape.push_back(d);
+        w.arrays.push_back(Json{{"id", id}, {"dtype", src->dtype()}, {"shape", shape}});
+        w.sources[id] = src;
+      }
+      inputs["faces"] = id;
+      const nxr::geometry::surface_barrier::Flow flow;
+      for (const auto& [key, value] : std::vector<std::pair<const char*, Json>>{
+               {"share", flow.barrier.share}, {"least", flow.barrier.least}, {"reach", flow.barrier.reach}, {"max_rounds", flow.barrier.maxRounds},
+               {"max_iterations", flow.barrier.maxIterations}, {"band", flow.barrier.band}, {"resolution", flow.barrier.resolution}, {"step_share", flow.stepShare},
+               {"tolerance", flow.tolerance}, {"move_tolerance", flow.moveTolerance}, {"max_steps", flow.maxSteps}, {"stall_steps", flow.stallSteps}})
+        if (!params.contains(key)) params[key] = value;
+    }
     if (form == "expression") {   // what the formula reads is the from manifold's coordinates, from its attributes (points' positions as an array)
       if (inputs.contains("positions"))
         throw std::invalid_argument("operator '" + op.id() + "' (expression, " + op.property("library").get<std::string>() + "): 'positions' names the manifold's positions array: give the field '" +
@@ -597,6 +617,39 @@ Json check(const Written& w) {
           fail("the added field '" + a.at("id").get<std::string>() + "' is not the output's shape (the field's cells, " + std::to_string(out_c) + " channels)");
       }
       result = made_field(output, n.at("output_name"), main["manifold"], out_c, main["value_type"], rank_of(main));
+    } else if (form == "barrier_flow") {   // L-M29: the start positions flowed toward the targets under the non-crossing barrier, on the surface's vertices
+      if (n.at("from") != n.at("to")) fail("moves the vertices of its surface: its from and to are one surface");
+      const Json& target = field("target");
+      for (const Json* f : {&main, &target}) {
+        if (f->at("manifold").at("id") != n.at("from") || rank_of(*f) != 0 || f->at("channels") != Json(3))
+          fail("its '" + std::string(f == &main ? "x" : "target") + "' (" + f->at("id").get<std::string>() + ") is not three coordinates a vertex of its surface");
+      }
+      const std::int64_t vertices = cells_of(main);
+      const Json& faces = array("faces");
+      if (faces.at("dtype") != "int32" || faces.at("shape").size() != 2 || faces["shape"][1] != 3) fail("its surface's faces " + shape_text(faces.at("shape")) + " " + faces.at("dtype").get<std::string>() + " are not int32 [faces, 3]");
+      if (inputs.contains("surface")) {
+        const Json& labels = array("surface");
+        if (labels.at("dtype") != "int32" || labels.at("shape") != Json::array({vertices}))
+          fail("its array surface (a label a vertex) " + shape_text(labels.at("shape")) + " " + labels.at("dtype").get<std::string>() + " is not int32 [" + std::to_string(vertices) + "]");
+      }
+      for (const auto& [role, ref] : inputs.items())
+        if (role != "x" && role != "target" && role != "faces" && role != "surface") fail("it reads no '" + role + "' (its roles: x, target, faces, surface)");
+      const auto number = [&](const char* key) {
+        if (!p.contains(key) || !p[key].is_number() || !std::isfinite(p[key].get<double>())) fail(std::string("params.") + key + " is a finite number" + (std::string(key) == "separation" ? " (the separation has no default)" : "") + ", not " + p.value(key, Json()).dump());
+        return p[key].get<double>();
+      };
+      const auto whole = [&](const char* key, std::int64_t least) {
+        if (!p.contains(key) || !p[key].is_number_integer() || p[key].get<std::int64_t>() < least) fail(std::string("params.") + key + " is a whole number of at least " + std::to_string(least) + ", not " + p.value(key, Json()).dump());
+      };
+      const double separation = number("separation"), share = number("share"), band = number("band"), reach = number("reach");
+      if (separation < 0) fail("params.separation is 0 or more");
+      if (!(share > 0 && share < 1)) fail("params.share is between 0 and 1");
+      if (!(band >= 0 && band < 1)) fail("params.band is 0 or more and below 1");
+      if (reach < 0 || (reach > 0 && !(reach > 2 * separation))) fail("params.reach is 0 (its default) or above twice the separation");
+      for (const char* key : {"least", "resolution"}) if (number(key) < 0) fail(std::string("params.") + key + " is 0 or more");
+      for (const char* key : {"step_share", "tolerance", "move_tolerance"}) if (!(number(key) > 0)) fail(std::string("params.") + key + " is above 0");
+      whole("max_rounds", 0); whole("max_iterations", 1); whole("max_steps", 0); whole("stall_steps", 0);
+      result = made_field(output, n.at("output_name"), to, 3, main["value_type"]);
     } else if (form == "reduce") {   // L-ME01: a field reduced over ALL the cells of its manifold by a rule, one value a channel, on a one-cell manifold
       if (!p.contains("rule") || (p["rule"] != "minimum" && p["rule"] != "maximum"))
         fail("params.rule is 'minimum' or 'maximum' (the rules built so far), not " + p.value("rule", Json()).dump());

@@ -37,6 +37,7 @@
 
 #include "nxr/core/parallel.h"
 #include "nxr/geometry/lattice.h"
+#include "nxr/geometry/surface_barrier.h"
 #include "nxr/grids/roll_up.h"
 #include "nxr/io/classes/classes.h"
 #include "nxr/linear_algebra/expression.h"
@@ -52,7 +53,7 @@ namespace {
 using Index = std::int64_t;
 
 const std::set<std::string>& realised() {
-  static const std::set<std::string> forms = {"expression", "threshold", "laplacian", "add", "multiply", "maximum", "dense", "sparse", "neighbour_sum", "restriction", "convolution", "sample_at_points", "channel_map", "reduce"};
+  static const std::set<std::string> forms = {"expression", "threshold", "laplacian", "add", "multiply", "maximum", "dense", "sparse", "neighbour_sum", "restriction", "convolution", "sample_at_points", "channel_map", "reduce", "barrier_flow"};
   return forms;
 }
 const std::set<std::string>& pointwise_forms() {
@@ -655,6 +656,7 @@ std::map<std::string, std::shared_ptr<cl::Instance>> run(const Composition& comp
     return n * sizeof(T) + other;
   };
   std::set<std::string> binary, labelled;
+  Json barrier_records = Json::array();   // what each barrier flow measured (its steps, reached, timings), for the record
   std::size_t peak = 0;
   Json steps = Json::array();
   const auto started = std::chrono::steady_clock::now();
@@ -902,6 +904,31 @@ std::map<std::string, std::shared_ptr<cl::Instance>> run(const Composition& comp
           apply_all(epilogue, out, c0, c1, channels);
         });
         epilogue_done = true;
+      } else if (form == "barrier_flow") {   // L-M29: flowToward in double (surface_barrier.h), the result in the engine's precision
+        const std::vector<T>& start = field_values(x_id);
+        const std::vector<T>& target = field_values(in.at("target").get<std::string>());
+        nxr::geometry::surface_barrier::Flow flow;
+        flow.barrier.separation = p.at("separation").get<double>();
+        flow.barrier.share = p.at("share").get<double>();
+        flow.barrier.least = p.at("least").get<double>();
+        flow.barrier.reach = p.at("reach").get<double>();
+        flow.barrier.maxRounds = p.at("max_rounds").get<std::int64_t>();
+        flow.barrier.maxIterations = p.at("max_iterations").get<std::int64_t>();
+        flow.barrier.band = p.at("band").get<double>();
+        flow.barrier.resolution = p.at("resolution").get<double>();
+        if (in.contains("surface")) flow.barrier.surface = array_indices(in["surface"].get<std::string>());
+        flow.stepShare = p.at("step_share").get<double>();
+        flow.tolerance = p.at("tolerance").get<double>();
+        flow.moveTolerance = p.at("move_tolerance").get<double>();
+        flow.maxSteps = p.at("max_steps").get<std::int64_t>();
+        flow.stallSteps = p.at("stall_steps").get<std::int64_t>();
+        const auto flowed = nxr::geometry::surface_barrier::flowToward(std::vector<double>(start.begin(), start.end()), array_indices(in.at("faces").get<std::string>()),
+                                                                     std::vector<double>(target.begin(), target.end()), flow);
+        y = acquire(size);
+        for (std::size_t k = 0; k < size; ++k) y[k] = static_cast<T>(flowed.positions[k]);
+        if (record) barrier_records.push_back(Json{{"output", main_out}, {"steps", flowed.steps}, {"reached", flowed.reached}, {"held", flowed.held}, {"settled", flowed.settled},
+                                                   {"stalled", flowed.stalled}, {"largest_left", flowed.largestLeft}, {"largest_move", flowed.largestMove},
+                                                   {"grid_seconds", flowed.gridSeconds}, {"pair_seconds", flowed.pairSeconds}, {"round_seconds", flowed.roundSeconds}});
       } else if (form == "reduce") {
         const auto r = reduce_cells(field_values(x_id).data(), cells_of_field(field_doc.at(x_id)), x_channels, p.at("rule").get<std::string>());
         y.assign(r.begin(), r.end());
@@ -971,7 +998,7 @@ std::map<std::string, std::shared_ptr<cl::Instance>> run(const Composition& comp
     }
   }
   if (record)
-    *record = Json{{"steps", std::move(steps)}, {"operators", ops.size()}, {"peak_bytes", peak}, {"value_bytes", sizeof(T)}, {"threads", engine_threads()},
+    *record = Json{{"steps", std::move(steps)}, {"operators", ops.size()}, {"peak_bytes", peak}, {"value_bytes", sizeof(T)}, {"threads", engine_threads()}, {"barrier_flows", barrier_records},
                    {"seconds", std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count()}};
 
   std::map<std::string, std::shared_ptr<cl::Instance>> held;

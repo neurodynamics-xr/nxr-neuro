@@ -2368,7 +2368,8 @@
                   "maximum",
                   "expression",
                   "threshold",
-                  "laplacian"
+                  "laplacian",
+                  "barrier_flow"
                 ],
                 "description": "the declared form an engine runs"
               },
@@ -2401,7 +2402,7 @@
               },
               "params": {
                 "type": "object",
-                "description": "its numbers, every one stated (a dense one's over: channels or cells; a convolution's kernel, stride, pad, transpose, relu; a channel map's relu; a reduction's rule; a sample's outside and coordinates or affine; an expression's formulas and unit; a threshold's interval (low, high) or codes; the grid Laplacian's none)"
+                "description": "its numbers, every one stated (a dense one's over: channels or cells; a convolution's kernel, stride, pad, transpose, relu; a channel map's relu; a reduction's rule; a sample's outside and coordinates or affine; an expression's formulas and unit; a threshold's interval (low, high) or codes; the grid Laplacian's none; a barrier flow's separation (no default), share, least, reach, max_rounds, max_iterations, band, resolution, step_share, tolerance, move_tolerance, max_steps and stall_steps)"
               },
               "output": {
                 "type": "string"
