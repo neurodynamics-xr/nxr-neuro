@@ -289,7 +289,8 @@ class Session:
         positions' unit: it has no default). A pair with nothing to repair is made as it was; otherwise the white is untangled (`max_rounds`, 100; then, when crossings
         remain, its SMOOTHING FALLBACK: `smoothing_times`, default 1, 2, 4, 8, 16, 32, 64, above 0 and increasing, the empty list none; `smoothing_rings`, 2), the pial
         started just outside it, and both flowed back toward the inputs under the non-crossing barrier (`share` 0.9, `least` 0 meaning a thousandth of the mean edge, `step_share` 0.5, `tolerance` 0.001, `max_steps`
-        500; `gap_within_surface` True, the gap kept within each surface too: False, between the white and the pial only). Its made objects' ids are `result["arguments"]["made"]` and derive from the inputs and the options: `white` and `pial` (the repaired surfaces, manifolds
+        500; `gap_within_surface` True, the gap kept within each surface too: False, between the white and the pial only; `band` 1e-6, relative, a pair started within it of
+        the gap counts as at the gap and keeps it; `resolution` 0, a distance below which a pair is not brought closer at all). Its made objects' ids are `result["arguments"]["made"]` and derive from the inputs and the options: `white` and `pial` (the repaired surfaces, manifolds
         named as the inputs with " repaired") and `record` (a manifold of one point) with the scalar fields: the counts `white_crossing`, `pial_crossing`,
         `white_outside`, `pial_inside` and `white_pial_crossing` (faces crossing the OTHER surface) before (`<count>_before`) and after (`<count>_after`);
         `untangle_rounds`, `smoothing_time` (0: none) and `smoothed_vertices`; `fold_time` and `fold_vertices` (0: none); `offset` (the pial's start; 0: nothing repaired), `steps`, `held`, `reached`;

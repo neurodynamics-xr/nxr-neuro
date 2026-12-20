@@ -140,7 +140,7 @@ Json regrow_parameters(const Json& a) {
   return p;
 }
 Json noncrossing_parameters(const Json& a) {
-  Json p = options_of(a, kNoncrossing, {{"gap", 0.01}, {"max_rounds", 100}, {"smoothing_times", Json::array({1, 2, 4, 8, 16, 32, 64})}, {"smoothing_rings", 2}, {"gap_within_surface", true}, {"surface_unit", ""}});
+  Json p = options_of(a, kNoncrossing, {{"gap", 0.01}, {"max_rounds", 100}, {"smoothing_times", Json::array({1, 2, 4, 8, 16, 32, 64})}, {"smoothing_rings", 2}, {"gap_within_surface", true}, {"band", 1e-6}, {"resolution", 0.0}, {"surface_unit", ""}});
   p["method"] = choice_of(a, "method", kNoncrossing, {"repair", "none"});
   return p;
 }
@@ -359,6 +359,8 @@ Made noncrossing_make(const Object& object, const Json& a) {
     smoothing.rings = p["smoothing_rings"].get<std::int64_t>();
     geometry::surface_repair::RepairFlow flow;
     flow.gapWithinSurface = p["gap_within_surface"].get<bool>();
+    flow.band = p["band"].get<double>();
+    flow.resolution = p["resolution"].get<double>();
     geometry::surface_repair::RepairedPair repaired;
     try {
       repaired = geometry::surface_repair::repairWhitePial(w, q, white.faces, p["gap"].get<double>(), p["max_rounds"].get<std::int64_t>(), smoothing, flow);

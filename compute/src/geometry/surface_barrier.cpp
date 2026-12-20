@@ -69,6 +69,8 @@ void check(const std::vector<double>& P, const std::vector<std::int32_t>& F, con
   if (!(o.least >= 0) || !std::isfinite(o.least)) throw std::invalid_argument("surface_barrier: `least` is a finite distance of 0 or more");
   if (!(o.reach >= 0) || !std::isfinite(o.reach) || (o.reach > 0 && !(o.reach > 2 * o.separation)))
     throw std::invalid_argument("surface_barrier: `reach` is 0 (its default) or above twice the separation");
+  if (!(o.band >= 0 && o.band < 1)) throw std::invalid_argument("surface_barrier: `band` is a share of the separation, 0 or more and below 1");
+  if (!(o.resolution >= 0) || !std::isfinite(o.resolution)) throw std::invalid_argument("surface_barrier: `resolution` is a finite distance of 0 or more");
   if (o.maxRounds < 0 || o.maxIterations < 1) throw std::invalid_argument("surface_barrier: `maxRounds` is 0 or more and `maxIterations` 1 or more");
   if (!o.surface.empty() && o.surface.size() != P.size() / 3) throw std::invalid_argument("surface_barrier: `surface` names one surface a vertex (or is empty)");
 }
@@ -118,11 +120,15 @@ double relativeMotion(std::uint8_t kind, const std::array<V3, 4>& u) {
 // pulled together does not close tenfold a step down to rounding); a pair closer still does not close at all
 constexpr double kTouching = 1e-6;
 // `separation` is the pair's: the options' between two surfaces (or when no surfaces are told apart), 0 within one surface when they are (Options::surface)
+// THE BAND (#455): a pair with separation (1 - band) <= d0 <= separation counts as at the separation and keeps the gap, its floor the band's lower end (never above d0),
+// so a pair started at the separation keeps it whichever way its distance rounds. RESOLUTION: a pair closer than it keeps its distance (not brought closer at all).
 double floorOf(double d0, const Options& o, double separation, double reach, double least) {
-  double f = d0 > separation ? separation + (1 - o.share) * (d0 - separation) : (1 - o.share) * d0;
+  const double lower = separation * (1 - o.band);
+  double f = d0 > separation ? separation + (1 - o.share) * (d0 - separation) : (separation > 0 && d0 >= lower) ? lower : (1 - o.share) * d0;
   if (d0 > least) f = std::max(f, least);
   else if (d0 > kTouching * least) f = std::max(f, kTouching * least);
   else f = d0;
+  f = std::max(f, std::min(d0, o.resolution));
   return std::min(f, 0.5 * reach);
 }
 
@@ -434,7 +440,7 @@ Limited limit(const std::vector<double>& P, const std::vector<std::int32_t>& F, 
   std::vector<double>& s = out.scale;
   const auto seconds = [](std::chrono::steady_clock::time_point from) { return std::chrono::duration<double>(std::chrono::steady_clock::now() - from).count(); };
   auto t0 = std::chrono::steady_clock::now();
-  const Grid grid = buildGrid(P, F, top, step, reach, o.separation, least, o.share);   // the whole step's boxes hold every share of it
+  const Grid grid = buildGrid(P, F, top, step, reach, o.separation, std::max(least, o.resolution), o.share);   // the whole step's boxes hold every share of it (a floor up to the resolution too)
   out.gridSeconds = seconds(t0);
   t0 = std::chrono::steady_clock::now();
   std::vector<Count> counts(static_cast<std::size_t>(std::max(1, nxr::core::processThreads())));

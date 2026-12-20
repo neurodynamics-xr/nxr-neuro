@@ -333,6 +333,8 @@ RepairedPair repairWhitePial(const std::vector<double>& white, const std::vector
   barrierFlow.barrier.separation = gap;
   barrierFlow.barrier.share = flow.share;
   barrierFlow.barrier.least = flow.least;
+  barrierFlow.barrier.band = flow.band;
+  barrierFlow.barrier.resolution = flow.resolution;
   barrierFlow.stepShare = flow.stepShare;
   barrierFlow.tolerance = flow.tolerance;
   barrierFlow.moveTolerance = flow.moveTolerance;

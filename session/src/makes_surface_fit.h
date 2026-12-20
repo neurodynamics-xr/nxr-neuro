@@ -8,7 +8,8 @@
 // surface_regrow       (L-M36, proposed) white, pial, strategy (white_first_regrow: the pial re-grown as the white offset by `offset` mm along its normals | joint: the pial
 //                      kept) -> pial
 // surface_noncrossing  (L-M29) white, pial, method (repair: nxr::geometry::surface_repair::repairWhitePial with `gap` mm, `max_rounds`,
-//                      `gap_within_surface` (default true: the gap kept within each surface too; false: between the white and the pial only) | none) -> white,
+//                      `gap_within_surface` (default true: the gap kept within each surface too; false: between the white and the pial only),
+//                      `band` (default 1e-6, relative: a pair started within it of the gap keeps the gap), `resolution` (default 0: a pair closer is not brought closer) | none) -> white,
 //                      pial, record (the faces crossing after: white, pial, white-pial)
 // surface_facing_gaps  (L-ME22, proposed) surface and the options of surface_measures::FacingGapOptions (lengths in mm) -> gap (a field on the vertices, mm; +inf where no bank faces)
 // surface_crossings    (L-M29) surface, partner (optional, of one topology) -> self (a field on the faces: 1 where a face crosses a face of its own surface), partner (1 where a

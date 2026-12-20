@@ -3,6 +3,11 @@
 ## Unreleased (0.5.26 to 0.5.39)
 
 ### Added
+- THE BARRIER'S BAND AT THE GAP AND ITS RESOLUTION (L-M29, #455): `surface_barrier::Options` takes `band` (relative, default 1e-6) and `resolution` (a distance, default 0). A pair with
+  separation (1 - band) <= d0 <= separation counts as at the separation and keeps the gap (its floor the band's lower end): before, the floor jumped at d0 = separation from the
+  separation to a tenth of it, so a pair regrown at the gap kept it or closed to a tenth of it by the last bit of its distance, and a double and a float32 realisation kept different
+  pairs. A pair closer than `resolution` is not brought closer at all (the float32 guard of a GPU realisation; 0 in C++). Both are options of `repair_white_pial` (derivation
+  "repair_white_pial 6") and `surface_noncrossing` (node `geometry.surface_noncrossing`), stated back in their derivations, and of the Python face's `repairWhitePial`.
 - SURFACE_NONCROSSING'S GAP BETWEEN THE SURFACES ONLY (L-M29, #409): the make `surface_noncrossing` (node `geometry.surface_noncrossing`) takes `gap_within_surface` (default true, as
   before), passed to the repair's flow. The definition `anatomy/surface_fit` states it false (`repair_gap_within_surface`), with its reason.
 - THE LINES OF A FIELD ON A TETRAHEDRAL MESH (L-DR04): the makes `volume_streamlines` and `volume_seeds` (`nxr::geometry::volume_field_lines`). `volume_streamlines` traces the lines of the volume current (`kind` current: a vector a tetrahedron,

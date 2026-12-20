@@ -355,6 +355,43 @@ void surfaces_told_apart() {
   CHECK(refused);
 }
 
+// A PAIR STARTED AT THE SEPARATION (#455): a small triangle above a large one at the separation up to rounding, falling straight onto it. Without the band the floor jumps at
+// d0 = separation (from the separation to a tenth of it), so the triangle a hair below kept a fifth of the gap and the one a hair above kept the gap; with the band (default
+// 1e-6, relative) both count as at the separation and keep the gap. A pair closer than `resolution` is not brought closer at all (its vertices are held).
+void pair_at_the_separation() {
+  const double separation = 0.5, fall = 2.0;
+  const auto drop = [&](double h, const sb::Options& o) {
+    Mesh big;
+    big.V = {-10, -10, 0, 10, -10, 0, 0, 10, 0};
+    big.F = {0, 1, 2};
+    Mesh small;
+    small.V = {-0.3, -0.2, h, 0.3, -0.2, h, 0, 0.3, h};
+    small.F = {0, 1, 2};
+    const Mesh m = joined(big, small);
+    std::vector<double> step(m.V.size(), 0);
+    for (int v = 3; v < 6; ++v) step[3 * v + 2] = -fall;
+    const auto r = sb::limitStep(m.V, m.F, step, o);
+    return std::pair{h + r.step[3 * 3 + 2], r.held};   // the triangle's height after the step, and the vertices held
+  };
+  sb::Options o;
+  o.separation = separation;
+  o.reach = 10;
+  for (const double h : {separation * (1 - 1e-15), separation, separation * (1 + 1e-15)}) {
+    const double after = drop(h, o).first;
+    CHECK(after >= separation * (1 - o.band) && after <= h);
+  }
+  sb::Options jump = o;   // band 0: the jump of #455 (below the separation, a tenth of the distance is the floor)
+  jump.band = 0;
+  CHECK(drop(separation * (1 - 1e-15), jump).first < 0.25 * separation);
+  CHECK(drop(separation * (1 + 1e-15), jump).first >= separation);
+  sb::Options guarded = o;   // a pair closer than the resolution keeps its distance: its moving vertices are held
+  guarded.separation = 0;
+  guarded.resolution = 0.02;
+  const auto [held_at, held] = drop(0.01, guarded);
+  CHECK(held_at == 0.01 && held == 3);
+  CHECK(drop(0.01, [&] { sb::Options free = guarded; free.resolution = 0; return free; }()).first < 0.01);
+}
+
 void refused() {
   const Mesh s = icosphere(1);
   const auto refuses = [&](const std::vector<double>& step, const sb::Options& o) {
@@ -376,6 +413,12 @@ void refused() {
   o.separation = 1;
   o.reach = 1.5;   // not above twice the separation
   CHECK(refuses(zero, o));
+  o = {};
+  o.band = 1;
+  CHECK(refuses(zero, o));
+  o = {};
+  o.resolution = -1;
+  CHECK(refuses(zero, o));
   const auto still = sb::limitStep(s.V, s.F, zero);
   CHECK(still.step == zero && still.held == 0);
 }
@@ -392,6 +435,7 @@ int main() {
   flow_toward_targets();
   pulled_together_keeps_least();
   surfaces_told_apart();
+  pair_at_the_separation();
   refused();
   timing();
   return nxrtest::finish("test_surface_barrier");
