@@ -301,8 +301,10 @@ Made read_points_make(const Object& object, const Json& a, const Json& ids) {
 // the magnetic field of a current on the mesh, read at any points: the tetrahedra's current elements (made once), the primary dipole's own element when it is given,
 // and for the subtraction (a `conductivity` is given) the unbounded dipole's currents through the interfaces, as elements too (made once). Two ways to sum the
 // elements (L-M33): DIRECT, the Biot-Savart sum over every element at every point (O(E) a point); GRID, the elements deposited once on a lattice of `spacing`
-// mm round them and the points (lattice_conduction::depositElements), A = mu_0 G * J by the FFT on twice the lattice, B = dA on its faces, then a trilinear
-// read a point (O(1)); a point outside the lattice (less than one cell in from its border) is summed directly. The primary dipole's field is exact either way.
+// mm round them and the points (lattice_conduction::depositElements: O(E)), A = mu_0 G * J by the FFT on twice the lattice, B = dA on its faces (O(N log N) for N lattice
+// cells), then a trilinear read a point (O(1)). The lattice is built once a call and covers the elements, the dipole and the points given to `use_grid`, with `padding` mm more;
+// a point beyond it (less than one cell in from its border) has NO value: it is reported undefined, never summed directly (the sum is O(E) a point: 2 ms a point on a
+// head of 10^6 tetrahedra). The primary dipole's field is exact either way.
 namespace lcd = geometry::lattice_conduction;
 struct Magnetic {
   vcd::CurrentElements elements;
@@ -331,28 +333,36 @@ struct Magnetic {
     }
     grid = true;
   }
-  std::vector<double> at(const std::vector<double>& points) const {
+  // B at `points` (mm [P x 3]). With the grid, a point outside it is not summed: `defined` (when given) is 0 there and its B 0; without `defined` such a point is refused.
+  std::vector<double> at(const std::vector<double>& points, std::vector<std::uint8_t>* defined = nullptr) const {
     std::vector<double> B;
+    const std::size_t count = points.size() / 3;
+    if (defined) defined->assign(count, 1);
     if (!grid) {
       B = vcd::fieldOfElements(elements, points, permeability);
     } else {
-      std::vector<double> in, out;
-      std::vector<std::size_t> in_at, out_at;
-      for (std::size_t q = 0; q < points.size() / 3; ++q) {
+      std::vector<double> in;
+      std::vector<std::size_t> in_at;
+      for (std::size_t q = 0; q < count; ++q) {
         const double* x = &points[3 * q];
         const bool inside = x[0] >= low[0] && x[0] <= high[0] && x[1] >= low[1] && x[1] <= high[1] && x[2] >= low[2] && x[2] <= high[2];
-        (inside ? in : out).insert((inside ? in : out).end(), {x[0], x[1], x[2]});
-        (inside ? in_at : out_at).push_back(q);
+        if (inside) {
+          in.insert(in.end(), {x[0], x[1], x[2]});
+          in_at.push_back(q);
+        } else if (defined) {
+          (*defined)[q] = 0;
+        } else {
+          throw std::invalid_argument("a point lies outside the lattice the field was summed on");
+        }
       }
       B.assign(points.size(), 0.0);
       const std::vector<double> read = in.empty() ? std::vector<double>{} : lcd::readAtPoints(lattice, flux, lcd::Measure::Face, in);
-      const std::vector<double> summed = out.empty() ? std::vector<double>{} : vcd::fieldOfElements(elements, out, permeability);
       for (std::size_t k = 0; k < in_at.size(); ++k) for (int c = 0; c < 3; ++c) B[3 * in_at[k] + static_cast<std::size_t>(c)] = read[3 * k + static_cast<std::size_t>(c)];
-      for (std::size_t k = 0; k < out_at.size(); ++k) for (int c = 0; c < 3; ++c) B[3 * out_at[k] + static_cast<std::size_t>(c)] = summed[3 * k + static_cast<std::size_t>(c)];
     }
     if (dipole) {   // the primary dipole: a current element Q at its position (L-M30's free-space field)
       const double scale = permeability / (4 * 3.14159265358979323846);
       for (std::size_t q = 0; q < points.size() / 3; ++q) {
+        if (defined && !(*defined)[q]) continue;
         const double d[3] = {(points[3 * q] - position[0]) * 1e-3, (points[3 * q + 1] - position[1]) * 1e-3, (points[3 * q + 2] - position[2]) * 1e-3};
         const double n2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2], inv3 = scale / (n2 * std::sqrt(n2));
         B[3 * q] += (moment[1] * d[2] - moment[2] * d[1]) * inv3;
@@ -523,11 +533,9 @@ Made streamlines_make(const Object& object, const Json& a, const Json& ids) {
       lines = vfl::trace(reader.reader(), seeds, options);
     } else {
       Magnetic magnetic = magnetic_of(object, a, kStreamlines, mesh, values);
-      if (p["field"] == "grid") magnetic.use_grid(p["grid_spacing"].get<double>(), p["grid_padding"].get<double>(), seeds);
-      const vfl::Reader reader = [&magnetic](const std::vector<double>& points, std::vector<double>& vectors, std::vector<std::uint8_t>& defined) {
-        vectors = magnetic.at(points);
-        defined.assign(points.size() / 3, 1);
-      };
+      // the lattice covers the elements and the seeds and, round them, what a line can reach: at most `max_length` mm of arc from its seed (the padding, no more)
+      if (p["field"] == "grid") magnetic.use_grid(p["grid_spacing"].get<double>(), std::min(p["grid_padding"].get<double>(), options.maxLength), seeds);
+      const vfl::Reader reader = [&magnetic](const std::vector<double>& points, std::vector<double>& vectors, std::vector<std::uint8_t>& defined) { vectors = magnetic.at(points, &defined); };
       lines = vfl::trace(reader, seeds, options);
     }
   } catch (const std::invalid_argument& e) {
@@ -538,13 +546,14 @@ Made streamlines_make(const Object& object, const Json& a, const Json& ids) {
   for (const double length : lines.length) any = any || length > 0;
   if (!any) refuse(kStreamlines, "no line starts at the seeds (the field is 0 or undefined there: outside the mesh or the conductor)");
   const auto paths = cl::Manifold::points(cl::memory_source(std::move(lines.positions), {n, 3}), field->name() + " lines", mesh.manifold->property("coordinate_system"), ids["paths"].get<std::string>());
-  std::vector<double> closed(lines.closed.begin(), lines.closed.end());
+  std::vector<double> closed(lines.closed.begin(), lines.closed.end()), ends_undefined(lines.undefinedEnds.begin(), lines.undefinedEnds.end());
   Made made;
   made.push_back(paths);
   made.push_back(cl::Field::labelling(paths, cl::memory_source(std::move(lines.line), {n}), {}, 0, "line of each point", ids["line"].get<std::string>()));
   made.push_back(cl::Field::made(paths, cl::memory_source(std::move(lines.magnitude), {n}), "magnitude along the lines", "scalar", kind == "current" ? "A/m^2" : "T", ids["magnitude"].get<std::string>()));
   made.push_back(cl::Field::made(seed_manifold, cl::memory_source(std::move(closed), {S}), "line returned to its seed", "scalar", "", ids["closed"].get<std::string>()));
   made.push_back(cl::Field::made(seed_manifold, cl::memory_source(std::move(lines.length), {S}), "line length", "scalar", "mm", ids["length"].get<std::string>()));
+  made.push_back(cl::Field::made(seed_manifold, cl::memory_source(std::move(ends_undefined), {S}), "line ends where the field is undefined", "scalar", "", ids["ends_undefined"].get<std::string>()));
   return made;
 }
 
@@ -602,7 +611,7 @@ std::vector<std::string> volume_roles(const std::string& name, const Json& a) {
     if (a.contains("source") && a["source"] == "subtraction") return {"source_density", "potential", "volume_current", "correction_current"};
     return {"source_density", "potential", "volume_current"};
   }
-  if (name == kStreamlines) return {"paths", "line", "magnitude", "closed", "length"};
+  if (name == kStreamlines) return {"paths", "line", "magnitude", "closed", "length", "ends_undefined"};
   if (name == kSeeds) return {"seeds", "weight"};
   if (name == kBiotSavart) return a.contains("normals") ? std::vector<std::string>{"magnetic", "normal_component"} : std::vector<std::string>{"magnetic"};
   return {};

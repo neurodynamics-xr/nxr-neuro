@@ -347,6 +347,31 @@ int main() {
       CHECK(closed_count == static_cast<int>(closed.size()));
       CHECK(worst_radius < 0.03);
     }
+    // a line that leaves the lattice ENDS there, recorded for the line (ends_undefined: how many of its two ends); no point is summed directly, so a lattice too small to hold the
+    // lines costs no more than a large one. A tangential dipole near the surface makes lines that run far outside the sphere: with no padding they leave the lattice; the lines
+    // that closed inside it record none.
+    {
+      const Json tangential_moment = {kMoment, 0, 0}, tangential_position = {0, 0, 30};
+      const Json tangent = must(s, "volume_conduction", {{"manifold", mesh["mesh"]}, {"conductivity", sigma.arguments["made"]["values"]}, {"dipole_position", tangential_position},
+                                                        {"dipole_moment", tangential_moment}, {"tolerance", 1e-9}, {"max_iterations", 20000}}).arguments["made"];
+      const std::string round = points_of(s, {0, 0, 200, 0, 0, 150, 0, 0, 100}, "seeds above the sphere");   // one loop of the field, through each: it runs round the dipole, wider than the box of the sphere and these points
+      const auto trace = [&](double padding) {
+        const auto t0 = std::chrono::steady_clock::now();
+        const Operation lines = must(s, "volume_streamlines", {{"kind", "magnetic"}, {"current", tangent["volume_current"]}, {"seeds", round}, {"step", 1.0},
+                                                              {"max_length", 400.0}, {"permeability", 1.2566370614359173e-6}, {"dipole_position", tangential_position},
+                                                              {"dipole_moment", tangential_moment}, {"field", "grid"}, {"grid_padding", padding}});
+        const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        const std::vector<double> ends = reals(s.object(lines.arguments["made"]["ends_undefined"].get<std::string>()));
+        const std::vector<double> length = reals(s.object(lines.arguments["made"]["length"].get<std::string>()));
+        const std::vector<double> closed = reals(s.object(lines.arguments["made"]["closed"].get<std::string>()));
+        std::printf("  B lines of a tangential dipole, padding %.0f mm: %.3f s; ends outside the lattice %.0f, %.0f and %.0f; lengths %.0f, %.0f and %.0f mm\n", padding, seconds, ends[0], ends[1], ends[2], length[0], length[1], length[2]);
+        for (std::size_t l = 0; l < ends.size(); ++l) CHECK(ends[l] >= 0 && ends[l] <= 2 && length[l] > 0 && (closed[l] == 0 || ends[l] == 0));
+        return ends;
+      };
+      const std::vector<double> tight = trace(0.0), wide = trace(80.0);
+      CHECK(tight[0] + tight[1] + tight[2] > 0);                  // with no padding a line ends at the lattice's border
+      CHECK(wide[0] + wide[1] + wide[2] <= tight[0] + tight[1] + tight[2]);      // a wider lattice leaves fewer ends outside it
+    }
     const Operation bad = s.run("volume_streamlines", {{"kind", "magnetic"}, {"current", solved["volume_current"]}, {"seeds", seeds.arguments["made"]["seeds"]}, {"step", 1.0},
                                                        {"max_length", 20.0}, {"permeability", 1.2566370614359173e-6}, {"field", "tree"}});
     CHECK(!s.run("volume_streamlines", {{"kind", "magnetic"}, {"current", solved["volume_current"]}, {"seeds", seeds.arguments["made"]["seeds"]}, {"step", 1.0}, {"max_length", 20.0},
