@@ -4,8 +4,11 @@
 //                   the mass-weighted total is kept (the constant's gain is 1); the atom of a delta is mass-symmetric; a shape of mu, a complex shape, an unknown one are refused with the reason
 //   noise_field     the same seed the same values; another seed others; normal and uniform have their stated mean, spread and bounds; one value a cell of rank 0, 1 and 2
 //   delta_field     the amplitude at the cell, 0 elsewhere; a cell outside is refused
+//   band_analytic   a 10 Hz sinusoid of amplitude 2: |coefficients| is 2 in the band holding it and near 0 in a band far from it, its phase turns at 10 Hz; every channel of a recording
+//                   as the channel alone; a band at the Nyquist frequency, a line not in seconds and a channel outside are refused
 //   ids             derived from the inputs and the options: a repeat is held, the same in another copy
 #include <cmath>
+#include <complex>
 #include <cstdio>
 #include <cstring>
 #include <map>
@@ -230,6 +233,60 @@ int main() {
     }
     CHECK(refused(s, "delta_field", {{"manifold", surface->id()}, {"cell", V}}, "outside"));
     CHECK(refused(s, "delta_field", {{"manifold", surface->id()}}, "`cell`"));
+  }
+
+  // ── band_analytic ──
+  {
+    const std::int64_t T = 1000, C = 2;
+    const double rate = 250, pi = 3.141592653589793;
+    const auto line = cl::Manifold::line(T, 1 / rate, "s", 0, "time", "time");
+    std::vector<double> pos{0, 0, 0, 1, 0, 0};
+    const auto sensors = cl::Manifold::points(cl::memory_source(pos, {C, 3}), "two sensors");
+    const auto product = cl::product({sensors, line});
+    std::vector<double> one(T), both(T * C);
+    for (std::int64_t t = 0; t < T; ++t) {
+      one[t] = 2 * std::cos(2 * pi * 10 * t / rate);
+      both[t * C] = one[t];
+      both[t * C + 1] = std::sin(2 * pi * 40 * t / rate);
+    }
+    const auto signal = cl::Field::made(line, cl::memory_source(one, {T}), "ten hertz", "scalar", "V");
+    const auto recording = cl::Field::made(product, cl::memory_source(both, {T * C}), "recording", "scalar", "V");
+    for (const auto& o : std::vector<std::shared_ptr<cl::Instance>>{line, sensors, product, signal, recording}) s.put_made(o);
+    const Json bands = Json::array({Json::array({8.0, 12.0}), Json::array({30.0, 50.0})});
+    const Operation a = s.run("band_analytic", {{"field", signal->id()}, {"bands", bands}, {"shape", "morlet"}});
+    CHECK(a.applied());
+    if (a.applied()) {
+      const auto z = values_of<std::complex<double>>(*std::dynamic_pointer_cast<cl::Field>(s.object(a.arguments["made"]["coefficients"]))->array("values"));
+      CHECK(static_cast<std::int64_t>(z.size()) == T * 2);
+      const std::int64_t mid = T / 2;
+      CHECK(std::abs(std::abs(z[mid * 2]) - 2) < 0.05 && std::abs(z[mid * 2 + 1]) < 0.05);
+      const double turn = std::arg(z[(mid + 1) * 2] / z[mid * 2]);   // the phase a sample: 2 pi 10 / rate
+      CHECK(std::abs(turn - 2 * pi * 10 / rate) < 1e-3);
+      const auto envelope = field_values(s, a.arguments["made"]["envelope"]);
+      CHECK(envelope.size() == z.size() && std::abs(envelope[mid * 2] - std::abs(z[mid * 2])) < 1e-12);
+      const auto bands_manifold = std::dynamic_pointer_cast<cl::Manifold>(s.object(a.arguments["made"]["bands"]));
+      CHECK(bands_manifold && bands_manifold->property("n_vertices") == Json(2));
+    }
+    const Operation all = s.run("band_analytic", {{"field", recording->id()}, {"bands", bands}, {"shape", "morlet"}});
+    const Operation first = s.run("band_analytic", {{"field", recording->id()}, {"bands", bands}, {"shape", "morlet"}, {"channel", 0}});
+    CHECK(all.applied() && first.applied());
+    if (all.applied() && first.applied()) {
+      const auto za = values_of<std::complex<double>>(*std::dynamic_pointer_cast<cl::Field>(s.object(all.arguments["made"]["coefficients"]))->array("values"));
+      const auto z0 = values_of<std::complex<double>>(*std::dynamic_pointer_cast<cl::Field>(s.object(first.arguments["made"]["coefficients"]))->array("values"));
+      CHECK(static_cast<std::int64_t>(za.size()) == T * C * 2 && static_cast<std::int64_t>(z0.size()) == T * 2);
+      double largest = 0;
+      for (std::int64_t t = 0; t < T; ++t) for (int b = 0; b < 2; ++b) largest = std::max(largest, std::abs(za[(t * C) * 2 + b] - z0[t * 2 + b]));
+      CHECK(largest < 1e-12);
+      CHECK(std::abs(std::abs(za[((T / 2) * C + 1) * 2 + 1]) - 1) < 0.05);   // the second channel's 40 Hz in the second band
+    }
+    const auto ms = cl::Manifold::line(T, 1, "ms", 0, "time ms", "time");
+    s.put_made(ms);
+    const auto in_ms = cl::Field::made(ms, cl::memory_source(one, {T}), "in ms", "scalar", "V");
+    s.put_made(in_ms);
+    CHECK(refused(s, "band_analytic", {{"field", in_ms->id()}, {"bands", bands}, {"shape", "morlet"}}, "not seconds"));
+    CHECK(refused(s, "band_analytic", {{"field", signal->id()}, {"bands", Json::array({Json::array({100.0, 130.0})})}, {"shape", "morlet"}}, "Nyquist"));
+    CHECK(refused(s, "band_analytic", {{"field", recording->id()}, {"bands", bands}, {"shape", "morlet"}, {"channel", 2}}, "outside"));
+    CHECK(refused(s, "band_analytic", {{"field", signal->id()}, {"bands", bands}}, "`shape`"));
   }
 
   std::printf(failures ? "FAILED: %d\n" : "all ok\n", failures);

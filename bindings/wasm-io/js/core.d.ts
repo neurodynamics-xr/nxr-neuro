@@ -293,6 +293,9 @@ export declare class Session {
   noise_field(manifold: Manifold | string, seed: number, distribution: 'normal' | 'uniform', options?: { rank?: number; mean?: number; standard_deviation?: number; low?: number; high?: number; name?: string }): Applied;
   /** a field that is `amplitude` (default 1) at cell `cell` of the manifold's cells of `rank` (default 0) and 0 elsewhere, L-C04. `arguments.made.delta` */
   delta_field(manifold: Manifold | string, cell: number, options?: { rank?: number; amplitude?: number; name?: string }): Applied;
+  /** the analytic signal of each band of a recording or a field on a time line (L-B02 giving L-T02), one transform shared by every band: `bands` [lo, hi] in Hz, `shape` morlet | power_partition,
+   *  `channel` one channel (else every channel); `arguments.made`: bands (a points manifold, a point a band: centre, lo, hi in Hz), coefficients (complex, [T x bands] or [T channels x bands]), envelope (|coefficients|) */
+  band_analytic(field: Field | string, bands: [number, number][], shape: 'morlet' | 'power_partition', options?: { channel?: number; name?: string }): Applied;
   /** the eigen-decomposition of a symmetric 3 x 3 field (L-P12) at every voxel and level; `arguments.made`: largest, middle, smallest, direction_0..2 (the largest's unit eigenvector) */
   lattice_symmetric_eigen(h_00: Field | string, h_11: Field | string, h_22: Field | string, h_01: Field | string, h_02: Field | string, h_12: Field | string): Applied;
   /** the best level of a bank (L-P13) at every voxel; `arguments.made`: best, level (refined by a parabola, on the logarithm when `logarithmic`), index */
