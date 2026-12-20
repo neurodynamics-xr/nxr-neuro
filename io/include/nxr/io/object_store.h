@@ -105,7 +105,8 @@ class ObjectStore {
   // its attributes through the same rows and functions as a stored one
   static ObjectStore memory();
 
-  // keep an object whole; returns its id; an object already kept is returned as it is (nothing written)
+  // keep an object whole; returns its id; an object already kept is returned as it is (nothing written). One id, one object: a record of another class
+  // or with another type row under a kept id (a given id reused for another object) is refused (already_exists), never answered with the first one's rows
   std::string keep(const ObjectRecord& record);
   // the object a derivation made at `output`, if kept (reuse)
   std::optional<std::string> find(const std::string& derivation_id, const std::string& output) const;

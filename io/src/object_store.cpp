@@ -197,13 +197,21 @@ ObjectStore::~ObjectStore() {
   }
 }
 
+namespace {
+void refuse_another_object(const Database& db, const ObjectRecord& r, const std::string& id, const std::string& kept_class);
+}
+
 std::string ObjectStore::keep(const ObjectRecord& r) {
   const std::string id = r.id();
   type_table(r.cls);   // refuses an unknown class before the transaction
-  if (orm::object_key(db_, id)) return id;
+  if (const auto kept = orm::object_key(db_, id)) {
+    refuse_another_object(db_, r, id, kept->class_);
+    return id;
+  }
   db_.execute("BEGIN IMMEDIATE");   // one writer at a time; the check again under the lock
   try {
-    if (!orm::object_key(db_, id)) write(r, id);
+    if (const auto kept = orm::object_key(db_, id)) refuse_another_object(db_, r, id, kept->class_);
+    else write(r, id);
     db_.execute("COMMIT");
   } catch (...) {
     db_.execute("ROLLBACK");
@@ -347,6 +355,35 @@ template <class Row> Json type_json(const std::optional<Row>& r) {
   Json j = r->to_json();
   j.erase("object_id");
   return j;
+}
+// ONE ID, ONE OBJECT: objects are immutable, so keeping a record under an id already kept is idempotent only when the record is the object kept. A made
+// object's id is the hash of how it was made, so the same id is the same recipe; an object made from given values keeps the id it was given (never a hash
+// of its values), so a caller reusing an id for another object (another class, value type, number of components, unit, cells...) is refused here,
+// with the difference, rather than answering the first object's rows. Reads the object's own type row through its key only.
+bool same_value(const Json& given, const Json& kept) {
+  if (given.is_number() && kept.is_number()) return given.get<double>() == kept.get<double>();
+  if (given.is_boolean() && kept.is_number()) return (given.get<bool>() ? 1.0 : 0.0) == kept.get<double>();
+  if (given.is_string() && given.get<std::string>().empty() && kept.is_null()) return true;
+  if ((given.is_array() || given.is_object()) && kept.is_string()) return canonical_json(given) == kept.get<std::string>();
+  return given == kept;
+}
+void refuse_another_object(const Database& db, const ObjectRecord& r, const std::string& id, const std::string& kept_class) {
+  if (kept_class != r.cls) throw Error(code::already_exists, "the id " + id + " names a " + kept_class + "; another object (a " + r.cls + ") is not kept under it");
+  Json kept;
+  if (r.cls == "manifold") {
+    kept = type_json(orm::manifold_key(db, id));
+    for (const auto& c : orm::cells_key(db, id))
+      if (!c.dual) kept["n" + std::to_string(c.degree)] = c.n;
+  } else if (r.cls == "field") kept = type_json(orm::field_key(db, id));
+  else if (r.cls == "selection") kept = type_json(orm::selection_key(db, id));
+  else kept = type_json(orm::operator_key(db, id));
+  if (!kept.is_object()) return;
+  for (auto it = r.type.begin(); it != r.type.end(); ++it) {
+    if (it.value().is_null() || !kept.contains(it.key())) continue;   // a value not given, or a column the store derives
+    if (!same_value(it.value(), kept[it.key()]))
+      throw Error(code::already_exists, "the id " + id + " names a " + r.cls + " whose " + it.key() + " is " + kept[it.key()].dump() + ", not " + it.value().dump() +
+                                            ": an object is never kept again under another's id");
+  }
 }
 Json parsed_array(const orm::Array& a) {
   Json j = a.to_json();

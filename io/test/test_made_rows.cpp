@@ -159,5 +159,20 @@ int main() {
   try { line->factor_manifolds(); } catch (const Error& e) { refused = std::string(e.what()).find("no volume") != std::string::npos; }
   CHECK(refused);   // a line is no volume: a product's factors are read with `factor`
   CHECK_EQ(line->property("factors"), Json());
+
+  // ONE ID, ONE OBJECT (#440): a made object kept again under its id, as it is, is found; another object under that id (another value type, another
+  // class) is refused, and the id still reads the first object's rows
+  const auto refused_with = [](auto&& keep_again) {
+    try { keep_again(); } catch (const Error& e) { return std::string(e.what()).find("never kept again") != std::string::npos || std::string(e.what()).find("names a field") != std::string::npos; }
+    return false;
+  };
+  keep_field("reused-id", {Json{{"manifold_id", pts->id()}}}, "scalar", "V", MadeArray{"values", "float64", {3}});
+  keep_field("reused-id", {Json{{"manifold_id", pts->id()}}}, "scalar", "V", MadeArray{"values", "float64", {3}});   // the same object: found, nothing refused
+  CHECK(refused_with([&] { keep_field("reused-id", {Json{{"manifold_id", pts->id()}}}, "vector3", "V", MadeArray{"values", "float64", {3, 3}}); }));
+  CHECK(refused_with([&] { keep_field("reused-id", {Json{{"manifold_id", pts->id()}}}, "scalar", "T", MadeArray{"values", "float64", {3}}); }));
+  CHECK(refused_with([&] { keep_selection("reused-id", "cells", pts->id(), 0, MadeArray{"members", "int64", {2}}); }));
+  const Json reused = attributes("reused-id");
+  CHECK_EQ(reused.value("value_type", Json()), Json("scalar"));
+  CHECK_EQ(reused.value("unit", Json()), Json("V"));
   return nxrtest::finish("test_made_rows");
 }
