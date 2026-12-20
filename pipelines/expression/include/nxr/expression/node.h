@@ -107,6 +107,11 @@ struct NodeSpec {
   /** the node applies the channels' projectors the CALLER chose to a stored chunk FFT it reads (the runner hands them with it, `meta.projectors`, and keys the result on them): a projector
    *  is a linear map of the channels, so on the coefficients, bin by bin, it equals applying it before the transform. Preparation only: no port, no type. */
   bool applies_projectors = false;
+  /** the node's outputs are constants of its inputs (a composition made once a run, as a kernel written in a cortex's eigenmode coordinates): the runner keys a use on what it reads
+   *  (found inputs by their ids and the values handed, made values by the steps that made them with their parameters), STORES its outputs together under that key as operators of
+   *  this kind (one part an output), and on a later run that finds every part hands them in place of running the node and the steps only it read. Empty: not stored. The node
+   *  itself stays a pure function of arrays; preparation only: no port, no type. */
+  std::string stored_by_key;
   std::string matches, description;       // the reference it is held equal to; one sentence
 
   /** PLAN: the arrows, on types only. `in` holds the types of the inputs that are present; `params` every parameter resolved. Refuses with refuse("...") naming the port and the reason. */
