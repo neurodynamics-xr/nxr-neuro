@@ -1996,6 +1996,7 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
       op.kind = n.spec->stored_by_key;
       op.from_manifold_id = from; op.to_manifold_id = to;
       op.description = std::string("the ") + port + " part of " + n.spec->name + ", stored with its other parts under one key and found by a later run instead of composed again";
+      op.named = v;
       bound.offer_operator(std::move(op));
     }
   }
@@ -2194,7 +2195,23 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
   }
   // THE OPERATORS A NODE BUILT (the fused operator of a chain): stored through io as operators with their provenance, under the key they were found by, in this unit; the next run finds them
   // (`Bound::stored_operator`) instead of rebuilding them. One already stored under the key is left as it is.
+  // A KEY-STORED STEP'S PARTS ARE ORDINARY OBJECTS OF THE RUN: written or held by the caller's store option under the names the definition gives them (the outputs' default, subject: today's
+  // writing), all of one key or none (a step is found when every part is): one part held for the run holds its key's other parts too, said with the reason
+  std::map<std::string, std::string> held_key;                            // a key's text -> the part whose option holds it
   for (const MadeOperator& op : bound.offered_operators()) {
+    if (op.named.empty() || opt.store.for_output(op.named).stored()) continue;
+    Json key = op.key;
+    if (key.is_object()) key.erase("part");
+    held_key.emplace(key.dump(), op.named);
+  }
+  for (const MadeOperator& op : bound.offered_operators()) {
+    Json key = op.key;
+    if (key.is_object()) key.erase("part");
+    if (const auto h = held_key.find(key.dump()); h != held_key.end()) {
+      stored.push_back(Json{{"output", op.named.empty() ? op.name : op.named}, {"kind", "operator"}, {"stored", false},
+                            {"why", "the caller's store option: " + h->second + "=" + opt.store.for_output(h->second).text() + (h->second == op.named ? std::string() : " (a part of the same key)")}});
+      continue;
+    }
     if (bound.stored_operator(op.key)) continue;
     nxr::pipelines::task::OperatorOut oo;
     oo.name = (op.name.empty() ? std::string("fused operator") : op.name) + " " + nxr::io::sha256_hex(op.key.dump()).substr(0, 12);   // one name per key: two operators of one kernel (another form, another hat) are two rows

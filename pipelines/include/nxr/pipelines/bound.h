@@ -54,6 +54,9 @@ struct MadeOperator {
   std::shared_ptr<const Eigen::MatrixXd> matrix;
   nxr::io::Json provenance;
   std::string name, kind = "fused kernel", from_manifold_id, to_manifold_id, description;
+  // THE NAME THE DEFINITION GIVES IT (a key-stored step's part: its `out`), by which the caller's store option decides whether it is written; empty: it has none, and it is
+  // written (the outputs' default: today's writing)
+  std::string named;
 };
 
 class Bound {
