@@ -99,7 +99,7 @@ class ArraySource {
   // THE DEVICE its values are on: empty for a memory or a store source (the host), else the executor's device ("webgpu", "cuda:0", "mps")
   virtual std::string device() const { return {}; }
   // THE PARTS OF A FACTORED LAYOUT (the store's layout `factored`: several parts whose product is the value), by name in the order they are kept: a
-  // cross-spectrum's `draws` [D x n] (n fastest), `right_draws` (only when not Hermitian) and `weights` [D] (only when not 1 each). Empty for any other source:
+  // cross-spectrum's `draws` [D x n] or, one cross-spectrum a frequency bin, [D x F x n] (n fastest), `right_draws` (only when not Hermitian) and `weights` [D] (only when not 1 each). Empty for any other source:
   // a made field whose values name parts is kept as its parts, never as its values
   virtual std::vector<std::pair<std::string, std::shared_ptr<const ArraySource>>> parts() const { return {}; }
 };

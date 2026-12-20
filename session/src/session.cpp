@@ -2168,6 +2168,16 @@ void Session::store_made(const std::shared_ptr<cl::Instance>& made, const std::s
     subject->adopt(f);
     return;
   }
+  if (const auto parts = f->array("values")->parts(); !parts.empty()) {
+    // A FACTORED LAYOUT (a cross-spectrum held as its draws): kept straight in the store as its parts (draws, right draws, weights), never as its dense values
+    io::task::KeepObjectRequest kq;
+    kq.dataset = folder; kq.subject = subject->name(); kq.name = stored_as; kq.id = f->id(); kq.created_by = "nxr-neuro session";
+    kq.records = cl::records_for(f->id());
+    for (const auto& [part, source] : parts) kq.arrays[part] = memory_input(*source, part);
+    if (!following()) io::task::keep_object(kq);
+    subject->adopt(f);
+    return;
+  }
   io::task::AddFieldRequest rq;
   rq.dataset = folder; rq.subject = subject->name(); rq.name = stored_as; rq.id = f->id(); rq.created_by = "nxr-neuro session";
   rq.manifold = on->id();
