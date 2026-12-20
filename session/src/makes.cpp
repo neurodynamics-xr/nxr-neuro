@@ -979,6 +979,13 @@ Json repair_white_pial_parameters(const Json& a) {
       throw std::invalid_argument(op + "`stall_steps` is a whole number of 0 or more (0: off), not " + a["stall_steps"].dump());
     stall_steps = a["stall_steps"].get<std::int64_t>();
   }
+  // max_steps 0: the flow is not run here, the repair's START is made (the white untangled, the pial regrown), for an engine that runs the flow elsewhere (the form barrier_flow)
+  std::int64_t max_steps = flow.maxSteps;
+  if (a.contains("max_steps") && !a["max_steps"].is_null()) {
+    if (!a["max_steps"].is_number_integer() || a["max_steps"].get<std::int64_t>() < 0)
+      throw std::invalid_argument(op + "`max_steps` is a whole number of 0 or more (0: the start only, the flow not run), not " + a["max_steps"].dump());
+    max_steps = a["max_steps"].get<std::int64_t>();
+  }
   bool gap_within_surface = flow.gapWithinSurface;
   if (a.contains("gap_within_surface") && !a["gap_within_surface"].is_null()) {
     if (!a["gap_within_surface"].is_boolean())
@@ -986,7 +993,7 @@ Json repair_white_pial_parameters(const Json& a) {
     gap_within_surface = a["gap_within_surface"].get<bool>();
   }
   return Json{{"gap", gap}, {"gap_within_surface", gap_within_surface}, {"max_rounds", whole_argument(a, "max_rounds", op, 100)}, {"smoothing_times", times}, {"smoothing_rings", rings},
-              {"share", share}, {"least", least}, {"band", band}, {"resolution", resolution}, {"step_share", step_share}, {"tolerance", tolerance}, {"move_tolerance", move_tolerance}, {"max_steps", whole_argument(a, "max_steps", op, flow.maxSteps)}, {"stall_steps", stall_steps}};
+              {"share", share}, {"least", least}, {"band", band}, {"resolution", resolution}, {"step_share", step_share}, {"tolerance", tolerance}, {"move_tolerance", move_tolerance}, {"max_steps", max_steps}, {"stall_steps", stall_steps}};
 }
 
 Json repair_white_pial_ids(const Json& a) {

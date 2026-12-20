@@ -111,6 +111,15 @@ int main() {
     CHECK(kept == through.positions);   // the white crosses nothing of its own: it is kept, and the pial regrown outside it
     const auto regrown = values_of<double>(*std::dynamic_pointer_cast<cl::Manifold>(session.object(m["pial"].get<std::string>()))->array("positions"));
     for (const auto v : pushed) CHECK(radius_at(regrown, v) > radius_at(kept, v));
+    // max_steps 0: the repair's start (the white kept, the pial regrown outside it), the flow not run
+    const Operation start = session.run("repair_white_pial", {{"white", tangled->id()}, {"pial", pial->id()}, {"gap", 0.1}, {"max_steps", 0}});
+    CHECK(start.applied());
+    if (start.applied()) {
+      const Json s = start.arguments["made"];
+      CHECK(scalar_of(session, s["steps"].get<std::string>()) == 0 && s["pial"] != m["pial"]);
+      const auto begun = values_of<double>(*std::dynamic_pointer_cast<cl::Manifold>(session.object(s["pial"].get<std::string>()))->array("positions"));
+      for (const auto v : pushed) CHECK(radius_at(begun, v) > radius_at(kept, v));
+    }
   }
 
   // a noisy pair crossing itself and each other: nothing crosses after; the options, with their defaults, are in the derivation
@@ -158,7 +167,7 @@ int main() {
   CHECK(refusal({{"white", coarse->id()}, {"pial", pial->id()}, {"gap", 0.1}}, "not of one topology"));
   CHECK(refusal({{"white", white->id()}, {"pial", pial->id()}}, "`gap` is a number to state"));
   CHECK(refusal({{"white", white->id()}, {"pial", pial->id()}, {"gap", 0.0}}, "above 0"));
-  CHECK(refusal({{"white", white->id()}, {"pial", pial->id()}, {"gap", 0.1}, {"max_steps", 0}}, "at least 1"));
+  CHECK(refusal({{"white", white->id()}, {"pial", pial->id()}, {"gap", 0.1}, {"max_steps", -1}}, "0 or more"));
   CHECK(refusal({{"white", white->id()}, {"pial", pial->id()}, {"gap", 0.1}, {"stall_steps", -1}}, "0 or more"));
   CHECK(refusal({{"white", white->id()}, {"pial", pial->id()}, {"gap", 0.1}, {"gap_within_surface", 1}}, "true (the gap kept within each surface too) or false"));
   CHECK(refusal({{"white", white->id()}, {"pial", pial->id()}, {"gap", 0.1}, {"share", 1.0}}, "between 0 and 1"));
