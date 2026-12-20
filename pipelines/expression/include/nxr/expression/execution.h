@@ -37,6 +37,8 @@ class Execution {
   Arrays finish();
   /** every node's resolved parameters and what its preparation resolved, for the provenance */
   Json record() const;
+  /** the input arrays of array nodes the run had to copy (a value copied only when read, a second port reading the same value); every other input is handed without a copy */
+  std::size_t copied_inputs() const { return input_copies_; }
 
  private:
   const Checked& checked_;
@@ -47,6 +49,7 @@ class Execution {
   std::vector<std::any> prepared_, states_;
   std::optional<std::int64_t> next_;  // the first column the next block must start at, when the expression has state
   bool finished_ = false;
+  std::size_t input_copies_ = 0;
   void run_arrays(std::size_t node_index);
 };
 

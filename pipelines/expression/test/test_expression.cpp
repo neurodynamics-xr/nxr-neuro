@@ -496,6 +496,12 @@ void test_constants_and_before() {
   for (std::int64_t r = 0; ok && r < R; ++r) for (std::int64_t t = 0; t < N; ++t) ok = ok && res.stream.at(0)[static_cast<std::size_t>(r * N + t)] == x[static_cast<std::size_t>(r * N + t)] + static_cast<float>(2 * (r + 1));
   CHECK(ok);
   CHECK(res.arrays.at("k2").data == (std::vector<double>{2.0, 4.0, 6.0}));
+  {
+    // the array node's input is handed, not copied: the run made no copy of it, and the value is still the constant after the node ran
+    g::Execution ex(c, {{"k", k}});
+    CHECK(ex.copied_inputs() == 0);
+    CHECK(ex.finish().at("k2").data == (std::vector<double>{2.0, 4.0, 6.0}));
+  }
   CHECK(res.record.find("bias_rows") != std::string::npos);                  // what preparation resolved is recorded
   CHECK(refused([&] { g::Execution e(c, {}); }, "the constants must hold it"));
   CHECK(refused([&] { g::Execution e(c, {{"k", k}, {"x", k}}); }, "is streamed"));

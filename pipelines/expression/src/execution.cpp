@@ -134,23 +134,34 @@ Execution::Execution(const Checked& checked, const Arrays& constants, const Disp
 // an array node (`before` or `after`): prepared on its inputs, run, its outputs into the data
 void Execution::run_arrays(std::size_t i) {
   const CheckedNode& n = checked_.nodes[i];
+  // THE INPUTS ARE NOT COPIED: each is moved out of the data for the node's run and back after it (the node reads `in` only, and the data's other readers run later). A copy is made
+  // only where one is needed: a value copied only when read (a fused operator: its copy is the read), and a second port reading the same value.
   Arrays in;
+  std::vector<std::pair<std::string, std::string>> lent;                   // (port, data name) moved out
+  const auto give_back = [&] { for (auto& [port, name] : lent) data_[name] = std::move(in.at(port)); lent.clear(); };
   for (const auto& [port, name] : n.in) {
     const auto a = data_.find(name);
-    if (a == data_.end()) refuse(n.label + ": port '" + port + "' reads '" + name + "', which no node made");
-    in[port] = a->second;
-    in[port].fill();                                                       // a value copied only when read (a fused operator): copied for the node reading it
+    if (a == data_.end()) { give_back(); refuse(n.label + ": port '" + port + "' reads '" + name + "', which no node made"); }
+    const bool taken = std::any_of(lent.begin(), lent.end(), [&](const auto& l) { return l.second == name; });
+    if (a->second.deferred() || taken) {
+      in[port] = a->second; in[port].fill(); ++input_copies_;
+    } else {
+      in[port] = std::move(a->second); lent.emplace_back(port, name);
+    }
   }
-  NodeCall p = NodeCall::prepare(n.in_types, in, n.params, shared_);
-  dispatch(*n.spec, p, ctx_);
-  prepared_[i] = std::move(p.made);
-  NodeCall r = NodeCall::run(prepared_[i], in);
-  dispatch(*n.spec, r, ctx_);
-  for (auto& [port, a] : r.made_arrays) {
-    const auto o = n.out.find(port);
-    if (o == n.out.end()) refuse(n.label + ": made '" + port + "', which is not one of its outputs");
-    data_[o->second] = std::move(a);
-  }
+  try {
+    NodeCall p = NodeCall::prepare(n.in_types, in, n.params, shared_);
+    dispatch(*n.spec, p, ctx_);
+    prepared_[i] = std::move(p.made);
+    NodeCall r = NodeCall::run(prepared_[i], in);
+    dispatch(*n.spec, r, ctx_);
+    give_back();
+    for (auto& [port, a] : r.made_arrays) {
+      const auto o = n.out.find(port);
+      if (o == n.out.end()) refuse(n.label + ": made '" + port + "', which is not one of its outputs");
+      data_[o->second] = std::move(a);
+    }
+  } catch (...) { give_back(); throw; }
   for (const auto& [port, name] : n.out) if (!data_.count(name)) refuse(n.label + ": made no '" + port + "'");
 }
 
