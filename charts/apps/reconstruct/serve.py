@@ -339,7 +339,7 @@ class Handler(BaseHTTPRequestHandler):
                 elif url.path == "/api/pipeline":
                     subject = self.app.session.subject(body["subject"])
                     references = [self.app.session.subject(r) for r in body.get("references") or []]
-                    outputs, computed, found = operations.run_pipeline(subject, body["pipeline"], body.get("parameters") or {}, references)
+                    outputs, computed, found = operations.run_pipeline(subject, body["pipeline"], body.get("parameters") or {}, references, body.get("store"), self.app.session)
                     for obj in outputs.values():
                         self.app.session.put_made(obj) if self.app.session.object(obj.id) is None else None
                     out = {"outputs": {k: self.app.describe(v) for k, v in outputs.items()}, "computed": computed, "found": found}

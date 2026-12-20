@@ -15,6 +15,7 @@
 #include "makes.h"
 #include "makes_lattice.h"
 #include "nxr/session/stored_composition.h"
+#include "nxr/session/session.h"
 #include "makes_product.h"
 #include "makes_surface_fit.h"
 #include "nxr/geometry/surface_arrays.h"
@@ -467,27 +468,30 @@ int class_rank(const std::shared_ptr<cl::Instance>& o) {
 
 }  // namespace
 
-// THE DERIVATIONS OF THE OBJECTS THE SESSION'S PIPELINES MADE in this process, by the made object's id: what a later store keeps it with, so that a later run finds it
-std::mutex& made_derivations_lock() { static std::mutex m; return m; }
-std::map<std::string, MadeDerivation>& made_derivations() { static std::map<std::string, MadeDerivation> m; return m; }
-
-void remember_derivation(const std::string& id, const io::Derivation& derivation, const std::string& output) {
-  std::lock_guard<std::mutex> l(made_derivations_lock());
-  made_derivations()[id] = MadeDerivation{derivation, output};
+// THE DERIVATIONS OF THE OBJECTS A SESSION'S PIPELINES MADE, by the made object's id (owned by the session, released with it)
+void Derivations::remember(const std::string& id, const io::Derivation& derivation, const std::string& output) {
+  std::lock_guard<std::mutex> l(lock_);
+  by_id_[id] = Made{derivation, output};
 }
 
-std::optional<MadeDerivation> derivation_made(const std::string& id) {
-  std::lock_guard<std::mutex> l(made_derivations_lock());
-  const auto it = made_derivations().find(id);
-  if (it == made_derivations().end()) return std::nullopt;
+std::optional<Derivations::Made> Derivations::made(const std::string& id) const {
+  std::lock_guard<std::mutex> l(lock_);
+  const auto it = by_id_.find(id);
+  if (it == by_id_.end()) return std::nullopt;
   return it->second;
 }
 
-void keep_made_with_derivation(const std::shared_ptr<cl::Subject>& subject, const std::string& kept_as, const std::shared_ptr<cl::Instance>& object, const std::string& created_by) {
+std::size_t Derivations::size() const {
+  std::lock_guard<std::mutex> l(lock_);
+  return by_id_.size();
+}
+
+void keep_made_with_derivation(const std::shared_ptr<cl::Subject>& subject, const std::string& kept_as, const std::shared_ptr<cl::Instance>& object, const std::string& created_by,
+                               const Derivations& derivations, io::StoredState state) {
   const std::string folder = subject->dataset_instance()->folder().string();
   std::vector<io::ObjectRecord> records = cl::records_for(object->id());
   for (auto& rec : records)
-    if (const auto dv = derivation_made(rec.id())) {
+    if (const auto dv = derivations.made(rec.id())) {
       rec.source.reset();
       rec.derivation = dv->derivation;
       rec.output = dv->output;
@@ -499,6 +503,11 @@ void keep_made_with_derivation(const std::shared_ptr<cl::Subject>& subject, cons
   rq.id = object->id();
   rq.records = std::move(records);
   rq.created_by = created_by;
+  rq.state = state;
+  if (state == io::StoredState::recipe) {   // A RECIPE: its rows and derivation, no array read (its values may be on a device) or written
+    io::task::keep_object(rq);
+    return;
+  }
   const auto node = std::dynamic_pointer_cast<cl::Node>(object);
   for (const auto& a : rq.records.back().arrays) {
     if (a.value("layout", std::string()) == "analytic") continue;
@@ -514,7 +523,7 @@ void keep_made_with_derivation(const std::shared_ptr<cl::Subject>& subject, cons
     if (!placed.empty()) {
       for (auto& rec : placed)
         if (rec.id() == object->id())
-          if (const auto dv = derivation_made(object->id())) {
+          if (const auto dv = derivations.made(object->id())) {
             rec.source.reset();
             rec.derivation = dv->derivation;
             rec.output = dv->output;
@@ -540,7 +549,7 @@ std::map<std::string, std::string> realised_nodes() {
 }
 
 PipelineRun run_pipeline(const std::shared_ptr<cl::Subject>& subject, const std::string& name_or_path, const Json& given, const std::string& preset,
-                       const std::vector<std::shared_ptr<cl::Subject>>& references) {
+                       const std::vector<std::shared_ptr<cl::Subject>>& references, const io::StoreOptions& store, Session* session) {
   if (!subject) throw std::invalid_argument("run a pipeline on a subject: none is given");
   const ex::Definition declared = ex::load(name_or_path);
   if (declared.scope != "subject") throw std::invalid_argument(declared.name + ": a pipeline of scope '" + declared.scope + "': the session runs subject pipelines in this step");
@@ -565,6 +574,28 @@ PipelineRun run_pipeline(const std::shared_ptr<cl::Subject>& subject, const std:
   for (const auto& u : d.uses())
     if (!realisations().count(u.step))
       throw std::invalid_argument(d.name + ": the step '" + u.step + "' is not yet an operation the session runs (the runner runs this pipeline)");
+
+  // THE CALLER'S STORE OPTIONS, checked before anything is read: every name one the definition makes; no object file yet; `session` only with a session
+  {
+    std::vector<std::string> made;
+    for (const auto& [o, _] : d.outputs.items()) made.push_back(o);
+    for (const auto& u : d.uses()) for (const auto& port : u.outs) made.push_back(port);
+    if (const auto unknown = store.unknown(made); !unknown.empty()) {
+      std::string names, list;
+      for (const auto& n : unknown) names += (names.empty() ? "" : ", ") + n;
+      for (const auto& n : made) list += (list.empty() ? "" : ", ") + n;
+      throw std::invalid_argument(d.name + ": the store option names " + names + ", which the definition does not make (it makes: " + list + ")");
+    }
+    std::vector<std::pair<std::string, io::StoreOption>> given_options{{"default", store.outputs}, {"intermediates", store.intermediates}};
+    for (const auto& [n, o] : store.by_name) given_options.emplace_back(n, o);
+    for (const auto& [n, o] : given_options) {
+      if (o.target == io::StoreTarget::file) throw std::invalid_argument(d.name + ": the store option " + n + "=" + o.text() + ": the session's runner writes no object file yet (subject, session or run)");
+      if (o.target == io::StoreTarget::session && !session) throw std::invalid_argument(d.name + ": the store option " + n + "=session: no session is given to hold it (subject or run)");
+    }
+  }
+  // what this run made is recorded with its derivation in the session's record (released with the session), else in this run's own
+  Derivations run_derivations;
+  Derivations& derivations = session ? session->derivations() : run_derivations;
 
   PipelineRun run;
   run.pipeline = d.name;
@@ -603,7 +634,7 @@ PipelineRun run_pipeline(const std::shared_ptr<cl::Subject>& subject, const std:
       }
     if (!found && spec.contains("made_by")) {   // made first by its own pipeline, with the parameters it names
       const Json by = substitute(spec["made_by"], params);
-      run_pipeline(subject, by.at("pipeline").get<std::string>(), by.value("with", Json::object()), "", references);   // the packages opened by reference are the nested run's too
+      run_pipeline(subject, by.at("pipeline").get<std::string>(), by.value("with", Json::object()), "", references, {}, session);   // the packages opened by reference are the nested run's too
       found = look();
     }
     if (!found) {
@@ -616,23 +647,33 @@ PipelineRun run_pipeline(const std::shared_ptr<cl::Subject>& subject, const std:
     things[name] = found;
   }
 
-  // the steps: each looked up by its derivation, else computed under the ids its derivation gives
+  // the steps, LAZILY: a step is run when what it makes is needed (a definition's output, or an input of a step that is computed). Each is looked up by its derived ids
+  // (this run's held objects, the session's objects in play, the subject's store: written objects only), else computed under the ids its derivation gives, what it
+  // reads made first
+  const std::vector<ex::StepUse> uses = d.uses();
+  std::map<std::string, std::size_t> maker;                // a thing's name -> the step that makes it
+  for (std::size_t i = 0; i < uses.size(); ++i)
+    for (const auto& port : uses[i].outs) maker[port] = i;
   std::map<std::string, io::Derivation> derivation_of;   // made object id -> its derivation (to keep it with)
   std::map<std::string, std::string> output_of;          // made object id -> its derivation's output port
   std::map<std::string, std::shared_ptr<cl::Instance>> made_here;   // made object id -> the object, those this run made (not found)
   std::map<std::string, std::string> thing_of;           // made object id -> the name the definition gives it (its `out`)
   std::map<std::string, std::size_t> step_of;            // made object id -> the index of the step that made it
-  std::size_t step_index = 0;
   const auto is_object_of_store = [&](const std::string& id) {   // whether the subject's store holds the object (a stored volume, a product of lines, is no object)
     auto store = io::ObjectStore::open(std::filesystem::path(subject->dataset_instance()->folder()) / (subject->name() + ".nxr.zarr") / "store.sqlite");
     const bool held = store.object(id).has_value();
     store.close();
     return held;
   };
-  for (const auto& u : d.uses()) {
+  struct Derived { io::Derivation der; Json run_with; std::string did; Objects in; };
+  std::map<std::size_t, std::string> planned_did;          // a step not yet run -> the derivation id its inputs' ids give (for the look up only)
+  std::function<std::optional<std::string>(const std::string&)> id_of_thing;
+  // a step's derivation from its inputs: the objects where this run holds them, else (a step not yet run) the id its own derivation gives them
+  const std::function<Derived(std::size_t)> derive = [&](std::size_t index) {
+    const ex::StepUse& u = uses[index];
     const Realisation& r = realisations().at(u.step);
-    Objects in;
-    io::Derivation der;
+    Derived out;
+    io::Derivation& der = out.der;
     Json stored_volumes = Json::object();
     der.operator_id = io::library_operator(r.library_id).id();
     der.code_version = code_version;
@@ -640,8 +681,11 @@ PipelineRun run_pipeline(const std::shared_ptr<cl::Subject>& subject, const std:
     for (const auto& [port, thing] : u.ins.items()) {
       if (!thing.is_string()) throw std::invalid_argument(d.name + ": " + u.step + ": the port '" + port + "' names a thing by its name");
       const auto it = things.find(thing.get<std::string>());
-      if (it == things.end()) continue;   // an input this run has none of (left out by its `when`)
-      in[port] = it->second;
+      if (it == things.end()) {
+        if (const auto planned = id_of_thing(thing.get<std::string>())) der.inputs[port] = {*planned};   // made by a step not yet run: the id it will have
+        continue;   // else an input this run has none of (left out by its `when`)
+      }
+      out.in[port] = it->second;
       der.inputs[port] = {it->second->id()};
       // a stored volume is a product of its three axis lines, which is no object of the store: a derivation cannot name it as an input, so it names it in its parameters (the id is part of
       // the derivation's identity all the same: the same volume gives the same ids)
@@ -665,33 +709,59 @@ PipelineRun run_pipeline(const std::shared_ptr<cl::Subject>& subject, const std:
         stored_volumes[port + " (a stored volume)"] = it->second->id();
       }
     }
-    const Json run_with = der.parameters;
+    out.run_with = der.parameters;
     for (const auto& [key, id] : stored_volumes.items()) der.parameters[key] = id;
-    const std::string did = der.id();
+    out.did = der.id();
+    return out;
+  };
+  id_of_thing = [&](const std::string& name) -> std::optional<std::string> {
+    const auto m = maker.find(name);
+    if (m == maker.end()) return std::nullopt;
+    if (!planned_did.count(m->second)) planned_did[m->second] = derive(m->second).did;
+    return io::made_id(planned_did.at(m->second), name);
+  };
+  std::vector<bool> visited(uses.size(), false);
+  std::function<void(std::size_t)> run_step = [&](std::size_t step_index) {
+    if (visited[step_index]) return;
+    visited[step_index] = true;
+    const ex::StepUse& u = uses[step_index];
+    const Realisation& r = realisations().at(u.step);
     Objects outs;
-    bool all_found = true;
-    for (const auto& port : u.outs) {
-      auto o = subject->made_by(did, port);
-      if (!o) { all_found = false; break; }
-      outs[port] = o;
+    // LOOKED UP by the ids its derivation gives: the session's objects in play, then the subject's store (a recipe is never a hit)
+    bool all_found = !u.outs.empty();
+    {
+      const Derived planned = derive(step_index);
+      for (const auto& port : u.outs) {
+        std::shared_ptr<cl::Instance> o = session ? session->in_play(io::made_id(planned.did, port)) : nullptr;
+        if (!o) o = subject->made_by(planned.did, port);
+        if (!o) { all_found = false; break; }
+        outs[port] = o;
+      }
     }
-    if (all_found && !u.outs.empty()) {
+    if (all_found) {
       run.found.push_back(u.step);
     } else {
+      outs.clear();
+      for (const auto& [port, thing] : u.ins.items())   // what it reads, made first (only what is needed is made)
+        if (thing.is_string() && !things.count(thing.get<std::string>()))
+          if (const auto m = maker.find(thing.get<std::string>()); m != maker.end() && m->second != step_index) run_step(m->second);
+      const Derived dv = derive(step_index);
+      const io::Derivation& der = dv.der;
+      const std::string& did = dv.did;
       std::map<std::string, std::string> ids;
       for (const auto& port : u.outs) ids[port] = io::made_id(did, port);
       if (r.run_ordered) {
         std::vector<std::pair<std::string, std::string>> named;
         for (const auto& port : u.outs) named.emplace_back(port, ids.at(port));
-        outs = r.run_ordered(in, run_with, named);
+        outs = r.run_ordered(dv.in, dv.run_with, named);
       } else {
-        outs = r.run(in, run_with, ids);
+        outs = r.run(dv.in, dv.run_with, ids);
       }
       for (const auto& [port, o] : outs) {
         if (!o || o->id() != io::made_id(did, port)) continue;   // an object the step makes beside its outputs keeps the id it was made with
         derivation_of[o->id()] = der;
         output_of[o->id()] = port;
-        remember_derivation(o->id(), der, port);
+        derivations.remember(o->id(), der, port);
         made_here[o->id()] = o;
         thing_of[o->id()] = port;
         step_of[o->id()] = step_index;
@@ -703,10 +773,20 @@ PipelineRun run_pipeline(const std::shared_ptr<cl::Subject>& subject, const std:
       if (it == outs.end() || !it->second) throw std::invalid_argument(d.name + ": " + u.step + " made no '" + port + "'");
       things[port] = it->second;
     }
-    ++step_index;
+  };
+  for (std::size_t i = 0; i < uses.size(); ++i)   // a step that makes nothing named (it writes or says something) runs as it always did
+    if (uses[i].outs.empty()) run_step(i);
+  for (const auto& [name, spec] : d.outputs.items()) {   // what the definition gives back, each made when it is not held
+    if (spec.contains("when") && !ex::when_holds(spec["when"], params)) continue;
+    if (things.count(name)) continue;
+    if (const auto m = maker.find(name); m != maker.end()) run_step(m->second);
   }
 
-  // the outputs, kept in the subject's store with their derivations, what each names kept before it
+  // THE OUTPUTS AND WHAT THEY WERE DERIVED THROUGH, BY THE CALLER'S STORE OPTION. An output: `subject` written with its derivation; `session` put in the session's objects in play;
+  // `run` returned only. What a written object's derivation names (through any number of steps) and this run made is kept before it: written when its own option says so (an
+  // intermediate by the intermediates' option, an output by its own), else as a RECIPE (its rows and derivation, no arrays): the store holds no derivation whose inputs it
+  // lacks. A manifold a written object names is written with it (a field on a manifold whose positions are not on disk cannot be read). What one step makes is written whole
+  // once any of it is (a step is found when every output it names is), unless the caller names it held.
   std::vector<std::pair<std::string, std::shared_ptr<cl::Instance>>> outputs;
   for (const auto& [name, spec] : d.outputs.items()) {
     if (spec.contains("when") && !ex::when_holds(spec["when"], params)) continue;
@@ -714,43 +794,63 @@ PipelineRun run_pipeline(const std::shared_ptr<cl::Subject>& subject, const std:
     if (it == things.end()) throw std::invalid_argument(d.name + ": the output '" + name + "' is made by no step");
     outputs.emplace_back(name, it->second);
   }
-  // WHAT AN OUTPUT WAS DERIVED THROUGH is kept with it: a derivation names the objects it was made from, and the store holds no derivation whose inputs it lacks. A step's result that no
-  // output is, but that an output's derivation names (through any number of steps), is kept under "<pipeline>: <its name in the definition>" before what depends on it.
-  std::set<std::string> kept_ids;
-  for (const auto& [name, object] : outputs) kept_ids.insert(object->id());
-  std::map<std::string, std::string> implicit_name;   // made object id -> the name it is kept under
-  // A STEP IS FOUND WHEN EVERY OUTPUT IT NAMES IS: so what a step names is kept whole once anything of it is (a later run then computes none of it)
-  auto keep_with_step = [&](const std::string& id) {
-    std::vector<std::string> more;
-    for (const auto& [other, index] : step_of)
-      if (index == step_of.at(id) && other != id && kept_ids.insert(other).second) {
-        implicit_name[other] = d.name + ": " + thing_of.at(other);
-        outputs.emplace_back(thing_of.at(other), made_here.at(other));
-        more.push_back(other);
-      }
-    return more;
+  std::map<std::string, io::StoredState> state_of;      // made object id -> how it is kept (absent: not kept)
+  std::map<std::string, std::string> implicit_name;     // made object id -> the name it is kept under
+  std::vector<std::string> pending;
+  const auto keep_as = [&](const std::string& id, io::StoredState state) {   // returns whether this changed how it is kept (a recipe raised to written)
+    const auto had = state_of.find(id);
+    if (had != state_of.end() && (had->second == io::StoredState::written || state == io::StoredState::recipe)) return false;
+    state_of[id] = state;
+    pending.push_back(id);
+    return true;
   };
-  for (std::vector<std::string> pending(kept_ids.begin(), kept_ids.end()); !pending.empty();) {
+  std::vector<std::pair<std::string, std::shared_ptr<cl::Instance>>> kept;   // what is kept, by its name in the definition (outputs, then what they name)
+  for (const auto& [name, object] : outputs)
+    if (store.for_output(name).stored()) {
+      keep_as(object->id(), io::StoredState::written);
+      kept.emplace_back(name, object);
+    }
+  const auto own_state = [&](const std::string& id, io::StoredState at_least) {   // an object this run made, named by what is kept: its own option, never below what integrity asks
+    const std::string& name = thing_of.at(id);
+    const bool output = d.outputs.contains(name);
+    io::StoredState s = (output ? store.for_output(name) : store.for_intermediate(name)).stored() ? io::StoredState::written : io::StoredState::recipe;
+    if (at_least == io::StoredState::written) s = io::StoredState::written;
+    return s;
+  };
+  while (!pending.empty()) {
     const std::string id = pending.back();
     pending.pop_back();
-    if (made_here.count(id)) for (const auto& other : keep_with_step(id)) pending.push_back(other);
+    const io::StoredState state = state_of.at(id);
+    const auto add = [&](const std::string& other, io::StoredState s) {
+      if (!made_here.count(other)) return;
+      const bool new_here = !state_of.count(other);
+      if (keep_as(other, s) && new_here) {
+        implicit_name[other] = d.name + ": " + thing_of.at(other);
+        kept.emplace_back(thing_of.at(other), made_here.at(other));
+      }
+    };
+    if (made_here.count(id) && state == io::StoredState::written)   // the step's other outputs: written with it, unless the caller names one held
+      for (const auto& [other, index] : step_of)
+        if (index == step_of.at(id) && other != id) {
+          const std::string& name = thing_of.at(other);
+          const bool named = store.by_name.count(name) > 0;
+          add(other, !named || store.by_name.at(name).stored() ? io::StoredState::written : io::StoredState::recipe);
+        }
     const auto dv = derivation_of.find(id);
     if (dv == derivation_of.end()) continue;
     for (const auto& [port, ids] : dv->second.inputs)
-      for (const auto& input : ids)
-        if (made_here.count(input) && kept_ids.insert(input).second) {
-          implicit_name[input] = d.name + ": " + thing_of.at(input);
-          outputs.emplace_back(thing_of.at(input), made_here.at(input));
-          pending.push_back(input);
-        }
+      for (const auto& input : ids) {
+        if (!made_here.count(input)) continue;
+        const bool manifold_of_written = state == io::StoredState::written && std::dynamic_pointer_cast<cl::Manifold>(made_here.at(input)) != nullptr;
+        add(input, own_state(input, manifold_of_written ? io::StoredState::written : io::StoredState::recipe));
+      }
   }
-  std::stable_sort(outputs.begin(), outputs.end(), [&](const auto& a, const auto& b) {   // what a step made before what a later step made from it; within a step, its manifolds first
+  std::stable_sort(kept.begin(), kept.end(), [&](const auto& a, const auto& b) {   // what a step made before what a later step made from it; within a step, its manifolds first
     const auto sa = step_of.find(a.second->id()), sb = step_of.find(b.second->id());
     const std::size_t ia = sa == step_of.end() ? 0 : sa->second, ib = sb == step_of.end() ? 0 : sb->second;
     return ia != ib ? ia < ib : class_rank(a.second) < class_rank(b.second);
   });
-  const std::string folder = subject->dataset_instance()->folder().string();
-  for (const auto& [name, object] : outputs) {
+  const auto name_of = [&](const std::string& name, const std::shared_ptr<cl::Instance>& object) {
     // its name: `$parameter`, `{parameter}` or `{input}` filled; a `{…}` nothing fills takes the made object's own name
     const auto kept_implicitly = implicit_name.find(object->id());
     std::string kept_as = kept_implicitly != implicit_name.end() ? kept_implicitly->second : substitute(Json(d.outputs[name].value("name", name)), params).get<std::string>();
@@ -764,12 +864,24 @@ PipelineRun run_pipeline(const std::shared_ptr<cl::Subject>& subject, const std:
       else { kept_as = object->name(); break; }
       kept_as.replace(a, e - a + 1, with);
     }
-    if (kept_implicitly == implicit_name.end()) {
-      run.outputs[name] = object;
-      run.names[name] = kept_as;
-    }
+    return kept_as;
+  };
+  for (const auto& [name, object] : outputs) {
+    run.outputs[name] = object;
+    run.names[name] = name_of(name, object);
+  }
+  for (const auto& [name, object] : kept) {
     if (!derivation_of.count(object->id())) continue;   // found by its derivation: kept already
-    keep_made_with_derivation(subject, kept_as, object, "nxr-neuro session: pipeline " + d.name);
+    const io::StoredState state = state_of.at(object->id());
+    const std::string kept_as = implicit_name.count(object->id()) ? implicit_name.at(object->id()) : name_of(name, object);
+    keep_made_with_derivation(subject, kept_as, object, "nxr-neuro session: pipeline " + d.name, derivations, state);
+    run.stored.push_back(Json{{"name", kept_as}, {"id", object->id()}, {"state", io::text(state)}});
+  }
+  for (const auto& [name, object] : outputs) {   // the outputs held: in the session's objects in play (`session`), or returned only (`run`)
+    const io::StoreOption& option = store.for_output(name);
+    if (option.stored()) continue;
+    if (option.target == io::StoreTarget::session && !object->stored() && !session->in_play(object->id())) session->put_made(object);
+    run.stored.push_back(Json{{"name", name}, {"id", object->id()}, {"state", "held"}, {"option", option.text()}});
   }
   return run;
 }

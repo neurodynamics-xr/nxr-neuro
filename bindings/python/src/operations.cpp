@@ -11,6 +11,7 @@
 #include "nxr/session/describe.h"
 #include "nxr/session/stored_composition.h"
 #include "nxr/session/pipeline.h"
+#include "nxr/session/session.h"
 
 namespace nb = nanobind;
 using namespace nb::literals;
@@ -270,11 +271,14 @@ void bind_operations(nb::module_& m) {
         }, "subject"_a, "name"_a, "inputs"_a, "moving"_a, "transition"_a,
         "a stored composition run by name: (its held outputs by label, what the run measured as JSON text)");
   // A PIPELINE RUN BY THE SESSION (nxr/session/pipeline.h) on a subject, with the subjects opened by reference its `reference` inputs are found in
-  m.def("session_run_pipeline", [](const std::shared_ptr<cl::Subject>& subject, const std::string& name, const std::string& parameters, const std::vector<std::shared_ptr<cl::Subject>>& references) {
+  // `store`: the caller's store options as JSON text ({"default": V, "intermediates": V, NAME: V}; null: the defaults); `session`: the session whose objects in play are looked up
+  // and that holds what is stored `session` and records the run's derivations (none: the run keeps its own)
+  m.def("session_run_pipeline", [](const std::shared_ptr<cl::Subject>& subject, const std::string& name, const std::string& parameters, const std::vector<std::shared_ptr<cl::Subject>>& references,
+                                   const std::string& store, nxr::session::Session* session) {
           nxr::session::PipelineRun run;
           {
             nb::gil_scoped_release free;
-            run = nxr::session::run_pipeline(subject, name, nxr::io::Json::parse(parameters), "", references);
+            run = nxr::session::run_pipeline(subject, name, nxr::io::Json::parse(parameters), "", references, nxr::io::StoreOptions::from_json(nxr::io::Json::parse(store)), session);
           }
           nb::dict out;
           nb::list computed, found;
@@ -282,7 +286,7 @@ void bind_operations(nb::module_& m) {
           for (const auto& c : run.computed) computed.append(c);
           for (const auto& c : run.found) found.append(c);
           return nb::make_tuple(out, computed, found);
-        }, "subject"_a, "name"_a, "parameters"_a, "references"_a = std::vector<std::shared_ptr<cl::Subject>>{},
+        }, "subject"_a, "name"_a, "parameters"_a, "references"_a = std::vector<std::shared_ptr<cl::Subject>>{}, "store"_a = "null", nb::arg("session").none() = nb::none(),
         "a pipeline run on a subject: (its outputs by name, the steps computed, the steps found by derivation)");
   m.def("session_convolution_grid", [](const std::shared_ptr<cl::Manifold>& input, std::int64_t kernel, std::int64_t stride, std::int64_t pad, bool transpose,
                                        const std::string& name, const std::string& id) { return nxr::session::convolution_grid(input, kernel, stride, pad, transpose, name, id); },

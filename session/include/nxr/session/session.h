@@ -62,6 +62,7 @@
 #include "nxr/grids/selection.h"
 #include "nxr/session/grid_of.h"
 #include "nxr/session/navigation.h"
+#include "nxr/session/pipeline.h"
 
 namespace nxr::io::task { class Handle; }
 
@@ -173,6 +174,12 @@ class Session {
    *  sequencer adopts it under its id: Replica) or when it is stored. Refused: an object stored already, or of
    *  another class (std::invalid_argument). */
   void put_made(std::shared_ptr<io::classes::Instance> made);
+  /** AN OBJECT IN PLAY by its id (the objects in play and the made objects put here; nothing stored is read): where a pipeline run looks a step's outputs up
+   *  by their derived ids before the subject's store; null when none */
+  std::shared_ptr<io::classes::Instance> in_play(const std::string& id) const;
+  /** the derivations of the objects this session's pipeline runs made (run_pipeline given this session): what `store` keeps a held one with; released with the session */
+  Derivations& derivations() { return derivations_; }
+  const Derivations& derivations() const { return derivations_; }
   /** OPEN AN OBJECT FILE (nxr/io/classes/object_file.h), or every object file of a folder: each object made from its rows, its arrays read from the file
    *  at the first read, put here as a made object (what it relates to first), so a composition names it by id and check_fits and describe take it.
    *  Nothing is computed or read beyond each file's attributes. Returns the objects opened (what each relates to before it). */
@@ -293,6 +300,7 @@ class Session {
   std::int64_t sequence_ = 0;
   std::map<std::string, std::vector<std::int64_t>> arrays_;
   std::map<std::string, std::shared_ptr<io::classes::Instance>> made_objects_;   // made manifolds and fields put for storing, by id
+  Derivations derivations_;   // the derivations of what this session's pipeline runs made, by the made object's id
   std::map<std::string, std::int64_t> device_budgets_;
   std::map<std::string, Engine> engines_;   // this copy's engines, by device (set_engine)
   std::map<std::string, std::shared_ptr<io::classes::Node>> held_;   // stored objects with an array a replica holds on a device (Replica::hold), by id   // the device memory plan's budgets (bytes), by device

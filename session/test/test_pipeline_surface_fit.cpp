@@ -226,7 +226,7 @@ int main() {
     CHECK(again->field(first.names.at("gap_left")) != nullptr);
   }
   const nxr::session::PipelineRun second = nxr::session::run_pipeline(cl::Dataset::open(folder)->subject("S1"), "surface_fit", given);
-  CHECK(second.computed.empty() && second.found.size() == 11);
+  CHECK(second.computed.empty() && second.found.size() == 8);   // the steps that make what it gives back; the intermediates are recipes, not visited
   {   // 4. the stored derived surfaces answer `positions`, and the session's thickness reads them
     const auto again = cl::Dataset::open(folder)->subject("S1");
     for (const char* output : {"white_left_fit", "pial_left_fit"}) {

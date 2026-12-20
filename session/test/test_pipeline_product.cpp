@@ -161,9 +161,9 @@ outputs:
     const auto swapped = values_of<cd>(again->field(first.names.at("swapped")));
     CHECK(swapped.size() == static_cast<std::size_t>(n * n));
   }
-  // run again: every node found by its derivation
+  // run again: what it gives back found by its derivation, nothing computed
   const nxr::session::PipelineRun second = nxr::session::run_pipeline(cl::Dataset::open(folder)->subject("S1"), yaml.string(), Json::object());
-  CHECK(second.computed.empty() && second.found.size() == 5);
+  CHECK(second.computed.empty() && second.found.size() == 4);   // the steps that make what it gives back; the intermediates are recipes, not visited
   // the two nodes that read the factor's named edges run on a stored surface, which names its edges (#426): the distinct vertex pairs of its faces, tail the lower vertex
   for (const char* node : {"geometry.product_phase_current", "geometry.product_near_diagonal"}) {
     const fs::path edge_yaml = root / (std::string(node).substr(9) + ".yaml");
@@ -238,7 +238,7 @@ outputs:
     };
     definition(false);
     const auto first_later = nxr::session::run_pipeline(cl::Dataset::open(folder)->subject("S1"), later_yaml.string(), Json::object());
-    CHECK(first_later.computed.size() == 2 && first_later.names.count("spectrum") == 1);
+    CHECK(first_later.computed.size() == 1 && first_later.names.count("spectrum") == 1);   // the gain, given back by nothing, is not computed (lazily)
     definition(true);
     nxr::session::PipelineRun later;
     try { later = nxr::session::run_pipeline(cl::Dataset::open(folder)->subject("S1"), later_yaml.string(), Json::object()); }
@@ -248,6 +248,74 @@ outputs:
       const auto gained = values_of<cd>(cl::Dataset::open(folder)->subject("S1")->field(later.names.at("gained")));
       CHECK(gained.size() == static_cast<std::size_t>(n * n) && std::abs(gained[0] - cd(9 * 2.25, 0)) < 1e-9);   // 3 x 3 x |1.5|^2 on the first cell (0, 0)
     }
+  }
+  // THE STORE OPTION (store: subject | session | run; the default: the outputs to the subject, the intermediates held for the run). A two-step definition, cross-spectrum then
+  // gain, giving back the gain only: by default the gain is written and the spectrum it was made from kept as a RECIPE (rows and derivation, no array); a second run finds the
+  // gain and computes nothing; held for the run, nothing is written; the intermediates written, the spectrum is written; held in a session, the second run finds it in play
+  // and the session's store writes it with its derivation; the ids are the same whatever the option; a name the definition does not make, an object file and `session`
+  // without a session are refused
+  {
+    const fs::path option_yaml = root / "store_option.yaml";
+    std::ofstream(option_yaml) << "pipeline: store_option\nversion: 1\ndescription: a gain of a cross-spectrum\nscope: subject\ninputs:\n"
+                               << "  draws: {field: any, where: {name: draws}}\n  gain: {field: any, where: {name: $gain}}\nparameters:\n  gain: null\n"
+                               << "steps:\n  before:\n    - {node: geometry.product_cross_spectrum, in: {draws: draws}, out: [spectrum]}\n"
+                               << "    - {node: geometry.product_gain, in: {spectrum: spectrum, left_gain: gain, right_gain: gain}, out: [gained]}\n"
+                               << "outputs:\n  gained: {kind: field, name: \"option gained {gain}\"}\n";
+    const fs::path package = fs::path(folder) / "S1.nxr.zarr";
+    const auto state = [&](const std::string& id) {
+      auto store = nxr::io::ObjectStore::open(package / "store.sqlite", true);
+      const auto s = store.stored_state(id);
+      store.close();
+      return s ? nxr::io::text(*s) : std::string("absent");
+    };
+    for (const char* g : {"gain one", "gain two", "gain three", "gain four"}) {
+      const std::vector<double> values(static_cast<std::size_t>(n), 2.0);
+      add(g, "scalar", "float64", {n}, values.data(), values.size() * sizeof(double));
+    }
+    const auto run = [&](const char* gain, const Json& store, nxr::session::Session* session = nullptr) {
+      return nxr::session::run_pipeline(cl::Dataset::open(folder)->subject("S1"), option_yaml.string(), Json{{"gain", gain}}, "", {}, nxr::io::StoreOptions::from_json(store), session);
+    };
+    // 1. the default
+    const auto one = run("gain one", Json());
+    const std::string spectrum_id = [&] { for (const auto& e : one.stored) if (e["name"] == "store_option: spectrum") return e["id"].get<std::string>(); return std::string(); }();
+    CHECK(one.computed.size() == 2 && !spectrum_id.empty());
+    CHECK(state(one.outputs.at("gained")->id()) == "written" && state(spectrum_id) == "recipe");
+    CHECK(!fs::exists(package / "objects" / spectrum_id));   // a recipe: no array written
+    const auto one_again = run("gain one", Json());
+    CHECK(one_again.computed.empty() && one_again.found.size() == 1);
+    CHECK(one_again.outputs.at("gained")->id() == one.outputs.at("gained")->id());
+    // 2. held for the run: nothing written, the same ids
+    const auto two = run("gain two", Json{{"default", "run"}});
+    CHECK(two.computed.size() == 2 && state(two.outputs.at("gained")->id()) == "absent");
+    for (const auto& e : two.stored) CHECK(e["state"] == "held");
+    const auto two_written = run("gain two", Json());
+    CHECK(two_written.outputs.at("gained")->id() == two.outputs.at("gained")->id() && two_written.computed.size() == 2);
+    // 3. the intermediates written: the spectrum too
+    const auto three = run("gain three", Json{{"intermediates", "subject"}});
+    for (const auto& e : three.stored) CHECK(e["state"] == "written");
+    CHECK(three.stored.size() == 2);
+    // 4. held in a session: found in play by the next run of that session; the session's store writes it with its derivation, found then in the store
+    {
+      nxr::session::Session session;
+      CHECK(session.run("open_subject", {{"dataset", folder}, {"subject", "S1"}}).applied());
+      const auto four = run("gain four", Json{{"default", "session"}}, &session);   // the spectrum found (3 wrote it), the gain computed
+      const std::string id = four.outputs.at("gained")->id();
+      CHECK(four.computed.size() == 1 && state(id) == "absent" && session.in_play(id) != nullptr);
+      const auto four_again = run("gain four", Json{{"default", "session"}}, &session);
+      CHECK(four_again.computed.empty() && four_again.found.size() == 1 && four_again.outputs.at("gained")->id() == id);
+      const auto kept = session.run("store", {{"id", id}, {"name", "option gained gain four"}});
+      CHECK(kept.applied());
+      if (!kept.applied()) std::printf("  %s\n", kept.result.c_str());
+      CHECK(state(id) == "written");
+      CHECK(session.derivations().size() == 1);   // the gain: the spectrum was found (written by 3)
+    }
+    const auto four_later = run("gain four", Json());   // a new run, no session: found in the store
+    CHECK(four_later.computed.empty() && four_later.found.size() == 1);
+    // 5. refused before anything is computed
+    auto refused = [](auto&& f) { try { f(); } catch (const std::exception& e) { std::printf("  refused: %s\n", e.what()); return true; } return false; };
+    CHECK(refused([&] { run("gain one", Json{{"no_such", "run"}}); }));
+    CHECK(refused([&] { run("gain one", Json{{"gained", "file:/x.field.zarr"}}); }));
+    CHECK(refused([&] { run("gain one", Json{{"gained", "session"}}); }));
   }
   // SESSION::STORE of a made cross-spectrum: kept as its factored layout (draws), never dense; read back, its values the sum of the draws
   {
@@ -336,9 +404,9 @@ outputs:
     der.inputs["on"] = {on->id()};
     der.parameters = Json{{"scale", 2}};
     const auto held = cl::Field::made(on, cl::memory_source(std::vector<double>{1, 2, 3, 4, 5, 6, 7}, {7}), "held values", "scalar", "", nxr::io::made_id(der.id(), "values"));
-    nxr::session::remember_derivation(held->id(), der, "values");
     const auto plain = cl::Field::made(on, cl::memory_source(std::vector<double>{7, 6, 5, 4, 3, 2, 1}, {7}), "plain values");
     nxr::session::Session session;
+    session.derivations().remember(held->id(), der, "values");   // what a run given this session records; released with the session
     CHECK(session.run("open_subject", {{"dataset", folder}, {"subject", "S1"}}).applied());
     session.put_made(on);
     session.put_made(held);

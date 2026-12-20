@@ -129,8 +129,12 @@ def compose(outer, inner, name: str = "", id: str = ""):
     return _core.session_compose(outer, inner, name, id)
 
 
-def run_pipeline(subject, name: str, parameters: dict | None = None, references: list | None = None):
+def run_pipeline(subject, name: str, parameters: dict | None = None, references: list | None = None, store: dict | None = None, session=None):
     """A PIPELINE (a YAML definition of registered nodes) RUN BY THE SESSION on an open subject; `references` are the subjects opened by reference (a released model
-    package) the pipeline's `reference` inputs are found in. Returns (its outputs by name, the steps computed, the steps found by derivation)"""
-    out, computed, found = _core.session_run_pipeline(subject, name, json.dumps(parameters or {}), list(references or []))
+    package) the pipeline's `reference` inputs are found in. `store`: where each object goes ({"default": V, "intermediates": V, NAME: V}, V one of subject,
+    session, run; the default: the outputs to the subject, the intermediates held for the run). `session`: the Session whose objects in play are looked up first,
+    that holds what is stored `session` and records the run's derivations (a later `store` of a held output keeps its derivation).
+    Returns (its outputs by name, the steps computed, the steps found by derivation)"""
+    held_by = getattr(session, "_s", session)
+    out, computed, found = _core.session_run_pipeline(subject, name, json.dumps(parameters or {}), list(references or []), json.dumps(store), held_by)
     return dict(out), list(computed), list(found)

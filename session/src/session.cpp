@@ -395,6 +395,12 @@ std::shared_ptr<cl::Subject> Session::subject(const std::string& id_or_name) con
   return nullptr;
 }
 
+std::shared_ptr<cl::Instance> Session::in_play(const std::string& id) const {
+  if (const auto it = state_.objects.find(id); it != state_.objects.end()) return it->second;
+  if (const auto it = made_objects_.find(id); it != made_objects_.end()) return it->second;
+  return nullptr;
+}
+
 std::shared_ptr<cl::Instance> Session::object(const std::string& id) const {
   if (const auto it = state_.objects.find(id); it != state_.objects.end()) return it->second;
   if (const auto it = made_objects_.find(id); it != made_objects_.end()) return it->second;
@@ -1979,12 +1985,12 @@ void Session::store_made(const std::shared_ptr<cl::Instance>& made, const std::s
     catch (const io::Error& e) { if (e.code() != io::code::no_such_row) throw; }   // nothing of that name: nothing to replace
   }
   const Json carried = replace ? Json{{"replace", true}} : Json::object();   // what a field's manifold, stored first, is stored with
-  if (derivation_made(made->id())) {
+  if (derivations_.made(made->id())) {
     // MADE BY A PIPELINE AND HELD: kept with its derivation (and the derivations of what it names that a pipeline made), as the pipeline keeps its outputs,
     // so that a later run finds it by its derivation; a field's manifold stored first
     if (const auto f = std::dynamic_pointer_cast<cl::Field>(made))
       store_made(std::get<std::shared_ptr<cl::Manifold>>(f->relation("manifold")), subject, "", carried);
-    if (!following()) keep_made_with_derivation(subject, stored_as, made, "nxr-neuro session");
+    if (!following()) keep_made_with_derivation(subject, stored_as, made, "nxr-neuro session", derivations_);
     if (const auto m = std::dynamic_pointer_cast<cl::Manifold>(made)) subject->adopt(m);
     else if (const auto f = std::dynamic_pointer_cast<cl::Field>(made)) subject->adopt(f);
     else if (const auto o = std::dynamic_pointer_cast<cl::Operator>(made)) subject->adopt(o);

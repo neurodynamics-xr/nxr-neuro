@@ -122,9 +122,9 @@ int main() {
     const Json made = again->field(first.names.at("width"))->derivation();
     CHECK(made.value("operation", std::string()) == "L-ME20");
   }
-  // run again: every node found
+  // run again: what it gives back found, nothing computed
   const nxr::session::PipelineRun second = nxr::session::run_pipeline(cl::Dataset::open(folder)->subject("S1"), "sheet_detection", given);
-  CHECK(second.computed.empty() && second.found.size() == 10);
+  CHECK(second.computed.empty() && second.found.size() == 3);   // the steps that make what it gives back; the intermediates are recipes, not visited
   auto refused = [](auto&& f) { try { f(); } catch (const std::exception& e) { std::printf("  refused: %s\n", e.what()); return true; } return false; };
   CHECK(refused([&] { nxr::session::run_pipeline(cl::Dataset::open(folder)->subject("S1"), "sheet_detection", Json{{"volume", "t1 lattice"}, {"field", "t1"}, {"read_shape", Json::array({48, 48, 48})}, {"no_such", 1}}); }));
   CHECK(refused([&] { nxr::session::run_pipeline(cl::Dataset::open(folder)->subject("S1"), "sheet_detection", Json{{"volume", "t1 lattice"}, {"field", "t1"}, {"read_shape", Json::array({20, 48, 48})}}); }));
