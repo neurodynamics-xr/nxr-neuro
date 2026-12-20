@@ -102,6 +102,7 @@ class Bound {
   std::vector<std::int32_t> array_int32(const std::string& path) const;                         // a stored array by its store path (a kernel's channel list)
   std::vector<float> array_float(const std::string& path, std::vector<std::int64_t>* shape) const;   // (a kernel's matrix)
   std::vector<double> array_double(const std::string& path, std::vector<std::int64_t>* shape) const;   // (a covariance: precision follows the stored array)
+  bool array_is_float64(const std::string& path) const;   // the stored array's precision, from its metadata (no value read)
   /** what scale selection reads: every (space level, time level) pair's stored joint Selection, labelling, cell amplitude and baseline, found and checked (scale_inputs.h) */
   nxr::pipelines::ScaleInputs scale_inputs(const std::string& recording_id, const std::string& recording_name, const std::vector<int>& space_levels, const std::vector<int>& time_levels,
                                            const std::string& source, const std::optional<std::string>& surface) const;

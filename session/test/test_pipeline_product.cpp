@@ -268,7 +268,7 @@ outputs:
       store.close();
       return s ? nxr::io::text(*s) : std::string("absent");
     };
-    for (const char* g : {"gain one", "gain two", "gain three", "gain four"}) {
+    for (const char* g : {"gain one", "gain two", "gain three", "gain four", "gain five"}) {
       const std::vector<double> values(static_cast<std::size_t>(n), 2.0);
       add(g, "scalar", "float64", {n}, values.data(), values.size() * sizeof(double));
     }
@@ -333,7 +333,19 @@ outputs:
     // 5. refused before anything is computed
     auto refused = [](auto&& f) { try { f(); } catch (const std::exception& e) { std::printf("  refused: %s\n", e.what()); return true; } return false; };
     CHECK(refused([&] { run("gain one", Json{{"no_such", "run"}}); }));
-    CHECK(refused([&] { run("gain one", Json{{"gained", "file:/x.field.zarr"}}); }));
+    CHECK(refused([&] { run("gain one", Json{{"default", "file:/x.field.zarr"}}); }));   // a file holds one object: named, never a default
+    // 6. an OBJECT FILE: the output written by save_object at the path, not into the subject; read back with the same id and values
+    {
+      const fs::path file = root / "gain-five.field.zarr";
+      const auto three = run("gain five", Json{{"gained", "file:" + file.string()}});
+      bool in_file = false;
+      for (const auto& e : three.stored) in_file = in_file || (e["name"] == "gained" && e["state"] == "file");
+      CHECK(in_file && fs::exists(file / "zarr.json"));
+      CHECK(state(three.outputs.at("gained")->id()) == "absent");   // not into the subject
+      const auto back = std::dynamic_pointer_cast<cl::Field>(cl::open_object(file));
+      CHECK(back && back->id() == three.outputs.at("gained")->id());
+      if (back) CHECK(values_of<cd>(back) == values_of<cd>(three.outputs.at("gained")));
+    }
     CHECK(refused([&] { run("gain one", Json{{"gained", "session"}}); }));
   }
   // SESSION::STORE of a made cross-spectrum: kept as its factored layout (draws), never dense; read back, its values the sum of the draws

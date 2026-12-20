@@ -17,6 +17,7 @@
 #pragma once
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <map>
 #include <memory>
@@ -271,7 +272,20 @@ struct Array {
   bool is_single() const { return data.empty() && !single.empty(); }
   std::size_t size() const { return is_single() ? single.size() : data.size(); }
   double at(std::size_t i) const { return is_single() ? static_cast<double>(single[i]) : data[i]; }
-  std::vector<double> values() const { return is_single() ? std::vector<double>(single.begin(), single.end()) : data; }
+  std::vector<double> values() const {
+    if (deferred()) { Array copy = *this; copy.fill(); return copy.values(); }
+    return is_single() ? std::vector<double>(single.begin(), single.end()) : data;
+  }
+  /** AN ARRAY COPIED ONLY WHEN READ: a value a node already holds (the fused operator its preparation built) is handed with its shape and meta, and `fill_values` that
+   *  copies it into `data` or `single` (in the precision the node states) when a consumer reads it: a node reading it as input, or the runner writing it. Held for the run
+   *  only, it is never copied. */
+  std::shared_ptr<const std::function<void(Array&)>> fill_values;
+  bool deferred() const { return fill_values && data.empty() && single.empty(); }
+  Array& fill() {
+    if (deferred()) { const auto f = fill_values; (*f)(*this); }
+    fill_values.reset();
+    return *this;
+  }
 };
 using Blocks = std::map<std::string, Block>;
 using Arrays = std::map<std::string, Array>;

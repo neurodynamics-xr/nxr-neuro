@@ -23,6 +23,7 @@
 #include "nxr/pipelines/registry.h"
 #include "nxr/spectral_geometry/dirac.h"
 #include "nxr/io/classes/made_objects.h"
+#include "nxr/io/classes/object_file.h"
 #include "nxr/io/identity.h"
 #include "nxr/io/object_store.h"
 #include "nxr/io/task/commands.h"
@@ -590,7 +591,8 @@ PipelineRun run_pipeline(const std::shared_ptr<cl::Subject>& subject, const std:
     std::vector<std::pair<std::string, io::StoreOption>> given_options{{"default", store.outputs}, {"intermediates", store.intermediates}};
     for (const auto& [n, o] : store.by_name) given_options.emplace_back(n, o);
     for (const auto& [n, o] : given_options) {
-      if (o.target == io::StoreTarget::file) throw std::invalid_argument(d.name + ": the store option " + n + "=" + o.text() + ": the session's runner writes no object file yet (subject, session or run)");
+      if (o.target == io::StoreTarget::file && (n == "default" || n == "intermediates"))   // an object file holds one object: named, never a default for several
+        throw std::invalid_argument(d.name + ": the store option " + n + "=" + o.text() + ": an object file holds one object; name it (NAME=file:<path>)");
       if (o.target == io::StoreTarget::session && !session) throw std::invalid_argument(d.name + ": the store option " + n + "=session: no session is given to hold it (subject or run)");
     }
   }
@@ -920,15 +922,17 @@ PipelineRun run_pipeline(const std::shared_ptr<cl::Subject>& subject, const std:
     return true;
   };
   std::vector<std::pair<std::string, std::shared_ptr<cl::Instance>>> kept;   // what is kept, by its name in the definition (outputs, then what they name)
+  // written to the SUBJECT: what the option sends to the subject package (an object file is written after, by save_object, and needs nothing kept here)
+  const auto to_subject = [](const io::StoreOption& o) { return o.target == io::StoreTarget::subject; };
   for (const auto& [name, object] : outputs)
-    if (store.for_output(name).stored()) {
+    if (to_subject(store.for_output(name))) {
       keep_as(object->id(), io::StoredState::written);
       kept.emplace_back(name, object);
     }
   const auto own_state = [&](const std::string& id, io::StoredState at_least) {   // an object this run made, named by what is kept: its own option, never below what integrity asks
     const std::string& name = thing_of.at(id);
     const bool output = d.outputs.contains(name);
-    io::StoredState s = (output ? store.for_output(name) : store.for_intermediate(name)).stored() ? io::StoredState::written : io::StoredState::recipe;
+    io::StoredState s = to_subject(output ? store.for_output(name) : store.for_intermediate(name)) ? io::StoredState::written : io::StoredState::recipe;
     if (at_least == io::StoredState::written) s = io::StoredState::written;
     return s;
   };
@@ -949,7 +953,7 @@ PipelineRun run_pipeline(const std::shared_ptr<cl::Subject>& subject, const std:
         if (index == step_of.at(id) && other != id) {
           const std::string& name = thing_of.at(other);
           const bool named = store.by_name.count(name) > 0;
-          add(other, !named || store.by_name.at(name).stored() ? io::StoredState::written : io::StoredState::recipe);
+          add(other, !named || to_subject(store.by_name.at(name)) ? io::StoredState::written : io::StoredState::recipe);
         }
     const auto dv = derivation_of.find(id);
     if (dv == derivation_of.end()) continue;
@@ -994,9 +998,22 @@ PipelineRun run_pipeline(const std::shared_ptr<cl::Subject>& subject, const std:
   }
   for (const auto& [name, object] : outputs) {   // the outputs held: in the session's objects in play (`session`), or returned only (`run`)
     const io::StoreOption& option = store.for_output(name);
-    if (option.stored()) continue;
+    if (option.stored()) continue;   // written: to the subject (above) or to its object file (below)
     if (option.target == io::StoreTarget::session && !object->stored() && !session->in_play(object->id())) session->put_made(object);
     run.stored.push_back(Json{{"name", name}, {"id", object->id()}, {"state", "held"}, {"option", option.text()}});
+  }
+  // AN OBJECT FILE (`NAME=file:<path>`, an output or an intermediate by name): written by save_object at the path (its rows, its derivation's record among them, and its
+  // arrays; its manifolds embedded), never into the subject package; an intermediate the outputs did not need is made for it
+  for (const auto& [name, option] : store.by_name) {
+    if (option.target != io::StoreTarget::file) continue;
+    if (!things.count(name))
+      if (const auto m = maker.find(name); m != maker.end()) run_step(m->second);
+    const auto it = things.find(name);
+    if (it == things.end() || !it->second) throw std::invalid_argument(d.name + ": the store option " + name + "=" + option.text() + ": no step made '" + name + "'");
+    const auto node = std::dynamic_pointer_cast<cl::Node>(it->second);
+    if (!node) throw std::invalid_argument(d.name + ": the store option " + name + "=" + option.text() + ": '" + name + "' is not an object an object file holds");
+    io::classes::save_object(*node, option.path);
+    run.stored.push_back(Json{{"name", name}, {"id", it->second->id()}, {"state", "file"}, {"path", option.path}});
   }
   return run;
 }

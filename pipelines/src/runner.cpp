@@ -2018,7 +2018,7 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
     Json key, provenance;
     std::string name, kind, from_manifold_id, to_manifold_id, description, named;   // named: the name the definition gives it, by which the store option decides
     std::int64_t rows = 0, cols = 0;
-    std::vector<double> values;                                            // row-major
+    nxr::expression::Array* array = nullptr;                               // its values (row-major) in the run's data, copied only when it is written, in their own precision
   };
   std::vector<ComposedOperator> composed;
   for (const KeyedUse& ku : keyed_to_store) {
@@ -2032,16 +2032,15 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
       if (d.outputs.contains(v) && d.outputs[v].contains("operator_kind")) { keyed_kind = d.outputs[v]["operator_kind"].get<std::string>(); break; }
     for (const auto& [port, v] : n.out) {
       if (!data.count(v)) continue;
-      const nxr::expression::Array& a = data.at(v);
-      const std::vector<double> values = a.values();
-      if (a.comps != 1 || static_cast<std::int64_t>(values.size()) != a.rows * a.cols) { say(Json{{"stage", "store"}, {"node", n.spec->name}, {"part", port}, {"not_stored", "not a real matrix [rows x cols]"}}); continue; }
+      nxr::expression::Array& a = data.at(v);
+      if (a.comps != 1 || (!a.deferred() && static_cast<std::int64_t>(a.size()) != a.rows * a.cols)) { say(Json{{"stage", "store"}, {"node", n.spec->name}, {"part", port}, {"not_stored", "not a real matrix [rows x cols]"}}); continue; }
       Json meta = Json::object();
       for (const auto& [k, mv] : a.meta.items()) if (!mv.is_binary()) meta[k] = mv;
       ComposedOperator op;
       op.key = ku.key;
       op.key["part"] = port;
       op.rows = a.rows; op.cols = a.cols;
-      op.values = std::move(values);
+      op.array = &a;
       op.provenance = Json{{"node", n.spec->name}, {"part", port}, {"params", n.params}, {"meta", meta}};
       op.name = n.spec->name + " " + port;
       op.kind = keyed_kind;
@@ -2072,7 +2071,7 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
       op.description = made.value("description", std::string());
       op.named = v;
       op.rows = a.rows; op.cols = a.cols;
-      op.values = a.values();
+      op.array = &a;
       composed.push_back(std::move(op));
     }
   }
@@ -2300,7 +2299,8 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
     oo.producer["pipeline"] = d.name;
     oo.cache_key = op.key;
     oo.data.shape = {op.rows, op.cols};
-    oo.data.f64 = std::move(op.values);
+    nxr::expression::Array& values = op.array->fill();                     // the one copy, made now that it is written; the run's array is released by the move
+    if (values.is_single()) oo.data.f32 = std::move(values.single); else oo.data.f64 = std::move(values.data);
     unit.operator_(oo);
     stored.push_back(Json{{"output", oo.name}, {"kind", "operator"}, {"stored", true}, {"cache_key", op.key}});
   }

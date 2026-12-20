@@ -15,6 +15,7 @@
 #include "brain_helpers.h"
 #include "check.h"
 #include "store_at.h"
+#include "nxr/io/array_reader.h"
 #include "nxr/io/entities.h"
 #include "nxr/io/testing/probe.h"
 #include "nxr/signal/timefilterbank.h"
@@ -235,6 +236,22 @@ outputs:
     CHECK(held);
   }
   CHECK_EQ(fused_rows(), fused_before_r4);
+  // a WRITTEN fused operator is copied once, when written, in its inputs' precision: the kernels here are float32, so are their fused operators
+  for (const auto& r : nxr::io::testing::Probe(sub).rows("operator", {{"kind", nxr::io::V("fused kernel")}}))
+    CHECK(nxr::io::ArrayReader::open(sub.store(), nxr::io::text(r, "path")).dtype() == nxr::io::DType::Float32);
+  {
+    // an array copied only when read: its shape and meta are there, its values made by `fill` (as `values()` reads them), once
+    int copies = 0;
+    nxr::expression::Array held;
+    held.rows = 2; held.cols = 2;
+    held.fill_values = std::make_shared<const std::function<void(nxr::expression::Array&)>>([&copies](nxr::expression::Array& out) { ++copies; out.single = {1, 2, 3, 4}; });
+    CHECK(held.deferred() && held.size() == 0 && copies == 0);
+    CHECK(held.values() == std::vector<double>({1, 2, 3, 4}) && copies == 1 && held.deferred());   // a read of the values copies a copy; the held array stays uncopied
+    held.fill();
+    CHECK(!held.deferred() && held.is_single() && held.size() == 4 && copies == 2);
+    held.fill();
+    CHECK(copies == 2);
+  }
   // the phase current's DISCRETISATION is a named option of the form (default the vertex gradient): `intrinsic_edges` binds, in preparation, the intrinsic Delaunay complex of the
   // field's stored surface, and per block gives Im(z̄_tail z_tip) on its edges back at the vertices by sharp (= the direct computation); a scalar field and a free current's three
   // components (summed) alike; the halo kept is the caller's

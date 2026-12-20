@@ -72,8 +72,9 @@ struct PipelineRun {
  *  another pipeline: `recompute` (the default: the recipe is run, its inputs found the same way, and what it does and the bytes it makes are said in `recomputed`;
  *  the absent input made by its pipeline) or `refuse` (refused before any step is computed, naming the input, its recipe and the bytes it would make). Refused in
  *  both: a recipe whose operation no node of the session realises, or whose inputs are neither written nor recipes. */
-/** `store`: the caller's store options (a name the definition does not make is refused, naming the names it makes; `file:` is refused: the session runner writes no
- *  object file yet; `session` needs a session). `session`: the session whose objects in play are looked up (by derived id) and that holds what is stored `session`,
+/** `store`: the caller's store options (a name the definition does not make is refused, naming the names it makes; `NAME=file:<path>` writes that object, an output or
+ *  an intermediate, to an object file by save_object and not to the subject; `file:` as the default or the intermediates' option is refused: a file holds one object;
+ *  `session` needs a session). `session`: the session whose objects in play are looked up (by derived id) and that holds what is stored `session`,
  *  and whose derivations record what this run made; null: none (the run keeps its derivations for its own length). */
 PipelineRun run_pipeline(const std::shared_ptr<io::classes::Subject>& subject, const std::string& name_or_path,
                          const io::Json& parameters = io::Json::object(), const std::string& preset = "",
