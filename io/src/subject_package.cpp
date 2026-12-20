@@ -760,28 +760,34 @@ void on_row_change(void* written, sqlite3* db, int op, const char*, const char* 
       w.rows.emplace(table, reinterpret_cast<const char*>(sqlite3_value_text(v)));
   }
 }
-void keep_written_objects(DatasetWriter& w, const std::set<std::pair<std::string, std::string>>& rows) {
-  const fs::path file = w.root() / "store.sqlite";
+// the rows written since the last time into the package's object store (`root`/store.sqlite); the rows are taken (cleared) once the store has them. Nothing
+// while the package has no store yet (its creation): they wait for the next commit or the close
+void keep_written_objects(Database& db, const fs::path& root, std::set<std::pair<std::string, std::string>>& rows) {
+  const fs::path file = root / "store.sqlite";
   if (rows.empty() || !fs::exists(file)) return;
   std::set<std::string> live, gone;
   for (const auto& [table, id] : rows) {
     const std::string home = is_node_table(table) ? table : "selection";
-    (w.db().one("SELECT 1 FROM " + home + " WHERE id = ?", {V(id)}) ? live : gone).insert(id);
+    (db.one("SELECT 1 FROM " + home + " WHERE id = ?", {V(id)}) ? live : gone).insert(id);
   }
+  rows.clear();
   try {
     ObjectStore store = ObjectStore::open(file);
     if (!gone.empty()) forget_rows_56(store, gone);
-    if (!live.empty()) keep_mapped(store, map_rows_56(w.db(), w.root(), live, store), w.db());
+    if (!live.empty()) keep_mapped(store, map_rows_56(db, root, live, store), db);
     store.close();
   } catch (const std::exception& e) {   // the package's write stands; a store that could not follow is set aside, never left stale
     std::error_code ec;
-    fs::rename(file, w.root() / "store.sqlite.stale", ec);
-    std::cerr << "nxr-neuro: " << w.root().string() << ": the object store could not keep this write and was set aside as store.sqlite.stale "
+    fs::rename(file, root / "store.sqlite.stale", ec);
+    std::cerr << "nxr-neuro: " << root.string() << ": the object store could not keep this write and was set aside as store.sqlite.stale "
               << "(nxr-neuro migrate store makes it again): " << e.what() << "\n";
   }
 }
 
-std::function<void(DatasetWriter&)> close_hook(const Database& opened) {
+// THE OBJECT STORE FOLLOWS EACH WRITE AT ITS COMMIT (and what is left at the close): the rows a write changed reach the package's object store when the
+// write's transaction commits, so an object written by an open writer is an object of its store at once (an object file of a field on a manifold written
+// by the same writer). Rows only: the changed rows, read by their ids.
+std::function<void(DatasetWriter&)> close_hook(Database& opened, const fs::path& folder) {
   if (opened.read_only()) return [](DatasetWriter&) {};
   auto written = std::make_shared<Written>();
   for (const char* t : {"manifold", "field", "selection", "operator", "coordinate_system", "statistic", "selection_measurement", "selection_span", "selection_extent"}) {
@@ -791,10 +797,12 @@ std::function<void(DatasetWriter&)> close_hook(const Database& opened) {
   }
   written->id_column.emplace("statistic", 0);   // a package made before the table: the first statistic adds it (ensure_statistics), its id first
   sqlite3_preupdate_hook(static_cast<sqlite3*>(opened.handle()), &on_row_change, written.get());
+  opened.on_commit([written, folder](Database& db) { keep_written_objects(db, folder, written->rows); });
   return [written](DatasetWriter& w) {
     Database& db = w.db();
     sqlite3_preupdate_hook(static_cast<sqlite3*>(db.handle()), nullptr, nullptr);
-    keep_written_objects(w, written->rows);
+    db.on_commit(nullptr);
+    keep_written_objects(db, w.root(), written->rows);
     auto changed = std::make_shared<bool>(written->changed);
     const std::string cookie = std::to_string(schema_cookie(db));
     const auto seen = db.one("SELECT value FROM meta WHERE key = ?", {std::string(kClosedSchemaKey)});
@@ -852,7 +860,7 @@ DatasetWriter create_package(const fs::path& folder_in, const std::string& subje
   }
   Row dsrow = *db->read("dataset", text(home, "id"));
   const std::string prefix = opt.home_dataset + "/" + opt.subject.folder.value_or(subject_name + kPackageSuffix);
-  auto on_close = close_hook(*db);   // before the database is moved into the writer
+  auto on_close = close_hook(*db, folder);   // before the database is moved into the writer
   DatasetWriter w = DatasetWriter::over_package(std::move(*db), folder, std::move(dsrow), std::move(lock),
                                                 [&](Database& d) { return make_package_store(folder, d, prefix); }, std::move(on_close));
   try {
@@ -928,7 +936,7 @@ DatasetWriter open_package_writer(const fs::path& folder_in, const OpenOptions& 
     held.release();
     throw;
   }
-  auto on_close = close_hook(*db);   // before the database is moved into the writer
+  auto on_close = close_hook(*db, folder);   // before the database is moved into the writer
   DatasetWriter w = DatasetWriter::over_package(std::move(*db), folder, std::move(home), std::move(held),
                                                 [&](Database& d) { return make_package_store(folder, d, prefix); }, std::move(on_close));
   if (do_recover) {

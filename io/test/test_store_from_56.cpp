@@ -48,6 +48,13 @@ int main() {
     FieldSpec fv;
     fv.name = "arrows"; fv.path = "source/arrows"; fv.kind = "map"; fv.manifold_id = mid; fv.value_type = "vector3"; fv.data = view(arrows, {4, 3});
     sub.field(fv);
+    // a factored field (a cross-spectrum kept as its draws and weights, never as dense values): 2 draws, 2 bins, 4 cells, complex as float32 pairs
+    const std::vector<float> draws(2 * 2 * 4 * 2, 0.5f);
+    const std::vector<double> weights = {0.5, 2.0};
+    FieldSpec fc;
+    fc.name = "cross"; fc.path = "source/cross"; fc.kind = "cross-spectrum"; fc.manifold_id = mid; fc.value_type = "complex";
+    fc.factored = SparseArrays{{{"weights", view(weights, {2})}, {"draws", view(draws, {2, 2, 4, 2})}}};
+    sub.field(fc);
     sub.complete();
   }
   const fs::path pkg = root / "S.nxr.zarr";
@@ -92,6 +99,17 @@ int main() {
         thick->arrays[0]["path"] == "source/thickness");
   const ObjectRecord* arr = find("arrows");
   CHECK(arr && arr->type["value_structure"] == "vector_space" && arr->type["n_components"] == 3 && arr->arrays[0]["shape"] == Json::array({4, 3}));
+  // a factored field is carried with its parts: one array row a part, each of layout factored at the path the package's parts_json names
+  const ObjectRecord* cross = find("cross");
+  CHECK(cross && cross->cls == "field" && cross->arrays.size() == 2);
+  if (cross) {
+    for (const auto& a : cross->arrays) {
+      CHECK(a["layout"] == "factored");
+      CHECK(a["path"] == (a["part"] == "draws" ? "source/cross/draws" : "source/cross/weights"));
+      CHECK(a["part"] == "draws" ? a["shape"] == Json::array({2, 2, 4}) || a["shape"] == Json::array({2, 2, 4, 2}) : a["shape"] == Json::array({2}));
+    }
+    CHECK(cross->arrays[0]["part"] != cross->arrays[1]["part"]);
+  }
   // a converted object keeps its row's id: what a caller held before the conversion names the same object after it
   for (const char* table : {"manifold", "field"})
     for (const auto& r : db.all(std::string("SELECT id FROM ") + table + " WHERE name IN ('cortex', 'thickness', 'arrows')")) {

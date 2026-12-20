@@ -87,7 +87,7 @@ struct RunOptions {
    *  the samples by the runner: the chunk service reads them as recorded. What is handed (names and statuses) is in the cache key and the provenance. */
   nxr::io::Projectors projectors = nxr::io::Projectors::active;
   /** WHERE EACH OBJECT GOES (the store option, nxr/io/store_option.h), the caller's: the outputs to the subject and the intermediates held for the run by default (today's
-   *  behaviour), an output by name otherwise (`run`: computed and handed on, never written; this runner holds nothing in a session and writes no object file). Never in the
+   *  behaviour), an output by name otherwise (`run`: computed and handed on, never written; this runner holds nothing in a session; `file:<path>` writes one named, declared field or operator output to an object file). Never in the
    *  cache key, a derivation or an id: where an object is stored does not change what it is. */
   nxr::io::StoreOptions store;
   /** AN INPUT MADE FIRST (`made_by`) THAT THE SUBJECT DOES NOT HOLD: recompute (the default: its pipeline is run first, the recipe stated) or refuse (before anything is computed,

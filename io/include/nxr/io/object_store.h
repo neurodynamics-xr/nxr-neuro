@@ -83,6 +83,14 @@ struct KeptObject {
   std::string node;                        // the registered node that made it (the `made_by_node` table); empty: not recorded
 };
 
+// WHAT A KEPT OBJECT'S ARRAYS HOLD, in bytes, from its array rows (shape and data type), no array read: what a recipe would make (an unknown data type: 1 byte an element)
+std::int64_t kept_bytes(const KeptObject& kept);
+
+// A RECIPE BY NAME OR ID in a package's object store (`store_file`), in the subject's scope, of class `cls` (empty: any): what it is and how it is made again
+// (class, the node that made it, the operation, its code, inputs, parameters, the output, the bytes it would make); nullopt when the store is absent or
+// the name is no recipe there. Rows only: one name lookup and the object's rows.
+std::optional<std::string> recipe_named(const std::filesystem::path& store_file, const std::string& subject_id, const std::string& name_or_id, const std::string& cls = "");
+
 // the operations library shipped with nxr-neuro (io/schema/operations.csv): every operation as a general operator object, and its version
 // THE OPERATIONS LIBRARY: the code's declarations (abstract: no object id), one JSON a row {library_id, name, signature, form, family, toolbox,
 // linearity, maths, cell_form, spectral_form, tags}

@@ -1,6 +1,7 @@
 // nxr-pipelines — what a face asks (face.h). The command line's own calls (runner.h run, listing.h, io's catalogue and task API) made from a JSON
 // description of the arguments, so the Python wheel and the MATLAB binding hold no logic of their own.
 #include "nxr/io/subject_api.h"
+#include "nxr/io/object_store.h"
 #include "nxr/pipelines/face.h"
 
 #include <algorithm>
@@ -1260,6 +1261,11 @@ Stored read(const fs::path& dataset, const std::string& subject, const std::stri
         const std::string other = task::to_string(c);
         throw Error(code::no_such_row, "subject " + subject + " holds no " + rq.cls + " named '" + name + "': it is " + (std::string("aeiou").find(other.front()) != std::string::npos ? "an " : "a ") + other + " (read " + other + ")");
       }
+  // A STORED OBJECT KEPT AS A RECIPE (rows and derivation, no arrays): refused naming its recipe; the face computes nothing, the session's read makes it again
+  if (ds.is_package())
+    if (const auto recipe = io::recipe_named(ds.root() / "store.sqlite", sub.id(), name, rq.cls))
+      throw task::Refused("subject " + subject + ": '" + name + "' was not written: it is kept as a recipe (" + *recipe + "). The face reads stored arrays only: "
+                          "read it through the session (Session::object, Python Session.object), which makes it again from its recipe under the session's missing option");
   throw Error(code::no_such_row, "subject " + subject + " holds no " + (rq.cls.empty() ? std::string("statistic, field, operator, selection or manifold") : rq.cls) + " named '" + name + "'");
 }
 

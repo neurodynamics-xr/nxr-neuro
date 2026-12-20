@@ -19,6 +19,7 @@
 #include "nxr/io/task/commands.h"
 #include "nxr/io/task/handle.h"
 #include "nxr/io/classes/object_file.h"
+#include "nxr/pipelines/face.h"
 #include "nxr/session/pipeline.h"
 #include "nxr/session/session.h"
 
@@ -328,6 +329,18 @@ outputs:
       if (remade) remade_values = values_of<cd>(remade);
       CHECK(!remade_values.empty() && session.object(spectrum_id) == remade);   // held: the same object read again
       CHECK(state(spectrum_id) == "recipe" && !fs::exists(package / "objects" / spectrum_id));
+    }
+    // THE FACE'S READ OF A RECIPE is refused, naming its recipe and pointing to the session's read (a face computes nothing)
+    {
+      nxr::pipelines::face::ReadNodeRequest request;
+      request.dataset = folder;
+      request.subject = "S1";
+      request.name = "store_option: spectrum";
+      std::string refusal;
+      try { nxr::pipelines::face::read_field(request); } catch (const std::exception& e) { refusal = e.what(); }
+      std::printf("  face read of a recipe: %s\n", refusal.c_str());
+      CHECK(refusal.find("kept as a recipe") != std::string::npos && refusal.find("product_cross_spectrum") != std::string::npos &&
+            refusal.find("bytes") != std::string::npos && refusal.find("Session::object") != std::string::npos);
     }
     // 2. held for the run: nothing written, the same ids
     const auto two = run("gain two", Json{{"default", "run"}});

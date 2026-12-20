@@ -555,18 +555,10 @@ def test_deleting_a_manifold_and_a_subject_is_nxrs(tmp_path, fmt):
 
 
 # ── the schema ──────────────────────────────────────────────────────────────────────────────────────────────────
-def _without_statistic(sql: bytes) -> bytes:
-    """the schema without the statistic block (docs/specs/2026-11-13-statistics.md): proposed for the shared model, started in nxr-neuro (maintainers,
-    2026-11-13); until nxr adopts it the rest stays byte for byte, and sync_job's table list is compared without 'statistic'"""
-    a, b = sql.find("-- \u2500\u2500 statistic (begin".encode()), sql.find("-- \u2500\u2500 statistic (end)".encode())
-    if a >= 0 and b > a:
-        sql = sql[:a] + sql[sql.find(b"\n", b) + 1:].lstrip(b"\n")
-    return sql.replace(b"'field', 'operator', 'statistic'))", b"'field', 'operator'))")
-
-
-def test_the_embedded_schema_is_nxrs_byte_for_byte():
-    ours = (Path(__file__).parents[2] / "schema" / "model.sql").read_bytes()
-    theirs = (NXR / "src" / "nxr" / "io" / "model.sql").read_bytes()
-    assert _without_statistic(ours) == _without_statistic(theirs)
+def test_the_embedded_schema_is_the_one_the_binary_reports():
+    # What this guarded, a byte comparison with the Python package's copy of the schema, lost its meaning: that package is deprecated and the schema
+    # has moved on without it (statistics, factored fields, ...). What still matters here is that the binary embeds the schema file of this tree.
+    ours = (Path(__file__).parents[2] / "schema" / "model.sql").read_text(encoding="utf-8")
+    version = re.findall(r"^PRAGMA user_version = (\d+);", ours, re.M)[-1]
     p = run_io("--version")
-    assert "database schema 50" in p.stdout
+    assert f"database schema {version}" in p.stdout

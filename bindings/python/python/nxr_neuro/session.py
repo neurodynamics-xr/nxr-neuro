@@ -133,7 +133,18 @@ class Session:
         return self._s.subject(subject)
 
     def object(self, id: str):
+        """an object by id: in play, else a stored one of an open subject (None: neither). One kept as a RECIPE (rows and derivation, no arrays)
+        follows `missing`: made again from its derivation and held for the session's length, or refused naming its recipe and its bytes"""
         return self._s.object(id)
+
+    @property
+    def missing(self) -> str:
+        """what reading an object that was not written (kept as a recipe) does: "recompute" (the default) or "refuse" """
+        return self._s.missing
+
+    @missing.setter
+    def missing(self, missing: str) -> None:
+        self._s.missing = missing
 
     def value(self, id: str):
         return self._s.value(id)

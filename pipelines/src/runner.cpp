@@ -2183,6 +2183,10 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
       const Value& v = P.values.at(o);
       if (declared_pass(o, spec, v) != ps) continue;
       if (spec.value("kind", std::string()) == "recording") continue;     // written as the loop ran
+      if (const auto& option = opt.store.for_output(o); option.target == nxr::io::StoreTarget::file) {   // an object file: by save_object, nothing into the subject
+        stored.push_back(save_declared_file(sub, P, o, data.at(o), option.path, opt.replace));
+        continue;
+      }
       if (held(o)) { stored.push_back(held_entry(o)); continue; }
       if (const auto why = not_stored_matched(P, spec)) { stored.push_back(Json{{"output", o}, {"stored", false}, {"why", *why}}); continue; }
       if (is_declared(P, o) && made_none(o)) { stored.push_back(Json{{"output", o}, {"stored", false}, {"why", "its node made none (an optional output)"}}); continue; }
@@ -2412,7 +2416,7 @@ std::vector<Json> run(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, c
 
 namespace {
 // THE CALLER'S STORE OPTIONS checked against the definition before anything is read: every name one the definition makes (an output or a step's `out`); this runner holds
-// nothing in a session and writes no object file (subject or run only); a recording output is written as the loop streams it (subject only); what a stored output needs
+// nothing in a session; an object file (`NAME=file:<path>`) takes one named, declared field or operator output; a recording output is written as the loop streams it (subject only); what a stored output needs
 // on disk is stored with it: a manifold output or a selection output held for the run while another output is written is refused, naming both
 void check_store_options(const Definition& d, const nxr::io::StoreOptions& store) {
   if (store.is_default()) return;
@@ -2429,8 +2433,14 @@ void check_store_options(const Definition& d, const nxr::io::StoreOptions& store
   auto plain = [&](const std::string& what, const nxr::io::StoreOption& option) {
     if (option.target == nxr::io::StoreTarget::session)
       refuse("run " + d.name + ": --store " + what + "=session: a run of this runner holds nothing in a session (subject or run; the session's own runner holds objects in play)");
-    if (option.target == nxr::io::StoreTarget::file)
-      refuse("run " + d.name + ": --store " + what + "=" + option.text() + ": this runner writes no object file yet (subject or run)");
+    if (option.target != nxr::io::StoreTarget::file) return;
+    // AN OBJECT FILE holds one object: a named output, declared as a field or an operator (made on the subject package's manifolds and written by save_object)
+    if (!d.outputs.contains(what))
+      refuse("run " + d.name + ": --store " + what + "=" + option.text() + ": an object file holds one object; name a field or operator output (NAME=file:<path>)");
+    const Json& spec = d.outputs[what];
+    const std::string kind = spec.value("kind", std::string());
+    if (!is_declared(spec) || (kind != "field" && kind != "operator"))
+      refuse("run " + d.name + ": --store " + what + "=" + option.text() + ": this runner writes an object file of a declared field or operator output only (" + what + " is a " + kind + ")");
   };
   // this runner writes its outputs only: an intermediate asked written is refused (its outputs are what it writes; the session's runner keeps intermediates)
   if (store.intermediates.stored()) refuse("run " + d.name + ": --store-intermediates " + store.intermediates.text() + ": this runner writes its outputs only (run)");
@@ -2440,9 +2450,10 @@ void check_store_options(const Definition& d, const nxr::io::StoreOptions& store
   plain("intermediates", store.intermediates);
   for (const auto& [n, option] : store.by_name) plain(n, option);
   bool any_written = false;
-  for (const auto& [o, _] : d.outputs.items()) any_written = any_written || store.for_output(o).stored();
+  for (const auto& [o, _] : d.outputs.items()) any_written = any_written || store.for_output(o).target == nxr::io::StoreTarget::subject;   // into the subject (an object file embeds its manifolds)
   for (const auto& [o, spec] : d.outputs.items()) {
-    if (store.for_output(o).stored()) continue;
+    if (store.for_output(o).target == nxr::io::StoreTarget::subject) continue;
+    if (store.for_output(o).target == nxr::io::StoreTarget::file) continue;   // checked above
     const std::string kind = spec.value("kind", std::string());
     if (kind == "recording") refuse("run " + d.name + ": --store " + o + "=run: a recording output is written as the chunk loop streams it (subject only)");
     if (!any_written) continue;
