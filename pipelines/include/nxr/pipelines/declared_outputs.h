@@ -41,5 +41,9 @@ Json maker_key(const Plan& P, const std::string& output);
 using MadeIds = std::map<std::string, std::string>;
 /** writes one declared output through the unit; `span` is the run's span record (null: none); returns the report entry {output, kind, name, path, id, ...} */
 Json store_declared(task::Unit& unit, nxr::io::SubjectWriter& sub, const Plan& P, const std::string& output, nxr::expression::Array& data, const Json& span, MadeIds& made, bool replace, bool& replaced);
+/** writes one declared field or operator to an OBJECT FILE at `path` (the store option NAME=file:<path>) by save_object, on the subject package's stored manifolds, nothing into the
+ *  subject; refuses (invalid_argument) what an object file of this runner does not take (another kind, a product, a sparse field, the glued cortex, a manifold this run makes, a
+ *  one-database dataset); returns the report entry {output, kind, stored, file, id} */
+Json save_declared_file(nxr::io::SubjectWriter& sub, const Plan& P, const std::string& output, nxr::expression::Array& data, const std::string& path, bool replace);
 
 }  // namespace nxr::pipelines::expression

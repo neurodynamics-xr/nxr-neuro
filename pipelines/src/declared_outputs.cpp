@@ -16,6 +16,8 @@
 #include "nxr/pipelines/bound.h"
 #include "nxr/expression/node.h"
 #include "nxr/expression/type_json.h"
+#include "nxr/io/classes/classes.h"
+#include "nxr/io/classes/object_file.h"
 
 namespace nxr::pipelines::expression {
 
@@ -1359,6 +1361,54 @@ Json store_declared(task::Unit& unit, nxr::io::SubjectWriter& sub, const Plan& P
   report["id"] = unit.statistic(st); report["path"] = path;
   made[o] = report["id"].get<std::string>();
   return report;
+}
+
+// AN OBJECT FILE (`NAME=file:<path>`): a declared field or operator made as an object of the subject (on the manifolds it names, which are stored before this run) and written by
+// save_object at the path, its manifolds embedded; nothing of it goes into the subject. Refused: another kind, a product, a sparse (COO) field, a field with no array, a field on the
+// glued cortex (stored restricted back), an end that is a manifold this run makes, a typed operator's axes, and a dataset that is one database (its rows are in no object store)
+Json save_declared_file(nxr::io::SubjectWriter& sub, const Plan& P, const std::string& o, ng::Array& a, const std::string& path, bool replace) {
+  const Json& spec = P.definition.outputs[o];
+  const std::string k = kind_of(spec), why = "the store option " + o + "=file:" + path + ": ";
+  if (k != "field" && k != "operator") bad(o, why + "an object file takes a declared field or operator, not a " + k);
+  const Json& d = describe_of(a, o);
+  auto end = [&](const char* key) {
+    const std::string ref = spec.value(key, std::string());
+    if (P.definition.outputs.contains(ref)) bad(o, why + "its " + std::string(key) + " is " + ref + ", a manifold this run makes (an object file names manifolds stored before the run)");
+    return link_of(P, spec, key, nullptr, o);
+  };
+  if (!sub.dataset().is_package()) bad(o, why + "an object file is made on a subject package's manifolds; this dataset is one database (its rows are in no object store)");
+  if (!std::filesystem::exists(sub.dataset().root() / "store.sqlite")) bad(o, why + "the subject package has no object store, which an object file's rows come from (nxr-neuro migrate store makes it)");
+  const auto dataset = nxr::io::classes::Dataset::open(sub.dataset().root());
+  const auto subject = dataset->subject(sub.name());
+  auto manifold = [&](const std::string& id) {
+    const auto m = subject->manifold(id);
+    if (!m) bad(o, why + "the manifold " + id + " is not among the subject's");
+    return m;
+  };
+  a.fill();
+  const std::vector<std::int64_t> shape = shape_of(a, d);
+  std::shared_ptr<const nxr::io::classes::ArraySource> values = a.is_single() ? nxr::io::classes::memory_source(a.single, shape) : nxr::io::classes::memory_source(a.data, shape);
+  std::shared_ptr<nxr::io::classes::Node> object;
+  if (k == "field") {
+    if (spec.contains("on") && spec["on"].is_string() && !product_factors(spec["on"].get<std::string>()).empty()) bad(o, why + "a field on a product is not written to an object file by this runner");
+    if (a.meta.value("form", std::string()) == "coo") bad(o, why + "a sparse (COO) field is not written to an object file by this runner");
+    if (d.value("no_array", false)) bad(o, why + "a field with no array (its values are its measurements) has nothing to write");
+    const std::string mid = spec.contains("on") ? end("on") : P.values.at(o).manifolds.at(0);
+    if (Bound(sub, nullptr).glue_of(mid)) bad(o, why + "a field on the glued cortex is stored restricted back to the original surface; not written to an object file");
+    std::string unit = d.contains("unit") && d["unit"].is_string() ? d["unit"].get<std::string>() : spec.value("unit", std::string());
+    const int rank = d.contains("cell") && d["cell"].is_string() ? std::stoi(d["cell"].get<std::string>()) : 0;
+    object = nxr::io::classes::Field::made(manifold(mid), values, declared_name(P, o), d.value("value_type", P.values.at(o).value_type), unit, "", rank);
+  } else {
+    if (typed_axes_of(P, o)) bad(o, why + "a typed operator (its axes stored as links) is not written to an object file by this runner");
+    if (d.contains("analytic")) bad(o, why + "an analytic operator has no values to write");
+    const auto from = manifold(end("from")), to = manifold(end("to"));
+    object = nxr::io::classes::Operator::made(from, to, values, declared_name(P, o), d.value("from_cell", std::string("0")), d.value("to_cell", std::string("0")),
+                                              d.value("to_value_type", std::string("scalar")), "", d.value("producer", Json::object()));
+  }
+  nxr::io::classes::SaveOptions so;
+  so.replace = replace;
+  nxr::io::classes::save_object(*object, path, so);
+  return Json{{"output", o}, {"kind", k}, {"stored", true}, {"file", path}, {"id", object->id()}};
 }
 
 }  // namespace nxr::pipelines::expression

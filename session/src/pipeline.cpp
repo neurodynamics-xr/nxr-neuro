@@ -691,7 +691,7 @@ PipelineRun run_pipeline(const std::shared_ptr<cl::Subject>& subject, const std:
     if (!realisations().count(u.step))
       throw std::invalid_argument(d.name + ": the step '" + u.step + "' is not yet an operation the session runs (the runner runs this pipeline)");
 
-  // THE CALLER'S STORE OPTIONS, checked before anything is read: every name one the definition makes; no object file yet; `session` only with a session
+  // THE CALLER'S STORE OPTIONS, checked before anything is read: every name one the definition makes; an object file only by name; `session` only with a session
   {
     std::vector<std::string> made;
     for (const auto& [o, _] : d.outputs.items()) made.push_back(o);

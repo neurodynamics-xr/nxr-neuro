@@ -126,7 +126,7 @@ add_library(nxr_pipelines
   src/selection_bridge.cpp
 )
 target_include_directories(nxr_pipelines PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
-target_link_libraries(nxr_pipelines PUBLIC nxr_io nxr_compute nxr_meeg nxr_expression)
+target_link_libraries(nxr_pipelines PUBLIC nxr_io nxr_io_classes nxr_compute nxr_meeg nxr_expression)   # nxr_io_classes: an output written to an object file (save_object)
 target_compile_definitions(nxr_pipelines PUBLIC NXR_COMPUTE_VERSION="${NXR_COMPUTE_VERSION}" NXR_NEURO_VERSION="${PROJECT_VERSION}")
 if(MSVC)
   target_compile_options(nxr_pipelines PRIVATE /W4)
