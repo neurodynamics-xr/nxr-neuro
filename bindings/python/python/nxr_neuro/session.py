@@ -385,6 +385,23 @@ class Session:
         and `betti` (integers) and `residual` (the largest entry of d d)"""
         return self.do("product_complex", factors=[_id(f) for f in factors])
 
+    def cross_spectrum_band(self, spectrum, *, bin: int | None = None, gains=None, shape: str | None = None, parameters: dict | None = None) -> dict:
+        """A BIN OR A BAND OF A CROSS-SPECTRUM ON M x M x F (L-E15, a weighting of the bins), held as its draws: sum_f g(f)^2 C(f), a cross-spectrum on M x M, still held as draws.
+        The band is exactly one of `bin` (a bin's index), `gains` (g(f), one a bin) or `shape` with `parameters` (a shape of the gain library at each bin's frequency); no default.
+        Only the band's bins are read from the draws. `made`: `band`"""
+        given = [k for k, v in (("bin", bin), ("gains", gains), ("shape", shape)) if v is not None]
+        if len(given) != 1:
+            raise ValueError("cross_spectrum_band: the band is exactly one of `bin`, `gains` or `shape`")
+        arguments = {"spectrum": _id(spectrum)}
+        if bin is not None:
+            arguments["bin"] = int(bin)
+        elif gains is not None:
+            arguments["gains"] = [float(g) for g in gains]
+        else:
+            arguments["shape"] = str(shape)
+            arguments["parameters"] = {k: float(v) for k, v in (parameters or {}).items()}
+        return self.do("cross_spectrum_band", **arguments)
+
     def sheet_position(self, even, odd_0, odd_1, odd_2, noise_volume, members, *, noise_sigma: float, noise_multiple: float, regularisation: float, energy_tie_break: float,
                        structure_sigma: float, suppression_step: float, congruency_threshold: float) -> dict:
         """WHERE A THIN DARK SHEET LIES (L-S13, a proposal for the library), made in the session from a bank's order-1 read (`even`, `odd_0..2`) of the `members` (the bank's, one level each;

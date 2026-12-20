@@ -316,6 +316,9 @@ export declare class Session {
   product_laplacian(spectrum: Field | string, eigenvalues: Field | string): Applied;
   /** the product complex of points, line and surface manifolds, assembled for small products (L-M40); `arguments.made`: degrees, cells, betti, residual */
   product_complex(factors: Array<Manifold | string>): Applied;
+  /** a bin or a band of a cross-spectrum on M x M x F, sum_f g(f)^2 C(f), read from its draws (L-E15, a weighting of the bins): exactly one of `bin`, `gains` (one a bin) or
+   *  `shape` with `parameters` (a shape of the gain library at each bin's frequency); `arguments.made`: band */
+  cross_spectrum_band(spectrum: Field | string, band: { bin: number } | { gains: number[] } | { shape: string; parameters?: Record<string, number> }): Applied;
   sheet_position(even: Field | string, odd_0: Field | string, odd_1: Field | string, odd_2: Field | string, noise_volume: Manifold | string, members: Array<{ shape: string; parameters?: Record<string, number>; multiplier: number }>,
                  numbers: { noise_sigma: number; noise_multiple: number; regularisation: number; energy_tie_break: number; structure_sigma: number; suppression_step: number; congruency_threshold: number }): Applied;
   sheet_width(position: Field | string, normal_0: Field | string, normal_1: Field | string, normal_2: Field | string, largest: Field | string, lowpass: Field | string,

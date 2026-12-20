@@ -38,7 +38,11 @@ class FactoredSource : public io::classes::ArraySource {
  *  with the reason for parts that do not fit */
 std::shared_ptr<const geometry::product::ProductField> factored_field_of(const io::classes::ArraySource& values);
 
-/** whether `name` is a product make: cross_spectrum, product_swap, diagonal_pullback, phase_current */
+/** THE BYTES cross_spectrum_band has read from the draws (and weights) of the spectra it was given, since the program started: a band reads only its bins' draws,
+ *  T x (its bins) x n values and the T weights, never the whole part */
+std::int64_t cross_spectrum_band_bytes_read();
+
+/** whether `name` is a product make: cross_spectrum, product_swap, diagonal_pullback, phase_current, near_diagonal, product_gain, product_laplacian, product_complex, cross_spectrum_band */
 bool is_product_make(const std::string& name);
 /** every make of this file, by name (the check that the type schema lists them all) */
 std::vector<std::string> product_make_names();

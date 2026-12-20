@@ -2,6 +2,7 @@
 #include "makes_product.h"
 
 #include <algorithm>
+#include <atomic>
 #include <complex>
 #include <cstring>
 #include <stdexcept>
@@ -11,6 +12,7 @@
 #include "nxr/geometry/surface_arrays.h"
 #include "nxr/io/classes/made_objects.h"
 #include "nxr/io/identity.h"
+#include "nxr/signal/shapes.h"
 
 namespace nxr::session::makes {
 
@@ -29,6 +31,7 @@ const char* kNear = "near_diagonal";
 const char* kGain = "product_gain";
 const char* kLaplacian = "product_laplacian";
 const char* kComplex = "product_complex";
+const char* kBand = "cross_spectrum_band";
 
 [[noreturn]] void refuse(const std::string& operation, const std::string& why) { throw std::invalid_argument(operation + ": " + why); }
 
@@ -252,10 +255,10 @@ std::vector<std::pair<std::string, std::shared_ptr<const io::classes::ArraySourc
 }
 
 bool is_product_make(const std::string& name) {
-  return name == kCross || name == kSwap || name == kDiagonal || name == kCurrent || name == kNear || name == kGain || name == kLaplacian || name == kComplex;
+  return name == kCross || name == kSwap || name == kDiagonal || name == kCurrent || name == kNear || name == kGain || name == kLaplacian || name == kComplex || name == kBand;
 }
 
-std::vector<std::string> product_make_names() { return {kCross, kSwap, kDiagonal, kCurrent, kNear, kGain, kLaplacian, kComplex}; }
+std::vector<std::string> product_make_names() { return {kCross, kSwap, kDiagonal, kCurrent, kNear, kGain, kLaplacian, kComplex, kBand}; }
 
 std::string product_library_row(const std::string& name) {
   if (name == kCross) return "L-M40";
@@ -266,6 +269,7 @@ std::string product_library_row(const std::string& name) {
   if (name == kGain) return "L-E15";
   if (name == kLaplacian) return "L-E13";
   if (name == kComplex) return "L-M40";
+  if (name == kBand) return "L-E15";   // the row reduceRest realises (library.csv): a weighting of the rest factor's cells, read on the draws
   throw std::invalid_argument(name + " is no product make");
 }
 
@@ -278,6 +282,7 @@ std::vector<std::string> product_roles(const std::string& name, const Json&) {
   if (name == kGain) return {"gained"};
   if (name == kLaplacian) return {"laplacian"};
   if (name == kComplex) return {"degrees", "cells", "betti", "residual"};
+  if (name == kBand) return {"band"};
   return {};
 }
 
@@ -295,6 +300,34 @@ std::vector<std::string> factor_ids_of(const Json& a) {
   }
   return ids;
 }
+// cross_spectrum_band: the band as stated, exactly one of `bin` (a whole number), `gains` (one number a bin) or `shape` (with its `parameters`), stated back
+Json band_parameters(const Json& a) {
+  const int given = int(a.contains("bin")) + int(a.contains("gains")) + int(a.contains("shape"));
+  if (given != 1) refuse(kBand, "the band is exactly one of `bin` (a bin's index), `gains` (one gain a bin) or `shape` (a shape of the gain library, with its `parameters`): it has no default");
+  if (a.contains("bin")) {
+    if (!a["bin"].is_number_integer() || a["bin"].get<std::int64_t>() < 0) refuse(kBand, "`bin` is a whole number of at least 0");
+    return Json{{"bin", a["bin"].get<std::int64_t>()}};
+  }
+  if (a.contains("gains")) {
+    if (!a["gains"].is_array() || a["gains"].empty()) refuse(kBand, "`gains` is a list of numbers, one a bin");
+    Json gains = Json::array();
+    for (const auto& g : a["gains"]) {
+      if (!g.is_number()) refuse(kBand, "`gains` holds numbers");
+      gains.push_back(g.get<double>());
+    }
+    return Json{{"gains", gains}};
+  }
+  if (!a["shape"].is_string()) refuse(kBand, "`shape` names a shape of the gain library (a real shape of the frequency)");
+  Json parameters = Json::object();
+  if (a.contains("parameters")) {
+    if (!a["parameters"].is_object()) refuse(kBand, "`parameters` are named numbers");
+    for (const auto& [key, value] : a["parameters"].items()) {
+      if (!value.is_number()) refuse(kBand, "the parameter '" + key + "' of the shape '" + a["shape"].get<std::string>() + "' is a number");
+      parameters[key] = value.get<double>();
+    }
+  }
+  return Json{{"shape", a["shape"].get<std::string>()}, {"parameters", parameters}};
+}
 }  // namespace
 
 Json product_ids(const std::string& name, const Json& a) {
@@ -305,6 +338,7 @@ Json product_ids(const std::string& name, const Json& a) {
   else if (name == kNear) from_inputs = derived(name, a, {"spectrum"}, Json{{"rings", rings_of(a)}});
   else if (name == kGain) from_inputs = derived(name, a, {"spectrum", "left_gain", "right_gain"});
   else if (name == kLaplacian) from_inputs = derived(name, a, {"spectrum", "eigenvalues"});
+  else if (name == kBand) from_inputs = derived(name, a, {"spectrum"}, band_parameters(a));
   else if (name == kComplex) {
     io::Inputs inputs;
     inputs["factors"] = factor_ids_of(a);
@@ -539,6 +573,120 @@ Made complex_make(const Object& object, const Json& a) {
   return made;
 }
 
+// ── cross_spectrum_band (L-E15, as reduceRest realises it): a bin or a band of a cross-spectrum on M x M x F (one a frequency bin, held as its draws [T x F x n]), a cross-spectrum on
+// M x M: C_g(x, y) = sum_f g(f)^2 C(x, y, f) = sum_t sum_f w_t g(f)^2 z_t(x, f) conj z_t(y, f). Only the band's bins are read from the draws, by region (one region a run of bins with a
+// gain), never the whole part and never a dense K x K x F; the result stays factored (its draws: T times the band's bins). The band: `bin` (gain 1 there), `gains` (g(f), one a bin) or
+// `shape` with its `parameters` (a shape of the gain library at each bin's frequency, the line's origin + f spacing)
+static std::atomic<std::int64_t> band_bytes_read{0};
+
+std::int64_t cross_spectrum_band_bytes_read() { return band_bytes_read.load(); }
+
+Made band_make(const Object& object, const Json& a) {
+  const Json ids = product_ids(kBand, a), parameters = band_parameters(a);
+  const auto spectrum = field_of(object(text_of(a, "spectrum", kBand)), kBand, "spectrum");
+  const auto on = manifold_under(spectrum);
+  if (!on || !on->made_by()) refuse(kBand, "`spectrum` (" + spectrum->name() + ") is not a field on a product");
+  const auto factors = cl::factor(on);
+  if (factors.size() != 3 || factors[0]->id() != factors[1]->id()) refuse(kBand, "`spectrum` (" + spectrum->name() + ") is not on M x M x F, one cross-spectrum a frequency bin");
+  const auto& factor = factors[0];
+  const auto& line = factors[2];
+  const auto values = spectrum->array("values");
+  std::shared_ptr<const cl::ArraySource> draws, right, weights;
+  if (values)
+    for (const auto& [part, source] : values->parts()) {
+      if (part == "draws") draws = source;
+      else if (part == "right_draws") right = source;
+      else if (part == "weights") weights = source;
+    }
+  if (!draws) refuse(kBand, "`spectrum` (" + spectrum->name() + ") is not held as its draws (a factored layout): its bins are read from the draws");
+  auto shape = draws->shape();
+  const std::string dt = draws->dtype();
+  const bool parts_axis = (dt == "float64" || dt == "float32") && shape.size() == 4 && shape.back() == 2;
+  const bool wide = dt == "complex128" || dt == "float64";
+  if (parts_axis) shape.pop_back();
+  if (shape.size() != 3 || !(wide || dt == "complex64" || dt == "float32")) refuse(kBand, "the draws of `spectrum` are not [chunks x bins x cells] complex");
+  const std::int64_t chunks = shape[0], bins = shape[1], n = shape[2];
+  if (right && right->shape() != draws->shape()) refuse(kBand, "the right draws of `spectrum` have another shape than its draws");
+
+  // THE GAINS g(f), one a bin
+  std::vector<double> g(static_cast<std::size_t>(bins), 0.0);
+  if (parameters.contains("bin")) {
+    const std::int64_t b = parameters["bin"].get<std::int64_t>();
+    if (b >= bins) refuse(kBand, "`bin` " + std::to_string(b) + " is outside the " + std::to_string(bins) + " bins of the spectrum");
+    g[static_cast<std::size_t>(b)] = 1.0;
+  } else if (parameters.contains("gains")) {
+    if (static_cast<std::int64_t>(parameters["gains"].size()) != bins) refuse(kBand, "`gains` holds " + std::to_string(parameters["gains"].size()) + " numbers for " + std::to_string(bins) + " bins");
+    for (std::int64_t f = 0; f < bins; ++f) g[static_cast<std::size_t>(f)] = parameters["gains"][static_cast<std::size_t>(f)].get<double>();
+  } else {
+    const Json origin = line->property("origin"), spacing = line->property("spacing");
+    if (!spacing.is_number()) refuse(kBand, "the frequency line '" + line->name() + "' states no spacing: a shape is read at each bin's frequency");
+    nxr::spectral::shapes::Parameters p;
+    for (const auto& [key, value] : parameters["parameters"].items()) p[key] = value.get<double>();
+    std::function<double(double)> gain;
+    try { gain = nxr::spectral::shapes::gainOf(parameters["shape"].get<std::string>(), p); } catch (const std::invalid_argument& e) { refuse(kBand, e.what()); }
+    const double o = origin.is_number() ? origin.get<double>() : 0.0, h = spacing.get<double>();
+    for (std::int64_t f = 0; f < bins; ++f) g[static_cast<std::size_t>(f)] = gain(o + h * static_cast<double>(f));
+  }
+  // the band's bins: runs of bins with a gain, each read as one region of the draws
+  std::vector<std::pair<std::int64_t, std::int64_t>> runs;
+  for (std::int64_t f = 0; f < bins; ++f)
+    if (g[static_cast<std::size_t>(f)] != 0.0) {
+      if (!runs.empty() && runs.back().second == f) runs.back().second = f + 1;
+      else runs.emplace_back(f, f + 1);
+    }
+  if (runs.empty()) refuse(kBand, "the band has no gain on any bin of the spectrum");
+  std::vector<std::int64_t> kept;
+  for (const auto& [f0, f1] : runs)
+    for (std::int64_t f = f0; f < f1; ++f) kept.push_back(f);
+  const std::int64_t width = static_cast<std::int64_t>(kept.size());
+  // columns: draw t of kept bin k at t width + k, its rest cell k
+  const auto columns_of = [&](const cl::ArraySource& part) {
+    MatrixXcd out(n, chunks * width);
+    std::int64_t k0 = 0;
+    for (const auto& [f0, f1] : runs) {
+      std::vector<std::int64_t> start{0, f0, 0}, stop{chunks, f1, n};
+      if (parts_axis) { start.push_back(0); stop.push_back(2); }
+      const auto bytes = part.read(start, stop);
+      band_bytes_read += static_cast<std::int64_t>(bytes.size());
+      const std::int64_t span = f1 - f0;
+      for (std::int64_t t = 0; t < chunks; ++t)
+        for (std::int64_t b = 0; b < span; ++b)
+          for (std::int64_t x = 0; x < n; ++x) {
+            const std::size_t at = static_cast<std::size_t>((t * span + b) * n + x);
+            std::complex<double> v;
+            if (wide) std::memcpy(&v, bytes.data() + 16 * at, 16);
+            else { std::complex<float> c; std::memcpy(&c, bytes.data() + 8 * at, 8); v = std::complex<double>(c); }
+            out(x, t * width + k0 + b) = v;
+          }
+      k0 += span;
+    }
+    return out;
+  };
+  MatrixXcd left = columns_of(*draws), r;
+  if (right) r = columns_of(*right);
+  Eigen::VectorXd w = Eigen::VectorXd::Ones(chunks * width);
+  if (weights) {
+    if (weights->shape() != std::vector<std::int64_t>{chunks} || weights->dtype() != "float64") refuse(kBand, "the weights of `spectrum` are float64, one a chunk");
+    const auto bytes = weights->read();
+    band_bytes_read += static_cast<std::int64_t>(bytes.size());
+    std::vector<double> per_chunk(static_cast<std::size_t>(chunks));
+    std::memcpy(per_chunk.data(), bytes.data(), bytes.size());
+    for (std::int64_t t = 0; t < chunks; ++t) w.segment(t * width, width).setConstant(per_chunk[static_cast<std::size_t>(t)]);
+  }
+  std::vector<std::int64_t> rest_of(static_cast<std::size_t>(chunks * width));
+  for (std::int64_t c = 0; c < chunks * width; ++c) rest_of[static_cast<std::size_t>(c)] = c % width;
+  Eigen::MatrixXd gains(1, width);
+  for (std::int64_t k = 0; k < width; ++k) gains(0, k) = g[static_cast<std::size_t>(kept[static_cast<std::size_t>(k)])];
+  pr::ProductField out;
+  try {
+    out = pr::reduceRest(pr::factoredField(std::move(left), std::move(r), std::move(w), std::move(rest_of), width), gains);
+  } catch (const std::invalid_argument& e) { refuse(kBand, e.what()); }
+  Made made;
+  made.push_back(spectrum_field(factor, std::move(out), spectrum->name() + " band", spectrum->property("unit").is_string() ? spectrum->property("unit").get<std::string>() : std::string(),
+                                ids["band"].get<std::string>()));
+  return made;
+}
+
 Made product_make(const std::string& name, const Object& object, const Json& a) {
   if (name == kCross) return cross_make(object, a);
   if (name == kSwap) return swap_make(object, a);
@@ -548,6 +696,7 @@ Made product_make(const std::string& name, const Object& object, const Json& a) 
   if (name == kGain) return gain_make(object, a);
   if (name == kLaplacian) return laplacian_make(object, a);
   if (name == kComplex) return complex_make(object, a);
+  if (name == kBand) return band_make(object, a);
   throw std::invalid_argument(name + " is no product make");
 }
 

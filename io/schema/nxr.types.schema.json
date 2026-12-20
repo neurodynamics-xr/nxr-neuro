@@ -1857,6 +1857,7 @@
             "product_gain",
             "product_laplacian",
             "product_complex",
+            "cross_spectrum_band",
             "run",
             "lattice_gain",
             "lattice_fill",

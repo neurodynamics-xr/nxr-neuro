@@ -6,6 +6,7 @@
 //   swap             an involution; for the Hermitian spectrum the complex conjugate
 //   a general pair   `right_draws` draws make a non-Hermitian field: its diagonal complex, its swap not the conjugate
 //   ids              the same inputs make the same objects (held, not made twice)
+//   a band           cross_spectrum_band reads a bin or a band of a field on M x M x F from its draws by region (only the band's bins), checked against the references
 //   refusals         draws that are not complex, a manifold that names no edges, a spectrum not held factored, `right_draws` on another manifold
 #include <unistd.h>
 
@@ -361,6 +362,45 @@ int main() {
       const Operation one = session.run("diagonal_pullback", {{"spectrum", opened->id()}});
       std::printf("  refused: %s\n", one.result.c_str());
       CHECK(!one.applied() && one.result.find("frequency bin") != std::string::npos);
+
+      // cross_spectrum_band: a band g (bins 1 to 3) read from the stored draws by region as sum_f g_f^2 C_f, a cross-spectrum on M x M held as draws; it reads only the band's
+      // bins' draws (T x 3 x n complex values) and the T weights, never bin 0; a single bin likewise; a band of no bin, gains of the wrong length and no band are refused
+      {
+        const std::int64_t before = nxr::session::makes::cross_spectrum_band_bytes_read();
+        const Operation banded_op = session.run("cross_spectrum_band", {{"spectrum", opened->id()}, {"gains", Json::array({0.0, 0.5, 1.0, 0.5})}});
+        const std::int64_t read_band = nxr::session::makes::cross_spectrum_band_bytes_read() - before;
+        CHECK(banded_op.applied());
+        double worst = 1;
+        if (banded_op.applied()) {
+          const auto c = complexes(field_in(session, banded_op.arguments["made"], "band"));
+          worst = c.size() == static_cast<std::size_t>(n * n) ? 0 : 1;
+          const double g[4] = {0.0, 0.5, 1.0, 0.5};
+          for (std::int64_t x = 0; worst < 1 && x < n; ++x)
+            for (std::int64_t y = 0; y < n; ++y) {
+              cd expected = 0;
+              for (std::int64_t f = 0; f < F; ++f) expected += g[f] * g[f] * reference(f, x, y);
+              worst = std::max(worst, std::abs(c[static_cast<std::size_t>(x + n * y)] - expected));
+            }
+        }
+        const std::int64_t before_bin = nxr::session::makes::cross_spectrum_band_bytes_read();
+        const Operation bin_op = session.run("cross_spectrum_band", {{"spectrum", opened->id()}, {"bin", 2}});
+        const std::int64_t read_bin = nxr::session::makes::cross_spectrum_band_bytes_read() - before_bin;
+        double worst_bin = 1;
+        if (bin_op.applied()) {
+          const auto c = complexes(field_in(session, bin_op.arguments["made"], "band"));
+          worst_bin = c.size() == static_cast<std::size_t>(n * n) ? 0 : 1;
+          for (std::int64_t x = 0; worst_bin < 1 && x < n; ++x)
+            for (std::int64_t y = 0; y < n; ++y) worst_bin = std::max(worst_bin, std::abs(c[static_cast<std::size_t>(x + n * y)] - reference(2, x, y)));
+        }
+        std::printf("  cross_spectrum_band: a band %.2e, a bin %.2e from the references; bytes read %lld (band, of %lld in the draws), %lld (bin)\n", worst, worst_bin,
+                    static_cast<long long>(read_band), static_cast<long long>(T * F * n * 16), static_cast<long long>(read_bin));
+        CHECK(worst < 1e-12 && worst_bin < 1e-12);
+        CHECK(read_band == T * 3 * n * 16 + T * 8 && read_bin == T * 1 * n * 16 + T * 8);
+        CHECK(!session.run("cross_spectrum_band", {{"spectrum", opened->id()}, {"gains", Json::array({0.0, 0.0, 0.0, 0.0})}}).applied());
+        CHECK(!session.run("cross_spectrum_band", {{"spectrum", opened->id()}, {"gains", Json::array({1.0, 1.0})}}).applied());
+        CHECK(!session.run("cross_spectrum_band", {{"spectrum", opened->id()}}).applied());
+        CHECK(!session.run("cross_spectrum_band", {{"spectrum", draws->id()}, {"bin", 0}}).applied());   // a field on M, not on M x M x F
+      }
     }
     std::filesystem::remove_all(file);
   }
