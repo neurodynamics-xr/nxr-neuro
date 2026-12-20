@@ -19,11 +19,13 @@
 // naming it, before anything is computed.
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "nxr/io/classes/classes.h"
 #include "nxr/io/json_text.h"
+#include "nxr/io/object_store.h"
 
 namespace nxr::session {
 
@@ -40,6 +42,16 @@ struct PipelineRun {
 PipelineRun run_pipeline(const std::shared_ptr<io::classes::Subject>& subject, const std::string& name_or_path,
                          const io::Json& parameters = io::Json::object(), const std::string& preset = "",
                          const std::vector<std::shared_ptr<io::classes::Subject>>& references = {});
+
+/** THE DERIVATION AN OBJECT WAS MADE BY, for every object a pipeline of the session made in this process (computed, not found): a later store of a held object
+ *  keeps it (`keep_made_with_derivation`), so that a later run finds the object by its derivation. */
+struct MadeDerivation { io::Derivation derivation; std::string output; };
+void remember_derivation(const std::string& id, const io::Derivation& derivation, const std::string& output);
+std::optional<MadeDerivation> derivation_made(const std::string& id);
+/** keep `object` in `subject`'s store under `kept_as` with its derivation (and every object its records name that a pipeline made, with theirs), its arrays
+ *  written; a made volume, surface or points with its placement. */
+void keep_made_with_derivation(const std::shared_ptr<io::classes::Subject>& subject, const std::string& kept_as,
+                               const std::shared_ptr<io::classes::Instance>& object, const std::string& created_by);
 
 /** the nodes the session realises (each: its operation's library row), so a caller can say which pipelines run on the session */
 std::map<std::string, std::string> realised_nodes();

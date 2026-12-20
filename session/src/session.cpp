@@ -5,6 +5,7 @@
 #include "makes_lattice.h"
 #include "nxr/session/stored_composition.h"
 #include "nxr/session/objects.h"
+#include "nxr/session/pipeline.h"
 #include "makes_views.h"
 #include "makes_product.h"
 #include "makes_runtime.h"
@@ -1978,6 +1979,18 @@ void Session::store_made(const std::shared_ptr<cl::Instance>& made, const std::s
     catch (const io::Error& e) { if (e.code() != io::code::no_such_row) throw; }   // nothing of that name: nothing to replace
   }
   const Json carried = replace ? Json{{"replace", true}} : Json::object();   // what a field's manifold, stored first, is stored with
+  if (derivation_made(made->id())) {
+    // MADE BY A PIPELINE AND HELD: kept with its derivation (and the derivations of what it names that a pipeline made), as the pipeline keeps its outputs,
+    // so that a later run finds it by its derivation; a field's manifold stored first
+    if (const auto f = std::dynamic_pointer_cast<cl::Field>(made))
+      store_made(std::get<std::shared_ptr<cl::Manifold>>(f->relation("manifold")), subject, "", carried);
+    if (!following()) keep_made_with_derivation(subject, stored_as, made, "nxr-neuro session");
+    if (const auto m = std::dynamic_pointer_cast<cl::Manifold>(made)) subject->adopt(m);
+    else if (const auto f = std::dynamic_pointer_cast<cl::Field>(made)) subject->adopt(f);
+    else if (const auto o = std::dynamic_pointer_cast<cl::Operator>(made)) subject->adopt(o);
+    else subject->adopt(std::dynamic_pointer_cast<cl::Selection>(made));
+    return;
+  }
   if (const auto m = std::dynamic_pointer_cast<cl::Manifold>(made)) {
     if (const auto by = m->made_by()) {   // a product: its factors first
       for (const auto& f : by->of)   // every stored factor checked before anything is written

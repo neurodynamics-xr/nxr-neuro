@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <cctype>
 #include <functional>
+#include <mutex>
 #include <set>
 #include <stdexcept>
 
@@ -466,6 +467,72 @@ int class_rank(const std::shared_ptr<cl::Instance>& o) {
 
 }  // namespace
 
+// THE DERIVATIONS OF THE OBJECTS THE SESSION'S PIPELINES MADE in this process, by the made object's id: what a later store keeps it with, so that a later run finds it
+std::mutex& made_derivations_lock() { static std::mutex m; return m; }
+std::map<std::string, MadeDerivation>& made_derivations() { static std::map<std::string, MadeDerivation> m; return m; }
+
+void remember_derivation(const std::string& id, const io::Derivation& derivation, const std::string& output) {
+  std::lock_guard<std::mutex> l(made_derivations_lock());
+  made_derivations()[id] = MadeDerivation{derivation, output};
+}
+
+std::optional<MadeDerivation> derivation_made(const std::string& id) {
+  std::lock_guard<std::mutex> l(made_derivations_lock());
+  const auto it = made_derivations().find(id);
+  if (it == made_derivations().end()) return std::nullopt;
+  return it->second;
+}
+
+void keep_made_with_derivation(const std::shared_ptr<cl::Subject>& subject, const std::string& kept_as, const std::shared_ptr<cl::Instance>& object, const std::string& created_by) {
+  const std::string folder = subject->dataset_instance()->folder().string();
+  std::vector<io::ObjectRecord> records = cl::records_for(object->id());
+  for (auto& rec : records)
+    if (const auto dv = derivation_made(rec.id())) {
+      rec.source.reset();
+      rec.derivation = dv->derivation;
+      rec.output = dv->output;
+    }
+  io::task::KeepObjectRequest rq;
+  rq.dataset = folder;
+  rq.subject = subject->name();
+  rq.name = kept_as;
+  rq.id = object->id();
+  rq.records = std::move(records);
+  rq.created_by = created_by;
+  const auto node = std::dynamic_pointer_cast<cl::Node>(object);
+  for (const auto& a : rq.records.back().arrays) {
+    if (a.value("layout", std::string()) == "analytic") continue;
+    const std::string part = a.value("part", std::string());
+    rq.arrays[part] = bytes_of(*array_of(*node, part), part);
+  }
+  io::task::keep_object(rq);
+  if (const auto manifold = std::dynamic_pointer_cast<cl::Manifold>(object); manifold && (cl::is_lattice_volume(*manifold) || manifold->kind() == std::optional<std::string>("surface") ||
+                                                                                        manifold->kind() == std::optional<std::string>("points"))) {
+    // a made volume is kept with its placement (its axes and voxel-to-mm transform), which its properties are read from; a made surface or points with
+    // theirs, the torsor field of their positions (its values are the manifold's positions, written with it)
+    std::vector<io::ObjectRecord> placed = cl::placement_records(object->id());
+    if (!placed.empty()) {
+      for (auto& rec : placed)
+        if (rec.id() == object->id())
+          if (const auto dv = derivation_made(object->id())) {
+            rec.source.reset();
+            rec.derivation = dv->derivation;
+            rec.output = dv->output;
+          }
+      io::task::KeepObjectRequest pq;
+      pq.dataset = folder;
+      pq.subject = subject->name();
+      pq.name = kept_as + " placement";
+      pq.id = placed.back().id();
+      pq.records = std::move(placed);
+      pq.created_by = created_by;
+      for (const auto& a : pq.records.back().arrays)   // the positions' values held in memory: the manifold's positions
+        if (a.value("layout", std::string()) != "analytic") pq.arrays[a.value("part", std::string())] = bytes_of(*manifold->array("positions"), "positions");
+      io::task::keep_object(pq);
+    }
+  }
+}
+
 std::map<std::string, std::string> realised_nodes() {
   std::map<std::string, std::string> out;
   for (const auto& [node, r] : realisations()) out[node] = r.library_id;
@@ -624,6 +691,7 @@ PipelineRun run_pipeline(const std::shared_ptr<cl::Subject>& subject, const std:
         if (!o || o->id() != io::made_id(did, port)) continue;   // an object the step makes beside its outputs keeps the id it was made with
         derivation_of[o->id()] = der;
         output_of[o->id()] = port;
+        remember_derivation(o->id(), der, port);
         made_here[o->id()] = o;
         thing_of[o->id()] = port;
         step_of[o->id()] = step_index;
@@ -701,53 +769,7 @@ PipelineRun run_pipeline(const std::shared_ptr<cl::Subject>& subject, const std:
       run.names[name] = kept_as;
     }
     if (!derivation_of.count(object->id())) continue;   // found by its derivation: kept already
-    std::vector<io::ObjectRecord> records = cl::records_for(object->id());
-    for (auto& rec : records)
-      if (const auto dv = derivation_of.find(rec.id()); dv != derivation_of.end()) {
-        const std::string id = rec.id();
-        rec.source.reset();
-        rec.derivation = dv->second;
-        rec.output = output_of.at(id);
-      }
-    io::task::KeepObjectRequest rq;
-    rq.dataset = folder;
-    rq.subject = subject->name();
-    rq.name = kept_as;
-    rq.id = object->id();
-    rq.records = std::move(records);
-    rq.created_by = "nxr-neuro session: pipeline " + d.name;
-    const auto node = std::dynamic_pointer_cast<cl::Node>(object);
-    for (const auto& a : rq.records.back().arrays) {
-      if (a.value("layout", std::string()) == "analytic") continue;
-      const std::string part = a.value("part", std::string());
-      rq.arrays[part] = bytes_of(*array_of(*node, part), part);
-    }
-    io::task::keep_object(rq);
-    if (const auto manifold = std::dynamic_pointer_cast<cl::Manifold>(object); manifold && (cl::is_lattice_volume(*manifold) || manifold->kind() == std::optional<std::string>("surface") ||
-                                                                                          manifold->kind() == std::optional<std::string>("points"))) {
-      // a made volume is kept with its placement (its axes and voxel-to-mm transform), which its properties are read from; a made surface or points with
-      // theirs, the torsor field of their positions (its values are the manifold's positions, written with it)
-      std::vector<io::ObjectRecord> placed = cl::placement_records(object->id());
-      if (!placed.empty()) {
-        for (auto& rec : placed)
-          if (rec.id() == object->id()) {
-            const auto dv = derivation_of.find(object->id());
-            rec.source.reset();
-            rec.derivation = dv->second;
-            rec.output = output_of.at(object->id());
-          }
-        io::task::KeepObjectRequest pq;
-        pq.dataset = folder;
-        pq.subject = subject->name();
-        pq.name = kept_as + " placement";
-        pq.id = placed.back().id();
-        pq.records = std::move(placed);
-        pq.created_by = rq.created_by;
-        for (const auto& a : pq.records.back().arrays)   // the positions' values held in memory: the manifold's positions
-          if (a.value("layout", std::string()) != "analytic") pq.arrays[a.value("part", std::string())] = bytes_of(*manifold->array("positions"), "positions");
-        io::task::keep_object(pq);
-      }
-    }
+    keep_made_with_derivation(subject, kept_as, object, "nxr-neuro session: pipeline " + d.name);
   }
   return run;
 }

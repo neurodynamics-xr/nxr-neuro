@@ -327,6 +327,33 @@ outputs:
       CHECK(p.size() == static_cast<std::size_t>(n) && worst < 1e-12);
     }
   }
+  {
+    // A HELD OBJECT A PIPELINE MADE, STORED LATER (the store option `session`): the session's store keeps its derivation, so a later run finds it by its derivation;
+    // an object made in memory with no derivation is stored as before and found by none
+    const auto on = cl::Manifold::line(7, 0.5, "s", 0, "held line");
+    nxr::io::Derivation der;
+    der.operator_id = nxr::io::library_operator("L-M28").id();
+    der.inputs["on"] = {on->id()};
+    der.parameters = Json{{"scale", 2}};
+    const auto held = cl::Field::made(on, cl::memory_source(std::vector<double>{1, 2, 3, 4, 5, 6, 7}, {7}), "held values", "scalar", "", nxr::io::made_id(der.id(), "values"));
+    nxr::session::remember_derivation(held->id(), der, "values");
+    const auto plain = cl::Field::made(on, cl::memory_source(std::vector<double>{7, 6, 5, 4, 3, 2, 1}, {7}), "plain values");
+    nxr::session::Session session;
+    CHECK(session.run("open_subject", {{"dataset", folder}, {"subject", "S1"}}).applied());
+    session.put_made(on);
+    session.put_made(held);
+    session.put_made(plain);
+    const auto a = session.run("store", {{"id", held->id()}, {"name", "held values"}});
+    const auto b = session.run("store", {{"id", plain->id()}, {"name", "plain values"}});
+    CHECK(a.applied() && b.applied());
+    if (!a.applied()) std::printf("  %s\n", a.result.c_str());
+    if (!b.applied()) std::printf("  %s\n", b.result.c_str());
+    const auto found = cl::Dataset::open(folder)->subject("S1")->made_by(der.id(), "values");
+    CHECK(found && found->id() == held->id());
+    nxr::io::Derivation other = der;
+    other.parameters = Json{{"scale", 3}};
+    CHECK(!cl::Dataset::open(folder)->subject("S1")->made_by(other.id(), "values"));
+  }
   // THE LIST PORT (geometry.product_complex): `factors` takes any number of manifolds, wired `factors.0`, `factors.1`, ... in the list's order. A disk (the patch) times itself: five degrees,
   // its Betti numbers those of a point (1 0 0 0 0), the product's cells counted by degree as the factors' counts convolved, d d zero; run again, every output found by its derivation
   {
