@@ -94,12 +94,8 @@ int main() {
   // a selection, the default and an output on no object are refused before anything is read
   {
     const fs::path package = root / "file.nxr.zarr";
-    {
-      DatasetWriter made = make_package(package, b, std::nullopt);
-      made.close();
-    }
-    // closed: what it wrote is kept in its object store (the rows an object file is written from)
-    DatasetWriter w = open_package_writer(package);
+    // the same open writer: what it wrote is in its object store at each write's commit (the rows an object file is written from; issue #474)
+    DatasetWriter w = make_package(package, b, std::nullopt);
     SubjectWriter sub = SubjectWriter::open(w, "T");
     namespace px = nxr::pipelines::expression;
     const fs::path file = root / "angle.field.zarr";

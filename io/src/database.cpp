@@ -151,7 +151,7 @@ void bind(sqlite3_stmt* st, const std::vector<Value>& params) {
 }  // namespace
 
 Database::Database(Database&& o) noexcept
-    : path_(std::move(o.path_)), read_only_(o.read_only_), db_(o.db_), depth_(o.depth_), stmts_(std::move(o.stmts_)), cols_(std::move(o.cols_)), pk_(std::move(o.pk_)) {
+    : path_(std::move(o.path_)), read_only_(o.read_only_), db_(o.db_), depth_(o.depth_), on_commit_(std::move(o.on_commit_)), stmts_(std::move(o.stmts_)), cols_(std::move(o.cols_)), pk_(std::move(o.pk_)) {
   o.db_ = nullptr;
   o.stmts_.clear();
 }
@@ -162,6 +162,7 @@ Database& Database::operator=(Database&& o) noexcept {
     read_only_ = o.read_only_;
     db_ = o.db_;
     depth_ = o.depth_;
+    on_commit_ = std::move(o.on_commit_);
     stmts_ = std::move(o.stmts_);
     o.stmts_.clear();
     cols_ = std::move(o.cols_);
@@ -574,6 +575,11 @@ void Database::tx_commit() {
       } catch (...) {}
       try { exec(db, "ROLLBACK"); } catch (...) {}
       throw Error(code::sqlite, std::string(e.what()) + (bad.empty() ? "" : ": " + bad));
+    }
+    if (on_commit_ && !in_commit_hook_) {
+      in_commit_hook_ = true;
+      try { on_commit_(*this); } catch (...) { in_commit_hook_ = false; throw; }
+      in_commit_hook_ = false;
     }
   } else {
     exec(db, "RELEASE sp" + std::to_string(depth_));

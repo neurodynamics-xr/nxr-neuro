@@ -91,6 +91,10 @@ class Database {
   void tx_begin();
   void tx_commit();
   void tx_rollback() noexcept;
+  // A HOOK RUN AFTER EACH OUTERMOST COMMIT (a savepoint's release is no commit), on this database, once the transaction is durable: what follows the
+  // committed rows (a subject package's object store) sees them at the write's commit, not only at the writer's close. Not run again from inside itself;
+  // null removes it.
+  void on_commit(std::function<void(Database&)> hook) { on_commit_ = std::move(hook); }
 
   std::vector<Row> all(const std::string& sql, const std::vector<Value>& params = {}) const;
   std::optional<Row> one(const std::string& sql, const std::vector<Value>& params = {}) const;
@@ -116,6 +120,8 @@ class Database {
   bool read_only_ = false;
   void* db_ = nullptr;  // sqlite3*
   int depth_ = 0;
+  std::function<void(Database&)> on_commit_;
+  bool in_commit_hook_ = false;
   mutable std::map<std::string, void*> stmts_;   // the prepared-statement cache: SQL text -> sqlite3_stmt*, kept for the life of the connection, reset after every use
   void* prepared(const std::string& sql) const;
   void finalize_prepared() noexcept;
