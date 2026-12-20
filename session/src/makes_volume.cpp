@@ -69,6 +69,8 @@ namespace vfl = geometry::volume_field_lines;
 const char* kStreamlines = "volume_streamlines";
 // the magnetic lines' lattice (volume_streamlines field grid): its spacing and padding, mm, by default (see the make's test for the accuracy at each spacing)
 constexpr double kGridSpacing = 3, kGridPadding = 20;
+// the direct sum takes a tetrahedron in closed form when its centroid is within this many of its longest edges of the point (its point element beyond)
+constexpr double kExactWithin = 5;
 const char* kSeeds = "volume_seeds";
 
 std::vector<double> numbers_of(const Json& a, const char* key, const std::string& operation, std::size_t count, const char* meaning) {
@@ -309,6 +311,7 @@ namespace lcd = geometry::lattice_conduction;
 struct Magnetic {
   vcd::CurrentElements elements;
   double permeability = 0;
+  double exact_within = 0;   // the direct sum: tetrahedra within this many of their longest edges of a point in closed form (vcd::fieldOfElements)
   bool dipole = false;
   vcd::Triple position{}, moment{};
   bool grid = false;
@@ -339,7 +342,7 @@ struct Magnetic {
     const std::size_t count = points.size() / 3;
     if (defined) defined->assign(count, 1);
     if (!grid) {
-      B = vcd::fieldOfElements(elements, points, permeability);
+      B = vcd::fieldOfElements(elements, points, permeability, exact_within);
     } else {
       std::vector<double> in;
       std::vector<std::size_t> in_at;
@@ -407,7 +410,8 @@ Magnetic magnetic_of(const Object& object, const Json& a, const std::string& ope
 }
 
 // HOW B IS SUMMED over the current's elements (`field`): grid (B once on a lattice of `grid_spacing` mm, `grid_padding` mm round the current and the points, by
-// the FFT, then read at each point: O(1) a point, within the bound of the make's test) or direct (the sum over every element at every point: O(E) a point);
+// the FFT, then read at each point: O(1) a point, within the bound of the make's test) or direct (the sum over every element at every point: O(E) a point; the
+// tetrahedra whose centroid is within `exact_within` of their longest edges of the point, 5 by default, in closed form, the others as point elements);
 // `fallback` is the make's default, stated in its derivation
 Json sum_parameters(const Json& a, const char* operation, const char* fallback) {
   if (a.contains("field") && !(a["field"] == "grid" || a["field"] == "direct"))
@@ -417,6 +421,9 @@ Json sum_parameters(const Json& a, const char* operation, const char* fallback) 
     p["grid_spacing"] = number_or(a, "grid_spacing", kGridSpacing, "the lattice's spacing, mm");
     p["grid_padding"] = number_or(a, "grid_padding", kGridPadding, "mm of lattice round the current and the points (a point beyond it is summed directly)");
     if (!(p["grid_spacing"].get<double>() > 0) || !(p["grid_padding"].get<double>() >= 0)) refuse(operation, "`grid_spacing` is above 0 and `grid_padding` at least 0");
+  } else {
+    p["exact_within"] = number_or(a, "exact_within", kExactWithin, "the tetrahedra summed in closed form: those whose centroid is within this many of their longest edges of the point");
+    if (!(p["exact_within"].get<double>() >= 0)) refuse(operation, "`exact_within` is at least 0 (0: every tetrahedron a point element at its centroid)");
   }
   return p;
 }
@@ -431,6 +438,7 @@ Made biot_savart_make(const Object& object, const Json& a, const Json& ids) {
   Magnetic magnetic = magnetic_of(object, a, kBiotSavart, mesh, values);
   const Json sum = sum_parameters(a, kBiotSavart, "direct");   // a sensor's reading: the direct sum by default
   if (sum["field"] == "grid") magnetic.use_grid(sum["grid_spacing"].get<double>(), sum["grid_padding"].get<double>(), at);
+  else magnetic.exact_within = sum["exact_within"].get<double>();
   std::vector<double> B = magnetic.at(at);
   const auto n = static_cast<std::int64_t>(at.size() / 3);
   std::vector<double> along;   // the component of B along each point's direction (a coil's normal): B . n / |n|
@@ -535,6 +543,7 @@ Made streamlines_make(const Object& object, const Json& a, const Json& ids) {
       Magnetic magnetic = magnetic_of(object, a, kStreamlines, mesh, values);
       // the lattice covers the elements and the seeds and, round them, what a line can reach: at most `max_length` mm of arc from its seed (the padding, no more)
       if (p["field"] == "grid") magnetic.use_grid(p["grid_spacing"].get<double>(), std::min(p["grid_padding"].get<double>(), options.maxLength), seeds);
+      else magnetic.exact_within = p["exact_within"].get<double>();
       const vfl::Reader reader = [&magnetic](const std::vector<double>& points, std::vector<double>& vectors, std::vector<std::uint8_t>& defined) { vectors = magnetic.at(points, &defined); };
       lines = vfl::trace(reader, seeds, options);
     }

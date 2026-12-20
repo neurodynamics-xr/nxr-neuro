@@ -169,7 +169,7 @@ int main() {
   CHECK((total + Q).norm() < 1e-8 * Q.norm());
   // far away the volume currents' field is the field of their moment -Q at the centre, to the size of the ball over the distance
   const std::vector<double> far{3000, 2000, -2500};
-  const std::vector<double> B = cd::cellCurrentField(mesh.positions, mesh.tetrahedra, J, far, 1.2566370614359173e-6);
+  const std::vector<double> B = cd::cellCurrentField(mesh.positions, mesh.tetrahedra, J, far, 1.2566370614359173e-6, 0);   // far points: point elements
   const Eigen::Vector3d d = Eigen::Vector3d(far[0], far[1], far[2]) * 1e-3;
   const Eigen::Vector3d want = 1e-7 * (-Q).cross(d) / std::pow(d.norm(), 3);
   const double field_error = (Eigen::Vector3d(B[0], B[1], B[2]) - want).norm() / want.norm();

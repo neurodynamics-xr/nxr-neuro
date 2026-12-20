@@ -310,7 +310,18 @@ int main() {
                   how.contains("grid_spacing") ? (", " + std::to_string(how["grid_spacing"].get<double>()).substr(0, 3) + " mm").c_str() : "", 100 * relative[relative.size() / 2],
                   100 * relative[relative.size() * 95 / 100]);
     }
-    CHECK(medians[3] < medians[0] && medians[2] < medians[0]);   // the grid (3 mm, the default; and 2 mm) is nearer the exact field than the sum over point elements, where the lines run
+    // the direct sum takes the tetrahedra near each point in closed form (exact_within 5 longest edges, the default): nearer the exact field than the grid (#458);
+    // with every tetrahedron a point element (exact_within 0) it is far off
+    const std::vector<double> points_only = inside_at(Json{{"field", "direct"}, {"exact_within", 0.0}});
+    std::vector<double> off;
+    for (std::size_t q = 0; q < inside.size() / 3; ++q) {
+      const double want_scale = -mu0 * kMoment / (4 * 3.14159265358979323846 * std::pow(kRadius * 1e-3, 3)) * 1e-3;
+      const double want[3] = {-inside[3 * q + 1] * want_scale, inside[3 * q] * want_scale, 0};
+      off.push_back(std::sqrt(std::pow(points_only[3 * q] - want[0], 2) + std::pow(points_only[3 * q + 1] - want[1], 2) + std::pow(points_only[3 * q + 2] - want[2], 2)) / std::hypot(want[0], want[1]));
+    }
+    std::sort(off.begin(), off.end());
+    std::printf("  B of the volume current inside the conductor (direct, point elements only): %.1f%% (median)\n", 100 * off[off.size() / 2]);
+    CHECK(medians[0] < 0.02 && medians[0] < medians[3] && medians[0] < 0.5 * off[off.size() / 2]);   // measured: 0.3%, against 4.5% (grid, 3 mm) and 28% (points)
   }
 
   // ── the magnetic lines summed directly and on the grid: the same closed circles, the grid's far cheaper; the lines' smoothness (the turn between consecutive

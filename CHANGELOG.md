@@ -221,6 +221,10 @@
 - THE SHEET DETECTOR: where thin dark sheets lie in a volume (a sulcus gap) and how wide they are. `clip`, `sheetPosition` (phase congruency of a bank's monogenic reads, a ridge across the sheet along the normal of the smoothed structure tensor) and `sheetWidth` (the mass of a blurred box at one fixed scale from the Hessian's largest eigenvalue) in `nxr/geometry/lattice_sheets.h`; THE MAKES `lattice_clip` (L-P02), `sheet_position` (L-S13) and `sheet_width` (L-ME20), on every face; THE DEFINITION `sheet_detection` (a pipeline of nodes the session runs, every value stated), tested on a stored synthetic volume against a numpy golden. A pipeline now keeps what its outputs were derived through, and a step is kept whole. L-S13 and L-ME20 are proposals for the library.
 
 ### Fixed
+- THE DIRECT BIOT-SAVART SUM (#458): `volume_biot_savart` and the magnetic `volume_streamlines` with `field: direct` take each tetrahedron whose centroid is within
+  `exact_within` (default 5) of its longest edges of the point in closed form (`tetrahedronInverseSquareIntegral`: the divergence theorem over its four faces, each
+  `triangleInverseSquareIntegral`), the others as point elements. Inside a conducting sphere the field of a centred dipole's volume current is now within 0.3%
+  (median) of Ampère's, against 28% with point elements only and 4.5% on the 3 mm grid. Test: `test_make_volume_lines`.
 - PRECISION FOLLOWS THE INPUT in the C++ engine (#461): the description states each field's `data_type` (an input field's, its values' type; a made field's, the run's
   precision: float64 when any input field is float64, float32 when the input fields' real values are all float32), and the engine holds each made field in it; before,
   every held field was rounded to float32. `barrier_flow` raises its resolution to 32 float32 spacings only when its result is held in float32. Tests:

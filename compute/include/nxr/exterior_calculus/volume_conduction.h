@@ -148,10 +148,17 @@ std::vector<double> cellCurrents(const std::vector<double>& positions, const std
 std::vector<double> readAtPoints(const Locator& locator, const std::vector<std::int32_t>& tetrahedra, const std::vector<double>& values, const std::vector<double>& points,
                                  double outsideDistance = 0, std::vector<std::uint8_t>* inside = nullptr);
 
-/** a current's elements, made once for many reads: each tetrahedron's current element vol J (A.m, [E x 3]) and centroid (m, [E x 3]), the ones with current only */
+/** a current's elements, made once for many reads: each tetrahedron's current element vol J (A.m, [E x 3]) and centroid (m, [E x 3]), the ones with current only.
+ *  The first elements that are tetrahedra (currentElements) also keep their corners (m, [T x 12]) and longest edge (m, [T]), so a sum can take a near
+ *  tetrahedron's field in closed form (fieldOfElements); elements appended after them (the subtraction's interface elements) are points */
 struct CurrentElements {
   std::vector<double> element, centre;
+  std::vector<double> corners, size;
 };
+/** int_T (x - r0) / |x - r0|^3 dV over the tetrahedron of `corners` (a, b, c, d; m), in closed form: by the divergence theorem (div (x x_j / |x|^3) = x_j / |x|^3
+ *  for x = x' - r0), the sum over its faces of h_f int_f (x - r0) / |x - r0|^3 dS (triangleInverseSquareIntegral), h_f the signed distance from r0 to the face's
+ *  plane along its outward normal, constant on the face; exact for r0 anywhere (inside the tetrahedron too: the integrand is integrable) */
+Triple tetrahedronInverseSquareIntegral(const double* corners, const Triple& r0);
 CurrentElements currentElements(const std::vector<double>& positions, const std::vector<std::int32_t>& tetrahedra, const std::vector<double>& current);
 /** the subtraction's unbounded part as current elements (A.m at points in m): at each quadrature point of each face where the conductivity jumps, the moment
  *  -(sigma_t - sigma_s) w u_inf n_t of unboundedCurrentField below (whose field is these elements' field, fieldOfElements); made once for many reads, or deposited
@@ -159,10 +166,13 @@ CurrentElements currentElements(const std::vector<double>& positions, const std:
 CurrentElements unboundedCurrentElements(const std::vector<double>& positions, const std::vector<std::int32_t>& tetrahedra, const std::vector<double>& conductivity,
                                          const VertexStar& star, const Triple& position, const Triple& moment, double sigma, int quadrature);
 /** the magnetic field (T, [P x 3]) at points (mm) of current elements: mu_0 / (4 pi) sum_e I_e x (r - c_e) / |r - c_e|^3, over blocks of elements read once for every
- *  point, threaded, the same result on any number of threads; O(E P) */
-std::vector<double> fieldOfElements(const CurrentElements& elements, const std::vector<double>& points, double permeability);
-/** the magnetic field (T, [P x 3]) at points (mm, [P x 3]) of a current density constant in each tetrahedron (A/m^2, [m x 3]), `permeability` mu_0 (T.m/A) */
+ *  point, threaded, the same result on any number of threads; O(E P). A tetrahedron's element whose centroid lies within `exactWithin` of its longest edges of the
+ *  point (0: none) is summed in closed form instead, its uniform current J = I_e / vol: mu_0 / (4 pi) J x int_T (r - x) / |r - x|^3 dV
+ *  (tetrahedronInverseSquareIntegral), exact inside the conductor where the point elements' near field is far off */
+std::vector<double> fieldOfElements(const CurrentElements& elements, const std::vector<double>& points, double permeability, double exactWithin);
+/** the magnetic field (T, [P x 3]) at points (mm, [P x 3]) of a current density constant in each tetrahedron (A/m^2, [m x 3]), `permeability` mu_0 (T.m/A); the
+ *  tetrahedra within `exactWithin` of their longest edges of a point in closed form (fieldOfElements) */
 std::vector<double> cellCurrentField(const std::vector<double>& positions, const std::vector<std::int32_t>& tetrahedra, const std::vector<double>& current,
-                                     const std::vector<double>& points, double permeability);
+                                     const std::vector<double>& points, double permeability, double exactWithin);
 
 }  // namespace nxr::geometry::volume_conduction

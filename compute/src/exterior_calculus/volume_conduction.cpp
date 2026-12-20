@@ -578,7 +578,7 @@ CurrentElements currentElements(const std::vector<double>& positions, const std:
   const std::size_t M = tetrahedra.size() / 4;
   if (current.size() != 3 * M) throw std::invalid_argument("currentElements: a current [m x 3], one a tetrahedron");
   // each tetrahedron's current element vol J (A.m) and centroid (m), once; the ones without current left out
-  std::vector<double> element, centre;
+  std::vector<double> element, centre, corners, size;
   element.reserve(3 * M);
   centre.reserve(3 * M);
   for (std::size_t t = 0; t < M; ++t) {
@@ -591,15 +591,46 @@ CurrentElements currentElements(const std::vector<double>& positions, const std:
       element.push_back(volume * current[3 * t + static_cast<std::size_t>(a)]);
       centre.push_back(c / 4 * 1e-3);
     }
+    double longest = 0;
+    for (int r = 0; r < 4; ++r) {
+      const double* x = &positions[3 * static_cast<std::size_t>(tetrahedra[4 * t + static_cast<std::size_t>(r)])];
+      for (int a = 0; a < 3; ++a) corners.push_back(x[a] * 1e-3);
+      for (int q = r + 1; q < 4; ++q) {
+        const double* y = &positions[3 * static_cast<std::size_t>(tetrahedra[4 * t + static_cast<std::size_t>(q)])];
+        longest = std::max(longest, std::sqrt((x[0] - y[0]) * (x[0] - y[0]) + (x[1] - y[1]) * (x[1] - y[1]) + (x[2] - y[2]) * (x[2] - y[2])) * 1e-3);
+      }
+    }
+    size.push_back(longest);
   }
-  return {std::move(element), std::move(centre)};
+  return {std::move(element), std::move(centre), std::move(corners), std::move(size)};
 }
 
-std::vector<double> fieldOfElements(const CurrentElements& elements, const std::vector<double>& points, double permeability) {
+Triple tetrahedronInverseSquareIntegral(const double* corners, const Triple& r0) {
+  const Eigen::Vector3d x[4] = {{corners[0], corners[1], corners[2]}, {corners[3], corners[4], corners[5]}, {corners[6], corners[7], corners[8]}, {corners[9], corners[10], corners[11]}};
+  const Eigen::Vector3d o(r0[0], r0[1], r0[2]);
+  double longest = 0;
+  for (int i = 0; i < 4; ++i) for (int j = i + 1; j < 4; ++j) longest = std::max(longest, (x[i] - x[j]).norm());
+  Eigen::Vector3d out = Eigen::Vector3d::Zero();
+  for (int skip = 0; skip < 4; ++skip) {   // the face opposite each corner
+    int f[3], k = 0;
+    for (int i = 0; i < 4; ++i) if (i != skip) f[k++] = i;
+    Eigen::Vector3d n = (x[f[1]] - x[f[0]]).cross(x[f[2]] - x[f[0]]).normalized();
+    if (n.dot(x[skip] - x[f[0]]) > 0) n = -n;   // outward: away from the opposite corner
+    const double h = n.dot(x[f[0]] - o);
+    if (std::abs(h) <= 1e-12 * longest) continue;   // r0 in the face's plane: the face adds nothing (x . n = 0 on it)
+    const Triple K = triangleInverseSquareIntegral({x[f[0]](0), x[f[0]](1), x[f[0]](2)}, {x[f[1]](0), x[f[1]](1), x[f[1]](2)}, {x[f[2]](0), x[f[2]](1), x[f[2]](2)}, r0);
+    out += h * Eigen::Vector3d(K[0], K[1], K[2]);
+  }
+  return {out(0), out(1), out(2)};
+}
+
+std::vector<double> fieldOfElements(const CurrentElements& elements, const std::vector<double>& points, double permeability, double exactWithin) {
   const std::vector<double>& element = elements.element;
   const std::vector<double>& centre = elements.centre;
   const std::size_t P = points.size() / 3;
   const std::size_t E = element.size() / 3;
+  const std::size_t T = exactWithin > 0 ? elements.size.size() : 0;   // the tetrahedra (the first elements), which may be summed in closed form
+  if (elements.corners.size() != 12 * elements.size.size() || elements.size.size() > E) throw std::invalid_argument("fieldOfElements: corners [T x 12] and sizes [T] of the first T elements");
   // blocks of elements, each read once for every point (a block stays in cache); each block's sums added in block order (the same result on any number of threads)
   std::vector<double> B(3 * P, 0.0);
   const double scale = permeability / (4 * kPi);
@@ -618,7 +649,22 @@ std::vector<double> fieldOfElements(const CurrentElements& elements, const std::
           for (std::size_t e = from; e < to; ++e) {
             const double* I = &element[3 * e];
             const double d0 = r[0] - centre[3 * e], d1 = r[1] - centre[3 * e + 1], d2 = r[2] - centre[3 * e + 2];
-            const double d2n = d0 * d0 + d1 * d1 + d2 * d2, inv3 = 1 / (d2n * std::sqrt(d2n));
+            const double d2n = d0 * d0 + d1 * d1 + d2 * d2;
+            if (e < T) {
+              const double reach = exactWithin * elements.size[e];
+              if (d2n < reach * reach) {   // near: the uniform current's field in closed form, J x int_T (r - x) / |r - x|^3 dV = -(I / vol) x int_T (x - r) / |x - r|^3 dV
+                const double* c = &elements.corners[12 * e];
+                const Eigen::Vector3d a(c[0], c[1], c[2]), b(c[3], c[4], c[5]), cc(c[6], c[7], c[8]), dd(c[9], c[10], c[11]);
+                const double volume = std::abs((b - a).dot((cc - a).cross(dd - a))) / 6;
+                const Triple V = tetrahedronInverseSquareIntegral(c, {r[0], r[1], r[2]});
+                const double s0 = -I[0] / volume, s1 = -I[1] / volume, s2 = -I[2] / volume;
+                b0 += s1 * V[2] - s2 * V[1];
+                b1 += s2 * V[0] - s0 * V[2];
+                b2 += s0 * V[1] - s1 * V[0];
+                continue;
+              }
+            }
+            const double inv3 = 1 / (d2n * std::sqrt(d2n));
             b0 += (I[1] * d2 - I[2] * d1) * inv3;
             b1 += (I[2] * d0 - I[0] * d2) * inv3;
             b2 += (I[0] * d1 - I[1] * d0) * inv3;
@@ -636,9 +682,9 @@ std::vector<double> fieldOfElements(const CurrentElements& elements, const std::
 }
 
 std::vector<double> cellCurrentField(const std::vector<double>& positions, const std::vector<std::int32_t>& tetrahedra, const std::vector<double>& current,
-                                     const std::vector<double>& points, double permeability) {
+                                     const std::vector<double>& points, double permeability, double exactWithin) {
   if (current.size() != 3 * (tetrahedra.size() / 4)) throw std::invalid_argument("cellCurrentField: a current [m x 3], one a tetrahedron");
-  return fieldOfElements(currentElements(positions, tetrahedra, current), points, permeability);
+  return fieldOfElements(currentElements(positions, tetrahedra, current), points, permeability, exactWithin);
 }
 
 CurrentElements unboundedCurrentElements(const std::vector<double>& positions, const std::vector<std::int32_t>& tetrahedra, const std::vector<double>& conductivity,
@@ -696,7 +742,7 @@ std::vector<double> unboundedCurrentField(const std::vector<double>& positions, 
                                           const VertexStar& star, const Triple& position, const Triple& moment, double sigma, const std::vector<double>& points,
                                           double permeability, int quadrature) {
   // B(r) = mu_0 / (4 pi) sum over the elements of (n w (-jump) u_inf) x (r - r') / |r - r'|^3
-  return fieldOfElements(unboundedCurrentElements(positions, tetrahedra, conductivity, star, position, moment, sigma, quadrature), points, permeability);
+  return fieldOfElements(unboundedCurrentElements(positions, tetrahedra, conductivity, star, position, moment, sigma, quadrature), points, permeability, 0);   // points: interface elements
 }
 
 }  // namespace nxr::geometry::volume_conduction
