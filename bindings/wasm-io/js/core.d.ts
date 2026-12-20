@@ -323,7 +323,7 @@ export declare class Session {
   /** THE HODGE SPLIT OF AN EDGE CURRENT (L-E10) on a surface's stored Hodge-Dirac modes: the coefficients on the stored edge rows (L-B05), the part beyond the kept modes by the two
    *  Poisson solves (Neumann for the gradient potential, Dirichlet for the rotational stream function on an open surface). `surface`: the surface the solve was made from (its complex is
    *  rebuilt with `options` mollify, flip_eps, star1_floor, the eigensolve's defaults, and must name the current's edges). `arguments.made`: potential, stream (at the vertices),
-   *  gradient_part, rotational_part (on the edges), vertex_current ([V x 3], the sharp), magnitude (|P| at the vertices), coefficients (on the solve's line) */
+   *  gradient_part, rotational_part (on the edges), vertex_current ([V x 3], the sharp), magnitude (|P| at the vertices), coefficients (on the solve's line), energies on the line parts (the star1 energies of the whole current, its gradient part, its rotational part, its part beyond the kept modes) */
   flow_split(current: Field | string, surface: Manifold | string, eigenvalues: Field | string, kinds: Field | string, eigenvectors: Operator | string,
              options?: { mollify?: number; flip_eps?: number; star1_floor?: number }): Applied;
   /** the pairs of cells within `rings` edges of each other and the spectrum there (L-M42); `arguments.made`: pairs, values */

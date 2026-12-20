@@ -389,7 +389,8 @@ class Session:
     def flow_split(self, current, surface, eigenvalues, kinds, eigenvectors, **options) -> dict:
         """THE HODGE SPLIT OF AN EDGE CURRENT (L-E10) on a surface's stored Hodge-Dirac modes, the part beyond the kept modes by the two Poisson solves (Neumann for the gradient
         potential, Dirichlet for the rotational stream function on an open surface). `options`: mollify, flip_eps, star1_floor (the solve's construction options). `made`: potential,
-        stream, gradient_part, rotational_part, vertex_current, magnitude, coefficients"""
+        stream, gradient_part, rotational_part, vertex_current, magnitude, coefficients, and the star1 energies (whole, gradient,
+        rotational, beyond the kept modes) as `energies` on the line `parts`"""
         return self.do("flow_split", current=_id(current), surface=_id(surface), eigenvalues=_id(eigenvalues), kinds=_id(kinds), eigenvectors=_id(eigenvectors), **options)
 
     def near_diagonal(self, spectrum, rings: int) -> dict:
