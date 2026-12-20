@@ -404,11 +404,18 @@ std::shared_ptr<cl::Instance> Session::in_play(const std::string& id) const {
 std::shared_ptr<cl::Instance> Session::object(const std::string& id) const {
   if (const auto it = state_.objects.find(id); it != state_.objects.end()) return it->second;
   if (const auto it = made_objects_.find(id); it != made_objects_.end()) return it->second;
+  if (const auto it = remade_.find(id); it != remade_.end()) return it->second;
   for (const auto& o : state_.subjects) {
     for (auto get : std::vector<std::function<std::shared_ptr<cl::Instance>()>>{[&] { return o.subject->manifold(id); }, [&] { return o.subject->field(id); },
                                                                                  [&] { return o.subject->selection(id); }, [&] { return o.subject->operator_(id); }}) {
       try {
-        if (auto p = get(); p && p->id() == id) return p;
+        if (auto p = get(); p && p->id() == id) {
+          if (o.subject->stored_state(id) != io::StoredState::recipe) return p;
+          // A RECIPE (not written): made again from its derivation, or refused, by this copy's `missing`; held for the session's length
+          auto made = remake_recipe(o.subject, id, "the object " + id + " (" + p->name() + ")", missing_, derivations_);
+          remade_[id] = made;
+          return made;
+        }
       } catch (const io::Error&) {}
     }
   }
@@ -542,13 +549,21 @@ std::shared_ptr<const std::vector<double>> Session::field_values(const std::stri
   if (!field) throw Refused("no field " + id + " in play or in the subjects open");
   const std::string mid = field->row().value("manifold_id", std::string());
   if (!on.empty() && manifold(mid, s)->name() != on) throw Refused("the field '" + field->name() + "' lies on '" + manifold(mid, s)->name() + "', not on '" + on + "'");
-  nxr::pipelines::face::ReadNodeRequest rq;
-  rq.dataset = field->holder()->dataset_instance()->folder().string();
-  rq.subject = field->holder()->name();
-  rq.name = field->name();
-  const auto r = nxr::pipelines::face::read_field(rq);
-  if (r.arrays.empty()) throw Refused("the field '" + field->name() + "' has no values");
-  const auto& a = r.arrays.front();
+  struct { std::string dtype; std::vector<std::uint8_t> bytes; } a;
+  if (remade_.count(id)) {   // a recipe made again (`object`): its values are its own array, held here; nothing stored to read
+    const auto src = field->array("values");
+    a.dtype = src->dtype();
+    a.bytes = src->read();
+  } else {
+    nxr::pipelines::face::ReadNodeRequest rq;
+    rq.dataset = field->holder()->dataset_instance()->folder().string();
+    rq.subject = field->holder()->name();
+    rq.name = field->name();
+    auto r = nxr::pipelines::face::read_field(rq);
+    if (r.arrays.empty()) throw Refused("the field '" + field->name() + "' has no values");
+    a.dtype = r.arrays.front().dtype;
+    a.bytes = std::move(r.arrays.front().bytes);
+  }
   auto values = std::make_shared<std::vector<double>>();
   if (a.dtype == "float64") { values->resize(a.bytes.size() / 8); std::memcpy(values->data(), a.bytes.data(), a.bytes.size()); }
   else if (a.dtype == "float32") {

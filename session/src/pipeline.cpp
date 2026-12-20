@@ -552,6 +552,118 @@ std::map<std::string, std::string> realised_nodes() {
   return out;
 }
 
+std::shared_ptr<cl::Instance> remake_recipe(const std::shared_ptr<cl::Subject>& subject, const std::string& id, const std::string& what, io::Missing missing,
+                                           Derivations& derivations, Json* recomputed) {
+  if (!subject) throw std::invalid_argument(what + ": no subject is given to make it again in");
+  const std::filesystem::path store_file = std::filesystem::path(subject->dataset_instance()->folder()) / (subject->name() + ".nxr.zarr") / "store.sqlite";
+  if (!std::filesystem::exists(store_file)) throw std::invalid_argument(what + ": subject " + subject->name() + " has no object store");
+  const auto instance_of = [&](const std::string& cls, const std::string& object_id) -> std::shared_ptr<cl::Instance> {
+    if (cls == "manifold") return subject->manifold(object_id);
+    if (cls == "field") return subject->field(object_id);
+    if (cls == "selection") return subject->selection(object_id);
+    return subject->operator_(object_id);
+  };
+  auto st = io::ObjectStore::open(store_file, true);
+  const auto kept = st.object(id);
+  const auto der = io::derivation_of(st.database(), id);
+  std::map<std::string, std::pair<std::string, io::StoredState>> input_class;   // an input id -> its class and stored state
+  if (der)
+    for (const auto& [slot, ids] : der->inputs)
+      for (const auto& in_id : ids)
+        if (const auto k = st.object(in_id)) input_class[in_id] = {k->cls, k->state};
+  st.close();
+  if (!kept || !der || !kept->output) throw std::invalid_argument(what + " was not written and records no derivation to make it again from");
+  // what it would make: its arrays' bytes, from its array rows (shape and data type), no array read
+  std::int64_t bytes = 0;
+  for (const auto& a : kept->arrays) {
+    const Json shape = a.contains("shape") ? (a["shape"].is_string() ? Json::parse(a["shape"].get<std::string>(), nullptr, false) : a["shape"]) : Json();
+    const std::string dtype = a.value("dtype", std::string());
+    std::int64_t n = 1;
+    if (shape.is_array()) for (const auto& e : shape) n *= e.is_number_integer() ? e.get<std::int64_t>() : 1;
+    const int each = dtype == "float64" || dtype == "int64" || dtype == "uint64" || dtype == "complex64" ? 8 : dtype == "complex128" ? 16 : dtype == "float32" || dtype == "int32" || dtype == "uint32" ? 4
+                     : dtype == "int16" || dtype == "uint16" ? 2 : 1;
+    bytes += n * each;
+  }
+  // THE NODE THAT MAKES IT AGAIN: the one recorded with it (the store's made_by_node), when the session realises it; the step of the pipeline its code names whose
+  // node realises the derivation's operation (the recorded node, when there is one) and whose `out` names its output; else the recorded node, or the one node the
+  // session realises for the operation taking those inputs, when it makes one output (so the output is it)
+  const std::string& code = der->code_version;
+  const std::string pipeline_name = code.rfind("pipeline ", 0) == 0 ? code.substr(9, code.find(" version ") - 9) : std::string();
+  const std::string recorded = !kept->node.empty() && realisations().count(kept->node) ? kept->node : std::string();
+  std::optional<ex::StepUse> maker_use;
+  if (!pipeline_name.empty())
+    try {
+      for (const auto& u : ex::load(pipeline_name).uses()) {
+        if (!recorded.empty() && u.step != recorded) continue;
+        const auto r = realisations().find(u.step);
+        if (r == realisations().end() || io::library_operator(r->second.library_id).id() != der->operator_id) continue;
+        if (std::find(u.outs.begin(), u.outs.end(), *kept->output) != u.outs.end()) { maker_use = u; break; }
+      }
+    } catch (const std::exception&) {}
+  std::vector<std::string> realising;
+  if (!recorded.empty()) realising.push_back(recorded);
+  else
+    for (const auto& [node, r] : realisations()) {                     // the nodes of the operation whose ports take the derivation's inputs
+      if (io::library_operator(r.library_id).id() != der->operator_id) continue;
+      bool takes = true;
+      try {
+        const auto& ports = ex::step(node).inputs;
+        for (const auto& [slot, ids] : der->inputs) takes = takes && std::find(ports.begin(), ports.end(), slot) != ports.end();
+      } catch (const std::exception&) {}
+      if (takes) realising.push_back(node);
+    }
+  if (!maker_use && realising.size() == 1) {
+    try {
+      if (ex::step(realising.front()).outputs.size() == 1) { maker_use = ex::StepUse{}; maker_use->step = realising.front(); maker_use->outs = {*kept->output}; }
+    } catch (const std::exception&) {}
+  }
+  Json with = der->parameters;
+  std::string inputs_text;
+  for (const auto& [slot, ids] : der->inputs) inputs_text += (inputs_text.empty() ? "" : ", ") + slot + "=" + (ids.empty() ? std::string("?") : ids.front());
+  std::string realising_text;
+  for (const auto& n : realising) realising_text += (realising_text.empty() ? "" : " or ") + n;
+  const std::string recipe = (maker_use ? maker_use->step : realising.empty() ? std::string("the operation ") + der->operator_id : realising_text) + " of " + (pipeline_name.empty() ? code : "pipeline " + pipeline_name) +
+                             " on {" + inputs_text + "} with " + with.dump() + ", making '" + *kept->output + "' (" + std::to_string(bytes) + " bytes)";
+  if (missing == io::Missing::refuse)
+    throw std::invalid_argument(what + " (" + kept->cls + ", " + std::to_string(bytes) + " bytes) was not written: its recipe is " + recipe +
+                                "; run with missing recompute, or write it");
+  if (!maker_use)
+    throw std::invalid_argument(what + " was not written, and no node the session realises makes it again" +
+                                std::string(!recorded.empty() ? " (its node " + recorded + " makes several outputs and the pipeline " + (pipeline_name.empty() ? code : pipeline_name) + " is not found by name)" : "") +
+                                " (its recipe: " + recipe + ")");
+  // its inputs: written ones read, recipes made again (recursively); a stored volume named in the parameters read as itself
+  Objects in;
+  for (const auto& [slot, ids] : der->inputs) {
+    if (ids.empty()) continue;
+    const auto c = input_class.find(ids.front());
+    if (c == input_class.end()) throw std::invalid_argument(what + ": its recipe reads " + ids.front() + ", which the subject's store does not hold");
+    in[slot] = c->second.second == io::StoredState::recipe ? remake_recipe(subject, ids.front(), what + "'s input " + slot, missing, derivations, recomputed)
+                                                           : instance_of(c->second.first, ids.front());
+  }
+  for (const auto& [key, value] : der->parameters.items()) {
+    const auto cut = key.find(" (a stored volume)");
+    if (cut != std::string::npos && value.is_string()) { in[key.substr(0, cut)] = subject->manifold(value.get<std::string>()); with.erase(key); }
+    else if (key.find(" (of the package ") != std::string::npos) throw std::invalid_argument(what + ": its recipe reads an object of another package (" + key + "): make it with that package opened");
+  }
+  const Realisation& r = realisations().at(maker_use->step);
+  const std::string did = der->id();
+  Objects outs;
+  if (r.run_ordered) {
+    std::vector<std::pair<std::string, std::string>> named_outs;
+    for (const auto& port : maker_use->outs) named_outs.emplace_back(port, io::made_id(did, port));
+    outs = r.run_ordered(in, with, named_outs);
+  } else {
+    std::map<std::string, std::string> ids;
+    for (const auto& port : maker_use->outs) ids[port] = io::made_id(did, port);
+    outs = r.run(in, with, ids);
+  }
+  const auto made = outs.find(*kept->output);
+  if (made == outs.end() || !made->second) throw std::invalid_argument(what + ": its recipe (" + recipe + ") made no '" + *kept->output + "'");
+  derivations.remember(made->second->id(), *der, *kept->output, maker_use->step);
+  if (recomputed) recomputed->push_back(Json{{"input", what}, {"id", made->second->id()}, {"recipe", recipe}, {"bytes", bytes}});
+  return made->second;
+}
+
 PipelineRun run_pipeline(const std::shared_ptr<cl::Subject>& subject, const std::string& name_or_path, const Json& given, const std::string& preset,
                        const std::vector<std::shared_ptr<cl::Subject>>& references, const io::StoreOptions& store, Session* session, io::Missing missing) {
   if (!subject) throw std::invalid_argument("run a pipeline on a subject: none is given");
@@ -607,9 +719,7 @@ PipelineRun run_pipeline(const std::shared_ptr<cl::Subject>& subject, const std:
   run.parameters = params;
   const std::string code_version = "pipeline " + d.name + " version " + std::to_string(d.version);
 
-  // AN INPUT NOT WRITTEN (a RECIPE: its rows and derivation, no arrays): made again from its derivation (`missing: recompute`), its inputs found the same way, or refused
-  // (`refuse`) naming its recipe and the bytes it would make. The node that realises it is the step of the pipeline that made it (its code names the pipeline) whose
-  // operation is the derivation's and whose `out` names the object's output; the object is made under the same id, held for this run (its recipe stays).
+  // AN INPUT NOT WRITTEN (a RECIPE: its rows and derivation, no arrays): made again by remake_recipe (`missing: recompute`) or refused (`refuse`), held for this run
   const std::filesystem::path store_file = std::filesystem::path(subject->dataset_instance()->folder()) / (subject->name() + ".nxr.zarr") / "store.sqlite";
   const auto state_of_object = [&](const std::string& id) -> std::optional<io::StoredState> {
     if (!std::filesystem::exists(store_file)) return std::nullopt;
@@ -618,103 +728,9 @@ PipelineRun run_pipeline(const std::shared_ptr<cl::Subject>& subject, const std:
     st.close();
     return state;
   };
-  const auto instance_of = [&](const std::string& cls, const std::string& id) -> std::shared_ptr<cl::Instance> {
-    if (cls == "manifold") return subject->manifold(id);
-    if (cls == "field") return subject->field(id);
-    if (cls == "selection") return subject->selection(id);
-    return subject->operator_(id);
-  };
-  std::function<std::shared_ptr<cl::Instance>(const std::string&, const std::string&)> remake = [&](const std::string& id, const std::string& what) -> std::shared_ptr<cl::Instance> {
-    auto st = io::ObjectStore::open(store_file, true);
-    const auto kept = st.object(id);
-    const auto der = io::derivation_of(st.database(), id);
-    std::map<std::string, std::pair<std::string, io::StoredState>> input_class;   // an input id -> its class and stored state
-    if (der)
-      for (const auto& [slot, ids] : der->inputs)
-        for (const auto& in_id : ids)
-          if (const auto k = st.object(in_id)) input_class[in_id] = {k->cls, k->state};
-    st.close();
-    if (!kept || !der || !kept->output) throw std::invalid_argument(d.name + ": " + what + " was not written and records no derivation to make it again from");
-    // what it would make: its arrays' bytes, from its array rows (shape and data type), no array read
-    std::int64_t bytes = 0;
-    for (const auto& a : kept->arrays) {
-      const Json shape = a.contains("shape") ? (a["shape"].is_string() ? Json::parse(a["shape"].get<std::string>(), nullptr, false) : a["shape"]) : Json();
-      const std::string dtype = a.value("dtype", std::string());
-      std::int64_t n = 1;
-      if (shape.is_array()) for (const auto& e : shape) n *= e.is_number_integer() ? e.get<std::int64_t>() : 1;
-      const int each = dtype == "float64" || dtype == "int64" || dtype == "uint64" || dtype == "complex64" ? 8 : dtype == "complex128" ? 16 : dtype == "float32" || dtype == "int32" || dtype == "uint32" ? 4
-                       : dtype == "int16" || dtype == "uint16" ? 2 : 1;
-      bytes += n * each;
-    }
-    // the step that made it: the pipeline its code names, the use whose node realises the derivation's operation and whose `out` names its output
-    const std::string& code = der->code_version;
-    const std::string pipeline_name = code.rfind("pipeline ", 0) == 0 ? code.substr(9, code.find(" version ") - 9) : std::string();
-    std::optional<ex::StepUse> maker_use;
-    if (!pipeline_name.empty())
-      try {
-        for (const auto& u : ex::load(pipeline_name).uses()) {
-          const auto r = realisations().find(u.step);
-          if (r == realisations().end() || io::library_operator(r->second.library_id).id() != der->operator_id) continue;
-          if (std::find(u.outs.begin(), u.outs.end(), *kept->output) != u.outs.end()) { maker_use = u; break; }
-        }
-      } catch (const std::exception&) {}
-    // else (a definition read from a file, not by name): the one node the session realises for the operation, when it makes one output (so the output is it)
-    std::vector<std::string> realising;
-    for (const auto& [node, r] : realisations()) {                     // the nodes of the operation whose ports take the derivation's inputs
-      if (io::library_operator(r.library_id).id() != der->operator_id) continue;
-      bool takes = true;
-      try {
-        const auto& ports = ex::step(node).inputs;
-        for (const auto& [slot, ids] : der->inputs) takes = takes && std::find(ports.begin(), ports.end(), slot) != ports.end();
-      } catch (const std::exception&) {}
-      if (takes) realising.push_back(node);
-    }
-    if (!maker_use && realising.size() == 1) {
-      try {
-        if (ex::step(realising.front()).outputs.size() == 1) { maker_use = ex::StepUse{}; maker_use->step = realising.front(); maker_use->outs = {*kept->output}; }
-      } catch (const std::exception&) {}
-    }
-    Json with = der->parameters;
-    std::string inputs_text;
-    for (const auto& [slot, ids] : der->inputs) inputs_text += (inputs_text.empty() ? "" : ", ") + slot + "=" + (ids.empty() ? std::string("?") : ids.front());
-    std::string realising_text;
-    for (const auto& n : realising) realising_text += (realising_text.empty() ? "" : " or ") + n;
-    const std::string recipe = (maker_use ? maker_use->step : realising.empty() ? std::string("the operation ") + der->operator_id : realising_text) + " of " + (pipeline_name.empty() ? code : "pipeline " + pipeline_name) +
-                               " on {" + inputs_text + "} with " + with.dump() + ", making '" + *kept->output + "' (" + std::to_string(bytes) + " bytes)";
-    if (missing == io::Missing::refuse)
-      throw std::invalid_argument(d.name + ": " + what + " (" + kept->cls + ", " + std::to_string(bytes) + " bytes) was not written: its recipe is " + recipe +
-                                  "; run with missing recompute, or write it");
-    if (!maker_use) throw std::invalid_argument(d.name + ": " + what + " was not written, and no node the session realises makes it again (its recipe: " + recipe + ")");
-    // its inputs: written ones read, recipes made again (recursively); a stored volume named in the parameters read as itself
-    Objects in;
-    for (const auto& [slot, ids] : der->inputs) {
-      if (ids.empty()) continue;
-      const auto c = input_class.find(ids.front());
-      if (c == input_class.end()) throw std::invalid_argument(d.name + ": " + what + ": its recipe reads " + ids.front() + ", which the subject's store does not hold");
-      in[slot] = c->second.second == io::StoredState::recipe ? remake(ids.front(), what + "'s input " + slot) : instance_of(c->second.first, ids.front());
-    }
-    for (const auto& [key, value] : der->parameters.items()) {
-      const auto cut = key.find(" (a stored volume)");
-      if (cut != std::string::npos && value.is_string()) { in[key.substr(0, cut)] = subject->manifold(value.get<std::string>()); with.erase(key); }
-      else if (key.find(" (of the package ") != std::string::npos) throw std::invalid_argument(d.name + ": " + what + ": its recipe reads an object of another package (" + key + "): make it with that package opened");
-    }
-    const Realisation& r = realisations().at(maker_use->step);
-    const std::string did = der->id();
-    Objects outs;
-    if (r.run_ordered) {
-      std::vector<std::pair<std::string, std::string>> named_outs;
-      for (const auto& port : maker_use->outs) named_outs.emplace_back(port, io::made_id(did, port));
-      outs = r.run_ordered(in, with, named_outs);
-    } else {
-      std::map<std::string, std::string> ids;
-      for (const auto& port : maker_use->outs) ids[port] = io::made_id(did, port);
-      outs = r.run(in, with, ids);
-    }
-    const auto made = outs.find(*kept->output);
-    if (made == outs.end() || !made->second) throw std::invalid_argument(d.name + ": " + what + ": its recipe (" + recipe + ") made no '" + *kept->output + "'");
-    derivations.remember(made->second->id(), *der, *kept->output);
-    run.recomputed.push_back(Json{{"input", what}, {"id", made->second->id()}, {"recipe", recipe}, {"bytes", bytes}});
-    return made->second;
+
+  const auto remake = [&](const std::string& id, const std::string& what) {
+    return remake_recipe(subject, id, d.name + ": " + what, missing, derivations, &run.recomputed);
   };
 
   // the inputs, found through the subject's objects

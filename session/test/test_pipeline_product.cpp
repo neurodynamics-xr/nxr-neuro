@@ -303,6 +303,32 @@ outputs:
       if (reread.recomputed.size() == 1) CHECK(reread.recomputed[0]["id"] == spectrum_id);
       CHECK(state(spectrum_id) == "recipe" && !fs::exists(package / "objects" / spectrum_id));   // held for the run: its recipe stays
     }
+    // THE NODE THAT MADE EACH OBJECT is kept with it (outside its id): the written gain's and the recipe spectrum's
+    {
+      auto store = nxr::io::ObjectStore::open(package / "store.sqlite", true);
+      const auto gained_kept = store.object(one.outputs.at("gained")->id());
+      const auto spectrum_kept = store.object(spectrum_id);
+      store.close();
+      CHECK(gained_kept && gained_kept->node == "geometry.product_gain");
+      CHECK(spectrum_kept && spectrum_kept->node == "geometry.product_cross_spectrum");
+    }
+    // THE SESSION'S READ OF A RECIPE follows its `missing`: refused (naming the recipe and its bytes), or made again under the same id and held (its recipe stays)
+    std::vector<cd> remade_values;
+    {
+      nxr::session::Session session;
+      CHECK(session.run("open_subject", {{"dataset", folder}, {"subject", "S1"}}).applied());
+      session.set_missing(nxr::io::Missing::refuse);
+      std::string refusal;
+      try { session.object(spectrum_id); } catch (const std::exception& e) { refusal = e.what(); }
+      std::printf("  session read, missing refuse: %s\n", refusal.c_str());
+      CHECK(refusal.find("was not written") != std::string::npos && refusal.find("product_cross_spectrum") != std::string::npos && refusal.find("bytes") != std::string::npos);
+      session.set_missing(nxr::io::Missing::recompute);
+      const auto remade = session.object(spectrum_id);
+      CHECK(remade && remade->id() == spectrum_id);
+      if (remade) remade_values = values_of<cd>(remade);
+      CHECK(!remade_values.empty() && session.object(spectrum_id) == remade);   // held: the same object read again
+      CHECK(state(spectrum_id) == "recipe" && !fs::exists(package / "objects" / spectrum_id));
+    }
     // 2. held for the run: nothing written, the same ids
     const auto two = run("gain two", Json{{"default", "run"}});
     CHECK(two.computed.size() == 2 && state(two.outputs.at("gained")->id()) == "absent");
@@ -313,6 +339,8 @@ outputs:
     const auto three = run("gain three", Json{{"intermediates", "subject"}});
     for (const auto& e : three.stored) CHECK(e["state"] == "written");
     CHECK(three.stored.size() == 2);
+    CHECK(state(spectrum_id) == "written");   // the recipe filled in place: the values made again by the session's read are the ones written now
+    CHECK(values_of<cd>(cl::Dataset::open(folder)->subject("S1")->field(spectrum_id)) == remade_values);
     // 4. held in a session: found in play by the next run of that session; the session's store writes it with its derivation, found then in the store
     {
       nxr::session::Session session;
