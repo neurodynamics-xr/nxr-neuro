@@ -173,7 +173,7 @@ ObjectStore ObjectStore::open(const fs::path& file, bool read_only) {
     db.value("PRAGMA journal_mode = WAL");
     // a store made before an additive table (homology, recipe) gains it: its statement is the schema's own (CREATE TABLE IF NOT EXISTS), found by its name
     const std::string sql = store_sql();
-    for (const char* table : {"homology", "recipe"}) {
+    for (const char* table : {"homology", "recipe", "made_by_node"}) {
       const auto from = sql.find(std::string("CREATE TABLE IF NOT EXISTS ") + table + " ");
       if (from != std::string::npos) db.exec_script(sql.substr(from, sql.find(";\n", from) + 2 - from));
     }
@@ -211,6 +211,21 @@ bool kept_as_recipe(const Database& db, const std::string& object_id) {
   return orm::recipe_key(db, object_id).has_value();
 }
 
+std::string kept_node(const Database& db, const std::string& object_id) {
+  static const std::string kTable = "SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = 'made_by_node'";   // a store made before the table has none
+  if (!db.one(kTable)) return {};
+  const auto row = orm::made_by_node_key(db, object_id);
+  return row ? row->node : std::string();
+}
+
+namespace {
+// the node that made a made object, recorded once (a row already there is kept: the same id is the same derivation, whichever node ran it); inside the caller's transaction
+void record_node(Database& db, const ObjectRecord& r, const std::string& id) {
+  if (r.node.empty() || !r.derivation) return;
+  db.execute("INSERT OR IGNORE INTO made_by_node (object_id, node) VALUES (?, ?)", {id, r.node});
+}
+}  // namespace
+
 std::optional<StoredState> ObjectStore::stored_state(const std::string& id) const {
   if (!orm::object_key(db_, id)) return std::nullopt;
   return kept_as_recipe(db_, id) ? StoredState::recipe : StoredState::written;
@@ -226,6 +241,7 @@ std::string ObjectStore::keep(const ObjectRecord& r, StoredState state) {
       db_.execute("DELETE FROM array WHERE object_id = ?", {id});
       for (const auto& a : r.arrays) insert(db_, "array", "object_id", id, a);
       db_.execute("DELETE FROM recipe WHERE object_id = ?", {id});
+      record_node(db_, r, id);
       db_.execute("COMMIT");
     } catch (...) {
       db_.execute("ROLLBACK");
@@ -236,6 +252,7 @@ std::string ObjectStore::keep(const ObjectRecord& r, StoredState state) {
   type_table(r.cls);   // refuses an unknown class before the transaction
   if (const auto kept = orm::object_key(db_, id)) {
     refuse_another_object(db_, r, id, kept->class_);
+    if (!r.node.empty() && r.derivation && kept_node(db_, id).empty()) record_node(db_, r, id);   // kept before its node was recorded: recorded now (rows only)
     return id;
   }
   db_.execute("BEGIN IMMEDIATE");   // one writer at a time; the check again under the lock
@@ -244,6 +261,7 @@ std::string ObjectStore::keep(const ObjectRecord& r, StoredState state) {
     else {
       write(r, id);
       if (state == StoredState::recipe) db_.execute("INSERT INTO recipe (object_id) VALUES (?)", {id});
+      record_node(db_, r, id);
     }
     db_.execute("COMMIT");
   } catch (...) {
@@ -446,6 +464,7 @@ std::optional<KeptObject> ObjectStore::object(const std::string& id) const {
   k.home = o->home.value_or("");
   k.import_source = o->import_source ? Json::parse(*o->import_source) : Json(nullptr);
   k.state = kept_as_recipe(db_, id) ? StoredState::recipe : StoredState::written;
+  if (o->operator_id) k.node = kept_node(db_, id);
   if (k.cls == "manifold") {
     k.betti = homology(id);
     k.type = type_json(orm::manifold_key(db_, id));
@@ -530,6 +549,7 @@ std::vector<std::string> ObjectStore::remove(const std::string& id) {
     db_.execute("DELETE FROM grid WHERE manifold_id = ?", {id});
     db_.execute("DELETE FROM homology WHERE manifold_id = ?", {id});
     db_.execute("DELETE FROM recipe WHERE object_id = ?", {id});
+    db_.execute("DELETE FROM made_by_node WHERE object_id = ?", {id});
     for (const char* table : {"field", "selection", "operator"}) db_.execute(std::string("DELETE FROM ") + table + " WHERE object_id = ?", {id});
     db_.execute("DELETE FROM cells WHERE manifold_id = ?", {id});
     db_.execute("DELETE FROM manifold WHERE object_id = ?", {id});

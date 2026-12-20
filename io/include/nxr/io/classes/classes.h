@@ -58,6 +58,7 @@
 
 #include "nxr/io/classes/class_schema.h"
 #include "nxr/io/json_text.h"
+#include "nxr/io/store_option.h"
 
 namespace nxr::io::classes {
 
@@ -233,6 +234,9 @@ class Subject : public Instance, public std::enable_shared_from_this<Subject> {
   // store's own cache (the same operation on the same inputs with the same parameters and code is the same object). Null: not made yet, or a subject with
   // no store (a remote copy, a one-database dataset).
   std::shared_ptr<Instance> made_by(const std::string& derivation_id, const std::string& output) const;
+  // whether the subject's store keeps `id` written (its arrays are files) or as a recipe (rows and derivation, no arrays): rows only, read from the store the
+  // subject holds. Null: not an object of its store, or a subject with no store.
+  std::optional<StoredState> stored_state(const std::string& id) const;
 
   // THE STORED MEASUREMENTS of `measure` of a selection's parts (of `field` when one is named; else of no field; their rows on `rows_on`, else the one
   // there is): a FIELD on the parts (and the rows' manifold), its id the measurement's key (measurement_key). Error(not_found) when the selection holds

@@ -48,6 +48,7 @@ struct ObjectRecord {
   std::string cls;                         // manifold, field, selection, operator
   std::optional<Derivation> derivation;
   std::string output;                      // the derivation's output slot (made objects)
+  std::string node;                        // made by a pipeline: the registered node that ran its operation (the `made_by_node` table); outside the id; empty: none
   std::optional<ImportSource> source;
   std::string home;                        // empty: this package holds its arrays; else the package (subject id) that does
   Json type = Json::object();              // the class's type row: manifold, field, selection or operator (an operator's: its two ends too,
@@ -79,6 +80,7 @@ struct KeptObject {
   Json grid;   // a manifold's grid row, or null
   std::vector<std::int64_t> betti;   // a manifold's Betti numbers by rank; empty when not computed
   StoredState state = StoredState::written;   // recipe: its rows and derivation only, no arrays (the `recipe` table)
+  std::string node;                        // the registered node that made it (the `made_by_node` table); empty: not recorded
 };
 
 // the operations library shipped with nxr-neuro (io/schema/operations.csv): every operation as a general operator object, and its version
@@ -98,6 +100,9 @@ std::vector<std::int64_t> kept_homology(const Database& db, const std::string& m
 
 // whether an object of a store is kept as a recipe (its row in the `recipe` table); false in a store made before the table
 bool kept_as_recipe(const Database& db, const std::string& object_id);
+
+// the registered node that made an object (its row in the `made_by_node` table); empty when none is recorded, or the store has no such table yet
+std::string kept_node(const Database& db, const std::string& object_id);
 
 // the hash of how a made object was made, from its row and its inputs (nullopt: imported, or no such object)
 std::optional<std::string> derivation_id_of(const Database& db, const std::string& object_id);

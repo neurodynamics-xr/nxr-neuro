@@ -47,8 +47,8 @@ class Session;
  *  so that a later run finds it. Owned by a Session and released with it; a run given no session keeps its own for the run's length. */
 class Derivations {
  public:
-  struct Made { io::Derivation derivation; std::string output; };
-  void remember(const std::string& id, const io::Derivation& derivation, const std::string& output);
+  struct Made { io::Derivation derivation; std::string output; std::string node; };   // node: the registered node that ran it (kept with it, outside its id)
+  void remember(const std::string& id, const io::Derivation& derivation, const std::string& output, const std::string& node = "");
   std::optional<Made> made(const std::string& id) const;
   std::size_t size() const;
  private:
@@ -86,6 +86,14 @@ PipelineRun run_pipeline(const std::shared_ptr<io::classes::Subject>& subject, c
 void keep_made_with_derivation(const std::shared_ptr<io::classes::Subject>& subject, const std::string& kept_as,
                                const std::shared_ptr<io::classes::Instance>& object, const std::string& created_by, const Derivations& derivations,
                                io::StoredState state = io::StoredState::written);
+
+/** A RECIPE MADE AGAIN: the object `id` of `subject`'s store, kept as a recipe (its rows and derivation, no arrays), made again from its derivation under the same id
+ *  (`missing: recompute`), its recipe inputs made the same way; the node run is the one recorded with it (the store's made_by_node), else the step of the pipeline its
+ *  code names, else the one node the session realises for its operation that takes those inputs and makes one output. `refuse`: refused, naming `what`, its recipe and
+ *  the bytes it would make. What it made is remembered in `derivations` and said in `recomputed` ({input: what, id, recipe, bytes}) when given; it is held by the
+ *  caller, never written (its recipe stays). The one way a recipe is made again: run_pipeline's inputs and the session's read of an object both call it. */
+std::shared_ptr<io::classes::Instance> remake_recipe(const std::shared_ptr<io::classes::Subject>& subject, const std::string& id, const std::string& what, io::Missing missing,
+                                                     Derivations& derivations, io::Json* recomputed = nullptr);
 
 /** the nodes the session realises (each: its operation's library row), so a caller can say which pipelines run on the session */
 std::map<std::string, std::string> realised_nodes();

@@ -129,6 +129,25 @@ int main() {
     CHECK(s.remove(rid2).empty() && !s.stored_state(rid2));   // removed with its recipe row
     CHECK(!s.database().one("SELECT 1 AS present FROM recipe WHERE object_id = ?", {rid2}));
 
+    // THE NODE THAT MADE AN OBJECT: kept with it outside its id (the same id with or without it); recorded once; removed with the object; none for an import
+    {
+      ObjectRecord with_node = applied(op, k, 5.0);
+      with_node.factors[0]["manifold_id"] = m;
+      ObjectRecord without_node = with_node;
+      with_node.node = "a.registered_node";
+      CHECK_EQ(with_node.id(), without_node.id());
+      const std::string nid = s.keep(without_node);
+      CHECK(s.object(nid)->node.empty());
+      CHECK_EQ(s.keep(with_node), nid);   // kept before its node was recorded: recorded now, the object unchanged
+      CHECK(s.object(nid)->node == "a.registered_node");
+      ObjectRecord other_node = with_node;
+      other_node.node = "another.node";
+      s.keep(other_node);
+      CHECK(s.object(nid)->node == "a.registered_node");   // recorded once
+      CHECK(s.object(t)->node.empty());
+      CHECK(s.remove(nid).empty() && !s.database().one("SELECT 1 AS present FROM made_by_node WHERE object_id = ?", {nid}));
+    }
+
     // a record that breaks a rule leaves nothing behind
     ObjectRecord bad = curvature(m);
     bad.source->path = "bad.npy";

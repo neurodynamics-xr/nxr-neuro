@@ -625,6 +625,30 @@ struct Recipe {
   }
 };
 
+// the table `made_by_node`
+struct MadeByNode {
+  static constexpr const char* table = "made_by_node";
+  std::string object_id{};
+  std::string node{};
+  // its columns, for conditions (query.h): `MadeByNode::col::object_id`
+  struct col {
+    static constexpr Column<std::string> object_id{"made_by_node", "object_id"};
+    static constexpr Column<std::string> node{"made_by_node", "node"};
+  };
+  static MadeByNode from_row(const Row& r) {
+    MadeByNode x;
+    x.object_id = text(r, "object_id");
+    x.node = text(r, "node");
+    return x;
+  }
+  Json to_json() const {
+    Json j = Json::object();
+    j["object_id"] = object_id;
+    j["node"] = node;
+    return j;
+  }
+};
+
 // the table `field`
 struct Field {
   static constexpr const char* table = "field";
@@ -1095,6 +1119,10 @@ inline std::optional<Recipe> recipe_key(const Database& db, const std::string& o
   const auto r = db.one("SELECT * FROM recipe WHERE object_id = ?", {V(object_id)});
   return r ? std::optional<Recipe>(Recipe::from_row(*r)) : std::nullopt;
 }
+inline std::optional<MadeByNode> made_by_node_key(const Database& db, const std::string& object_id) {
+  const auto r = db.one("SELECT * FROM made_by_node WHERE object_id = ?", {V(object_id)});
+  return r ? std::optional<MadeByNode>(MadeByNode::from_row(*r)) : std::nullopt;
+}
 inline std::optional<Field> field_key(const Database& db, const std::string& object_id) {
   const auto r = db.one("SELECT * FROM field WHERE object_id = ?", {V(object_id)});
   return r ? std::optional<Field>(Field::from_row(*r)) : std::nullopt;
@@ -1254,6 +1282,7 @@ inline const std::vector<Lookup>& lookups() {
       {"homology_key/2", "SELECT * FROM homology WHERE manifold_id = ? AND rank = ?", 2},
       {"homology_key/1", "SELECT * FROM homology WHERE manifold_id = ?", 1},
       {"recipe_key/1", "SELECT * FROM recipe WHERE object_id = ?", 1},
+      {"made_by_node_key/1", "SELECT * FROM made_by_node WHERE object_id = ?", 1},
       {"field_key/1", "SELECT * FROM field WHERE object_id = ?", 1},
       {"grid_key/1", "SELECT * FROM grid WHERE manifold_id = ?", 1},
       {"point_label_key/2", "SELECT * FROM point_label WHERE manifold_id = ? AND point = ?", 2},

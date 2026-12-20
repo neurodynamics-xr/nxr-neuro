@@ -235,8 +235,13 @@ class Session {
   /** THE OPEN SUBJECT by id or name: the very Subject this copy holds (its objects are this session's instances; nullptr: not open here). A host finds
    *  its objects through it (by name, kind, relation: rows only) and reads their arrays through them; it never opens the dataset beside the session. */
   std::shared_ptr<io::classes::Subject> subject(const std::string& id_or_name) const;
-  /** an object by id: in play, else a stored one of an open subject (nullptr: neither) */
+  /** an object by id: in play, else a stored one of an open subject (nullptr: neither). A stored object kept as a RECIPE (rows and derivation, no arrays) follows
+   *  this copy's `missing` option: made again from its derivation (remake_recipe, nxr/session/pipeline.h) and held for the session's length, or refused
+   *  (std::invalid_argument naming its recipe and the bytes it would make) */
   std::shared_ptr<io::classes::Instance> object(const std::string& id) const;
+  /** what reading an object that was not written does (`object`, a field's values read here, a pipeline run given this session): recompute (the default) or refuse */
+  void set_missing(io::Missing missing) { missing_ = missing; }
+  io::Missing missing() const { return missing_; }
   /** a selection's value in play (made ones; nothing for a stored one not loaded) */
   std::optional<selection::Selection> value(const std::string& id) const;
   /** the joint grid (space x time, degenerate factors filled with a point) of a manifold of an open subject, kept for the address; points go `through` a surface */
@@ -300,7 +305,9 @@ class Session {
   std::int64_t sequence_ = 0;
   std::map<std::string, std::vector<std::int64_t>> arrays_;
   std::map<std::string, std::shared_ptr<io::classes::Instance>> made_objects_;   // made manifolds and fields put for storing, by id
-  Derivations derivations_;   // the derivations of what this session's pipeline runs made, by the made object's id
+  mutable Derivations derivations_;   // the derivations of what this session's pipeline runs made, by the made object's id (a recipe read and made again adds its own)
+  io::Missing missing_ = io::Missing::recompute;
+  mutable std::map<std::string, std::shared_ptr<io::classes::Instance>> remade_;   // stored recipes read and made again, by id, held for the session's length
   std::map<std::string, std::int64_t> device_budgets_;
   std::map<std::string, Engine> engines_;   // this copy's engines, by device (set_engine)
   std::map<std::string, std::shared_ptr<io::classes::Node>> held_;   // stored objects with an array a replica holds on a device (Replica::hold), by id   // the device memory plan's budgets (bytes), by device

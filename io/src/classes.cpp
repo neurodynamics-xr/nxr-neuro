@@ -1430,6 +1430,12 @@ Related Subject::resolve(const std::string& table, const std::string& id) const 
   return Related(std::move(row));
 }
 
+std::optional<StoredState> Subject::stored_state(const std::string& id) const {
+  if (impl_->remote) return std::nullopt;
+  const ObjectStore* o = objects_of(*impl_);
+  return o ? o->stored_state(id) : std::nullopt;
+}
+
 std::shared_ptr<Instance> Subject::made_by(const std::string& derivation_id, const std::string& output) const {
   if (impl_->remote) return nullptr;
   const ObjectStore* o = objects_of(*impl_);
