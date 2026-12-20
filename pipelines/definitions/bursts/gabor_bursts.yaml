@@ -33,6 +33,7 @@ parameters:
   min_cycles: {default: 2.0, meaning: "a burst holds at least this many cycles at half maximum (the reference detector's mincyc 2)", unit: cycles}
   min_r2: {default: 0.7, meaning: "a burst is an atom whose R² against the band's signal in its half-maximum window is at least this (the reference detector's 0.7)", unit: "-"}
   r2_shape: {default: morlet_ladder, meaning: "the band's signal R² is measured against: morlet_ladder (the reference detector's: the squared gains of a Morlet ladder's members in the band) | meyer (flat in the band, compact edges) | morlet", unit: "-", choices: [morlet_ladder, meyer, morlet]}
+  half_width: {default: 0.3333333333333333, meaning: "a meyer band's transition half-width (read for r2_shape meyer; the node has no default)", unit: octaves}
   ladder_min: {default: 1.0, meaning: "r2_shape morlet_ladder: the ladder's lowest centre (the reference detector's 1 Hz)", unit: Hz}
   ladder_max: {default: 64.0, meaning: "r2_shape morlet_ladder: the ladder's highest centre (the reference detector's 64 Hz)", unit: Hz}
   ladder_voices: {default: 8, meaning: "r2_shape morlet_ladder: the ladder's members an octave (the reference detector's 8)", unit: voices/octave}
@@ -49,7 +50,7 @@ steps:
       - {node: spectral.gabor, in: {x: recording, exclude: bad}, with: {band: $band, sigma_min: $sigma_min, sigma_max: $sigma_max, per_octave: $per_octave, min_f_sigma: $min_f_sigma, tolerance: $tolerance, decimation: $decimation, bad_segments: $bad_segments}, out: magnitude}
       # the samples the atoms are fitted on, and the band's signal their R² is measured against
       - {node: selection.collect, in: {x: recording}, out: series}
-      - {node: spectral.band_filter, in: {x: recording}, with: {band: $band, shape: $r2_shape, ladder_min: $ladder_min, ladder_max: $ladder_max, voices: $ladder_voices}, out: band_signal}
+      - {node: spectral.band_filter, in: {x: recording}, with: {band: $band, shape: $r2_shape, half_width: $half_width, ladder_min: $ladder_min, ladder_max: $ladder_max, voices: $ladder_voices}, out: band_signal}
       - {node: selection.collect, in: {x: band_signal}, out: band_series}
   after:
     # each atom's own level: the median and robust SD of its |W| over its width's frames (a statistic, never computed inside a node)

@@ -94,14 +94,14 @@ GraphFilterbank design(Family family, const Range& range, const DesignOptions& o
 GraphFilterbank shapeBank(const std::string& shape, const std::vector<shapes::Parameters>& members);
 /** The Studio's / nxr's DYADIC (Meyer) frame over ascending edges: scaling [0,e₀], a wavelet per [e_{k−1},e_k], top [e_last,∞); Σ g² = 1. No edge: the one-member bank, the all-pass filter
  *  [0,∞) (a filterbank with one member is a filter). */
-GraphFilterbank dyadic(const std::vector<double>& edges, double halfWidth = 1.0 / 3.0);
+GraphFilterbank dyadic(const std::vector<double>& edges, double halfWidth);
 /** The same frame with each edge's own transition half-width (octaves): edges closer than two stated half-widths take narrower ones there and the frame
  *  stays tight (the filterbank of a manifold, whose grid levels need not be an octave apart). Refused where two neighbouring transitions overlap. */
 GraphFilterbank dyadic(const std::vector<double>& edges, const std::vector<double>& halfWidths);
 /** The surface's frame by Weyl's law: edges 4π·2^j / area, j = 0 … levels − 1 (`area` in the units of 1/λ). */
-GraphFilterbank weyl(double area, int levels, double halfWidth = 1.0 / 3.0);
+GraphFilterbank weyl(double area, int levels, double halfWidth);
 /** A basis Weyl does not fit (the relative Dirac): edges 2^j + ½ on the RANK coordinate (`rankCoordinates`), never on λ. */
-GraphFilterbank rank(int levels, double halfWidth = 1.0 / 3.0);
+GraphFilterbank rank(int levels, double halfWidth);
 /** Each mode's pattern index (1-based) among |λ|, counted in groups of `mult` (4: a quaternion quadruplet), in the modes' own order. */
 Eigen::VectorXd rankCoordinates(const Eigen::VectorXd& lambdas, int mult = 1);
 
@@ -118,7 +118,7 @@ struct NamedBank {
     std::vector<double> edges;           // meyer
     double area = 0;                     // weyl, in the units of 1/λ
     int levels = 0;                      // weyl · rank
-    double halfWidth = 1.0 / 3.0;        // meyer · weyl · rank: the transition half-width in octaves
+    std::optional<double> halfWidth;     // meyer · weyl · rank: the transition half-width in octaves (no default: refused when one of them lacks it)
 };
 GraphFilterbank graphBank(const NamedBank& spec);
 /** "mexhat" | "heat" | "itersine" | "logitersine" → Family; throws naming the valid ones. */

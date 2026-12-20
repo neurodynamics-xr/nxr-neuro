@@ -212,7 +212,9 @@ void band_check(const Json& p, const Value& x, const std::string& who, bool opti
                                                                (p.contains("voices") ? std::string(" or morlet_ladder (the squared gains of a Morlet ladder's members in the band: ladder_min, ladder_max, voices)") : std::string()));
   if (ladder) need(p["ladder_min"].is_number() && p["ladder_max"].is_number() && p["ladder_min"].get<double>() > 0 && p["ladder_max"].get<double>() > p["ladder_min"].get<double>() && p["voices"].is_number_integer() && p["voices"].get<int>() >= 1,
                    who + ": morlet_ladder: 0 < ladder_min < ladder_max (Hz) and voices a whole number of at least 1");
-  need(p["half_width"].is_number() && p["half_width"].get<double>() > 0, who + ": half_width " + p["half_width"].dump() + ": a positive number of octaves (the Meyer edges' half width; unused by morlet)");
+  if (p["shape"] == "meyer") need(p.contains("half_width") && p["half_width"].is_number(), who + ": a meyer band states half_width (octaves): it has no default");
+  need(!p.contains("half_width") || p["half_width"].is_null() || (p["half_width"].is_number() && p["half_width"].get<double>() > 0),
+       who + ": half_width " + p.value("half_width", Json()).dump() + ": a positive number of octaves (the Meyer edges' half width; no default; unused by morlet)");
   need(band[1].get<double>() < x.rate / 2, who + ": band " + band.dump() + " reaches past Nyquist (" + std::to_string(x.rate / 2) + " Hz)");
 }
 // A BAND SET as [lo, hi) Hz pairs in member order: a stored selection of spans on the Frequency line (read through the binding), or one made earlier in the run (`grid.bands`: its set in the facts)
@@ -260,7 +262,7 @@ Json where_range(const Json& range, const std::string& m) {
 struct BandAnalytic { std::vector<std::int32_t> channels; double sfreq = 0; std::size_t bands = 0; std::shared_ptr<const nxr::spectral::timefilterbank::BanksOnGrids> banks; std::int64_t overlap = 0; };
 std::vector<StepSpec> build() {
   std::vector<StepSpec> r;
-  r.push_back({"spectral.band_filter", "chunk", {"x"}, {}, {"y"}, Json{{"band", nullptr}, {"shape", "morlet"}, {"half_width", 1.0 / 3.0}, {"ladder_min", 1.0}, {"ladder_max", 64.0}, {"voices", 8}},
+  r.push_back({"spectral.band_filter", "chunk", {"x"}, {}, {"y"}, Json{{"band", nullptr}, {"shape", "morlet"}, {"half_width", nullptr}, {"ladder_min", 1.0}, {"ladder_max", 64.0}, {"voices", 8}},
                "Studio engine/gpu/deviceChain.ts gainTaps · convolveRows (a wavelet band of the Signal chain: toolbox/wavelets/dyadicFrame.ts meyerBand; `shape` morlet, the default: kernels.ts morlet, nxr vortex.morlet_gain); nxr.filters.taps; compute nxr::signal",
                "a field on … × time filtered to a band, zero phase: the band's gain taken to taps once, each chunk convolved with them over its overlap",
                [](const Values& ins, const Json& p, const PlanContext&) {
@@ -272,7 +274,7 @@ std::vector<StepSpec> build() {
                  y.facts["band"] = p["band"];
                  return Values{{"y", y}};
                }});
-  r.push_back({"spectral.analytic", "chunk", {"x", "bands", "channels_of"}, {"bands", "channels_of"}, {"y"}, Json{{"band", nullptr}, {"shape", "morlet"}, {"half_width", 1.0 / 3.0}, {"overlap_seconds", 8.0}},
+  r.push_back({"spectral.analytic", "chunk", {"x", "bands", "channels_of"}, {"bands", "channels_of"}, {"y"}, Json{{"band", nullptr}, {"shape", "morlet"}, {"half_width", nullptr}, {"overlap_seconds", 8.0}},
                "Studio engine/gpu/deviceChain.ts THE ANALYTIC SIGNAL (the band's even taps and its odd taps, hilbertImag, on the same raw rows); compute nxr::signal (gainTaps, convolveRows)",
                "the analytic signal of a band of a real field on … × time (the Signal chain's filter with the transform 'complex'): the band's even taps give the real part, "
                "its odd (Hilbert) taps the imaginary, on the same raw rows; band null: the plain Hilbert, cut at 1024 taps (its lowest frequencies lose their quadrature)",
@@ -303,7 +305,7 @@ std::vector<StepSpec> build() {
                  y.facts["band_shape"] = p["shape"];
                  return Values{{"y", y}};
                }});
-  r.push_back({"spectral.envelope", "chunk", {"x"}, {}, {"y"}, Json{{"band", nullptr}, {"shape", "morlet"}, {"half_width", 1.0 / 3.0}}, "Studio engine/gpu/deviceChain.ts THE ENVELOPE (√(re² + im²) of the even and the odd pass)",
+  r.push_back({"spectral.envelope", "chunk", {"x"}, {}, {"y"}, Json{{"band", nullptr}, {"shape", "morlet"}, {"half_width", nullptr}}, "Studio engine/gpu/deviceChain.ts THE ENVELOPE (√(re² + im²) of the even and the odd pass)",
                "the envelope of a band of a real field on … × time, |analytic| (non-linear: no linear map may follow it, D106)",
                [](const Values& ins, const Json& p, const PlanContext&) {
                  const Value& x = ins.at("x");
@@ -316,7 +318,7 @@ std::vector<StepSpec> build() {
                  if (!p["band"].is_null()) y.facts["band"] = p["band"];
                  return Values{{"y", y}};
                }});
-  r.push_back({"spectral.analytic_frames", "chunk", {"x", "tiling", "within"}, {"within"}, {"y"}, Json{{"band", nullptr}, {"shape", "morlet"}, {"half_width", 1.0 / 3.0}, {"frames_per_cycle", nullptr}, {"frames_per_tile", nullptr}, {"origin", nullptr}, {"tolerance", 1e-6}},
+  r.push_back({"spectral.analytic_frames", "chunk", {"x", "tiling", "within"}, {"within"}, {"y"}, Json{{"band", nullptr}, {"shape", "morlet"}, {"half_width", nullptr}, {"frames_per_cycle", nullptr}, {"frames_per_tile", nullptr}, {"origin", nullptr}, {"tolerance", 1e-6}},
                "nxr vortex.band_at_frames (the band's analytic signal at the frames); here the band's wavelet `wt(bank, member, window, instants)` (nxr::signal, Morlet or Meyer, the Studio's gains) evaluated at the START of each frame, exactly (no interpolation)",
                "the analytic signal of a band of a real field read at the FRAME TILING (a closed-form spans Selection of frames, `grid.time_grid` rule frames: a frame's time is its tile's start): ONE step, the band's wavelet transform "
                "of the chunk's block evaluated at each frame's (non-integer) sample position, a sum over the band's bins, never a signal on every sample interpolated. The band is `band` [lo, hi] Hz with its `shape` (morlet | meyer, "
@@ -903,7 +905,8 @@ void bind_execution(std::vector<StepSpec>& r) {
       const auto bands = band_set_of(ins.at("bands"), c.bound, "analytic");
       a.bands = bands.size();
       a.banks = std::make_shared<const nxr::spectral::timefilterbank::BanksOnGrids>(
-          nxr::spectral::bandAnalyticDesign(bands, nxr::spectral::timefilterbank::bandFamilyOf(p["shape"].get<std::string>())), a.sfreq);
+          nxr::spectral::bandAnalyticDesign(bands, nxr::spectral::timefilterbank::bandFamilyOf(p["shape"].get<std::string>()),
+                                            p["half_width"].is_number() ? std::optional<double>(p["half_width"].get<double>()) : std::nullopt), a.sfreq);
       a.channels = channels_for(ins, c);
       a.overlap = static_cast<std::int64_t>(std::ceil(p["overlap_seconds"].get<double>() * a.sfreq));
       return std::any(std::move(a));
@@ -991,7 +994,7 @@ void bind_execution(std::vector<StepSpec>& r) {
       namespace tb = nxr::spectral::timefilterbank;
       tb::Design design(p["shape"] == "morlet" ? tb::Family::Morlet : tb::Family::Meyer, 2.0, tb::Sides::Analytic);
       design.bands = {{p["band"][0].get<double>(), p["band"][1].get<double>()}};
-      design.halfWidth = p["half_width"].get<double>();
+      if (p["half_width"].is_number()) design.halfWidth = p["half_width"].get<double>();   // meyer: stated (band_check refuses it missing); morlet does not read it
       design.edgeBins = tb::EdgeBins::Drop;
       s.bank = tb::timeBank(design, std::size_t(1) << 16, x.rate);
       // THE OVERLAP is the member's impulse response down to `tolerance` of its L1 norm (timefilterbank::overlapOf): the frames of a chunk are the whole record's to the tail the taps leave out, whatever the chunk size

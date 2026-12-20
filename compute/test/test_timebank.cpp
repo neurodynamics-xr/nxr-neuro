@@ -16,7 +16,7 @@ namespace fft = nxr::spectral;
 static const std::string kDir = NXR_TEST_GOLDEN_DIR;
 static constexpr double kPi = 3.14159265358979323846;
 
-static Design D(Family f, double g, Sides s) { return Design(f, g, s); }
+static Design D(Family f, double g, Sides s) { Design d(f, g, s); if (f == Family::Meyer) d.halfWidth = 1.0 / 3.0; return d; }   // a Meyer design states its half-width (no default)
 static MatrixXd noise(int n, int c, unsigned seed) { std::mt19937 r(seed); std::normal_distribution<double> N; MatrixXd x(n, c); for (auto& v : x.reshaped()) v = N(r); return x; }
 static MatrixXcd cnoise(int n, int c, unsigned seed) { return noise(n, c, seed).cast<std::complex<double>>() + std::complex<double>(0, 1) * noise(n, c, seed + 1).cast<std::complex<double>>(); }
 template <class F> static bool throws(F&& f) { try { f(); } catch (const std::invalid_argument&) { return true; } return false; }
@@ -253,6 +253,8 @@ static void laws() {
     {
         const TimeFilterbank ba = timeBank(D(Family::Itersine, 2.0, Sides::Analytic), 128, 100);
         EXPECT(throws([&] { wt(ba, cnoise(128, 1, 1)); }), "an ANALYTIC bank REFUSES a complex input (std::invalid_argument)");
+        EXPECT(throws([&] { timeBank(Design(Family::Meyer, 1.0, Sides::Analytic), 128, 100); }) && throws([&] { Design b(Family::Meyer, 2.0, Sides::Analytic); b.bands = {{8.0, 12.0}}; timeBank(b, 128, 100); }),
+               "a Meyer design (the frame or bands) without its transition half-width is refused: it has no default");
         EXPECT(throws([&] { timeBank(D(Family::Itersine, 0.0, Sides::Analytic), 128, 100); }) && throws([&] { timeBank(D(Family::Meyer, -1.0, Sides::TwoSided), 128, 100); }), "a gain of zero or below is refused (the gain is the peak in-band response)");
         EXPECT(throws([&] { timeBank(D(Family::Morlet, 1.0, Sides::Analytic), 128, 100); }), "Morlet without centres is refused (nothing is assumed)");
         EXPECT(throws([&] { iwtComplex(ba, wt(ba, noise(128, 1, 2)), 128); }), "synthesisComplex on an analytic bank is refused");

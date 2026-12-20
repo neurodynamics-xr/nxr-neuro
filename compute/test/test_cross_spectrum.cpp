@@ -61,7 +61,8 @@ int main() {
   for (Eigen::Index c = 0; c < channels; ++c)
     for (Eigen::Index s = 0; s < n; ++s) x(c, s) = std::sin(2 * M_PI * 10.0 * s / fs + c) + 0.5 * nd(rng);
   nxr::spectral::timefilterbank::Design meyer(nxr::spectral::timefilterbank::Family::Meyer, 2.0, nxr::spectral::timefilterbank::Sides::Analytic);
-  meyer.bands = {{8.0, 12.0}};                                   // the Signal chain's alpha band (the Studio's meyerBand), one member
+  meyer.bands = {{8.0, 12.0}};
+  meyer.halfWidth = 1.0 / 3.0;                                   // the Signal chain's alpha band (the Studio's meyerBand), one member
   auto bandOf = [](const nxr::spectral::timefilterbank::TimeFilterbank& b) {
     for (int m = 0; m < b.size(); ++m) if (std::abs(b.members[static_cast<std::size_t>(m)].lo - 8.0) < 1e-9 && std::abs(b.members[static_cast<std::size_t>(m)].hi - 12.0) < 1e-9) return m;
     return -1;
@@ -117,10 +118,10 @@ int main() {
     const std::size_t before = meyerBanks.designed();
     const tb::TimeFilterbank& first = bankFor(meyer, n);
     EXPECT(&first == &wholeBank && meyerBanks.designed() == before, "a grid asked for again: the bank designed once is reused, not designed again (" << meyerBanks.designed() << " grids designed)");
-    const tb::BanksOnGrids bandBanks(nxr::spectral::bandAnalyticDesign({{8.0, 12.0}, {13.0, 30.0}}, tb::Family::Morlet), fs);
+    const tb::BanksOnGrids bandBanks(nxr::spectral::bandAnalyticDesign({{8.0, 12.0}, {13.0, 30.0}}, tb::Family::Morlet, std::nullopt), fs);
     const Eigen::MatrixXd block = x.leftCols(4096).transpose();      // [samples x channels]
     const tb::Coefficients once = nxr::spectral::wt(bandBanks.on(4096), block), again = nxr::spectral::wt(bandBanks.on(4096), block);
-    const tb::Coefficients afresh = nxr::spectral::bandAnalytic(block, fs, {{8.0, 12.0}, {13.0, 30.0}}, tb::Family::Morlet);
+    const tb::Coefficients afresh = nxr::spectral::bandAnalytic(block, fs, {{8.0, 12.0}, {13.0, 30.0}}, tb::Family::Morlet, std::nullopt);
     bool same = once.size() == afresh.size() && again.size() == afresh.size();
     for (std::size_t b = 0; same && b < afresh.size(); ++b) same = (once[b].array() == afresh[b].array()).all() && (again[b].array() == afresh[b].array()).all();
     EXPECT(same && bandBanks.designed() == 1, "the band analytic signal through the bank designed once == the bank designed for each block, bit for bit");

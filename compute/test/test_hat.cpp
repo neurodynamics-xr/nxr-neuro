@@ -35,7 +35,7 @@ int main() {
     else if (tag == "peak") { int l; double c, m; s >> l >> c >> m; peak[l] = {c, m}; }
     else if (tag == "raw" || tag == "gain") { int l, n; s >> l >> n; auto& v = (tag == "raw" ? raw : gain)[l]; v.resize(static_cast<std::size_t>(n)); for (auto& x : v) s >> x; }
   }
-  const auto bank = nxr::spectral::graphfilterbank::weyl(area, 6);
+  const auto bank = nxr::spectral::graphfilterbank::weyl(area, 6, 1.0 / 3.0);
   for (int l = 1; l <= 5; ++l) {
     const auto& m = bank.members[static_cast<std::size_t>(l)];
     const double centre = std::sqrt(m.lo * m.hi);

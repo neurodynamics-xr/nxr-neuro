@@ -187,15 +187,15 @@ inline tfb::Family band_shape(const std::string& s) {
   return tfb::familyOf(s);
 }
 
-/** x [channels x samples] -> one [channels x samples] complex block per band. */
-inline Blocks bandAnalytic(const Eigen::MatrixXd& x, double fs, const std::vector<std::pair<double, double>>& bands, const std::string& shape, double half_width) {
+/** x [channels x samples] -> one [channels x samples] complex block per band. `half_width` (octaves): meyer states it (no default), the other shapes do not read it. */
+inline Blocks bandAnalytic(const Eigen::MatrixXd& x, double fs, const std::vector<std::pair<double, double>>& bands, const std::string& shape, std::optional<double> half_width) {
   const Eigen::MatrixXd xt = x.transpose();
   Blocks out;
   for (const Eigen::MatrixXcd& b : nxr::spectral::bandAnalytic(xt, fs, bands, band_shape(shape), half_width)) out.push_back(b.transpose());
   return out;
 }
 inline std::vector<Eigen::MatrixXd> bandEnvelope(const Eigen::MatrixXd& x, double fs, const std::vector<std::pair<double, double>>& bands, const std::string& shape,
-                                                  double half_width) {
+                                                  std::optional<double> half_width) {
   const Eigen::MatrixXd xt = x.transpose();
   std::vector<Eigen::MatrixXd> out;
   for (const Eigen::MatrixXd& b : nxr::spectral::bandEnvelope(xt, fs, bands, band_shape(shape), half_width)) out.push_back(b.transpose());

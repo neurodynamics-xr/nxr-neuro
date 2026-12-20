@@ -7,7 +7,7 @@ function e = bandEnvelope(x, sfreq, bands, opts)
         sfreq (1,1) double
         bands (:,2) double
         opts.shape {mustBeTextScalar} = "morlet"
-        opts.half_width (1,1) double = 1/3
+        opts.half_width double = []
     end
     e = nxr_compute('compute.spectral.bandEnvelope', x, sfreq, bands, char(opts.shape), opts.half_width);
 end

@@ -49,6 +49,7 @@ void band_params(const Json& p, const std::string& who, double rate) {
   const Json& b = p["band"];
   need(b.is_array() && b.size() == 2 && b[0].is_number() && b[1].is_number() && b[0].get<double>() >= 0 && b[0].get<double>() < b[1].get<double>() && b[1].get<double>() < rate / 2, who + ": band " + b.dump() + ": [lo, hi] Hz below Nyquist");
   need(p["shape"] == "morlet" || p["shape"] == "meyer", who + ": shape " + p["shape"].dump() + ": morlet or meyer");
+  if (p["shape"] == "meyer") need(p.contains("half_width") && p["half_width"].is_number() && p["half_width"].get<double>() > 0, who + ": a meyer band states half_width (octaves, positive): it has no default");
 }
 // what the mixing is OF: the cross-spectrum's name (a value awaiting the mixing names the same, and apply_kernel checks they meet)
 Json operator_of(const Value& cross_spectrum) { return Json{{"cross_spectrum", nxr::io::text(*cross_spectrum.row, "name")}, {"operator", "zero-lag mixing"}}; }
@@ -141,7 +142,7 @@ void add_surrogate_steps(std::vector<StepSpec>& r) {
     s.reads_shape_only = true;
     s.traits = node_traits(TimeBehaviour::windowed, Precision::float64, OutputPrecision::follows_input, "the noise is a function of the sample index (a counter-based generator) and reads no sample of the input; each output sample is that noise filtered by the shaping taps, made from the sample index on each side, so it asks no overlap of the input; computed in double, stored as float32", "none from the input: the taps' reach (`taps_half` samples each side) is made from the sample index");
     s.inputs = {"x", "psd", "psd_channel_mean", "cross_spectrum", "power_series"}; s.outputs = {"y"};
-    s.parameters = Json{{"band", nullptr}, {"shape", "morlet"}, {"half_width", 1.0 / 3.0}, {"taps_half", 0}, {"seed", 0}};
+    s.parameters = Json{{"band", nullptr}, {"shape", "morlet"}, {"half_width", nullptr}, {"taps_half", 0}, {"seed", 0}};
     s.matches = "Rheome +rheome/+cores lagfreenull and envelopenull (Gaussian noise with the data's mean spectrum, rescaled to the data's one-cycle envelope; the mixing is applied later, composed into the spatial operator); compute nxr::synthesis (shapedNoiseBlock, spectrumShapingTaps, analyticGainPower, envelopeScale, interpolateTileSeries); the scale is pointwise (expected, not realised)";
     s.description = "ONE LAG-FREE DRAW, UNMIXED, in place of the recording: per channel of the stored cross-spectrum one stream of Gaussian noise with the recording's own mean spectrum (the stored Welch PSD over those channels: never flat), "
                     "scaled in time to the data's tile power (`power_series`) over the draw's expected power through the band's analytic gain, so the mixed draw's analytic signal has the data's band envelope. A function of the SAMPLE "

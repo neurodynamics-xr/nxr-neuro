@@ -321,9 +321,11 @@ Family familyOf(const std::string& name) {
 }
 
 GraphFilterbank graphBank(const NamedBank& b) {
-    if (b.family == "meyer") return dyadic(b.edges, b.halfWidth);
-    if (b.family == "weyl") return weyl(b.area, b.levels, b.halfWidth);
-    if (b.family == "rank") return rank(b.levels, b.halfWidth);
+    if ((b.family == "meyer" || b.family == "weyl" || b.family == "rank") && !b.halfWidth)
+        throw std::invalid_argument("graph bank " + b.family + ": the transition half-width (octaves) is stated; it has no default");
+    if (b.family == "meyer") return dyadic(b.edges, *b.halfWidth);
+    if (b.family == "weyl") return weyl(b.area, b.levels, *b.halfWidth);
+    if (b.family == "rank") return rank(b.levels, *b.halfWidth);
     return design(familyOf(b.family), b.range, b.options);
 }
 

@@ -84,7 +84,7 @@ static tb::Coefficients analyse(const tb::TimeFilterbank& b, const MatrixXcd& X)
 
 tb::Coefficients wt(const tb::TimeFilterbank& b, const MatrixXd& x) { return analyse(b, tb::spectrum(b, x)); }
 
-tb::Design bandAnalyticDesign(const std::vector<std::pair<double, double>>& bands, tb::Family shape, double halfWidth) {
+tb::Design bandAnalyticDesign(const std::vector<std::pair<double, double>>& bands, tb::Family shape, std::optional<double> halfWidth) {
     if (bands.empty()) throw std::invalid_argument("bandAnalytic: at least one band");
     tb::Design design(shape, 2.0, tb::Sides::Analytic);
     design.bands = bands;
@@ -93,12 +93,12 @@ tb::Design bandAnalyticDesign(const std::vector<std::pair<double, double>>& band
     return design;
 }
 
-tb::Coefficients bandAnalytic(const MatrixXd& x, double fs, const std::vector<std::pair<double, double>>& bands, tb::Family shape, double halfWidth) {
+tb::Coefficients bandAnalytic(const MatrixXd& x, double fs, const std::vector<std::pair<double, double>>& bands, tb::Family shape, std::optional<double> halfWidth) {
     if (x.rows() < 2) throw std::invalid_argument("bandAnalytic: x holds at least 2 samples");
     return wt(tb::timeBank(bandAnalyticDesign(bands, shape, halfWidth), static_cast<std::size_t>(x.rows()), fs), x);
 }
 
-std::vector<MatrixXd> bandEnvelope(const MatrixXd& x, double fs, const std::vector<std::pair<double, double>>& bands, tb::Family shape, double halfWidth) {
+std::vector<MatrixXd> bandEnvelope(const MatrixXd& x, double fs, const std::vector<std::pair<double, double>>& bands, tb::Family shape, std::optional<double> halfWidth) {
     const tb::Coefficients z = bandAnalytic(x, fs, bands, shape, halfWidth);
     std::vector<MatrixXd> out;
     out.reserve(z.size());

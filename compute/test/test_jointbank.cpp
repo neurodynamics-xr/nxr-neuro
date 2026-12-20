@@ -23,7 +23,7 @@ using cd = std::complex<double>;
 static MatrixXd noise(int n, int c, unsigned seed) { std::mt19937 r(seed); std::normal_distribution<double> N; MatrixXd x(n, c); for (auto& v : x.reshaped()) v = N(r); return x; }
 static MatrixXcd cnoise(int n, int c, unsigned seed) { return noise(n, c, seed).cast<cd>() + cd(0, 1) * noise(n, c, seed + 1).cast<cd>(); }
 template <class F> static bool throws(F&& f) { try { f(); } catch (const std::invalid_argument&) { return true; } return false; }
-static tb::Design TD(tb::Family f, double g, tb::Sides s) { return tb::Design(f, g, s); }
+static tb::Design TD(tb::Family f, double g, tb::Sides s) { tb::Design d(f, g, s); if (f == tb::Family::Meyer) d.halfWidth = 1.0 / 3.0; return d; }   // a Meyer design states its half-width (no default)
 
 static void rheome() {
     std::cout << "=== parity with Rheome @jointfilterbank + +jtv (synthetic sphere spectrum x itersine time bank, gain 2: peak 2, sum g^2 = 4, DC and Nyquist dropped) ===\n";
@@ -203,7 +203,7 @@ static void morletMeyer() {
     std::cout << "=== Morlet in time x Meyer on the graph, from banks described in data (the bindings' route) ===\n";
     // a synthetic spectrum: 200 eigenvalues on [0, 2], a Meyer (Weyl) graph bank of 4 octaves, a Morlet time bank of 3 centres
     VectorXd lam = VectorXd::LinSpaced(200, 0.0, 2.0);
-    fb::NamedBank gs; gs.family = "weyl"; gs.area = 4 * kPi / 0.05; gs.levels = 4;
+    fb::NamedBank gs; gs.family = "weyl"; gs.area = 4 * kPi / 0.05; gs.levels = 4; gs.halfWidth = 1.0 / 3.0;
     const fb::GraphFilterbank graph = fb::graphBank(gs);
     EXPECT(graph.size() == 5 && graph.kind == "meyer", "weyl, 4 levels: scaling + 3 wavelets + top");
     tb::Design td = TD(tb::familyOf("morlet"), 1.0, tb::sidesOf("analytic")); td.centres = {4.0, 8.0, 16.0}; td.cycles = 6;
@@ -216,6 +216,7 @@ static void morletMeyer() {
     const MatrixXd C = noise(200, 256, 11);     // [K x T] mode series, T = nfft
     const auto W = nxr::spectral::jwt(j, lam, C);
     EXPECT(static_cast<int>(W.size()) == j.size() && W[0].rows() == 200 && W[0].cols() == static_cast<Eigen::Index>(nfft), "jwt: one [K x nfft] block per member, on the series handed in");
+    EXPECT(throws([] { fb::NamedBank b; b.family = "weyl"; b.area = 1.0; b.levels = 3; fb::graphBank(b); }), "a weyl bank without its transition half-width is refused: it has no default");
     EXPECT(throws([] { fb::NamedBank b; b.family = "gabor"; fb::graphBank(b); }) && throws([] { tb::familyOf("gaussian"); }) && throws([] { tb::sidesOf("both"); }), "an unknown family or side is refused");
     fb::NamedBank mh; mh.family = "mexhat"; mh.range = fb::Range::fromLmax(2.0); mh.options.numFilters = 4;
     EXPECT(fb::graphBank(mh).size() == 5, "mexhat by name: the scaling function + 4 wavelets");

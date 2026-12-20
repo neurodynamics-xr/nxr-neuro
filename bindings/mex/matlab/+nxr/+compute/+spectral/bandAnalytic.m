@@ -13,13 +13,13 @@ function z = bandAnalytic(x, sfreq, bands, opts)
 %     bands    [bands x 2]: the low and high edge of each, Hz.
 %   Name-value options
 %     shape        "morlet" (default), "meyer" or "power_partition".
-%     half_width   Meyer's transition half-width in octaves (default 1/3).
+%     half_width   Meyer's transition half-width in octaves (no default: meyer states it; the other shapes do not read it).
     arguments
         x {mustBeNumericOrLogical}
         sfreq (1,1) double
         bands (:,2) double
         opts.shape {mustBeTextScalar} = "morlet"
-        opts.half_width (1,1) double = 1/3
+        opts.half_width double = []
     end
     z = nxr_compute('compute.spectral.bandAnalytic', x, sfreq, bands, char(opts.shape), opts.half_width);
 end

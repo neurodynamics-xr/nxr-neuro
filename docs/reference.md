@@ -1785,7 +1785,7 @@ reference is nxr's `nxr/pipelines/` (`definition.py`, `registry.py`, `inputs.py`
   odd, Hilbert taps (the imaginary) on the same raw rows; `band: null` is the plain Hilbert, cut at 1024 taps (its lowest frequencies lose their quadrature).
   **`shape`: `morlet` (the DEFAULT) or `meyer`.** Morlet is the project's fixed-band rule (nxr `vortex.morlet_gain`, `bands_fixed`): a Gaussian in frequency,
   unit peak, centred on the band's ARITHMETIC centre (lo + hi)/2, the band's width hi − lo its full width at half maximum (σ = (hi − lo)/(2√(2 ln 2)); `filterbank::morletBand`),
-  taken to taps as any gain; Re z is the band-passed signal. `meyer` (compact edges, `half_width` octaves, default 1/3) is the named option for analyses that split power across
+  taken to taps as any gain; Re z is the band-passed signal. `meyer` (compact edges, `half_width` octaves, stated: it has no default) is the named option for analyses that split power across
   bands: Morlet bands overlap and do not add up. Both options are in the step's parameters, so in the run's provenance and cache key.
   **The phase current's `discretisation`** (`spectral.field_form` with `form: phase_current`): `vertex_gradient` (the DEFAULT, the reference: nxr core_phase, Im(z̄ ∇z) with the
   mesh's vertex gradient on the tangent plane) or `intrinsic_edges` (the same quantity on the edges of the surface's intrinsic Delaunay complex, Im(z̄_tail z_tip), back at the

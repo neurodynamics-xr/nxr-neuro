@@ -1532,7 +1532,7 @@ ng::NodeSpec analytic_stored() {
   n.outputs = {{"z", "the analytic signal on the channels kept: one band [channels x samples], a set band-major [bands x channels] rows; complex", false}};
   n.parameters = {{"band", Json(), "ONE band [lo, hi] Hz; null with a band set", "Hz", {}, true},
                   {"shape", Json("morlet"), "the band's gain: morlet (a Gaussian, FWHM the band) | meyer (one band: Meyer edges, half_width octaves) | power_partition (a set: band powers add to broadband)", "-", {"morlet", "meyer", "power_partition"}, false},
-                  {"half_width", Json(1.0 / 3.0), "meyer: the edges' half width", "octaves", {}, false}};
+                  {"half_width", Json(), "meyer: the edges' half width (no default; meyer refuses it missing)", "octaves", {}, true}};
   n.traits = ng::node_traits(ng::TimeBehaviour::windowed, ng::Precision::float64, ng::OutputPrecision::follows_input, "the gains and the inverse in double; the output follows the stored float32 coefficients",
                              "none from the input: the stored FFT's overlap is the context (a block's keep must lie inside it)");
   n.matches = "spectral.analytic (a band set: bandAnalytic; one band: its taps) on the stored transform; compute nxr::spectral::bandSignal, timefilterbank::bandGains / bandGain";
@@ -1591,7 +1591,7 @@ ng::NodeSpec analytic_stored() {
       const auto band = band_hz(p.value("band", Json()), "spectral.analytic_stored");
       bs.lo = band->first; bs.hi = band->second;
       if (!(bs.lo >= 0 && bs.lo < bs.hi)) ng::refuse("spectral.analytic_stored: band [lo, hi] Hz, lo < hi");
-      bs.halfWidth = p.value("half_width", 1.0 / 3.0);
+      if (p.contains("half_width") && p["half_width"].is_number()) bs.halfWidth = p["half_width"].get<double>();   // meyer: no default (bandGain refuses it missing)
       bank.push_back({bs.lo, bs.hi});
       const auto g = tb::bandGain(bs);
       a.gains.resize(1, a.B);
@@ -1758,7 +1758,7 @@ ng::NodeSpec speed_spectrum() {
       {"voices", Json(4), "Itersine: voices per octave", "-", {}, false},
       {"anchor", Json(1.0), "Itersine: the anchor frequency", "Hz", {}, false},
       {"limits", Json(), "Itersine, Meyer: the bank's frequency limits [lo, hi]", "Hz", {}, true},
-      {"half_width", Json(1.0 / 3.0), "Meyer: the transition half-width", "octaves", {}, false},
+      {"half_width", Json(), "Meyer: the transition half-width (no default; Meyer refuses it missing)", "octaves", {}, true},
       {"gamma", Json(3.0), "Morse: gamma", "-", {}, false},
       {"time_bandwidth", Json(60.0), "Morse: the time-bandwidth product", "-", {}, false},
       {"speed_bins", Json(40), "log-spaced speed bins", "-", {}, false},
@@ -1803,7 +1803,7 @@ ng::NodeSpec speed_spectrum() {
     const fb::Family gfam = gf == "mexhat" ? fb::Family::MexHat : gf == "heat" ? fb::Family::Heat : gf == "itersine" ? fb::Family::Itersine : fb::Family::LogItersine;
     const tb::Family tfam = tf == "itersine" ? tb::Family::Itersine : tf == "meyer" ? tb::Family::Meyer : tf == "morlet" ? tb::Family::Morlet : tf == "morse" ? tb::Family::Morse : tf == "amor" ? tb::Family::Amor : tb::Family::Bump;
     tb::Design d(tfam, p["gain"].get<double>(), p["sides"].get<std::string>() == "analytic" ? tb::Sides::Analytic : tb::Sides::TwoSided);
-    d.voices = p.value("voices", 4); d.anchor = p.value("anchor", 1.0); d.halfWidth = p.value("half_width", 1.0 / 3.0); d.cycles = p.value("cycles", 6.0);
+    d.voices = p.value("voices", 4); d.anchor = p.value("anchor", 1.0); if (p.contains("half_width") && p["half_width"].is_number()) d.halfWidth = p["half_width"].get<double>(); d.cycles = p.value("cycles", 6.0);
     d.gamma = p.value("gamma", 3.0); d.timeBandwidth = p.value("time_bandwidth", 60.0); d.centres = p.value("centres", std::vector<double>());
     if (p.contains("limits") && p["limits"].is_array() && p["limits"].size() == 2) d.limits = std::make_pair(p["limits"][0].get<double>(), p["limits"][1].get<double>());
     const Json prod = sp.spectra.meta.value("producer", Json::object());

@@ -37,6 +37,7 @@ Spec spectrumOf(const Eigen::MatrixXd& block, double sfreq) { return {block, nxr
 Eigen::MatrixXcd bandAnalytic(const Spec& s, const Bands& bands, tb::Family family, std::size_t b) {
   tb::Design d(family, 2.0, tb::Sides::Analytic);
   d.bands = bands;
+  if (family == tb::Family::Meyer) d.halfWidth = 1.0 / 3.0;   // a Meyer design states its half-width
   d.edgeBins = tb::EdgeBins::Drop;
   return nxr::spectral::wt(tb::timeBank(d, static_cast<std::size_t>(s.block.rows()), s.sfreq), s.block)[b];
 }

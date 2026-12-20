@@ -350,17 +350,19 @@ void selectStages(int, mxArray** plhs, int nrhs, const mxArray** prhs) {
 
 // ---- signal ----
 
+// a band's half-width (octaves): empty when not stated (meyer refuses it then; it has no default)
+std::optional<double> optional_half_width(const mxArray* a) { return mxIsEmpty(a) ? std::nullopt : std::optional<double>(get_scalar(a, "half_width")); }
 // z = compute.spectral.bandAnalytic(x, sfreq, bands, shape, half_width): complex [bands x channels x samples]
 void signalBandAnalytic(int, mxArray** plhs, int nrhs, const mxArray** prhs) {
   need(nrhs, 5, "compute.spectral.bandAnalytic");
   const Matrix x = get_matrix(prhs[1], "x");
-  plhs[0] = give_complex_stack(nb_::bandAnalytic(x.m, get_scalar(prhs[2], "sfreq"), pairs_of(prhs[3], "bands"), get_string(prhs[4], "shape"), get_scalar(prhs[5], "half_width")));
+  plhs[0] = give_complex_stack(nb_::bandAnalytic(x.m, get_scalar(prhs[2], "sfreq"), pairs_of(prhs[3], "bands"), get_string(prhs[4], "shape"), optional_half_width(prhs[5])));
 }
 // e = compute.spectral.bandEnvelope(x, sfreq, bands, shape, half_width): real [bands x channels x samples], in x's precision
 void signalBandEnvelope(int, mxArray** plhs, int nrhs, const mxArray** prhs) {
   need(nrhs, 5, "compute.spectral.bandEnvelope");
   const Matrix x = get_matrix(prhs[1], "x");
-  plhs[0] = give_real_stack(nb_::bandEnvelope(x.m, get_scalar(prhs[2], "sfreq"), pairs_of(prhs[3], "bands"), get_string(prhs[4], "shape"), get_scalar(prhs[5], "half_width")), x.single);
+  plhs[0] = give_real_stack(nb_::bandEnvelope(x.m, get_scalar(prhs[2], "sfreq"), pairs_of(prhs[3], "bands"), get_string(prhs[4], "shape"), optional_half_width(prhs[5])), x.single);
 }
 // [frequencies, gains, centre_frequencies, A, B] = compute.spectral.timeBank(sfreq, n, bank)
 void signalTimeBank(int, mxArray** plhs, int nrhs, const mxArray** prhs) {

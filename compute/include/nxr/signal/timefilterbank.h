@@ -69,7 +69,7 @@ struct Design {
     // Itersine (Rheome's defaults: 4 voices, anchor 1 Hz, ≥ 8 bins of support)
     int voices = 4; double anchor = 1.0; std::optional<std::pair<double, double>> limits; int minBins = 8;
     // Meyer: ascending edges (empty: windowEdges(nfft, fs, limits) — one octave per edge up to fs/4), transition half-width in octaves
-    std::vector<double> edges; double halfWidth = 1.0 / 3.0;
+    std::vector<double> edges; std::optional<double> halfWidth;   // no default: a Meyer design states it (refused otherwise)
     // Meyer: the ONE-MEMBER frame, the all-pass filter over [0, fs/2] (a filterbank with one member is a filter); `edges` and `limits` not used
     bool oneFilter = false;
     // Meyer, the Signal chain's BANDS instead of the frame: one member a band [lo, hi] Hz, the Studio's `meyerBand` (toolbox/wavelets/dyadicFrame.ts: sin of the
