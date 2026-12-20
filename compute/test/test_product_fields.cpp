@@ -12,6 +12,7 @@
 //   a level of the rest (an atom's weighting of the bins) reduces the factored and dense fields alike;
 //   parity with the flow readout (pairFlow, the node spectral.spectral_flow's computation): power, phase current per edge, every band pair.
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <random>
@@ -286,6 +287,23 @@ int main() {
                                    (reads.current - expected.pairImaginary).cwiseAbs().maxCoeff(), (pr::vertexPhaseCurrent(reads, edges, sharp) - expected.vertexCurrent).cwiseAbs().maxCoeff()});
     std::printf("three-component readouts, %lld draws: largest difference from pairFlow %.2e (largest power %.3f)\n", static_cast<long long>(Dd), worst, top);
     CHECK(worst < 1e-10 * top);
+  }
+
+  // the time of the reads at a size like a sensor cap's (V 2,000 vertices, P 6,000 pairs, D 1,000 draws), in each order: printed, not checked (a measurement for the record)
+  {
+    const Eigen::Index Vt = 2000, Pt = 6000, Dt = 1000;
+    std::vector<std::int32_t> pairList(static_cast<std::size_t>(2 * Pt));
+    std::uniform_int_distribution<std::int32_t> pick(0, static_cast<std::int32_t>(Vt - 1));
+    for (auto& v : pairList) v = pick(rng);
+    for (const Eigen::Index Kt : {400, 2048}) {   // 2 D >= K: the coefficients' dense cross-spectrum; 2 D < K: the draws read through the readout
+      const std::vector<MatrixXd> readouts{randomReal(Vt, Kt)};
+      const pr::ProductField draws = pr::factoredField(randomComplex(Kt, Dt), MatrixXcd(), VectorXd(), {}, 1);
+      const auto start = std::chrono::steady_clock::now();
+      const pr::BandPairReads reads = pr::readPairs(draws, readouts, 1, pairList, true);
+      const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+      std::printf("readPairs, V %lld, P %lld, D %lld, K %lld (%s): %.3f s (power sum %.3e)\n", static_cast<long long>(Vt), static_cast<long long>(Pt), static_cast<long long>(Dt),
+                  static_cast<long long>(Kt), 2 * Dt < Kt ? "draws through the readout" : "dense coefficients", seconds, reads.power.sum());
+    }
   }
 
   // refusals

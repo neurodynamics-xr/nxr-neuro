@@ -257,27 +257,31 @@ BandPairReads readPairs(const ProductField& f, const std::vector<Eigen::MatrixXd
     const MatrixXcd conjC = C.conjugate();
     for (const auto& u : readouts) { left.push_back(u.cast<cd>()); right.push_back((u.cast<cd>() * conjC.transpose()).eval()); }
   }
-  // entry(p, q, a, b) = sum over the coefficients' draws of conj(z_p(a)) z_q(b), a and b rows of the component-major readout
-  auto entry = [&](Eigen::Index p, Eigen::Index q, Eigen::Index a, Eigen::Index b) -> cd {
-    if (factored) return left[static_cast<std::size_t>(p)].row(a).conjugate().cwiseProduct(right[static_cast<std::size_t>(q)].row(b)).sum();
-    return left[static_cast<std::size_t>(p)].row(a).cwiseProduct(right[static_cast<std::size_t>(q)].row(b)).sum();
+  // entries sum over the coefficients' draws of conj(z_p(a)) z_q(b) (dense: U_p(a) . (conj(C) U_q^T)^T(b), no conjugate), a and b rows of the component-major readout, read as
+  // BATCHED ROW REDUCTIONS: every vertex at once (the elementwise product of the two blocks, summed along each row), every pair at once (the tail rows and the tip rows gathered
+  // once into [P x D] blocks). Only the readouts (R, few) and the components (1 or 3) are looped.
+  Eigen::VectorXi tails(P), tips(P);
+  for (Eigen::Index e = 0; e < P; ++e) { tails(e) = pairs[static_cast<std::size_t>(2 * e)]; tips(e) = pairs[static_cast<std::size_t>(2 * e + 1)]; }
+  const auto reduce = [factored](const auto& a, const auto& b) -> Eigen::VectorXcd {
+    if (factored) return a.conjugate().cwiseProduct(b).rowwise().sum();
+    return a.cwiseProduct(b).rowwise().sum();
   };
   for (Eigen::Index p = 0; p < R; ++p)
     for (Eigen::Index q = 0; q < R; ++q) {
       const Eigen::Index col = p * R + q;
+      const MatrixXcd& a = left[static_cast<std::size_t>(p)];
+      const MatrixXcd& b = right[static_cast<std::size_t>(q)];
       for (int c = 0; c < components; ++c) {
-        for (Eigen::Index v = 0; v < V; ++v) {
-          const cd z = entry(p, q, c * V + v, c * V + v);
-          out.power(v, col) += z.real();
-          if (vertexReads) out.diagonalImaginary(v, col) += z.imag();
-        }
-        for (Eigen::Index e = 0; e < P; ++e) {
-          const Eigen::Index tail = pairs[static_cast<std::size_t>(2 * e)], tip = pairs[static_cast<std::size_t>(2 * e + 1)];
-          const cd forward = entry(p, q, c * V + tail, c * V + tip);
-          out.pairReal(e, col) += forward.real();
-          out.current(e, col) += forward.imag();
-          if (vertexReads) out.reverseCurrent(e, col) += entry(p, q, c * V + tip, c * V + tail).imag();
-        }
+        const auto blockA = a.middleRows(c * V, V), blockB = b.middleRows(c * V, V);
+        const Eigen::VectorXcd diagonal = reduce(blockA, blockB);
+        out.power.col(col) += diagonal.real();
+        if (vertexReads) out.diagonalImaginary.col(col) += diagonal.imag();
+        if (P == 0) continue;
+        const MatrixXcd tailA = blockA(tails, Eigen::all), tipB = blockB(tips, Eigen::all);
+        const Eigen::VectorXcd forward = reduce(tailA, tipB);
+        out.pairReal.col(col) += forward.real();
+        out.current.col(col) += forward.imag();
+        if (vertexReads) out.reverseCurrent.col(col) += reduce(MatrixXcd(blockA(tips, Eigen::all)), MatrixXcd(blockB(tails, Eigen::all))).imag();
       }
     }
   return out;
