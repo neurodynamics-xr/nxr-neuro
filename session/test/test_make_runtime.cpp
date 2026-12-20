@@ -4,8 +4,13 @@
 //                   the mass-weighted total is kept (the constant's gain is 1); the atom of a delta is mass-symmetric; a shape of mu, a complex shape, an unknown one are refused with the reason
 //   noise_field     the same seed the same values; another seed others; normal and uniform have their stated mean, spread and bounds; one value a cell of rank 0, 1 and 2
 //   delta_field     the amplitude at the cell, 0 elsewhere; a cell outside is refused
+//   recording_spectrum   each chunk's draws equal the rfft of the chunk with its overlap (reflected at the recording's start); the field lies on sensors x sensors x frequency
+//   filterbank_analysis  a 10 Hz cosine of amplitude 2: |coefficients| is 2 in the band holding it on both sides of a chunk boundary and near 0 far from it, its phase turns at 10 Hz
+//                        a decimated sample; every channel as the channel alone; cross_spectrum_band reads a band of the same spectrum (its diagonal the sensors' power there);
+//                        a decimation that does not divide the chunk, a band at the Nyquist frequency and a spectrum not made by recording_spectrum are refused
 //   ids             derived from the inputs and the options: a repeat is held, the same in another copy
 #include <cmath>
+#include <complex>
 #include <cstdio>
 #include <cstring>
 #include <map>
@@ -14,6 +19,7 @@
 
 #include "nxr/io/classes/classes.h"
 #include "nxr/session/session.h"
+#include "nxr/signal/fourier.h"
 
 namespace cl = nxr::io::classes;
 using Json = nxr::io::Json;
@@ -230,6 +236,96 @@ int main() {
     }
     CHECK(refused(s, "delta_field", {{"manifold", surface->id()}, {"cell", V}}, "outside"));
     CHECK(refused(s, "delta_field", {{"manifold", surface->id()}}, "`cell`"));
+  }
+
+  // ── recording_spectrum and filterbank_analysis ──
+  {
+    const std::int64_t T = 1000, C = 2, chunk = 256, overlap = 128, transform = 512, D = 2;   // D: the 30 to 50 Hz Morlet member spans 231 bins, within transform / D
+    const double rate = 250, pi = 3.141592653589793;
+    const auto line = cl::Manifold::line(T, 1 / rate, "s", 0, "time", "time");
+    std::vector<double> pos{0, 0, 0, 1, 0, 0};
+    const auto sensors = cl::Manifold::points(cl::memory_source(pos, {C, 3}), "two sensors");
+    const auto product = cl::product({sensors, line});
+    std::vector<double> both(T * C);
+    for (std::int64_t t = 0; t < T; ++t) {
+      both[t * C] = 2 * std::cos(2 * pi * 10 * t / rate);
+      both[t * C + 1] = std::sin(2 * pi * 40 * t / rate);
+    }
+    const auto recording = cl::Field::made(product, cl::memory_source(both, {T * C}), "recording", "scalar", "V");
+    const auto bare = cl::Field::made(line, cl::memory_source(std::vector<double>(T, 1.0), {T}), "bare", "scalar", "V");
+    for (const auto& o : std::vector<std::shared_ptr<cl::Instance>>{line, sensors, product, recording, bare}) s.put_made(o);
+    const Json chunking{{"field", recording->id()}, {"samples_a_chunk", chunk}, {"overlap_samples", overlap}, {"transform_samples", transform}};
+    const Operation sp = s.run("recording_spectrum", chunking);
+    CHECK(sp.applied());
+    if (sp.applied()) {
+      const auto spectrum = std::dynamic_pointer_cast<cl::Field>(s.object(sp.arguments["made"]["spectrum"]));
+      const auto parts = spectrum->array("values")->parts();
+      CHECK(parts.size() == 1 && parts[0].first == "draws" && parts[0].second->shape() == std::vector<std::int64_t>({4, transform / 2 + 1, C}));
+      CHECK(cl::factor(std::dynamic_pointer_cast<cl::Manifold>(std::get<std::shared_ptr<cl::Manifold>>(spectrum->relation("manifold")))).size() == 3);
+      // chunk 0 (its left overlap reflected about the first sample) and chunk 1 (its neighbours' samples) against the rfft of the same window
+      const auto draws = values_of<std::complex<float>>(*parts[0].second);
+      for (std::int64_t k : {0, 1}) {
+        Eigen::MatrixXd window(C, transform);
+        for (std::int64_t j = 0; j < transform; ++j) {
+          std::int64_t t = k * chunk - overlap + j;
+          if (t < 0) t = -t;
+          for (std::int64_t c = 0; c < C; ++c) window(c, j) = both[t * C + c];
+        }
+        const Eigen::MatrixXcd reference = nxr::spectral::rfft(window, 1);
+        double worst = 0, scale = 0;
+        for (std::int64_t f = 0; f <= transform / 2; ++f)
+          for (std::int64_t c = 0; c < C; ++c) {
+            worst = std::max(worst, std::abs(std::complex<double>(draws[(k * (transform / 2 + 1) + f) * C + c]) - reference(c, f)));
+            scale = std::max(scale, std::abs(reference(c, f)));
+          }
+        CHECK(worst < 1e-5 * scale);
+      }
+      const Json bands = Json::array({Json::array({8.0, 12.0}), Json::array({30.0, 50.0})});
+      const Json bank{{"spectrum", spectrum->id()}, {"bands", bands}, {"shape", "morlet"}, {"decimation", D}};
+      Json first_channel = bank;
+      first_channel["channel"] = 0;
+      const Operation one = s.run("filterbank_analysis", first_channel), all = s.run("filterbank_analysis", bank);
+      CHECK(one.applied() && all.applied());
+      if (one.applied() && all.applied()) {
+        const auto z = values_of<std::complex<double>>(*std::dynamic_pointer_cast<cl::Field>(s.object(one.arguments["made"]["coefficients"]))->array("values"));
+        const std::int64_t S = T / D;
+        CHECK(static_cast<std::int64_t>(z.size()) == S * 2);
+        for (std::int64_t i : {S / 2, chunk / D - 1, chunk / D}) {   // the middle, and the two sides of the first chunk boundary
+          CHECK(std::abs(std::abs(z[i * 2]) - 2) < 0.05);
+          CHECK(std::abs(z[i * 2 + 1]) < 0.05);
+        }
+        CHECK(std::abs(std::arg(z[(S / 2 + 1) * 2] / z[(S / 2) * 2]) - 2 * pi * 10 * D / rate) < 1e-3);
+        const auto envelope = field_values(s, one.arguments["made"]["envelope"]);
+        CHECK(envelope.size() == z.size() && std::abs(envelope[S]-std::abs(z[S])) < 1e-12);
+        const auto za = values_of<std::complex<double>>(*std::dynamic_pointer_cast<cl::Field>(s.object(all.arguments["made"]["coefficients"]))->array("values"));
+        double largest = 0;
+        for (std::int64_t i = 0; i < S; ++i) for (int b = 0; b < 2; ++b) largest = std::max(largest, std::abs(za[(i * C) * 2 + b] - z[i * 2 + b]));
+        CHECK(static_cast<std::int64_t>(za.size()) == S * C * 2 && largest < 1e-12);
+        CHECK(std::abs(std::abs(za[((S / 2) * C + 1) * 2 + 1]) - 1) < 0.05);   // the second sensor's 40 Hz in the second band
+      }
+      // THE CROSS-SPECTRUM OF A BAND of the same spectrum: the bins of 8 to 12 Hz; its diagonal is the sensors' power there, the first sensor's far above the second's
+      Json gains = Json::array();
+      for (std::int64_t f = 0; f <= transform / 2; ++f) { const double hz = f * rate / transform; gains.push_back(hz >= 8 && hz <= 12 ? 1.0 : 0.0); }
+      const Operation band = s.run("cross_spectrum_band", {{"spectrum", spectrum->id()}, {"gains", gains}});
+      CHECK(band.applied());
+      if (band.applied()) {
+        const Operation diagonal = s.run("diagonal_pullback", {{"spectrum", band.arguments["made"]["band"]}});
+        CHECK(diagonal.applied());
+        if (diagonal.applied()) {
+          const auto power = field_values(s, diagonal.arguments["made"]["power"]);
+          CHECK(power.size() == 2 && power[0] > 1e3 * power[1]);
+        }
+      }
+      Json coarse = bank;
+      coarse["decimation"] = 3;   // divides neither the chunk nor the overlap
+      CHECK(refused(s, "filterbank_analysis", coarse, "does not divide"));
+      Json high = bank;
+      high["bands"] = Json::array({Json::array({100.0, 130.0})});
+      CHECK(refused(s, "filterbank_analysis", high, "Nyquist"));
+      CHECK(refused(s, "filterbank_analysis", {{"spectrum", recording->id()}, {"bands", bands}, {"shape", "morlet"}, {"decimation", D}}, "recording_spectrum"));
+    }
+    CHECK(refused(s, "recording_spectrum", {{"field", bare->id()}, {"samples_a_chunk", chunk}, {"overlap_samples", overlap}, {"transform_samples", transform}}, "not a recording"));
+    CHECK(refused(s, "recording_spectrum", {{"field", recording->id()}, {"samples_a_chunk", chunk}, {"overlap_samples", overlap}}, "`transform_samples`"));
   }
 
   std::printf(failures ? "FAILED: %d\n" : "all ok\n", failures);

@@ -30,6 +30,7 @@
 #include "nxr/linear_algebra/linear_map.h"
 #include "nxr/pipelines/meeg.h"
 #include "nxr/linear_algebra/congruence.h"
+#include "nxr/signal/chunk_transform.h"
 #include "nxr/signal/polarisation.h"
 #include "nxr/signal/spectral.h"
 #include "nxr/signal/fourier.h"
@@ -1316,9 +1317,12 @@ ng::NodeSpec fft_spectrum() {
   n.chunk = [](const std::any& prepared, const ng::Blocks& in, std::int64_t, const ng::Place&) {
     const RfftPrepared& pr = std::any_cast<const RfftPrepared&>(prepared);
     const ng::Block& b = in.at("x");
-    Eigen::MatrixXd x;                                                       // channels x the transform's samples
+    Eigen::MatrixXcd X;                                                      // channels x bins
+    std::int64_t line = 0;                                                   // the transform's samples
     if (pr.transform == 0) {
-      x = own_real(b);
+      const Eigen::MatrixXd x = own_real(b);
+      X = nxr::spectral::rfft(x, 1);
+      line = x.cols();
     } else {
       // the chunk with its overlap: what the neighbouring chunks give (io hands it over with the block), the rest reflected where the recording ends
       const std::int64_t own = b.own();
@@ -1328,14 +1332,14 @@ ng::NodeSpec fft_spectrum() {
       Eigen::MatrixXd present(b.rows, width);
       for (std::int64_t r = 0; r < b.rows; ++r)
         for (std::int64_t t = 0; t < width; ++t) present(r, t) = b.re[static_cast<std::size_t>(r * b.width + first + t)];
-      try { x = nxr::spectral::padReflect(present, pr.overlap - takeLeft, pr.transform - pr.overlap - own - takeRight); }
+      try { X = nxr::spectral::chunkTransform(present, takeLeft, own, pr.overlap, pr.transform); }   // the one chunk transform (nxr/signal/chunk_transform.h)
       catch (const std::invalid_argument& e) { ng::refuse(std::string("spectral.rfft: ") + e.what()); }
+      line = pr.transform;
     }
-    Eigen::MatrixXcd X = nxr::spectral::rfft(x, 1);                             // channels x bins
     if (pr.bins >= 0) X = X.middleCols(pr.first, pr.bins).eval();
     ng::Block o;
     o.rows = X.rows(); o.width = X.cols(); o.left = 0; o.right = 0;
-    o.line_samples = x.cols();                                                // the transform's samples: the frequency line's spacing is rate / n, whether n is odd or even
+    o.line_samples = line;                                                    // the transform's samples: the frequency line's spacing is rate / n, whether n is odd or even
     o.re.resize(static_cast<std::size_t>(o.rows * o.width)); o.im.resize(o.re.size());
     for (Eigen::Index i = 0; i < X.rows(); ++i)
       for (Eigen::Index k = 0; k < X.cols(); ++k) { o.re[static_cast<std::size_t>(i * X.cols() + k)] = static_cast<float>(X(i, k).real()); o.im[static_cast<std::size_t>(i * X.cols() + k)] = static_cast<float>(X(i, k).imag()); }

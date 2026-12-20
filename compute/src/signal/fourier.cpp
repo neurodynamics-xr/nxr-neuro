@@ -1,6 +1,7 @@
 // nxr::spectral over pocketfft (deps/pocketfft). Single-threaded: no pthreads, so it is safe in the wasm and N-API builds.
 #define POCKETFFT_NO_MULTITHREADING
 #include "nxr/signal/fourier.h"
+#include "nxr/signal/chunk_transform.h"
 #include "../deps/pocketfft/pocketfft_hdronly.h"
 #include <cmath>
 #include <stdexcept>
@@ -167,6 +168,13 @@ Eigen::MatrixXcd bandSignal(const Eigen::MatrixXcd& X, std::int64_t firstBin, co
   Eigen::MatrixXcd out = z.block(overlap, 0, samples, R).transpose();    // [rows x samples]
   if (!analytic) out = out.real().cast<std::complex<double>>();
   return out;
+}
+
+Eigen::MatrixXcd chunkTransform(const Eigen::MatrixXd& present, std::int64_t takenLeft, std::int64_t own, std::int64_t overlap, std::int64_t transform) {
+  if (transform < overlap + own) throw std::invalid_argument("the transform (" + std::to_string(transform) + " samples) does not hold the overlap and the chunk (" + std::to_string(own) + ")");
+  const std::int64_t takenRight = present.cols() - takenLeft - own;
+  if (takenLeft < 0 || takenRight < 0 || takenLeft > overlap || takenRight > transform - overlap - own) throw std::invalid_argument("chunkTransform: the samples given do not fit the overlap and the transform");
+  return rfft(padReflect(present, overlap - takenLeft, transform - overlap - own - takenRight), 1);
 }
 
 }  // namespace nxr::spectral
