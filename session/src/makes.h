@@ -74,7 +74,7 @@ Made eigensolve(const std::shared_ptr<io::classes::Manifold>& surface, const std
  *  each member's GAINS on its spectral points (filterbank_gains), made as a DIAGONAL operator on them: `lines`, one a factor of the manifold in its order,
  *  an eigenvalue factor's eigenvalues FIELD (lambda, on its eigenvalue line) or a frequency factor's frequency LINE (its points origin + k spacing); a
  *  product's gains on the product of those lines (the first factor fastest). Options: `members` (default every one), the grid mode (`mode` dyadic |
- *  uniform, `ratio`, `grid_cell_vertices`, `grid_cell_samples`) and `half_width` (1/3). std::invalid_argument with the reason. */
+ *  uniform, `ratio`, `grid_cell_vertices`, `grid_cell_samples`) and `half_width` (octaves; no default: the bank refuses without it). std::invalid_argument with the reason. */
 Made filterbank_design(const std::shared_ptr<io::classes::Manifold>& manifold, const std::vector<std::shared_ptr<io::classes::Instance>>& lines, const Json& arguments);
 
 /** THE EXTERIOR CALCULUS of a surface (nxr::geometry::assembleDECOperators on its operator mesh: the intrinsic Delaunay triangulation by default, the

@@ -306,10 +306,10 @@ void bind_grid(nb::module_& m) {
       .def("atom_of", &mf::Filterbank::atomOf, "filters"_a)
       .def("atoms_at", &mf::Filterbank::atomsAt, "levels"_a);
   nb::type<cl::Manifold>().attr("filterbank") = nb::cpp_function(
-      [](std::shared_ptr<cl::Manifold> self, std::optional<g::GridMode> mode, double half_width) {
+      [](std::shared_ptr<cl::Manifold> self, std::optional<g::GridMode> mode, std::optional<double> half_width) {
         return nxr::session::filterbank_of(self, mode.value_or(g::GridMode{}), half_width);
       },
-      nb::is_method(), "mode"_a = nb::none(), "half_width"_a = 1.0 / 3.0,
+      nb::is_method(), "mode"_a = nb::none(), "half_width"_a = nb::none(),
       "The manifold's filterbank on its own domain, made or stored, from its properties (no array read when they hold the measure and the stored tree; a made "
       "surface's tree from its mesh): one filter per grid level (one grid level: a one-member bank, the all-pass filter) "
       "of the mode, the graph or time filterbank's Meyer frame (tight); a product's, the joint filterbank of its factors'.");

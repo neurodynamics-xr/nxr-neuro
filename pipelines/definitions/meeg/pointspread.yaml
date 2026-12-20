@@ -28,10 +28,11 @@ parameters:
   order: {default: null, meaning: "the Chebyshev order; null: from the tolerance", unit: "-"}
   tolerance: {default: null, meaning: "the Chebyshev tolerance; null: the default", unit: "-"}
   spatial_shape: {default: mexhat, meaning: "the spatial level's gain: mexhat | meyer", unit: "-"}
+  spatial_half_width: {default: 0.3333333333333333, meaning: "a meyer spatial level's transition half-width (read for spatial_shape meyer; the node has no default)", unit: octaves}
 
 steps:
   before:
-    - {node: meeg.pointspread, in: {forward: forward, kernel: kernel}, with: {spatial_scales: $spatial_scales, reference_scale: $reference_scale, fraction: $fraction, vertices: $vertices, list: $list, transform: $transform, modes: $modes, order: $order, tolerance: $tolerance, spatial_shape: $spatial_shape}, out: spread}
+    - {node: meeg.pointspread, in: {forward: forward, kernel: kernel}, with: {spatial_scales: $spatial_scales, reference_scale: $reference_scale, fraction: $fraction, vertices: $vertices, list: $list, transform: $transform, modes: $modes, order: $order, tolerance: $tolerance, spatial_shape: $spatial_shape, spatial_half_width: $spatial_half_width}, out: spread}
 
 outputs:
   spread:

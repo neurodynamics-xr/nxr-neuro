@@ -28,11 +28,12 @@ parameters:
   modes: {default: null, meaning: "the eigenmodes made when the package is computed; null: the standard", unit: "-"}
   order: {default: null, meaning: "the Chebyshev order; null: from the tolerance", unit: "-"}
   tolerance: {default: null, meaning: "the Chebyshev tolerance; null: the default", unit: "-"}
+  spatial_half_width: {default: 0.3333333333333333, meaning: "the spatial band's Meyer transition half-width (the level is its Weyl band; the step has no default)", unit: octaves}
   summaries: {default: [count, sum, median, mean, sd, "percentile:25", "percentile:75", "percentile:90"], meaning: "the summaries across the patches", unit: "-"}
 
 steps:
   before:
-    - {step: selection.patch_summaries, in: {map: map, tiles: tiles}, with: {spatial_scale: $spatial_scale, sign: $sign, enter_sd: $enter_sd, exit_sd: $exit_sd, min_area: $min_area, max_area: $max_area, transform: $transform, modes: $modes, order: $order, tolerance: $tolerance, summaries: $summaries}, out: [band, tile_measures, baseline, patches, patch_measures, patch_own, area, n_tiles, mean, peak]}
+    - {step: selection.patch_summaries, in: {map: map, tiles: tiles}, with: {spatial_scale: $spatial_scale, sign: $sign, enter_sd: $enter_sd, exit_sd: $exit_sd, min_area: $min_area, max_area: $max_area, transform: $transform, modes: $modes, order: $order, tolerance: $tolerance, spatial_half_width: $spatial_half_width, summaries: $summaries}, out: [band, tile_measures, baseline, patches, patch_measures, patch_own, area, n_tiles, mean, peak]}
 
 outputs:
   band:

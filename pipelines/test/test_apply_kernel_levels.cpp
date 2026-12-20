@@ -132,7 +132,7 @@ int main() {
   // the DIRECT computation: Z the band's analytic signal on the channels (Morlet taps), M = F_l form(K) with the dense exact hat, |M Z|² averaged over the run
   const SurfaceInput S = read_surface(sub, std::string("cortex"), true);
   const SurfaceLevel SL = read_surface_level(sub, S, level);
-  SpatialBandOptions sbo; sbo.transform = "exact"; sbo.spatial_shape = "mexhat"; sbo.glued = true;
+  SpatialBandOptions sbo; sbo.spatial_half_width = 1.0 / 3.0; sbo.transform = "exact"; sbo.spatial_shape = "mexhat"; sbo.glued = true;
   const SpatialBand sband = make_spatial_band(ds, sub, S, SL, sbo);
   const std::int64_t Vg = sband.glued_vertices;
   CHECK(Vg > N && sband.glued_surface == "cortex_glued");

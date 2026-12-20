@@ -20,7 +20,7 @@ nxr-neuro run global_bursts --dataset <folder> --subject sub-01 --spatial-scale 
 | input | what it is | required |
 |---|---|---|
 | `recording` | field recording, each true, where {"name": "$recording"}, project true | yes |
-| `bursts_field` | field source estimate, chain cortical_band, chain_parameters {"recording": "{recording}", "kernel": "$kernel", "method": "$method", "band": "$band", "shape": "$shape", "half_width": "$half_width", "spatial_scale": "$spatial_scale", "spatial_shape": "$spatial_shape", "transform": "$transform", "envelope": "$envelope", "modes": "$modes", "order": "$order", "tolerance": "$tolerance"} (composed in: the band on the cortex (the chain `cortical_band`)) | yes |
+| `bursts_field` | field source estimate, chain cortical_band, chain_parameters {"recording": "{recording}", "kernel": "$kernel", "method": "$method", "band": "$band", "shape": "$shape", "half_width": "$half_width", "spatial_scale": "$spatial_scale", "spatial_shape": "$spatial_shape", "spatial_half_width": "$spatial_half_width", "transform": "$transform", "envelope": "$envelope", "modes": "$modes", "order": "$order", "tolerance": "$tolerance"} (composed in: the band on the cortex (the chain `cortical_band`)) | yes |
 | `product` | selection any, where {"name": "$product"} (the product of the spatial tiles at the spatial scale and the time tiles of the band (`nxr-neuro run select_product` first)) | yes |
 | `sample_product` | selection any, where {"name": "$sample_product"} (the product of the spatial tiles and the line's one-sample time grid (`nxr-neuro run select_product` with the grid made by `select_time_grid --rule tiles --duration <one sample>`)) | yes |
 | `grid` | selection any, manifold recording.time, where {"name": "{recording} time grid band ${band}"} (the band's time grid (`nxr-neuro run select_time_grid --rule band --band 8-16Hz` first)) | yes |
@@ -42,6 +42,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 | `shape` | `--shape` | `morlet` | - |  | the temporal band's shape: morlet \| meyer (compact edges: bands that add up) |
 | `half_width` | `--half-width` | `0.3333333333333333` | octaves |  | a meyer band's transition half-width (read for shape meyer; the node has no default) |
 | `spatial_shape` | `--spatial-shape` | `mexhat` | - |  | the spatial band's gain: mexhat \| meyer (the scale IS its Weyl band: compact edges) |
+| `spatial_half_width` | `--spatial-half-width` | `0.3333333333333333` | octaves |  | a meyer spatial level's transition half-width (read for spatial_shape meyer; the node has no default) |
 | `spatial_scale` | `--spatial-scale` | none | mm |  | the spatial band as a quantity: a tile diameter (20 mm), a wavelength (wavelength 40 mm), an eigenvalue or a named scale; its Weyl band is the spatial band, its tiles the spatial partition |
 | `groups` | `--groups` | `whole` | - | whole, pieces | whole \| pieces: the max over all the spatial tiles, or over each connected piece's (a hemisphere: the roll-up's target); pieces needs `combine: each` |
 | `combine` | `--combine` | `mean` | - |  | the detection's series: mean (one global trace: GLOBAL events, no row) \| each (a trace a group: with per_hemisphere, each event carries its hemisphere); per_hemisphere needs `each` |

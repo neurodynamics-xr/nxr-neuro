@@ -262,8 +262,8 @@ def test_filterbank_from_rows(demo):
     s = nn.open_dataset(ds).subject("S1")
     helmet, clock, product = s.manifold("helmet"), s.manifold("clock"), s.manifold("helmet x clock")
     before = nn._core.arrays_opened()
-    banks = {"helmet": helmet.filterbank(), "clock": clock.filterbank()}
-    ratio4, uniform, joint = helmet.filterbank(nn.GridMode(ratio=4)), clock.filterbank(nn.GridMode(kind="uniform", grid_cell_samples=8)), product.filterbank()
+    banks = {"helmet": helmet.filterbank(half_width=1 / 3), "clock": clock.filterbank(half_width=1 / 3)}
+    ratio4, uniform, joint = helmet.filterbank(nn.GridMode(ratio=4), half_width=1 / 3), clock.filterbank(nn.GridMode(kind="uniform", grid_cell_samples=8), half_width=1 / 3), product.filterbank(half_width=1 / 3)
     assert nn._core.arrays_opened() == before
     st = helmet.grid_structure()
     surface = banks["helmet"].factors[0]
@@ -296,9 +296,9 @@ def test_made_manifolds_filterbank(demo, tmp_path):
     helmet, product = s.manifold("helmet"), s.manifold("helmet x clock")
     clock = s.manifold("clock")
     line = nn.Manifold.line(clock.n_vertices, clock.spacing, clock.unit, name="made clock")
-    assert not line.stored and line.filterbank().size == clock.filterbank().size
+    assert not line.stored and line.filterbank(half_width=1 / 3).size == clock.filterbank(half_width=1 / 3).size
     freq = np.linspace(0, 1 / (2 * clock.spacing), 65)
-    assert np.array_equal(line.filterbank().gains([freq]), clock.filterbank().gains([freq]))
+    assert np.array_equal(line.filterbank(half_width=1 / 3).gains([freq]), clock.filterbank(half_width=1 / 3).gains([freq]))
     faces = np.ascontiguousarray(helmet.array("faces"))
     single = np.ascontiguousarray(P, dtype=np.float32)   # float32 stays float32, held without a copy
     held = nn.Manifold.surface(single, faces).array("positions")
@@ -308,9 +308,9 @@ def test_made_manifolds_filterbank(demo, tmp_path):
     positions = np.ascontiguousarray(helmet.array("positions"))   # the stored helmet's precision, for an equal tree
     surface = nn.Manifold.surface(positions, faces, name="made helmet", coordinate_system={"name": "scs", "unit": "m"})
     joint = nn.product(surface, line)
-    stored = product.filterbank()
+    stored = product.filterbank(half_width=1 / 3)
     lam = np.linspace(0, 2 * stored.factors[0]["domain"]["top"], 101)
-    made = joint.filterbank()
+    made = joint.filterbank(half_width=1 / 3)
     assert made.size == stored.size
     assert np.array_equal(made.gains([lam, freq]), stored.gains([lam, freq]))
     chosen = made.gains([lam, freq], members=[3, 0])

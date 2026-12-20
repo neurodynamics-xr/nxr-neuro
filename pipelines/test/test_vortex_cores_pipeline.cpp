@@ -217,7 +217,7 @@ int main() {
   // ── THE DIRECT FIELD: the band's real signal (Morlet taps), the folded operator M = F_l form(K) on the glued surface (dense exact hat), M Re of the band's analytic signal read at the frames by wt ──
   const SurfaceInput S = read_surface(sub, std::string("cortex"), true);
   const SurfaceLevel SL = read_surface_level(sub, S, level);
-  SpatialBandOptions sbo; sbo.transform = "exact"; sbo.spatial_shape = "mexhat"; sbo.glued = true;
+  SpatialBandOptions sbo; sbo.spatial_half_width = 1.0 / 3.0; sbo.transform = "exact"; sbo.spatial_shape = "mexhat"; sbo.glued = true;
   const SpatialBand sband = make_spatial_band(ds, sub, S, SL, sbo);
   const std::int64_t Vg = sband.glued_vertices;
   const auto gain = [&](double f) { return nxr::spectral::shapes::morletBand(f, 8.0, 12.0); };

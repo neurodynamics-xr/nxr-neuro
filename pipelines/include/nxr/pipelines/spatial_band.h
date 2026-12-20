@@ -47,6 +47,7 @@ struct SpatialBandOptions {
                                              // GEOMETRIC centre sqrt(lambda_min · lambda_max) of the level's Weyl band (level 0, whose band starts at 0: hi/√2, as if it began one octave below), nxr `vortex_cores.hat_operator`;
                                              // it has a long tail: the eigen route needs modes up to where the gain is under 1e-3 (`reach`), else the Chebyshev series, announced. The library default stays meyer (patches, cellquadrature);
                                              // the `apply_kernel` step defaults to mexhat.
+  std::optional<double> spatial_half_width;  // octaves: the transition half-width of a meyer level's Weyl band (read for spatial_shape meyer, refused when absent; unused by mexhat). No default.
   std::string transform = "auto";           // auto (eigenmode first, chebyshev an announced fallback) | eigen | chebyshev | exact (dense modes of the input mesh, at most 4096 vertices)
   int order = 0;                             // chebyshev degree; 0: the smallest of 40, 80, … 5120 whose series is within `tolerance` of the band's gain
   double tolerance = 0.01;                   // the largest |gain − series| accepted (a band the series cannot follow is refused, never used)

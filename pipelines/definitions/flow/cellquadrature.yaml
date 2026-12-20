@@ -29,13 +29,14 @@ parameters:
   weights: {default: area, meaning: "area = the vertices count by the area they stand for (barycentric) | none = every vertex counts equally", unit: "-", choices: [area, none]}
   tile_pairs: {default: true, meaning: "also the cross-tile blocks of the level's touching tiles", unit: "-"}
   transform: {default: auto, meaning: "the spatial band's transform: auto (eigenmodes first, chebyshev an announced fallback) | eigen | chebyshev | exact", unit: "-"}
+  spatial_half_width: {default: 0.3333333333333333, meaning: "a meyer spatial level's transition half-width (read for spatial_shape meyer; the node has no default)", unit: octaves}
   modes: {default: null, meaning: "the eigenmodes made when the package is computed; null: the standard", unit: "-"}
   order: {default: null, meaning: "the Chebyshev order; null: from the tolerance", unit: "-"}
   tolerance: {default: null, meaning: "the Chebyshev tolerance; null: the default", unit: "-"}
 
 steps:
   before:
-    - {node: selection.cellquadrature, in: {cross_spectrum: cross_spectrum, recording: recording, kernel: kernel, joint: joint, bursts: bursts}, with: {spatial_scale: $spatial_scale, weights: $weights, tile_pairs: $tile_pairs, transform: $transform, modes: $modes, order: $order, tolerance: $tolerance}, out: [cells, cell_pairs, bursts_q, burst_pairs]}
+    - {node: selection.cellquadrature, in: {cross_spectrum: cross_spectrum, recording: recording, kernel: kernel, joint: joint, bursts: bursts}, with: {spatial_scale: $spatial_scale, weights: $weights, tile_pairs: $tile_pairs, transform: $transform, modes: $modes, order: $order, tolerance: $tolerance, spatial_half_width: $spatial_half_width}, out: [cells, cell_pairs, bursts_q, burst_pairs]}
 
 outputs:
   cells:

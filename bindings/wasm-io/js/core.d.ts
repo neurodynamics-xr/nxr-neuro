@@ -89,7 +89,7 @@ export declare class Manifold extends Node {
   eigenmodes(): Eigenmodes;
   grid(through?: [Manifold, ArrayLike<number>] | null): FactorGrid | ProductGrid;
   grid_structure(mode?: Partial<GridMode> | null): Record<string, unknown>;
-  filterbank(mode?: Partial<GridMode> | null, half_width?: number): Filterbank;
+  filterbank(mode?: Partial<GridMode> | null, half_width?: number | null): Filterbank;
 }
 export declare class Field extends Node {
   static made(manifold: Manifold, values: ArrayIn, name?: string, value_type?: string, unit?: string, rank?: number, bidegree?: number[]): Field;

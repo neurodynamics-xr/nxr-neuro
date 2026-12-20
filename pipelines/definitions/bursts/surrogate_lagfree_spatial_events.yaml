@@ -44,6 +44,7 @@ parameters:
   shape: {default: morlet, meaning: "the temporal band's shape: morlet | meyer", unit: "-"}
   half_width: {default: 0.3333333333333333, meaning: "a meyer band's transition half-width (read for shape meyer; the node has no default)", unit: octaves}
   spatial_shape: {default: mexhat, meaning: "the spatial level's gain: mexhat | meyer", unit: "-"}
+  spatial_half_width: {default: 0.3333333333333333, meaning: "a meyer spatial level's transition half-width (read for spatial_shape meyer; the node has no default)", unit: octaves}
   spatial_scales: {default: ["parts 4", "parts 8", "parts 16", "parts 32", "parts 64", "parts 128", "parts 256"], meaning: "the scale space: one hat each, as quantities; must be the baseline's", unit: mm, chart: wavelength}
   reference_scale: {default: "parts 64", meaning: "the scale whose relative power the patches are cut from", unit: mm, chart: wavelength}
   method: {default: MNE, meaning: "the kernel's inverse method (its params.inverse.measure)", unit: "-"}
@@ -76,7 +77,7 @@ steps:
         with: {band: $band, shape: $shape, half_width: $half_width, taps_half: $taps_half, seed: $seed}
         out:  y
       - {node: spectral.analytic_frames, in: {x: y, tiling: grid, within: bursts}, with: {band: $band, shape: $shape, half_width: $half_width, frames_per_cycle: $frames_per_cycle, frames_per_tile: $frames_per_tile, origin: $origin}, out: z_frames}
-      - {node: operators.apply_kernel, in: {x: z_frames, kernel: kernel, tiles: tiles, glued: glued, pre_operator: mixing}, with: {spatial_scales: $spatial_scales, transform: $transform, modes: $modes, order: $order, tolerance: $tolerance, spatial_shape: $spatial_shape}, out: [j, fused_operator]}
+      - {node: operators.apply_kernel, in: {x: z_frames, kernel: kernel, tiles: tiles, glued: glued, pre_operator: mixing}, with: {spatial_scales: $spatial_scales, transform: $transform, modes: $modes, order: $order, tolerance: $tolerance, spatial_shape: $spatial_shape, spatial_half_width: $spatial_half_width}, out: [j, fused_operator]}
       - {node: spectral.field_form, in: {x: j}, with: {form: power}, out: p}
       - {node: selection.relative, in: {x: p, baseline: baseline}, out: r}
       - {node: grid.at_level, in: {x: r}, with: {scale: $reference_scale}, out: r_ref}

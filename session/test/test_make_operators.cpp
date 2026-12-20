@@ -217,10 +217,10 @@ int main() {
       return values_of<double>(*f->array("data"));
     };
     {
-      const Operation bank_op = s.run("filterbank_design", {{"manifold", time->id()}, {"lines", {frequency->id()}}});
+      const Operation bank_op = s.run("filterbank_design", {{"manifold", time->id()}, {"lines", {frequency->id()}}, {"half_width", 1.0 / 3.0}});
       CHECK(bank_op.applied());
       if (!bank_op.applied()) std::printf("  %s\n", bank_op.result.c_str());
-      const auto bank = nxr::session::filterbank_of(time);
+      const auto bank = nxr::session::filterbank_of(time, {}, 1.0 / 3.0);
       const Eigen::MatrixXd G = nxr::session::filterbank_gains(bank, {Eigen::VectorXd::LinSpaced(257, 0, 125)});
       CHECK(bank_op.arguments["made"].size() == static_cast<std::size_t>(bank.size()) && bank.size() > 1);
       double worst = 0;
@@ -235,13 +235,13 @@ int main() {
     if (lambda) {
       const auto joint = cl::product({surface, time});
       s.put_made(joint);
-      const Operation bank_op = s.run("filterbank_design", {{"manifold", joint->id()}, {"lines", {lambda->id(), frequency->id()}}, {"members", {0, 3}}});
+      const Operation bank_op = s.run("filterbank_design", {{"manifold", joint->id()}, {"lines", {lambda->id(), frequency->id()}}, {"members", {0, 3}}, {"half_width", 1.0 / 3.0}});
       CHECK(bank_op.applied() && bank_op.arguments["made"].size() == 3);
       if (!bank_op.applied()) std::printf("  %s\n", bank_op.result.c_str());
       const auto on = std::dynamic_pointer_cast<cl::Manifold>(s.object(bank_op.arguments["made"].value("on", std::string())));
       const auto lam = values_of<double>(*lambda->array("values"));
       CHECK(on && on->id() == bank_op.arguments["made"]["on"] && on->cells(0) == static_cast<std::int64_t>(lam.size()) * 257);
-      const auto bank = nxr::session::filterbank_of(joint);
+      const auto bank = nxr::session::filterbank_of(joint, {}, 1.0 / 3.0);
       const Eigen::MatrixXd G = nxr::session::filterbank_gains(bank, {Eigen::Map<const Eigen::VectorXd>(lam.data(), static_cast<Eigen::Index>(lam.size())),
                                                                       Eigen::VectorXd::LinSpaced(257, 0, 125)}, std::vector<std::int64_t>{0, 3});
       double worst = 0;

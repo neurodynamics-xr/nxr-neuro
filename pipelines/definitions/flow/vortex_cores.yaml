@@ -36,6 +36,7 @@ parameters:
   shape: {default: morlet, meaning: "the temporal band's shape: morlet | meyer", unit: "-"}
   half_width: {default: 0.3333333333333333, meaning: "a meyer band's transition half-width (read for shape meyer; the node has no default)", unit: octaves}
   spatial_shape: {default: mexhat, meaning: "the spatial level's gain: mexhat | meyer", unit: "-"}
+  spatial_half_width: {default: 0.3333333333333333, meaning: "a meyer spatial level's transition half-width (read for spatial_shape meyer; the node has no default)", unit: octaves}
   spatial_scale: {default: "parts 32", meaning: "the spatial band as a quantity: a tile diameter, a wavelength, an eigenvalue, parts per hemisphere or a named scale; its Weyl band is the spatial band", unit: mm, chart: wavelength}
   glued_surface: {default: null, meaning: "the glued cortex made by `run glue`, by name; results are restricted back to the original hemispheres", unit: "-"}
   method: {default: MNE, meaning: "the kernel's inverse method (its params.inverse.measure)", unit: "-"}
@@ -63,7 +64,7 @@ steps:
     over: recording
     do:
       - {node: spectral.analytic_frames, in: {x: recording, tiling: grid, within: bursts}, with: {band: $band, shape: $shape, half_width: $half_width, frames_per_cycle: $frames_per_cycle, frames_per_tile: $frames_per_tile, origin: $origin}, out: z_frames}
-      - {node: operators.apply_kernel, in: {x: z_frames, kernel: kernel, tiles: tiles, glued: glued}, with: {spatial_scale: $spatial_scale, transform: $transform, modes: $modes, order: $order, tolerance: $tolerance, spatial_shape: $spatial_shape, form: curl_tan}, out: [curl_frames, fused_operator]}
+      - {node: operators.apply_kernel, in: {x: z_frames, kernel: kernel, tiles: tiles, glued: glued}, with: {spatial_scale: $spatial_scale, transform: $transform, modes: $modes, order: $order, tolerance: $tolerance, spatial_shape: $spatial_shape, spatial_half_width: $spatial_half_width, form: curl_tan}, out: [curl_frames, fused_operator]}
       - node: selection.events.cores
         in:   {x: curl_frames, threshold: threshold, exclude: bad}
         with: {percentile: $percentile, block_frames: $block_frames, bad_segments: $bad_segments}

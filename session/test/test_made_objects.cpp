@@ -94,9 +94,9 @@ int main() {
   // 2. their grid's structure and filterbank from the properties; the line and a product of made lines read nothing from any store
   const std::uint64_t opened = nxr::io::arrays_opened();
   const Json line_structure = ss::structure_of(line);
-  const ss::Filterbank line_bank = ss::filterbank_of(line);
+  const ss::Filterbank line_bank = ss::filterbank_of(line, {}, 1.0 / 3.0);
   const Json sphere_structure = ss::structure_of(sphere);   // its tree from the mesh in memory
-  const ss::Filterbank joint = ss::filterbank_of(sphere_time);
+  const ss::Filterbank joint = ss::filterbank_of(sphere_time, {}, 1.0 / 3.0);
   CHECK(nxr::io::arrays_opened() == opened);
   CHECK(line_structure["source"] == "rows" && line_bank.time && line_bank.size() == static_cast<std::int64_t>(line_structure["levels"].size()));
   CHECK(joint.joint && joint.size() == joint.graph->size() * joint.time->size());
@@ -177,9 +177,9 @@ int main() {
   CHECK(ss::structure_of(line_back)["levels"] == line_structure["levels"]);
   CHECK(ss::structure_of(sphere_back)["levels"] == sphere_structure["levels"]);
   const Eigen::VectorXd lambda = Eigen::VectorXd::LinSpaced(50, 0, 2 * joint.domains[0].top), f = Eigen::VectorXd::LinSpaced(40, 0, 125);
-  const ss::Filterbank joint_back = ss::filterbank_of(product_back);
+  const ss::Filterbank joint_back = ss::filterbank_of(product_back, {}, 1.0 / 3.0);
   CHECK(max_difference(ss::filterbank_gains(joint, {lambda, f}), ss::filterbank_gains(joint_back, {lambda, f})) == 0);
-  CHECK(max_difference(ss::filterbank_gains(line_bank, {f}), ss::filterbank_gains(ss::filterbank_of(line_back), {f})) == 0);
+  CHECK(max_difference(ss::filterbank_gains(line_bank, {f}), ss::filterbank_gains(ss::filterbank_of(line_back, {}, 1.0 / 3.0), {f})) == 0);
   // gains for chosen filters: the corresponding columns of every filter's
   const Eigen::MatrixXd all = ss::filterbank_gains(joint, {lambda, f}), some = ss::filterbank_gains(joint, {lambda, f}, std::vector<std::int64_t>{7, 2});
   CHECK(some.cols() == 2 && max_difference(some.col(0), all.col(7)) == 0 && max_difference(some.col(1), all.col(2)) == 0);

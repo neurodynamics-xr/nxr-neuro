@@ -128,7 +128,7 @@ int main() {
   // ── THE DIRECT COMPUTATION: the band's analytic signal on the sensors (Morlet taps), sampled at the frames by the Kaiser sinc, each level's free current through its dense exact hat on the glued surface ──
   const std::vector<int> lvs = {2, 3};
   const SurfaceInput S = read_surface(sub, std::string("cortex"), true);
-  SpatialBandOptions sbo; sbo.transform = "exact"; sbo.spatial_shape = "mexhat"; sbo.glued = true;
+  SpatialBandOptions sbo; sbo.spatial_half_width = 1.0 / 3.0; sbo.transform = "exact"; sbo.spatial_shape = "mexhat"; sbo.glued = true;
   std::vector<SpatialBand> bands;
   for (const int l : lvs) bands.push_back(make_spatial_band(ds, sub, S, read_surface_level(sub, S, l), sbo));
   const std::int64_t Vg = bands[0].glued_vertices, L = static_cast<std::int64_t>(lvs.size());
@@ -227,7 +227,7 @@ int main() {
     }
   }
   // a baseline of another chain is no baseline of this one; a field that is no power is refused
-  { const std::string t = def(rel_step, ", spatial_shape: meyer");
+  { const std::string t = def(rel_step, ", spatial_shape: meyer, spatial_half_width: 0.3333333333333333");
     CHECK(what_of([&] { g::run(ds, sub, g::parse(parse_yaml(t, "f.yaml"), "f.yaml", t), Json::object(), g::RunOptions{}); }).find("another spatial_band") != std::string::npos); }
   { const std::string t = def("      - {node: selection.relative, in: {x: j, baseline: baseline}, out: r}\n", "");
     CHECK(what_of([&] { g::run(ds, sub, g::parse(parse_yaml(t, "f.yaml"), "f.yaml", t), Json::object(), g::RunOptions{}); }).find("band's power") != std::string::npos); }

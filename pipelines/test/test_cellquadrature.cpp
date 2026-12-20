@@ -133,7 +133,7 @@ int main() {
   const SurfaceInput S = read_surface(sub, std::string("cortex"), true);
   const int spaceLevel = 4;
   const SurfaceLevel SL = read_surface_level(sub, S, spaceLevel);
-  SpatialBandOptions sbo; sbo.transform = "exact";
+  SpatialBandOptions sbo; sbo.spatial_half_width = 1.0 / 3.0; sbo.transform = "exact";
   const SpatialBand sband = make_spatial_band(S, SL, sbo);
   const std::int64_t tiles = SL.nodes;
   std::vector<std::int32_t> chans(static_cast<std::size_t>(M));

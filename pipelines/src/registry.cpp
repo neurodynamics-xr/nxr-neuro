@@ -376,11 +376,11 @@ std::vector<StepSpec> build() {
                  y.origin = origin_s;
                  return Values{{"y", y}};
                }});
-  r.push_back({"operators.apply_kernel", "chunk", {"x", "kernel", "tiles", "pre_operator", "glued"}, {"tiles", "pre_operator", "glued"}, {"y", "operator"}, Json{{"spatial_scale", nullptr}, {"spatial_scales", nullptr}, {"transform", "auto"}, {"modes", 0}, {"order", 0}, {"tolerance", 0.01}, {"envelope", "temporal"}, {"spatial_shape", "mexhat"}, {"form", "none"}},
+  r.push_back({"operators.apply_kernel", "chunk", {"x", "kernel", "tiles", "pre_operator", "glued"}, {"tiles", "pre_operator", "glued"}, {"y", "operator"}, Json{{"spatial_scale", nullptr}, {"spatial_scales", nullptr}, {"transform", "auto"}, {"modes", 0}, {"order", 0}, {"tolerance", 0.01}, {"envelope", "temporal"}, {"spatial_shape", "mexhat"}, {"spatial_half_width", nullptr}, {"form", "none"}},
                "Studio adapters/nxr kernelOf (the kernel padded to every member, its from_selection's columns); nxr.io.adapter.kernel_from_rows; with `tiles`, the level's Weyl band folded into the kernel (nxr::spectral::graphfilterbank, pipelines/spatial_band.h)",
                "a linear operator from the field's first factor applied to it: x [members × time] → K x [target × time] (an imaging kernel: sensors → sources). `levels` (; instead of `level`) is ONE operator a hat level, all bound in preparation: the output is [vertex × level] (the rows of a vertex's levels consecutive, then a vertex's components: row = (vertex · levels + level) · components + component; `facts.levels` names them), the scale-space the spatial events' scale selection reads. `glued` (default false; a `form` is always glued) evaluates the band on EVERY vertex of the glued surface for a field with no form too (a free current: each component through the band, the bridge filled). `form` folds a LINEAR form of the free current into the same operator, in preparation: kernel (x y z a vertex) → its tangent part → curl_tan (or div_tan; `normal`: n·x) → the spatial band, ONE linear map before any non-linear step (D106); the output is ONE scalar a vertex (complex when x is: the analytic signal's curl; nxr vortex.Cortex.readings: div_curl(tangent(q)), then the hat of vortex_cores.hat_operator). With `tiles` the output is on EVERY vertex of the GLUED surface. With `tiles` (the target surface's "
                "tile ladder) and `level`: M x with M = (F_l ⊗ I) K, F_l the level's Weyl band on each component of the kernel's rows, bound ONCE in preparation (a linear map reads the chain "
-               "before any non-linear step, D106; no graph filtering per sample). `envelope` temporal (the default: M x) | spatiotemporal. `spatial_shape` mexhat | meyer (the level IS its Weyl band: compact, the levels add up). `transform` auto, eigen, chebyshev (order 0: chosen from `tolerance`) or exact (dense modes of the mesh, ≤ 4096 vertices). "
+               "before any non-linear step, D106; no graph filtering per sample). `envelope` temporal (the default: M x) | spatiotemporal. `spatial_shape` mexhat | meyer (the level IS its Weyl band: compact, the levels add up); `spatial_half_width` (octaves, no default): the transition half-width of a meyer level, stated by the caller (unused by mexhat). `transform` auto, eigen, chebyshev (order 0: chosen from `tolerance`) or exact (dense modes of the mesh, ≤ 4096 vertices). "
                "`pre_operator` (optional): a linear operator on x's rows applied BEFORE the kernel (an array [M × M] over `meta.channels`, made by an earlier node: a surrogate's zero-lag mixing), COMPOSED once into the same operator (M · P, the type system's compose move; "
                "spec docs/specs/2026-11-17-surrogates.md, section 5); x then awaits it (`awaits_operator` names what the operator is of) and the mark is cleared. The bound operator is the second output, `operator` (from x's first factor to the target), made once by the preparation: the caller's store option writes it under its inputs' provenance (the outputs' default: written), and a later run finds it there instead of building it again",
                [](const Values& ins, const Json& p, const PlanContext& c) {
@@ -441,6 +441,7 @@ std::vector<StepSpec> build() {
                    const int l = lvs[0];
                    need(p["transform"] == "auto" || p["transform"] == "eigen" || p["transform"] == "chebyshev" || p["transform"] == "exact", "apply_kernel: transform " + p["transform"].dump() + ": auto, eigen, chebyshev or exact");
                    need(p["spatial_shape"] == "mexhat" || p["spatial_shape"] == "meyer", "apply_kernel: spatial_shape " + p["spatial_shape"].dump() + ": mexhat (the default: the level's Mexican hat) or meyer (the level's Weyl band)");
+                   need(p["spatial_shape"] != "meyer" || (p["spatial_half_width"].is_number() && p["spatial_half_width"].get<double>() > 0), "apply_kernel: a meyer spatial band states spatial_half_width (octaves, positive): it has no default");
                    need(p["modes"].is_number_integer() && p["modes"].get<int>() >= 0, "apply_kernel: modes is at least 0 (0: the standard package size, or what the band needs)");
                    need(p["order"].is_number_integer() && p["order"].get<int>() >= 0 && p["tolerance"].is_number() && p["tolerance"].get<double>() > 0, "apply_kernel: order is at least 0 (0: chosen), tolerance above 0");
                    if (ins.count("glued")) {
@@ -457,7 +458,7 @@ std::vector<StepSpec> build() {
                    Json snapped, dictionary;
                    scale_levels(t, p, c.bound, "apply_kernel", &snapped, &dictionary);   // the stated scales, their levels and the snapped quantities, in the run's record
                    const std::string lunit = nxr::io::opt_text(*t.row, "unit").value_or(std::string()).empty() ? std::string("m") : nxr::io::text(*t.row, "unit");
-                   y.facts["spatial_band"] = Json{{"level", p["spatial_scales"].is_null() ? Json(l) : Json(nullptr)}, {"ladder", nxr::io::text(*t.row, "id")}, {"transform", p["transform"]}, {"spatial_shape", p["spatial_shape"]}, {"scales", snapped},
+                   y.facts["spatial_band"] = Json{{"level", p["spatial_scales"].is_null() ? Json(l) : Json(nullptr)}, {"ladder", nxr::io::text(*t.row, "id")}, {"transform", p["transform"]}, {"spatial_shape", p["spatial_shape"]}, {"spatial_half_width", p["spatial_shape"] == "meyer" ? p["spatial_half_width"] : Json(nullptr)}, {"scales", snapped},
                                                   {"ladder_levels", dictionary}, {"ladder_unit", lunit}};
                    if (!p["spatial_scales"].is_null()) { y.facts["spatial_band"]["levels"] = lvs; y.facts["levels"] = lvs; }
                  }
@@ -784,6 +785,7 @@ Json spatial_band_choice(const Values& ins, const Json& p, const Bound& bound) {
   nxr::pipelines::SpatialBandOptions bo;
   bo.transform = p["transform"].get<std::string>(); bo.modes = p["modes"].get<int>(); bo.order = p["order"].get<int>(); bo.tolerance = p["tolerance"].get<double>();
   bo.spatial_shape = p["spatial_shape"].get<std::string>();
+  if (p["spatial_half_width"].is_number()) bo.spatial_half_width = p["spatial_half_width"].get<double>();
   bo.glued = p["form"] != "none" || ins.count("glued") != 0;                                                             // a form is taken on the glued surface (the glued surface is a manifold of its own, named by the kernel's target)
   const std::vector<int> lvs = scale_levels(ins.at("tiles"), p, bound, "apply_kernel");
   if (p["spatial_scales"].is_null()) return bound.plan_spatial_band(S, bound.surface_level(S, lvs[0]), bo).key;
@@ -1131,6 +1133,7 @@ void bind_execution(std::vector<StepSpec>& r) {
         nxr::pipelines::SpatialBandOptions bo;
         bo.transform = p["transform"].get<std::string>(); bo.modes = p["modes"].get<int>(); bo.order = p["order"].get<int>(); bo.tolerance = p["tolerance"].get<double>();
         bo.spatial_shape = p["spatial_shape"].get<std::string>();
+        if (p["spatial_half_width"].is_number()) bo.spatial_half_width = p["spatial_half_width"].get<double>();
         bo.glued = glued;
         bo.riesz = mono;
         const nxr::pipelines::SpatialBand band = c.bound.make_spatial_band(S, L, bo);

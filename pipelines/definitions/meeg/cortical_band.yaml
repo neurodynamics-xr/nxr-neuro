@@ -41,6 +41,7 @@ parameters:
   shape: {default: morlet, meaning: "the temporal band's shape: morlet | power_partition (nxr's bank: the band powers add to broadband)", unit: "-", choices: [morlet, power_partition, meyer]}
   half_width: {default: 0.3333333333333333, meaning: "a meyer band's transition half-width (read for shape meyer; the node has no default)", unit: octaves}
   spatial_shape: {default: mexhat, meaning: "the spatial band's gain: mexhat | meyer (the scale IS its Weyl band: compact edges)", unit: "-", choices: [mexhat, meyer]}
+  spatial_half_width: {default: 0.3333333333333333, meaning: "a meyer spatial level's transition half-width (read for spatial_shape meyer; the node has no default)", unit: octaves}
   spatial_scale: {default: null, meaning: "the spatial band as a quantity: a tile diameter (20 mm), a wavelength (wavelength 40 mm), an eigenvalue (eigenvalue 1/m2) or a named scale; resolved to the grid's level by space_level_of_band; null: no spatial band (the kernel as it is)", unit: mm, chart: wavelength}
   transform: {default: auto, meaning: "the spatial band's route: auto (eigenmodes first, made when absent, said; chebyshev the announced fallback) | eigen | chebyshev | exact", unit: "-", choices: [auto, eigen, chebyshev, exact]}
   envelope: {default: temporal, meaning: "temporal = |z| of the band-passed field | spatiotemporal = the monogenic amplitude (another recipe: a rerun of the other envelope needs --replace)", unit: "-", choices: [temporal, spatiotemporal]}
@@ -54,8 +55,8 @@ steps:
   chunks:
     over: recording
     do:
-      - {node: operators.apply_kernel, in: {x: z, kernel: kernel, tiles: grid, glued: glued}, with: {spatial_scale: $spatial_scale, transform: $transform, modes: $modes, order: $order, tolerance: $tolerance, spatial_shape: $spatial_shape, envelope: $envelope, form: $form}, out: [sources, fused_operator], when: $spatial_scale}
-      - {node: operators.apply_kernel, in: {x: z, kernel: kernel, glued: glued}, with: {transform: $transform, modes: $modes, order: $order, tolerance: $tolerance, spatial_shape: $spatial_shape, envelope: $envelope, form: $form}, out: [sources, fused_operator], when: "!$spatial_scale"}
+      - {node: operators.apply_kernel, in: {x: z, kernel: kernel, tiles: grid, glued: glued}, with: {spatial_scale: $spatial_scale, transform: $transform, modes: $modes, order: $order, tolerance: $tolerance, spatial_shape: $spatial_shape, spatial_half_width: $spatial_half_width, envelope: $envelope, form: $form}, out: [sources, fused_operator], when: $spatial_scale}
+      - {node: operators.apply_kernel, in: {x: z, kernel: kernel, glued: glued}, with: {transform: $transform, modes: $modes, order: $order, tolerance: $tolerance, spatial_shape: $spatial_shape, spatial_half_width: $spatial_half_width, envelope: $envelope, form: $form}, out: [sources, fused_operator], when: "!$spatial_scale"}
 
 outputs:
   sources: {kind: field, kind_name: source estimate, name: "{recording} x {kernel} bands", on: kernel.to, derived_from: recording, by_operator: kernel}

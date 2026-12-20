@@ -67,7 +67,7 @@ int main() {
   const auto& mem = SL.bank.members[static_cast<std::size_t>(L)];
   const double centre = std::sqrt(mem.lo * mem.hi);
 
-  SpatialBandOptions dense; dense.transform = "exact"; dense.spatial_shape = "mexhat";
+  SpatialBandOptions dense; dense.spatial_half_width = 1.0 / 3.0; dense.transform = "exact"; dense.spatial_shape = "mexhat";
   const SpatialBand want = make_spatial_band(S, SL, dense);
   const Eigen::MatrixXd Yw = want.apply(X);
   CHECK(Yw.cwiseAbs().maxCoeff() > 1e-3);
@@ -77,7 +77,7 @@ int main() {
   SpatialBandOptions meyer = dense; meyer.spatial_shape = "meyer";
   const Eigen::MatrixXd Ym = make_spatial_band(S, SL, meyer).apply(X);
   CHECK(make_spatial_band(S, SL, meyer).info["spatial_shape"] == "meyer" && rel(Yw, Ym) > 0.1);
-  CHECK(rel(Ym, make_spatial_band(S, SL, SpatialBandOptions{[] { SpatialBandOptions o; o.transform = "exact"; return o; }()}).apply(X)) < 1e-14);   // the library default is Meyer
+  CHECK(rel(Ym, make_spatial_band(S, SL, SpatialBandOptions{[] { SpatialBandOptions o; o.spatial_half_width = 1.0 / 3.0; o.transform = "exact"; return o; }()}).apply(X)) < 1e-14);   // the library default is Meyer
   // the dense hat equals the gain applied to the modes: an independent check on the sphere's own spectrum (λ_l = l(l+1)/r², 2l+1 fold)
   // the Chebyshev series follows the dense hat
   SpatialBandOptions ch = dense; ch.transform = "chebyshev";
@@ -87,14 +87,14 @@ int main() {
   CHECK(bc.info["transform"] == "chebyshev" && bc.info["spatial_shape"] == "mexhat" && ec < 2e-2);
 
   // the eigen route: modes that reach where the hat is under 1e-3 (computed, stored, said), equal to the dense reference
-  SpatialBandOptions o; o.spatial_shape = "mexhat"; o.modes = 320;
+  SpatialBandOptions o; o.spatial_half_width = 1.0 / 3.0; o.spatial_shape = "mexhat"; o.modes = 320;
   const SpatialBandPlan p0 = plan_spatial_band(s1, S, SL, o);
   CHECK(p0.transform == "eigen" && p0.source == "computed" && p0.reach > 5 * centre && p0.key["spatial_shape"] == "mexhat" && p0.warnings.empty());
   SpatialBandOptions om = o; om.spatial_shape = "meyer";
   const SpatialBandPlan pm = plan_spatial_band(s1, S, SL, om);
   CHECK(pm.key == Json({{"transform", "eigen"}, {"package", "hodgeDirac"}}) && p0.key != pm.key);   // Meyer's key unchanged
   CHECK(p0.reach > pm.reach);
-  CHECK(code_of([&] { SpatialBandOptions b; b.spatial_shape = "gauss"; plan_spatial_band(s1, S, SL, b); }) == std::string(code::invalid_argument));
+  CHECK(code_of([&] { SpatialBandOptions b; b.spatial_half_width = 1.0 / 3.0; b.spatial_shape = "gauss"; plan_spatial_band(s1, S, SL, b); }) == std::string(code::invalid_argument));
   std::vector<Json> said;
   const SpatialBand b1 = make_spatial_band(ds, s1, S, SL, o, [&](const Json& j) { said.push_back(j); });
   CHECK(b1.info["transform"] == "eigen" && b1.info["source"] == "computed" && b1.info["spatial_shape"] == "mexhat" && b1.info["package"]["lambda_max"].get<double>() >= p0.reach);
@@ -120,7 +120,7 @@ int main() {
     nxrtest::make_tiles(ds, t2);
     const SurfaceInput S2 = read_surface(t2, std::string("cortex"), true);
     const SurfaceLevel SL2 = read_surface_level(t2, S2, L);
-    SpatialBandOptions few; few.modes = 100;      // about 50 exact modes: enough for the Meyer band of level 3 (the existing test), not for the hat
+    SpatialBandOptions few; few.spatial_half_width = 1.0 / 3.0; few.modes = 100;      // about 50 exact modes: enough for the Meyer band of level 3 (the existing test), not for the hat
     const SpatialBand bm = make_spatial_band(ds, t2, S2, SL2, few);          // Meyer: computed and stored
     CHECK(bm.info["transform"] == "eigen" && bm.warnings.empty());
     SpatialBandOptions fh = few; fh.spatial_shape = "mexhat";

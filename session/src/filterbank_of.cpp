@@ -82,9 +82,11 @@ std::vector<std::int64_t> Filterbank::atomsAt(const std::vector<int>& at) const 
   return out;
 }
 
-Filterbank filterbank_on(const std::vector<FilterDomain>& domains, double halfWidth) {
+Filterbank filterbank_on(const std::vector<FilterDomain>& domains, std::optional<double> halfWidthOption) {
   if (domains.empty() || domains.size() > 2) throw std::invalid_argument("filterbank: one factor, or a product of an eigenvalue factor and a line");
-  if (!(halfWidth > 0)) throw std::invalid_argument("filterbank: the half-width must be positive");
+  if (!halfWidthOption) throw std::invalid_argument("filterbank: a meyer filterbank states its half-width (octaves, positive): it has no default");
+  if (!(*halfWidthOption > 0)) throw std::invalid_argument("filterbank: the half-width must be positive");
+  const double halfWidth = *halfWidthOption;
   Filterbank bank;
   bank.domains = domains;
   for (std::size_t i = 0; i < domains.size(); ++i) {
@@ -206,7 +208,7 @@ FilterDomain domain_of(const Json& st, const grid::GridMode& mode) {
 }
 }  // namespace
 
-Filterbank filterbank_of(const std::shared_ptr<io::classes::Manifold>& m, const grid::GridMode& mode, double halfWidth) {
+Filterbank filterbank_of(const std::shared_ptr<io::classes::Manifold>& m, const grid::GridMode& mode, std::optional<double> halfWidth) {
   const Json st = structure_of(m, mode);
   std::vector<FilterDomain> domains;
   if (st.at("kind") == "product") for (const auto& f : st.at("factors")) domains.push_back(domain_of(f, mode));

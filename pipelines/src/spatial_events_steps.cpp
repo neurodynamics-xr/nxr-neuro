@@ -50,7 +50,7 @@ Json power_chain(const Value& x) {
   Json c = Json::object();
   c["band"] = x.facts.contains("band") ? x.facts["band"] : Json();
   c["form"] = x.facts.contains("form") ? x.facts["form"] : Json();
-  c["spatial_band"] = x.facts.contains("spatial_band") ? Json{{"level", x.facts["spatial_band"].value("level", Json())}, {"levels", x.facts["spatial_band"].value("levels", Json())}, {"spatial_shape", x.facts["spatial_band"].value("spatial_shape", Json())}} : Json();
+  c["spatial_band"] = x.facts.contains("spatial_band") ? Json{{"level", x.facts["spatial_band"].value("level", Json())}, {"levels", x.facts["spatial_band"].value("levels", Json())}, {"spatial_shape", x.facts["spatial_band"].value("spatial_shape", Json())}, {"spatial_half_width", x.facts["spatial_band"].value("spatial_half_width", Json())}} : Json();
   c["glued"] = x.facts.value("glued", false);
   c["tiling"] = x.facts.contains("frames") ? x.facts["frames"]["tiling"] : Json();
   return c;
@@ -307,6 +307,7 @@ void add_spatial_events_steps(std::vector<StepSpec>& r) {
         nxr::pipelines::SpatialBandOptions bo;
         bo.transform = p["transform"].get<std::string>(); bo.modes = p["modes"].get<int>(); bo.order = p["order"].get<int>(); bo.tolerance = p["tolerance"].get<double>();
         bo.spatial_shape = x.facts["spatial_band"].value("spatial_shape", std::string("mexhat"));
+        if (x.facts["spatial_band"].contains("spatial_half_width") && x.facts["spatial_band"]["spatial_half_width"].is_number()) bo.spatial_half_width = x.facts["spatial_band"]["spatial_half_width"].get<double>();
         bo.glued = true;
         const nxr::pipelines::SpatialBand band = c.bound.make_spatial_band(S, L, bo);
         if (Vg == 0) Vg = band.glued_vertices;

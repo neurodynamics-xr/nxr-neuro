@@ -242,8 +242,8 @@ export function coreApi(M, NxrError) {
     grid(through = null) { return call(() => gridOf(this._h.grid(through ? unwrap(through[0], 'through') : null, through ? Array.from(through[1], Number) : []))); }
     /** the grid's structure from the rows alone (levels with their grid cells, sizes and scales; the measure; lambda_max; where each came from) */
     grid_structure(mode = null) { return call(() => this._h.grid_structure(mode)); }
-    /** the manifold's filterbank on its own domain: one filter per grid level of the mode (a product's: the joint filterbank of its factors') */
-    filterbank(mode = null, half_width = 1 / 3) { return call(() => new Filterbank(this._h.filterbank(mode, half_width))); }
+    /** the manifold's filterbank on its own domain: one filter per grid level of the mode (a product's: the joint filterbank of its factors'); `half_width` (octaves) has no default: a bank with transition edges refuses without it */
+    filterbank(mode = null, half_width = null) { return call(() => new Filterbank(this._h.filterbank(mode, half_width))); }
   }
   class Field extends Node {
     /** A MADE field on any manifold from its values [n] or [n x components ...]; complex values (complex64, complex128) are kept as given */

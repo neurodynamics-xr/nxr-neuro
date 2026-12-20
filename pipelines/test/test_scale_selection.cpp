@@ -103,7 +103,7 @@ int main() {
   };
   auto pattern = [&](int level, int tile) {
     const SurfaceLevel sl = read_surface_level(sub, S0, level);
-    SpatialBandOptions o; o.transform = "exact";
+    SpatialBandOptions o; o.spatial_half_width = 1.0 / 3.0; o.transform = "exact";
     const SpatialBand sb = make_spatial_band(S0, sl, o);
     Eigen::MatrixXd e = Eigen::MatrixXd::Zero(N, 1);
     e(centres_of(level)[static_cast<std::size_t>(tile)], 0) = 1.0;

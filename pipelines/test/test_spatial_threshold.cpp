@@ -155,7 +155,7 @@ int main() {
 
   // ── THE DIRECT COMPUTATION of the relative power outside the window at the reference level ──
   const SurfaceInput S = read_surface(sub, std::string("cortex"), true);
-  SpatialBandOptions sbo; sbo.transform = "exact"; sbo.spatial_shape = "mexhat"; sbo.glued = true;
+  SpatialBandOptions sbo; sbo.spatial_half_width = 1.0 / 3.0; sbo.transform = "exact"; sbo.spatial_shape = "mexhat"; sbo.glued = true;
   const SpatialBand band = make_spatial_band(ds, sub, S, read_surface_level(sub, S, refl), sbo);
   const std::int64_t Vg = band.glued_vertices;
   const std::int64_t count = static_cast<std::int64_t>(std::floor(static_cast<double>(T - 1) * fps / sfreq)) + 1;

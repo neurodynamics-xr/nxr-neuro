@@ -76,8 +76,9 @@ struct Filterbank {
   std::int64_t atomOf(const std::vector<int>& filters) const;        // the atom of one filter in each factor
   std::vector<std::int64_t> atomsAt(const std::vector<int>& levels) const;   // the atoms of one grid level in each factor, ascending
 };
-/** the banks on given domains (one factor, or an eigenvalue factor and a line); std::invalid_argument with the reason */
-Filterbank filterbank_on(const std::vector<FilterDomain>& domains, double halfWidth = 1.0 / 3.0);
+/** the banks on given domains (one factor, or an eigenvalue factor and a line); std::invalid_argument with the reason. The Meyer transition half-width (octaves) has no default:
+ *  a (Meyer) bank refuses to be made without one. */
+Filterbank filterbank_on(const std::vector<FilterDomain>& domains, std::optional<double> halfWidth = std::nullopt);
 /** the gains of the filters (atoms) wanted, `members` in the order given (default: every one), on the product of the factors' points: [prod points x members],
  *  the first factor fastest on the points; only those filters are evaluated */
 Eigen::MatrixXd filterbank_gains(const Filterbank& bank, const std::vector<Eigen::VectorXd>& coordinates,
@@ -93,7 +94,7 @@ std::vector<Eigen::MatrixXcd> filterbank_analysis(const Filterbank& bank, const 
 Eigen::MatrixXcd filterbank_synthesis(const Filterbank& bank, const std::vector<Eigen::VectorXd>& coordinates, const std::vector<Eigen::MatrixXcd>& blocks);
 /** THE FILTERBANK OF A MANIFOLD, made or stored: filterbank_on its grid's structure (structure_of: the rows alone, no array read when they hold the measure and the
  *  stored tree); each factor's domain carries the structure's `source`. */
-Filterbank filterbank_of(const std::shared_ptr<io::classes::Manifold>& manifold, const grid::GridMode& mode = {}, double halfWidth = 1.0 / 3.0);
+Filterbank filterbank_of(const std::shared_ptr<io::classes::Manifold>& manifold, const grid::GridMode& mode = {}, std::optional<double> halfWidth = std::nullopt);
 
 /** the grid of a manifold (made or stored), every mode's levels and its order (cached by id while the instance is held: asking again gives the same grid objects) */
 grid::Grid grid_of(const std::shared_ptr<io::classes::Manifold>& manifold, const std::optional<Through>& through = std::nullopt);

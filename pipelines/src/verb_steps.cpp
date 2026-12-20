@@ -70,7 +70,7 @@ StepSpec pointspread_step() {
   s.inputs = {"forward", "kernel"};
   s.outputs = {"spread"};
   s.parameters = Json{{"spatial_scales", nullptr}, {"reference_scale", nullptr}, {"fraction", 0.5}, {"vertices", 64}, {"list", Json::array()}, {"transform", "auto"}, {"modes", nullptr},
-                      {"order", nullptr}, {"tolerance", nullptr}, {"spatial_shape", "mexhat"}};
+                      {"order", nullptr}, {"tolerance", nullptr}, {"spatial_shape", "mexhat"}, {"spatial_half_width", nullptr}};
   s.matches = "the spatial events' chain on a planted point source (nxr.detect spatial events); meeg resolution matrix K G";
   s.description = "the inverse's point spread: a unit current at sampled vertices through the head model and the kernel, read by the spatial events' chain";
   s.traits = NodeTraits{};
@@ -155,6 +155,7 @@ StepSpec pointspread_step() {
       if (!p["order"].is_null()) bo.order = p["order"].get<int>();
       if (!p["tolerance"].is_null()) bo.tolerance = p["tolerance"].get<double>();
       bo.spatial_shape = p.value("spatial_shape", std::string("mexhat"));
+      if (p.contains("spatial_half_width") && p["spatial_half_width"].is_number()) bo.spatial_half_width = p["spatial_half_width"].get<double>();
       bo.glued = true;
       bands.push_back(b.make_spatial_band(S, L, bo));
       const auto& m = L.bank.members[static_cast<std::size_t>(L.l)];

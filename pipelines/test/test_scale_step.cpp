@@ -142,7 +142,7 @@ int main() {
   CHECK(lvs.size() >= 4);
   const int NL = static_cast<int>(lvs.size());
   // the DIRECT operators: each level's dense exact hat on the sphere (the one closed piece is its own glued domain), its atoms' squared norms (the operator's rows), the hat's centre wavelength
-  SpatialBandOptions sbo; sbo.transform = "exact"; sbo.spatial_shape = "mexhat"; sbo.glued = true;
+  SpatialBandOptions sbo; sbo.spatial_half_width = 1.0 / 3.0; sbo.transform = "exact"; sbo.spatial_shape = "mexhat"; sbo.glued = true;
   std::vector<Eigen::MatrixXd> H;
   std::vector<Eigen::VectorXd> n2;
   std::vector<double> size_cm;

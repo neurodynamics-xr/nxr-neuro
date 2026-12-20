@@ -550,8 +550,12 @@ EMSCRIPTEN_BINDINGS(nxr_neuro_core) {
         });
       })
       .function("grid_structure", +[](const Instance& i, val mode) { return guard([&] { return js_json(ss::structure_of(i.as<cl::Manifold>("manifold"), mode_of(mode))); }); })
-      .function("filterbank", +[](const Instance& i, val mode, double half_width) {
-        return guard([&] { return Filterbank{ss::filterbank_of(i.as<cl::Manifold>("manifold"), mode_of(mode), half_width)}; });
+      .function("filterbank", +[](const Instance& i, val mode, val half_width) {   // half_width (octaves): none unless stated; a Meyer bank with transition edges refuses without it
+        return guard([&] {
+          std::optional<double> hw;
+          if (!half_width.isUndefined() && !half_width.isNull()) hw = half_width.as<double>();
+          return Filterbank{ss::filterbank_of(i.as<cl::Manifold>("manifold"), mode_of(mode), hw)};
+        });
       })
       // a field
       .function("time_line", +[](const Instance& i) { return guard([&] { return js_instance(i.as<cl::Field>("field")->time_line()); }); })

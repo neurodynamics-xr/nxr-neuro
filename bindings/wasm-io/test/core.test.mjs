@@ -52,7 +52,7 @@ test('a made surface: its grid and filterbank are the native ones', { skip }, as
   for (const [i, k] of g.levels.entries()) assert.deepEqual(Array.from(g.cell_of(k)), GOLDEN.grid.cell_of[i], `cell_of(${k})`);
   assert.deepEqual(Array.from(g.order.order), GOLDEN.grid.order);
   close(sphere.grid_structure(), GOLDEN.grid.structure, 'structure');
-  const b = sphere.filterbank();
+  const b = sphere.filterbank(null, 1 / 3);
   assert.equal(b.size, GOLDEN.filterbank.size);
   close(b.factors, GOLDEN.filterbank.factors, 'factors');
   const gains = b.gains([GOLDEN.filterbank.at]);

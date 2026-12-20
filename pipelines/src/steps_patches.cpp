@@ -161,6 +161,7 @@ SpatialBandOptions band_options(const Json& p) {
   if (!p["order"].is_null()) bo.order = p["order"].get<int>();
   if (!p["tolerance"].is_null()) bo.tolerance = p["tolerance"].get<double>();
   if (!p["modes"].is_null()) bo.modes = p["modes"].get<int>();
+  if (p.contains("spatial_half_width") && p["spatial_half_width"].is_number()) bo.spatial_half_width = p["spatial_half_width"].get<double>();
   return bo;
 }
 // an area given as a quantity ("400 mm^2", "area 100-400 mm^2"; a limit is its upper end) in m^2; null stays null. A bare number is refused: an area is a quantity with a unit.
@@ -181,7 +182,7 @@ StepSpec cellquadrature_step() {
   s.inputs = {"cross_spectrum", "recording", "kernel", "joint", "bursts"};
   s.optional = {"bursts"};
   s.outputs = {"cells", "cell_pairs", "bursts", "burst_pairs"};
-  s.parameters = Json{{"spatial_scale", nullptr}, {"weights", "area"}, {"tile_pairs", true}, {"transform", "auto"}, {"modes", nullptr}, {"order", nullptr}, {"tolerance", nullptr}};
+  s.parameters = Json{{"spatial_scale", nullptr}, {"weights", "area"}, {"tile_pairs", true}, {"transform", "auto"}, {"modes", nullptr}, {"order", nullptr}, {"tolerance", nullptr}, {"spatial_half_width", nullptr}};
   s.matches = "compute nxr::selection::groupedCongruenceNorms, pairCongruenceNorms; the merge rule sum (nxr::measurement)";
   s.description = "the quadrature ingredients of the kernel's spatial tiles (and touching tile pairs) per time tile of the joint cells and per burst, from an analytic cross-spectrum";
   s.traits = nxr::expression::node_traits(nxr::expression::TimeBehaviour::pointwise, nxr::expression::Precision::float64, nxr::expression::OutputPrecision::float64, "in double from stored windows");
@@ -392,7 +393,7 @@ StepSpec patches_step() {
   s.kind = "setup";
   s.inputs = {"map", "tiles"};
   s.outputs = {"band", "tile_measures", "baseline", "patches", "patch_measures", "patch_own", "area", "n_tiles", "mean", "peak"};
-  s.parameters = Json{{"spatial_scale", nullptr}, {"sign", "positive"}, {"enter_sd", 1.5}, {"exit_sd", 1.0}, {"min_area", nullptr}, {"max_area", nullptr}, {"transform", "auto"}, {"modes", nullptr}, {"order", nullptr}, {"tolerance", nullptr},
+  s.parameters = Json{{"spatial_scale", nullptr}, {"sign", "positive"}, {"enter_sd", 1.5}, {"exit_sd", 1.0}, {"min_area", nullptr}, {"max_area", nullptr}, {"transform", "auto"}, {"modes", nullptr}, {"order", nullptr}, {"tolerance", nullptr}, {"spatial_half_width", nullptr},
                       {"summaries", Json::array({"count", "sum", "median", "mean", "sd", "percentile:25", "percentile:75", "percentile:90"})}};
   s.matches = "nxr patches; compute nxr::selection::detectRegions, nxr::selection::median/mad, nxr::select";
   s.description = "the patches of a scalar map: its band at a level of the surface's ladder, the tiles' measurements and baseline, the regions above it, their measurements and summaries";

@@ -100,7 +100,7 @@ int main() {
   nxrtest::make_tiles(ds, sub);
   const SurfaceInput S = read_surface(sub, std::string("cortex"), true);
   const SurfaceLevel SL = read_surface_level(sub, S, L);
-  SpatialBandOptions sbo; sbo.transform = "exact";
+  SpatialBandOptions sbo; sbo.spatial_half_width = 1.0 / 3.0; sbo.transform = "exact";
   const SpatialBand sband = make_spatial_band(S, SL, sbo);
 
   // THE PLANTED EPISODES: the level's own pattern of one tile in each hemisphere (left: tile 2; right: tile 16 + 5), 12 Hz under a double sigmoid a = S((t - on)/tr) S(-(t - off)/tf)

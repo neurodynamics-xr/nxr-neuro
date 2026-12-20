@@ -38,13 +38,14 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 | `modes` | `--modes` | none | - |  | the eigenmodes made when the package is computed; null: the standard |
 | `order` | `--order` | none | - |  | the Chebyshev order; null: from the tolerance |
 | `tolerance` | `--tolerance` | none | - |  | the Chebyshev tolerance; null: the default |
+| `spatial_half_width` | `--spatial-half-width` | `0.3333333333333333` | octaves |  | the spatial band's Meyer transition half-width (the level is its Weyl band; the step has no default) |
 | `summaries` | `--summaries` | `["count", "sum", "median", "mean", "sd", "percentile:25", "percentile:75", "percentile:90"]` | - |  | the summaries across the patches |
 
 ## The chain of nodes
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| before | [`selection.patch_summaries`](../nodes.md) | map=map, tiles=tiles | spatial_scale=$spatial_scale, sign=$sign, enter_sd=$enter_sd, exit_sd=$exit_sd, min_area=$min_area, max_area=$max_area, transform=$transform, modes=$modes, order=$order, tolerance=$tolerance, summaries=$summaries | band, tile_measures, baseline, patches, patch_measures, patch_own, area, n_tiles, mean, peak |
+| before | [`selection.patch_summaries`](../nodes.md) | map=map, tiles=tiles | spatial_scale=$spatial_scale, sign=$sign, enter_sd=$enter_sd, exit_sd=$exit_sd, min_area=$min_area, max_area=$max_area, transform=$transform, modes=$modes, order=$order, tolerance=$tolerance, spatial_half_width=$spatial_half_width, summaries=$summaries | band, tile_measures, baseline, patches, patch_measures, patch_own, area, n_tiles, mean, peak |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
 

@@ -41,12 +41,13 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 | `order` | `--order` | none | - |  | the Chebyshev order; null: from the tolerance |
 | `tolerance` | `--tolerance` | none | - |  | the Chebyshev tolerance; null: the default |
 | `spatial_shape` | `--spatial-shape` | `mexhat` | - |  | the spatial level's gain: mexhat \| meyer |
+| `spatial_half_width` | `--spatial-half-width` | `0.3333333333333333` | octaves |  | a meyer spatial level's transition half-width (read for spatial_shape meyer; the node has no default) |
 
 ## The chain of nodes
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| before | [`meeg.pointspread`](../nodes.md) | forward=forward, kernel=kernel | spatial_scales=$spatial_scales, reference_scale=$reference_scale, fraction=$fraction, vertices=$vertices, list=$list, transform=$transform, modes=$modes, order=$order, tolerance=$tolerance, spatial_shape=$spatial_shape | spread |
+| before | [`meeg.pointspread`](../nodes.md) | forward=forward, kernel=kernel | spatial_scales=$spatial_scales, reference_scale=$reference_scale, fraction=$fraction, vertices=$vertices, list=$list, transform=$transform, modes=$modes, order=$order, tolerance=$tolerance, spatial_shape=$spatial_shape, spatial_half_width=$spatial_half_width | spread |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
 

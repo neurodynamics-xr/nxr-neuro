@@ -49,7 +49,7 @@ Json chain_of(const Value& x) {
   Json c = Json::object();
   c["band"] = x.facts.contains("band") ? x.facts["band"] : Json();
   c["form"] = x.facts.contains("form") ? x.facts["form"] : Json();
-  c["spatial_band"] = x.facts.contains("spatial_band") ? Json{{"level", x.facts["spatial_band"]["level"]}, {"spatial_shape", x.facts["spatial_band"]["spatial_shape"]}} : Json();
+  c["spatial_band"] = x.facts.contains("spatial_band") ? Json{{"level", x.facts["spatial_band"]["level"]}, {"spatial_shape", x.facts["spatial_band"]["spatial_shape"]}, {"spatial_half_width", x.facts["spatial_band"].value("spatial_half_width", Json())}} : Json();
   c["tiling"] = x.facts.contains("frames") ? x.facts["frames"]["tiling"] : Json();
   c["within"] = x.facts.contains("frames") ? x.facts["frames"]["within"] : Json();
   c["glued"] = x.facts.value("glued", false);

@@ -95,6 +95,12 @@ pipelines::SolveMethod method_of(const Json& a) {
   return sm;
 }
 
+// the Meyer half-width (octaves) the caller states; absent (or null): none, and the bank refuses (no default)
+std::optional<double> half_width_of(const Json& a) {
+  if (!a.contains("half_width") || a["half_width"].is_null()) return std::nullopt;
+  if (!a["half_width"].is_number()) throw std::invalid_argument("filterbank_design: half_width is a number of octaves");
+  return a["half_width"].get<double>();
+}
 grid::GridMode mode_of(const Json& a) {
   grid::GridMode m;
   m.kind = a.value("mode", std::string("dyadic"));
@@ -137,7 +143,7 @@ std::vector<std::string> roles(const std::string& operation, const Json& argumen
     else if (find && arguments.contains("manifold") && arguments["manifold"].is_string()) {   // every member: the bank's size, from the manifold's attributes
       try {
         const auto m = std::dynamic_pointer_cast<cl::Manifold>(find(arguments["manifold"].get<std::string>()));
-        if (m) members = members_of(arguments, filterbank_of(m, mode_of(arguments), arguments.value("half_width", 1.0 / 3.0)).size());
+        if (m) members = members_of(arguments, filterbank_of(m, mode_of(arguments), half_width_of(arguments)).size());
       } catch (const std::exception&) {}   // refused when applied, with the reason
     }
     std::vector<std::string> r;
@@ -273,7 +279,7 @@ Made eigensolve(const std::shared_ptr<cl::Manifold>& surface, const std::shared_
 
 Made filterbank_design(const std::shared_ptr<cl::Manifold>& manifold, const std::vector<std::shared_ptr<cl::Instance>>& lines, const Json& a) {
   if (!manifold) throw std::invalid_argument("filterbank_design: `manifold` is a manifold");
-  const Filterbank bank = filterbank_of(manifold, mode_of(a), a.value("half_width", 1.0 / 3.0));
+  const Filterbank bank = filterbank_of(manifold, mode_of(a), half_width_of(a));
   if (lines.size() != bank.domains.size())
     throw std::invalid_argument("filterbank_design: `lines` names one spectral line a factor of the bank (" + std::to_string(bank.domains.size()) + "), not " + std::to_string(lines.size()));
   // each factor's spectral points: an eigenvalue factor's eigenvalues (lambda, a field on its line), a frequency factor's line (closed form)
