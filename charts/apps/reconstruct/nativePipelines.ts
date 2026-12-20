@@ -24,8 +24,11 @@
  *      5a. the start       the repair up to its flow (max_steps 0: the white untangled, the pial regrown outside it)        (session: repair_white_pial)
  *      5b. the flow        the flow back toward the network's surfaces described by the page's session (the form
  *                          `barrier_flow`) and run by the TSL engine on the charts' renderer; the positions read back once;
- *                          the result checked for crossings (each surface's own and between the two)                     (page: runBarrierFlow, check_shells)
+ *                                                                                                                         (page: runBarrierFlow)
  *      5c. rows back       each surface's rows made a field and a surface in the native session                           (object construction)
+ *      5d. the check       the surfaces made checked for crossings (each surface's own and between the two) by the native
+ *                          session, while the page flows the next hemisphere                                              (session: check_shells)
+ *      the right hemisphere's start is asked for when the left's returns: the native session makes it while the page flows the left
  *   6. fit                 the named pipeline `surface_fit` (L-C07): white first, the pial re-grown, kept from crossing;
  *                          the start surfaces are stored in the subject first, since a pipeline finds its inputs by name   (session: store, run_pipeline)
  *   7. thickness           each hemisphere's thickness (L-ME18) on the fitted pair                                          (session: thickness)
@@ -108,10 +111,10 @@ async function toPage(c: ReconstructionContext, native: NativeSession, surface: 
 
 /** THE REPAIR'S FLOW ON THE PAGE (step 5b, 5c): the white and pial pair's start (`begun`, the native session's repair with max_steps 0) flowed back toward the
  *  network's surfaces (`inputs`) under the barrier: the page's session describes the form `barrier_flow` on the pair as one mesh, the TSL engine runs it, the
- *  result is checked for crossings and each surface's rows are made in the native session. Read back: the four surfaces' positions and the faces (in), the
- *  flowed positions once (out). */
+ *  surfaces' rows are made in the native session and checked there for crossings (`checked`, awaited by the caller after the next hemisphere's flow has begun).
+ *  Read back: the four surfaces' positions and the faces (in), the flowed positions once (out). */
 async function flowOnPage(c: ReconstructionContext, native: NativeSession, inputs: readonly [Described, Described], begun: readonly [Described, Described], o: NativeOptions):
-    Promise<{ made: Described[]; record: Record<string, unknown> }> {
+    Promise<{ made: Described[]; record: Record<string, unknown>; checked: Promise<void> }> {
   const nxr = c.nxr, s = c.session
   const read = async (d: Described, name: string) => (await native.array(d.id, name)).values
   const [startWhite, startPial, inputWhite, inputPial, facesRead] = await Promise.all([read(begun[0], 'positions'), read(begun[1], 'positions'), read(inputs[0], 'positions'),
@@ -134,19 +137,23 @@ async function flowOnPage(c: ReconstructionContext, native: NativeSession, input
   const given = { arrays: { [op.inputs.faces]: both, ...(o.gapWithinSurface ? {} : { [op.inputs.surface]: labels }) },
     inputs: { [op.inputs.x]: Float32Array.from(start), [op.inputs.target]: Float32Array.from(target) } }
   const run = await runBarrierFlow(c.renderer, document, given)
-  // the crossings of the result (the session's check_shells): the flow keeps them at zero, so any is a failure of the engine
-  const surfaceOf = (from: number, name: string) => s.put_made(nxr.Manifold.surface(nxr.array(Float64Array.from(run.positions.subarray(from, from + 3 * n)), [n, 3]), nxr.array(faces, [nf, 3]), name))
-  const checked = s.check_shells([surfaceOf(0, 'white flowed'), surfaceOf(3 * n, 'pial flowed')], o.gap).arguments.made
-  const value = (name: string) => Number(s.object(checked[name]).array('values')[0])
-  const crossings = { white: value('shell_0_self_crossing'), pial: value('shell_1_self_crossing'), between: value('pair_0_crossing') }
-  if (crossings.white || crossings.pial || crossings.between) throw new Error(`the repair's flow on the page left crossings: ${JSON.stringify(crossings)}`)
   // each surface's rows back to the native session
   const made: Described[] = []
   for (const [k, d] of begun.entries()) {
     const field = (await native.fieldFromValues(d.id, `${d.name} (flowed on the page)`, run.positions.subarray(3 * n * k, 3 * n * (k + 1)), 3, 'vector3')).made[0]!
     made.push((await native.surface(`${inputs[k]!.name} repaired`, field.id, 0, n, d.id, o.surfaceFrame)).made[0]!)
   }
-  return { made, record: { ...run.record, crossings } }
+  // the crossings of the result (the native session's check_shells, on the rows made): the flow keeps them at zero, so any is a failure of the engine
+  const record: Record<string, unknown> = { ...run.record }
+  const checked = (async () => {
+    const clock = performance.now()
+    const r = await native.do('check_shells', { shells: made.map((d) => d.id), gap: o.gap })
+    const value = async (role: string) => Number((await native.array(need(r.made.find((m) => m.role === role), `the check's ${role}`).id, 'values')).values[0])
+    const crossings = { white: await value('shell_0_self_crossing'), pial: await value('shell_1_self_crossing'), between: await value('pair_0_crossing') }
+    Object.assign(record, { crossings, check_ms: Math.round(performance.now() - clock) })
+    if (crossings.white || crossings.pial || crossings.between) throw new Error(`the repair's flow on the page left crossings: ${JSON.stringify(crossings)}`)
+  })()
+  return { made, record, checked }
 }
 
 function fitSteps(o: NativeOptions): Step<ReconstructionContext>[] {
@@ -230,15 +237,28 @@ export function networkSteps(options: Partial<NativeOptions> = {}): Step<Reconst
       const native = need(c.native, 'the native session'), [wl, pl, wr, pr] = need(c.nativeSurfaces, 'the surfaces')
       const out: Described[] = []
       c.repairRecords = []
-      for (const [white, pial] of [[wl!, pl!], [wr!, pr!]]) {
-        const page = o.repairEngine === 'page'
-        const r = await native.do('repair_white_pial', { white: white.id, pial: pial.id, gap: o.gap, gap_within_surface: o.gapWithinSurface, ...(page ? { max_steps: 0 } : {}) })
+      const page = o.repairEngine === 'page', pairs = [[wl!, pl!], [wr!, pr!]] as const
+      // the second start asked for when the first returns (the server's lock does not keep the order of requests sent together), so the native session
+      // makes the left first and the right while the page flows the left
+      const asked = performance.now()
+      const ask = ([white, pial]: (typeof pairs)[number]) => native.do('repair_white_pial', { white: white.id, pial: pial.id, gap: o.gap, gap_within_surface: o.gapWithinSurface, ...(page ? { max_steps: 0 } : {}) })
+      const first = ask(pairs[0]), starts = [first, first.then(() => ask(pairs[1]), () => ask(pairs[1]))]
+      for (const p of starts) p.catch(() => undefined)   // a refusal is thrown where its start is awaited
+      const checks: Promise<void>[] = []
+      for (const [k, [white, pial]] of pairs.entries()) {
+        const waited = performance.now()
+        const r = await starts[k]!
         const begun = [need(r.made.find((m) => m.role === 'white'), 'the repaired white'), need(r.made.find((m) => m.role === 'pial'), 'the repaired pial')] as const
         if (!page) { out.push(...begun); continue }
-        const { made, record } = await flowOnPage(c, native, [white, pial], begun, o)
+        const startWait = Math.round(performance.now() - waited), flowed = performance.now()
+        const { made, record, checked } = await flowOnPage(c, native, [white, pial], begun, o)
+        Object.assign(record, { start_seconds: r.seconds, start_wait_ms: startWait, flow_and_rows_ms: Math.round(performance.now() - flowed), since_asked_ms: Math.round(performance.now() - asked) })
         out.push(...made)
         c.repairRecords.push(record)
+        checked.catch(() => undefined)   // a failed check is thrown where the checks are awaited
+        checks.push(checked)
       }
+      await Promise.all(checks)
       c.nativeSurfaces = out
     } },
     { name: 'store the start surfaces in the package', engine: 'native', async run(c) {
