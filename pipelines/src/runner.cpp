@@ -1657,12 +1657,13 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
         if (!nxr::io::is_null(row, "positions_path"))
           a.meta["precision"] = nxr::io::ArrayReader::open(sub.store(), text(row, "positions_path")).dtype() == nxr::io::DType::Float64 ? "float64" : "float32";
         constants[name] = std::move(a);
-      } else if (v.cls == "manifold" && text(row, "type") == "points") {    // a channels manifold: its sensor geometry (positions; types, orientations, coils in meta)
+      } else if (v.cls == "manifold" && text(row, "type") == "points") {    // a channels manifold: its sensor geometry (positions; types, names, orientations, coils in meta)
         const nxr::pipelines::SensorGeometry g = nxr::pipelines::sensor_geometry(sub, text(row, "id"));
         nxr::expression::Array a;
         a.rows = static_cast<std::int64_t>(g.positions.size() / 3); a.cols = 3;
         a.data = g.positions;
         a.meta["name"] = g.name; a.meta["id"] = g.id; a.meta["cs_id"] = g.cs_id; a.meta["types"] = g.types;
+        if (const auto nm = nxr::pipelines::channel_names_of(sub, g.id); static_cast<std::int64_t>(nm.size()) == a.rows) a.meta["names"] = nm;   // the channels' names, when stored (a Neuromag planar gradiometer's pair is told by its name: #278)
         if (g.orientation) a.meta["orientation"] = *g.orientation;
         if (g.coils) a.meta["coils"] = Json{{"positions", g.coil_positions}, {"orientation", g.coil_orientation}, {"indptr", g.indptr}, {"indices", g.indices}, {"weights", g.weights}};
         constants[name] = std::move(a);
