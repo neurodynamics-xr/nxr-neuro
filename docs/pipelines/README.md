@@ -33,6 +33,8 @@ The definitions of the MATHEMATICS come first (transforms, makers of grids and s
 | [`pca`](pca.md) | the principal components across the members of a stored statistic (members x features), their scores, explained variance and centring |
 | [`positions_transition`](positions_transition.md) | a surface's positions brought into another coordinate system of its space by its transition operator |
 | [`psd`](psd.md) | the Welch power spectral density of a recording's channels, the bad segments left out |
+| [`reconstruct_cortex`](reconstruct_cortex.md) | the cortical surfaces of a T1-weighted image from a released model package: the image registered to the package's template, the stored composition run by the core |
+| [`register_to_package`](register_to_package.md) | an image registered affinely to a released model package's template volume (the transition from the template's millimetres to the image's) |
 | [`rfft`](rfft.md) | each chunk's Fourier transform with its overlap, on the recording's channels, stored once (the spectrum and, in factored form, the cross-spectrum every flow pipeline reads) |
 | [`roll_up`](roll_up.md) | a measurement of a group's subjects over the same codes, merged across the subjects by each measure's rule into the template |
 | [`rotary_psd`](rotary_psd.md) | the two-sided Welch power spectral density of a recording's rotary pair through a stored rotation plane |
@@ -46,6 +48,7 @@ The definitions of the MATHEMATICS come first (transforms, makers of grids and s
 | [`sensor_coils`](sensor_coils.md) | the coil shapes of the picked channels as a surface manifold (Brainstorm's coil display), with the vertex-to-channel and vertex-to-shape maps |
 | [`sensor_mesh`](sensor_mesh.md) | the good channels of one sensor type (MEG or EEG) as a surface whose vertices are those channels, chosen from the channels' type and quality labellings |
 | [`sensor_surface`](sensor_surface.md) | the channels as a surface, a triangulated helmet whose vertices are the picked channels, a manifold derived from the channels with its vertex-to-channel map |
+| [`sheet_detection`](sheet_detection.md) | thin dark sheets of a volume (a sulcus gap): their position by phase congruency of the monogenic reads of a log-Gabor bank, their width from the Hessian mass at one scale |
 | [`summarize`](summarize.md) | the summaries of a measure's values over a selection's members |
 | [`surface_frames`](surface_frames.md) | a surface's canonical frames (from its registered sphere) and its anatomical frame |
 
@@ -112,3 +115,9 @@ The definitions of the MATHEMATICS come first (transforms, makers of grids and s
 | [`sourcepsd`](sourcepsd.md) | the band power of a recording's sources through an inverse kernel, per band |
 | [`sourcepsd_bins`](sourcepsd_bins.md) | the power of a recording's sources at every Welch bin of a band, through an inverse kernel |
 | [`sourcetensor`](sourcetensor.md) | the band cross-spectral tensor of the current at every source, its Stokes parameters, its normal power and normal share |
+
+## The methods: `anatomy`
+
+| pipeline | what it does |
+|---|---|
+| [`surface_fit`](surface_fit.md) | white and pial surfaces placed in a T1 volume by a generative model of its intensities: the white first, the pial re-grown from it, the pair kept from crossing; facing gaps and crossings measured |
