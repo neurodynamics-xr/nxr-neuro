@@ -90,6 +90,13 @@ reads its arrays and input fields by id (`GET /api/described`), runs the descrip
 once, and makes them a field in the native session (`POST /api/fieldvalues`), so the steps after it are the native path's. The description's check without a
 browser: `python -m pytest apps/reconstruct/test_serve_describe.py`.
 
+**The repair's engine** (`repairEngine` of the native options): `native` (the default) runs the whole white and pial repair in the core; `page` has the core
+make the repair's start (`repair_white_pial` with `max_steps: 0`: the white untangled, the pial regrown outside it), reads the start and the network's
+surfaces back, has the page's session describe the flow back toward the network's surfaces (the form `barrier_flow`, the white and the pial as one mesh),
+runs it on the TSL engine (`runBarrierFlow`: the state on the device, the positions read back once), checks the result for crossings (`check_shells`) and
+makes each surface's rows in the native session (`POST /api/fieldvalues`, `POST /api/surface`). The engine's parity with the core's flow:
+`apps/reconstruct/barrier.gpu.test.ts`.
+
 `serve.py` is a face: it forwards session operations, runs named pipelines, has the core describe a stored composition, and serves objects' attributes and
 arrays by region; it computes nothing of its own. `standinPipeline.ts` keeps a pipeline that runs entirely in the page (no native session) for the check.
 

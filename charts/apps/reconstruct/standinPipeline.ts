@@ -32,6 +32,8 @@ export interface ReconstructionContext {
   thickness?: Float32Array
   /** every surface to draw (a pipeline with more than one pair): name, the page's made surface, colour */
   surfaces?: { name: string; manifold: Manifold; colour: string }[]
+  /** the repair's flow on the page: each hemisphere's record (the TSL engine's, with the crossings checked) */
+  repairRecords?: Record<string, unknown>[]
   /** the native session's objects the steps pass on (described, by id) */
   packageName?: string
   vertices?: Described

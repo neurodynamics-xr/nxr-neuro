@@ -20,6 +20,12 @@
  *   4. the four surfaces   the vertices' blocks placed on the package's template meshes, in the order the package's network
  *                          writes them (`meshes`: a stated option; the package does not label its blocks yet)               (object construction)
  *   5. repair              each hemisphere's white and pial pair repaired (L-M29)                                           (session: repair_white_pial)
+ *      with `repairEngine: 'page'`, step 5 is three for each hemisphere:
+ *      5a. the start       the repair up to its flow (max_steps 0: the white untangled, the pial regrown outside it)        (session: repair_white_pial)
+ *      5b. the flow        the flow back toward the network's surfaces described by the page's session (the form
+ *                          `barrier_flow`) and run by the TSL engine on the charts' renderer; the positions read back once;
+ *                          the result checked for crossings (each surface's own and between the two)                     (page: runBarrierFlow, check_shells)
+ *      5c. rows back       each surface's rows made a field and a surface in the native session                           (object construction)
  *   6. fit                 the named pipeline `surface_fit` (L-C07): white first, the pial re-grown, kept from crossing;
  *                          the start surfaces are stored in the subject first, since a pipeline finds its inputs by name   (session: store, run_pipeline)
  *   7. thickness           each hemisphere's thickness (L-ME18) on the fitted pair                                          (session: thickness)
@@ -27,6 +33,7 @@
  * After either, the surfaces' arrays are read back by region and made in the page's own session, for the overlay.
  */
 import { DescribedComposition } from '../../src/engine/tsl/describedComposition'
+import { runBarrierFlow } from '../../src/engine/tsl/barrierFlow'
 import type { Step } from '../../src/views/pipelineRunner'
 import { madeSurface } from '../../src/views/sessionWorker'
 import type { WebGPURenderer } from 'three/webgpu'
@@ -52,6 +59,9 @@ export interface NativeOptions {
   gap: number
   /** whether the gap holds between the vertices of one surface too (true) or only between the white and the pial (false; a surface still never crosses itself) */
   gapWithinSurface: boolean
+  /** where the repair's flow runs: 'native' (the core's flowToward in the native session) or 'page' (the form `barrier_flow` described by the page's session and
+   *  run by the TSL engine on the charts' renderer, from the repair's start made by the native session) */
+  repairEngine: 'native' | 'page'
   /** the thickness' cap, in the surfaces' unit (mm) */
   thicknessCap: number
   /** the fit's iterations: first fit and second fit (the definition states 80 and 40) */
@@ -75,6 +85,7 @@ export const NATIVE_DEFAULTS: NativeOptions = {
   registrationBrain: 'v2c MNI152 brain',
   movingInput: 't1',
   gap: 0.5,
+  repairEngine: 'native',
   gapWithinSurface: false,   // the 0.5 mm gap is near the meshes' edge length: held within a surface it pins every vertex to its neighbours (about 6x slower, far fewer vertices back on their inputs)
   thicknessCap: 8,
   iterationsWhite: 80,
@@ -93,6 +104,49 @@ const need = <T>(value: T | undefined, what: string): T => {
 async function toPage(c: ReconstructionContext, native: NativeSession, surface: Described): Promise<any> {
   const [positions, faces] = await Promise.all([native.array(surface.id, 'positions'), native.array(surface.id, 'faces')])
   return c.session.put_made(madeSurface(c.nxr, { positions: Float32Array.from(positions.values as Float32Array), faces: Int32Array.from(faces.values as Int32Array) }, surface.name))
+}
+
+/** THE REPAIR'S FLOW ON THE PAGE (step 5b, 5c): the white and pial pair's start (`begun`, the native session's repair with max_steps 0) flowed back toward the
+ *  network's surfaces (`inputs`) under the barrier: the page's session describes the form `barrier_flow` on the pair as one mesh, the TSL engine runs it, the
+ *  result is checked for crossings and each surface's rows are made in the native session. Read back: the four surfaces' positions and the faces (in), the
+ *  flowed positions once (out). */
+async function flowOnPage(c: ReconstructionContext, native: NativeSession, inputs: readonly [Described, Described], begun: readonly [Described, Described], o: NativeOptions):
+    Promise<{ made: Described[]; record: Record<string, unknown> }> {
+  const nxr = c.nxr, s = c.session
+  const read = async (d: Described, name: string) => (await native.array(d.id, name)).values
+  const [startWhite, startPial, inputWhite, inputPial, facesRead] = await Promise.all([read(begun[0], 'positions'), read(begun[1], 'positions'), read(inputs[0], 'positions'),
+    read(inputs[1], 'positions'), read(begun[0], 'faces')])
+  const faces = Int32Array.from(facesRead as Int32Array), n = startWhite.length / 3, nf = faces.length / 3
+  if (startPial.length !== 3 * n || inputWhite.length !== 3 * n || inputPial.length !== 3 * n) throw new Error('the repair: the white and the pial hold different vertices')
+  const start = new Float64Array(6 * n), target = new Float64Array(6 * n), both = new Int32Array(6 * nf), labels = new Int32Array(2 * n).fill(1, n)
+  start.set(startWhite as Float64Array); start.set(startPial as Float64Array, 3 * n)
+  target.set(inputWhite as Float64Array); target.set(inputPial as Float64Array, 3 * n)
+  both.set(faces); for (let i = 0; i < 3 * nf; i++) both[3 * nf + i] = faces[i]! + n
+  // the flow described by the page's session (the white and the pial as one mesh, told apart unless the gap holds within a surface too)
+  const pair = s.put_made(nxr.Manifold.surface(nxr.array(start, [2 * n, 3]), nxr.array(both, [2 * nf, 3]), 'white and pial (repair start)'))
+  const x = nxr.Field.made(pair, nxr.array(start, [2 * n, 3]), 'repair start', 'vector3', o.surfaceUnit)
+  const t = nxr.Field.made(pair, nxr.array(target, [2 * n, 3]), 'network surfaces', 'vector3', o.surfaceUnit)
+  const flow = nxr.Operator.function('barrier_flow', pair, pair, { separation: o.gap }, o.gapWithinSurface ? {} : { surface: nxr.array(labels, [2 * n]) }, 'flow back to the network surfaces')
+  const composition = { fields: [x, t], steps: [{ operator: flow, inputs: { x: x.id, target: t.id }, output: 'flowed', name: 'flowed' }], held: ['flowed'] }
+  nxr.operations.check_fits(composition)
+  const described = nxr.operations.describe(composition), document = typeof described === 'string' ? JSON.parse(described) : described
+  const op = document.operators[0]
+  const given = { arrays: { [op.inputs.faces]: both, ...(o.gapWithinSurface ? {} : { [op.inputs.surface]: labels }) },
+    inputs: { [op.inputs.x]: Float32Array.from(start), [op.inputs.target]: Float32Array.from(target) } }
+  const run = await runBarrierFlow(c.renderer, document, given)
+  // the crossings of the result (the session's check_shells): the flow keeps them at zero, so any is a failure of the engine
+  const surfaceOf = (from: number, name: string) => s.put_made(nxr.Manifold.surface(nxr.array(Float64Array.from(run.positions.subarray(from, from + 3 * n)), [n, 3]), nxr.array(faces, [nf, 3]), name))
+  const checked = s.check_shells([surfaceOf(0, 'white flowed'), surfaceOf(3 * n, 'pial flowed')], o.gap).arguments.made
+  const value = (name: string) => Number(s.object(checked[name]).array('values')[0])
+  const crossings = { white: value('shell_0_self_crossing'), pial: value('shell_1_self_crossing'), between: value('pair_0_crossing') }
+  if (crossings.white || crossings.pial || crossings.between) throw new Error(`the repair's flow on the page left crossings: ${JSON.stringify(crossings)}`)
+  // each surface's rows back to the native session
+  const made: Described[] = []
+  for (const [k, d] of begun.entries()) {
+    const field = (await native.fieldFromValues(d.id, `${d.name} (flowed on the page)`, run.positions.subarray(3 * n * k, 3 * n * (k + 1)), 3, 'vector3')).made[0]!
+    made.push((await native.surface(`${inputs[k]!.name} repaired`, field.id, 0, n, d.id, o.surfaceFrame)).made[0]!)
+  }
+  return { made, record: { ...run.record, crossings } }
 }
 
 function fitSteps(o: NativeOptions): Step<ReconstructionContext>[] {
@@ -172,12 +226,18 @@ export function networkSteps(options: Partial<NativeOptions> = {}): Step<Reconst
       if (start !== total) throw new Error(`the meshes hold ${start} vertices, the network's output ${total}: the stated mesh order does not fit this package`)
       c.nativeSurfaces = [made[0]!, made[2]!, made[1]!, made[3]!]   // white left, pial left, white right, pial right
     } },
-    { name: 'repair white and pial (each hemisphere)', engine: 'native', async run(c) {
+    { name: 'repair white and pial (each hemisphere)', engine: o.repairEngine === 'page' ? 'page' : 'native', async run(c) {
       const native = need(c.native, 'the native session'), [wl, pl, wr, pr] = need(c.nativeSurfaces, 'the surfaces')
       const out: Described[] = []
+      c.repairRecords = []
       for (const [white, pial] of [[wl!, pl!], [wr!, pr!]]) {
-        const r = await native.do('repair_white_pial', { white: white.id, pial: pial.id, gap: o.gap, gap_within_surface: o.gapWithinSurface })
-        out.push(need(r.made.find((m) => m.role === 'white'), 'the repaired white'), need(r.made.find((m) => m.role === 'pial'), 'the repaired pial'))
+        const page = o.repairEngine === 'page'
+        const r = await native.do('repair_white_pial', { white: white.id, pial: pial.id, gap: o.gap, gap_within_surface: o.gapWithinSurface, ...(page ? { max_steps: 0 } : {}) })
+        const begun = [need(r.made.find((m) => m.role === 'white'), 'the repaired white'), need(r.made.find((m) => m.role === 'pial'), 'the repaired pial')] as const
+        if (!page) { out.push(...begun); continue }
+        const { made, record } = await flowOnPage(c, native, [white, pial], begun, o)
+        out.push(...made)
+        c.repairRecords.push(record)
       }
       c.nativeSurfaces = out
     } },
