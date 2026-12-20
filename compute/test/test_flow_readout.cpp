@@ -352,6 +352,19 @@ int main() {
     Eigen::VectorXd streamWant = ns::vertexDensity(complex, twoFormPotential);
     streamWant = streamWant.array() - streamWant.dot(complex.star0) / complex.star0.sum();
     EXPECT(relative(coexactParts.stream, streamWant) < 1e-6 && coexactParts.potential.cwiseAbs().maxCoeff() < 1e-6 * coexact.cwiseAbs().maxCoeff(), "a coexact 1-form: its stream back, no potential");
+    // every column at once (one solve of each system with a matrix of right-hand sides) equals the split a column at a time
+    Eigen::MatrixXd both(complex.nE, 2);
+    both << complex.d0 * potential, coexact;
+    Eigen::MatrixXd potentials, streams;
+    splitter.split(both, potentials, streams);
+    EXPECT(relative(potentials.col(0), exactParts.potential) < 1e-12 && relative(streams.col(1), coexactParts.stream) < 1e-12 && relative(potentials.col(1) + Eigen::VectorXd::Ones(vertexCount), coexactParts.potential + Eigen::VectorXd::Ones(vertexCount)) < 1e-12,
+           "the batched split equals the split a column at a time");
+    // the face-to-vertex operator: kept in the complex or built for the call, the same; each row's weights are 1 / the area round the vertex
+    ns::IntrinsicComplex withOperator = complex;
+    ns::attachFaceToVertex(withOperator);
+    EXPECT(relative(ns::vertexDensity(withOperator, twoFormPotential), ns::vertexDensity(complex, twoFormPotential)) < 1e-15, "vertexDensity through the kept operator");
+    const Eigen::VectorXd ones = ns::vertexDensity(complex, complex.star2.cwiseInverse());   // the faces' areas averaged by area: 1 at every vertex in a face
+    EXPECT((ones.array() - 1.0).abs().maxCoeff() < 1e-12, "the face-to-vertex weights sum to 1 over the areas round a vertex");
   }
 
   std::cout << (failures ? "FAILED " : "OK ") << failures << "\n";

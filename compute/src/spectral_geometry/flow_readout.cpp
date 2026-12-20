@@ -292,13 +292,7 @@ FlowSplit flowSplit(const IntrinsicComplex& c, const Modes& m, const Eigen::Matr
   if (!remainderSplit) return out;
   const Eigen::MatrixXd remainder = edgeCurrent - synthesizeOneForm(c, m, out.coefficients);   // the flow beyond the kept modes
   out.remainderEnergy = remainder.cwiseAbs2().transpose() * c.star1;
-  out.remainderPotential.resize(c.nV, edgeCurrent.cols());
-  out.remainderStream.resize(c.nV, edgeCurrent.cols());
-  for (Eigen::Index column = 0; column < edgeCurrent.cols(); ++column) {
-    const OneFormRemainderSplit::Parts parts = remainderSplit->split(remainder.col(column));
-    out.remainderPotential.col(column) = parts.potential;
-    out.remainderStream.col(column) = parts.stream;
-  }
+  remainderSplit->split(remainder, out.remainderPotential, out.remainderStream);   // every column in one solve of each system
   return out;
 }
 
@@ -319,18 +313,25 @@ OneFormRemainderSplit::OneFormRemainderSplit(const IntrinsicComplex& c) : comple
 }
 
 OneFormRemainderSplit::Parts OneFormRemainderSplit::split(const Eigen::VectorXd& remainder) const {
-  const IntrinsicComplex& c = *complex_;
-  if (remainder.size() != c.nE) bad("OneFormRemainderSplit: a 1-form on the " + std::to_string(c.nE) + " edges");
   Parts parts;
-  // the potential: d0ᵀ ⋆1 d0 alpha = d0ᵀ ⋆1 r (its exact part is d0 alpha)
-  const Eigen::VectorXd alpha = vertexLaplacian_.solve(c.d0.transpose() * c.star1.cwiseProduct(remainder));
-  parts.potential = alpha.array() - alpha.dot(c.star0) / c.star0.sum();
-  // the stream: the 2-form potential beta with ⋆1⁻¹ d1ᵀ ⋆2 beta = the coexact part, so d1 ⋆1⁻¹ d1ᵀ (⋆2 beta) = d1 r (d1 d0 = 0); drawn at the vertices as coexactStream
-  const Eigen::VectorXd starredBeta = faceLaplacian_.solve(c.d1 * remainder);
-  const Eigen::VectorXd beta = starredBeta.cwiseQuotient(c.star2);
-  const Eigen::VectorXd stream = vertexDensity(c, beta);
-  parts.stream = open_ ? stream : Eigen::VectorXd(stream.array() - stream.dot(c.star0) / c.star0.sum());
+  Eigen::MatrixXd potential, stream;
+  split(Eigen::MatrixXd(remainder), potential, stream);
+  parts.potential = potential.col(0);
+  parts.stream = stream.col(0);
   return parts;
+}
+
+void OneFormRemainderSplit::split(const Eigen::MatrixXd& remainder, Eigen::MatrixXd& potential, Eigen::MatrixXd& stream) const {
+  const IntrinsicComplex& c = *complex_;
+  if (remainder.rows() != c.nE) bad("OneFormRemainderSplit: a 1-form on the " + std::to_string(c.nE) + " edges");
+  const double totalMass = c.star0.sum();
+  // the potential: d0ᵀ ⋆1 d0 alpha = d0ᵀ ⋆1 r (its exact part is d0 alpha), every column in one solve; its mass-weighted mean removed (Neumann: up to a constant)
+  potential = vertexLaplacian_.solve(c.d0.transpose() * (c.star1.asDiagonal() * remainder));
+  potential.rowwise() -= (c.star0.transpose() * potential) / totalMass;
+  // the stream: the 2-form potential beta with ⋆1⁻¹ d1ᵀ ⋆2 beta = the coexact part, so d1 ⋆1⁻¹ d1ᵀ (⋆2 beta) = d1 r (d1 d0 = 0); drawn at the vertices as coexactStream
+  const Eigen::MatrixXd beta = c.star2.cwiseInverse().asDiagonal() * faceLaplacian_.solve(c.d1 * remainder);
+  stream = vertexDensity(c, beta);
+  if (!open_) stream.rowwise() -= (c.star0.transpose() * stream) / totalMass;   // closed: up to a constant; open: Dirichlet, kept
 }
 
 }  // namespace nxr::spectral

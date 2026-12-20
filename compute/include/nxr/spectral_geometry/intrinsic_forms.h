@@ -48,6 +48,9 @@ struct IntrinsicComplex {
     // the embedding of the signposts: per vertex its INPUT edges' signpost angles (ascending, the same coordinate as the intrinsic edges': flips keep the
     // reference and the cone angle) and their ambient unit directions (the input edge projected on the tangent plane); `attachEmbedding` fills them
     std::vector<std::vector<std::pair<double, Eigen::Vector3d>>> fans;
+    // OPTIONAL: the face-to-vertex operator [nV x nF] of `vertexDensity` (faceToVertexOperator), built once by a caller that reads many 2-forms on this complex
+    // (`attachFaceToVertex`); empty: vertexDensity builds it for its call
+    Eigen::SparseMatrix<double> faceToVertex;
 };
 
 /** The embedding of the signposts from the INPUT mesh (`positions` [3 nV], `inputFaces` [3 nF_in], the same vertices; its own signposts, the input left
@@ -110,6 +113,10 @@ Eigen::MatrixXd vertexEnergy(const IntrinsicComplex& c, const Eigen::MatrixXd& w
 /** A vertex density [V x m] → a 2-form [nF x m] (area × the mean of the face's vertices); and back (the area-weighted mean of a vertex's faces). */
 Eigen::MatrixXd area2form(const IntrinsicComplex& c, const Eigen::MatrixXd& rho);
 Eigen::MatrixXd vertexDensity(const IntrinsicComplex& c, const Eigen::MatrixXd& sigma);
+/** vertexDensity as ONE sparse operator [nV x nF] (L-H02): W(v, f) = 1 / (the area of the faces round v) for each face f round v, so vertexDensity(σ) = W σ for every column at
+ *  once. Built in one pass over the faces; `attachFaceToVertex` keeps it in the complex so every later reading is one sparse product. */
+Eigen::SparseMatrix<double> faceToVertexOperator(const IntrinsicComplex& c);
+void attachFaceToVertex(IntrinsicComplex& c);
 
 struct Modes {
     Eigen::MatrixXd P;                         // [V x K] the 0-form parts ψ/√2

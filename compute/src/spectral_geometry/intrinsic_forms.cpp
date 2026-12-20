@@ -223,19 +223,31 @@ MatrixXd area2form(const IntrinsicComplex& c, const MatrixXd& rho) {
     return s;
 }
 
-MatrixXd vertexDensity(const IntrinsicComplex& c, const MatrixXd& sigma) {
-    MatrixXd out = MatrixXd::Zero(c.nV, sigma.cols());
+Eigen::SparseMatrix<double> faceToVertexOperator(const IntrinsicComplex& c) {
+    // one pass over the faces: each face's distinct vertices (from its edges, a loop edge counted once) get the face, weight 1; then each row is divided by the area round its vertex
+    std::vector<Eigen::Triplet<double>> t;
+    t.reserve(static_cast<std::size_t>(3 * c.nF));
     VectorXd wsum = VectorXd::Zero(c.nV);
     const Eigen::SparseMatrix<double, Eigen::RowMajor> D1(c.d1);
     for (int f = 0; f < c.nF; ++f) {
         const double area = 1.0 / c.star2(f);
-        std::vector<int> vs;
+        int vs[6], n = 0;
         for (Eigen::SparseMatrix<double, Eigen::RowMajor>::InnerIterator it(D1, f); it; ++it)
-            for (int end = 0; end < 2; ++end) { const int v = c.edges[static_cast<std::size_t>(2 * it.col() + end)]; bool seen = false; for (int x : vs) seen |= x == v; if (!seen) vs.push_back(v); }
-        for (int v : vs) { out.row(v) += sigma.row(f); wsum(v) += area; }    // the density × area = σ_f, summed; ÷ the area round the vertex
+            for (int end = 0; end < 2; ++end) { const int v = c.edges[static_cast<std::size_t>(2 * it.col() + end)]; bool seen = false; for (int x = 0; x < n; ++x) seen |= vs[x] == v; if (!seen && n < 6) vs[n++] = v; }
+        for (int x = 0; x < n; ++x) { t.emplace_back(vs[x], f, 1.0); wsum(vs[x]) += area; }
     }
-    for (int v = 0; v < c.nV; ++v) if (wsum(v) > 0) out.row(v) /= wsum(v);
-    return out;
+    Eigen::SparseMatrix<double> W(c.nV, c.nF);
+    W.setFromTriplets(t.begin(), t.end());
+    VectorXd inverse = VectorXd::Zero(c.nV);
+    for (int v = 0; v < c.nV; ++v) if (wsum(v) > 0) inverse(v) = 1.0 / wsum(v);
+    return inverse.asDiagonal() * W;
+}
+
+void attachFaceToVertex(IntrinsicComplex& c) { c.faceToVertex = faceToVertexOperator(c); }
+
+MatrixXd vertexDensity(const IntrinsicComplex& c, const MatrixXd& sigma) {
+    if (c.faceToVertex.rows() == c.nV && c.faceToVertex.cols() == c.nF) return c.faceToVertex * sigma;   // the kept operator: one sparse product
+    return faceToVertexOperator(c) * sigma;
 }
 
 VectorXd vertexOutflow(const IntrinsicComplex& c, const VectorXd& u) {

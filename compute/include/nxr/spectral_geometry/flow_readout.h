@@ -42,6 +42,8 @@ public:
   explicit OneFormRemainderSplit(const IntrinsicComplex& complex);
   struct Parts { Eigen::VectorXd potential, stream; };
   Parts split(const Eigen::VectorXd& remainder) const;
+  /** every column of `remainder` [E x m] at once: one solve of each factored system with a matrix of right-hand sides; potential and stream [V x m] */
+  void split(const Eigen::MatrixXd& remainder, Eigen::MatrixXd& potential, Eigen::MatrixXd& stream) const;
 private:
   const IntrinsicComplex* complex_;
   bool open_ = false;   // an edge with one face: the stream is Dirichlet, its values kept
