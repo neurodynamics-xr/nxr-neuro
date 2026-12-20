@@ -469,6 +469,55 @@ test("mode_power: a band's cross-spectrum on the sensors read as power on a surf
   assert.match(s.mode_power(spectrum, s.object(m.eigenvectors), m.eigenvalues, m.kinds, m.eigenvectors, hodge0).result, /^refused: .*another manifold/);
 });
 
+test("flow_split: a field whose phase turns round the pole of a spherical cap (z = x - i y on the sensors) carried to the cap is a rotational current (L-D12 through T, L-E10)", { skip }, async (context) => {
+  const { nxr } = await load();
+  const s = new nxr.Session();
+  const frame = { name: 'head', unit: 'm' }, R = 0.09, cap = 1.0;
+  // the cap: a square lattice mapped onto the disc, then onto the sphere of radius R within `cap` rad of the pole (no vertex at the pole)
+  const X = '(u*sqrt(1-v*v/2))', Y = '(v*sqrt(1-u*u/2))', r = `sqrt(${X}*${X}+${Y}*${Y})`, side = 16;
+  const made = s.parametric({ lattice: { vertices: [side, side], origin: [-1, -1], spacing: [2 / (side - 1), 2 / (side - 1)] } },
+    [`${R}*sin(${cap}*${r})*${X}/${r}`, `${R}*sin(${cap}*${r})*${Y}/${r}`, `${R}*cos(${cap}*${r})`], frame, 'cap');
+  const surface = s.object(made.arguments.made.surface);
+  const S = 40, positions = new Float64Array(S * 3);
+  for (let i = 0; i < S; ++i) {
+    const z = Math.cos(cap) + (1 - Math.cos(cap)) * (i + 0.5) / S, w = Math.sqrt(1 - z * z), phi = i * 2.399963229728653;
+    positions.set([R * w * Math.cos(phi), R * w * Math.sin(phi), R * z], 3 * i);
+  }
+  const sensors = nxr.Manifold.points(nxr.array(positions, [S, 3]), 'sensors', frame);
+  s.put_made(sensors);
+  const spline = s.object(s.interpolate_sensors(sensors, surface, { centre: [0, 0, 0] }).arguments.made.interpolation);
+  const solve = s.eigensolve(surface, { modes: 60 });
+  assert.equal(solve.result, 'applied', solve.result);
+  const m = solve.arguments.made, triangulation = s.object(m.triangulation);
+  // one draw: z = (x - i y) / R, a field whose phase turns once round the pole (the positive-frequency coefficient of x cos(w t) + y sin(w t))
+  const draws = nxr.alloc('complex128', [S, 1]);
+  for (let i = 0; i < S; ++i) { draws[2 * i] = positions[3 * i] / R; draws[2 * i + 1] = -positions[3 * i + 1] / R; }
+  const field = nxr.Field.made(sensors, draws, 'draws', 'complex', 'fT');
+  s.put_made(field);
+  const spectrum = s.object(s.cross_spectrum(field).arguments.made.spectrum);
+  const carried = s.phase_current(spectrum, spline, triangulation);
+  assert.equal(carried.result, 'applied', carried.result);
+  const split = s.flow_split(carried.arguments.made.current, surface, m.eigenvalues, m.kinds, m.eigenvectors);
+  assert.equal(split.result, 'applied', split.result);
+  const read = (id) => { const o = s.object(id); const v = o.values ?? o.array('values'); return Array.from(v.data ?? v); };
+  const grad = read(split.arguments.made.gradient_part), rot = read(split.arguments.made.rotational_part), psi = read(split.arguments.made.stream), mag = read(split.arguments.made.magnitude);
+  const calculus = s.exterior_calculus(surface, { mesh: 'intrinsic' });
+  const star1 = (() => { const a = s.object(calculus.arguments.made.hodge1).array('data'); return a.data ?? a; })();
+  let eg = 0, er = 0;
+  for (let e = 0; e < grad.length; ++e) { eg += star1[e] * grad[e] ** 2; er += star1[e] * rot[e] ** 2; }
+  // the rotational stream function follows the height (a turn round the pole: psi = c (z - z_rim)) and the magnitude the distance from the axis
+  const p = triangulation.array('positions'), P = p.data ?? p, V = psi.length;
+  const corr = (a, b) => { const n = a.length, ma = a.reduce((x, y) => x + y, 0) / n, mb = b.reduce((x, y) => x + y, 0) / n; let ab = 0, aa = 0, bb = 0; for (let k = 0; k < n; ++k) { ab += (a[k] - ma) * (b[k] - mb); aa += (a[k] - ma) ** 2; bb += (b[k] - mb) ** 2; } return ab / Math.sqrt(aa * bb); };
+  const height = Array.from({ length: V }, (_, v) => P[3 * v + 2]), axis = Array.from({ length: V }, (_, v) => Math.hypot(P[3 * v], P[3 * v + 1]));
+  const share = er / (eg + er), cz = corr(psi, height), ca = corr(mag, axis);
+  context.diagnostic(`flow_split on the cap: rotational share of the energy ${share}, corr(stream, height) ${cz}, corr(|P|, distance from the axis) ${ca}`);
+  assert.ok(share > 0.95, `rotational share ${share}`);
+  assert.ok(Math.abs(cz) > 0.95, `corr(stream, height) ${cz}`);
+  assert.ok(ca > 0.95, `corr(|P|, distance from the axis) ${ca}`);
+  // refused: half of the carried current's inputs
+  assert.match(s.phase_current(spectrum, spline).result, /^refused: .*triangulation/);
+});
+
 test('fit_sphere: the sphere points lie on, answered in the note (nothing made); too few points and an unknown cost refused', { skip }, async () => {
   const { nxr } = await load();
   const s = new nxr.Session();
