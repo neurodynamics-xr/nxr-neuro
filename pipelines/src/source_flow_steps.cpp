@@ -151,6 +151,7 @@ ng::NodeSpec source_mode_operator() {
                    {"sensor_coordinates", "channels"}, false}};
   n.traits = ng::node_traits(ng::TimeBehaviour::pointwise, ng::Precision::float64, ng::OutputPrecision::float64, "made in double, once a run, from the operators handed over (a change of coordinates, composed once)");
   n.linear_map = true;
+  n.stored_by_key = "mode_analysis";   // the mode operator, the kernel columns and the serving operator: one record of three parts under the use's key, found by a later run (#279)
   n.matches = "the reference's band kernels k_b = Phi g_b Phiᵀ star0 k start from this operator (Phiᵀ star0 k); compute nxr::spectral::synthesisFromAnalysis, selectVertexRows";
   n.description = "the minimum-norm kernel written in the cortex's eigenmode coordinates, acting on the sensor field coordinates (option A) or on the channels (option B); composed once";
   n.plan = [](const ng::Types& in, const Json& p) {

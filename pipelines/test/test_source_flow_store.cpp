@@ -155,9 +155,38 @@ int main() {
                         {"overlap_samples", 128}, {"transform_samples", 512}, {"frequency_span", Json::array({0.0, 60.0})}, {"frequency_normalisation", "none"},
                         {"time_cells", true}, {"time_grid", "rest tiles"}, {"time_atoms", "rest whole cells"}, {"time_atom_bands", "rest cells"}, {"patterns", 50}, {"name", "sf"}};
   std::string why;
-  try { CHECK(!nxrtest::run_definition(ds, sub, "source_flow", run).empty()); } catch (const std::exception& x) { why = x.what(); }
+  std::vector<Json> first;
+  try { first = nxrtest::run_definition(ds, sub, "source_flow", run); CHECK(!first.empty()); } catch (const std::exception& x) { why = x.what(); }
   std::printf("  source_flow, reading the recording: %s\n", why.empty() ? "stored" : why.substr(0, 300).c_str());
   CHECK(why.empty());
+  // THE MODE OPERATOR'S THREE PARTS (issue #279): stored together under the use's key by the first run, one record a hemisphere of three parts (operator, kernel_columns, serving)
+  auto stored_parts = [&] {
+    std::size_t n = 0;
+    for (const auto& r : probe.rows("operator", {{"kind", V("mode_analysis")}})) {
+      const Json pj = Json::parse(opt_text(r, "producer_json").value_or("{}"), nullptr, false);
+      n += pj.is_object() && pj.value("cache", Json::object()).value("pipeline", std::string()) == "spectral.source_mode_operator";
+    }
+    return n;
+  };
+  const std::int64_t first_steps = first.empty() ? 0 : first.front().value("steps_run", std::int64_t(0));
+  std::printf("  the first run: %zu parts stored by key, %lld steps run, %zu found\n", stored_parts(), static_cast<long long>(first_steps), first.empty() ? std::size_t(0) : first.front().value("found_by_key", Json::array()).size());
+  CHECK_EQ(stored_parts(), std::size_t(6));
+  CHECK(!first.empty() && first.front().value("found_by_key", Json::array()).empty());
+  auto measure_values = [&](const std::string& over, const std::string& measure) {   // each hemisphere's values, in the order of the rows' manifold
+    std::vector<Row> rows = measured(over, measure);
+    std::sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) { return text(a, "rows_manifold_id") < text(b, "rows_manifold_id"); });
+    std::vector<std::vector<double>> out;
+    for (const auto& r : rows) {
+      const ArrayReader ar = ArrayReader::open(sub.store(), text(r, "array_path"));
+      const auto raw = ar.read();
+      std::vector<double> v;
+      if (ar.dtype() == DType::Float32) { std::vector<float> f(raw.size() / 4); std::memcpy(f.data(), raw.data(), raw.size()); v.assign(f.begin(), f.end()); }
+      else { v.resize(raw.size() / 8); std::memcpy(v.data(), raw.data(), raw.size()); }
+      out.push_back(std::move(v));
+    }
+    return out;
+  };
+  const auto first_power = measure_values("atoms", "power"), first_current = measure_values("atom_band_pairs", "phase_current");
   {   // the chunk FFT was made first (made_by rfft, over the whole recording, full resolution), once, on the recording's channels; a second run over the same span makes nothing
     const StoredStatistic cs = read_statistic(sub, "rest_rfft", false);
     CHECK(cs.shape.size() == 4 && cs.shape[0] == 8 && cs.shape[2] == M);
@@ -170,6 +199,42 @@ int main() {
     std::vector<Json> rerun;
     try { rerun = nxrtest::run_definition(ds, sub, "source_flow", run, true); } catch (const std::exception& x) { std::printf("  rerun: %s\n", x.what()); }
     CHECK(!rerun.empty() && !rerun.front().contains("made_first_inputs"));
+  }
+  {   // a second run with other parameters (the stored chunk spectra, no time cells) composes NOTHING: both hemispheres' parts are found by their key, the two source_mode_operator
+      // steps and the two spectral.mode_analysis steps only they read are not run (counted), no part is stored again, and its outputs equal the first run's
+    Json other = run;
+    other["spectra"] = "sf_chunk_spectra";
+    other["time_cells"] = false;
+    std::vector<Json> second;
+    std::string second_why;
+    try { second = nxrtest::run_definition(ds, sub, "source_flow", other, true); } catch (const std::exception& x) { second_why = x.what(); }
+    CHECK(second_why.empty() && !second.empty());
+    std::size_t found = 0, dropped = 0;
+    std::int64_t steps = 0;
+    if (!second.empty()) {
+      for (const auto& f : second.front().value("found_by_key", Json::array())) {
+        found += f.value("node", std::string()) == "spectral.source_mode_operator" && f.value("outputs", Json::array()).size() == 3;
+        dropped += f.value("node", std::string()) == "spectral.mode_analysis" && f.contains("dropped");
+      }
+      steps = second.front().value("steps_run", std::int64_t(0));
+    }
+    std::printf("  a second run: %zu source_mode_operator steps found by key, %zu mode_analysis steps not run, %lld steps run, %zu parts stored  %s\n", found, dropped, static_cast<long long>(steps), stored_parts(),
+                second_why.empty() ? "" : second_why.substr(0, 300).c_str());
+    CHECK_EQ(found, std::size_t(2));
+    CHECK_EQ(dropped, std::size_t(2));
+    CHECK_EQ(stored_parts(), std::size_t(6));
+    // its outputs equal the first run's (the same spectra, the same operator: the measures of the whole field and of the band pairs)
+    const auto power = measure_values("atoms", "power"), current = measure_values("atom_band_pairs", "phase_current");
+    double worst = 0;
+    bool same_shape = power.size() == first_power.size() && current.size() == first_current.size() && power.size() == 2;
+    for (std::size_t h = 0; same_shape && h < power.size(); ++h) {
+      same_shape = same_shape && power[h].size() == first_power[h].size() && current[h].size() == first_current[h].size();
+      for (std::size_t i = 0; same_shape && i < power[h].size(); ++i) worst = std::max(worst, std::abs(power[h][i] - first_power[h][i]) / std::max(1e-300, std::abs(first_power[h][i])));
+      for (std::size_t i = 0; same_shape && i < current[h].size(); ++i) worst = std::max(worst, std::abs(current[h][i] - first_current[h][i]));
+    }
+    std::printf("  its outputs against the first run's: %s, largest difference %.2e\n", same_shape ? "same shapes" : "OTHER SHAPES", worst);
+    CHECK(same_shape);
+    CHECK(worst == 0.0);
   }
   {   // the chunk spectra: a statistic whose three axes name what they run along
     const StoredStatistic st = read_statistic(sub, "sf_chunk_spectra");

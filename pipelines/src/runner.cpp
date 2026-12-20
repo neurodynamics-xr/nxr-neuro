@@ -1754,6 +1754,114 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
         if (const auto to = operator_matched_to(P, name)) match_operator_channels_by_name(sub, constants[name], text(*P.found.at(name).row, "from_manifold_id"), *to);   // `match: by_name`
       }
   }
+  // THE STEPS FOUND BY THEIR KEY (issue #279): a node whose outputs are constants of its inputs (NodeSpec::stored_by_key: spectral.source_mode_operator's mode operator, kernel columns and
+  // serving operator) is keyed on what it reads: a found input by its row's id and what is handed of it (a match by name included), a value made in `before` by the step that made it, its
+  // parameters and its own inputs. When every part is stored under the key, the parts are handed as constants in place of the node, and the steps only it read are dropped: nothing is
+  // composed again. Otherwise the node runs and its parts are offered to be stored under the key (`Bound::offer_operator`, the route of meeg.apply_kernel's fused operator), in this run's
+  // one unit. The node stays a pure function of arrays: only the runner reads and stores.
+  std::vector<std::size_t> step_of(checked.nodes.size());                  // a checked node -> its step (P.steps), the same until steps are dropped
+  for (std::size_t i = 0; i < step_of.size(); ++i) step_of[i] = i;
+  struct KeyedUse { std::size_t node; Json key; };
+  std::vector<KeyedUse> keyed_to_store;
+  Json found_by_key = Json::array();
+  {
+    const nxr::expression::Expression& g = P.graph;
+    std::map<std::string, std::pair<std::size_t, std::string>> made_by;     // a value made in `before` -> its use and the port that makes it
+    for (std::size_t k = 0; k < g.before.size(); ++k) for (const auto& [port, v] : checked.nodes[k].out) made_by[v] = {k, port};
+    auto handed_hash = [](const nxr::expression::Array& a) {               // what is handed of a found input (its meta; large binary parts are named by size only)
+      Json m = Json::object();
+      for (const auto& [k, v] : a.meta.items()) m[k] = v.is_binary() ? Json(static_cast<std::int64_t>(v.get_binary().size())) : v;
+      return nxr::io::sha256_hex(m.dump());
+    };
+    std::function<Json(const std::string&)> key_of = [&](const std::string& name) -> Json {
+      if (const auto it = made_by.find(name); it != made_by.end()) {
+        const nxr::expression::CheckedNode& n = checked.nodes[it->second.first];
+        Json in = Json::object();
+        for (const auto& [port, v] : n.in) in[port] = key_of(v);
+        return Json{{"node", n.spec->name}, {"params", n.params}, {"in", in}, {"port", it->second.second}};
+      }
+      Json k = Json::object();
+      if (P.found.count(name) && P.found.at(name).row) k["id"] = text(*P.found.at(name).row, "id");
+      else k["value"] = name;
+      if (constants.count(name)) k["handed"] = handed_hash(constants.at(name));
+      return k;
+    };
+    std::set<std::size_t> found_uses;
+    std::map<std::string, nxr::expression::Array> found_parts;
+    for (std::size_t k = 0; k < g.before.size(); ++k) {
+      const nxr::expression::CheckedNode& n = checked.nodes[k];
+      if (n.spec->stored_by_key.empty()) continue;
+      Json in = Json::object();
+      for (const auto& [port, v] : n.in) in[port] = key_of(v);
+      const Json key = Json{{"pipeline", n.spec->name}, {"params", n.params}, {"in", in}};   // `pipeline`: the field io's lookup filters on (the node's name)
+      std::map<std::string, nxr::expression::Array> parts;
+      for (const auto& [port, v] : n.out) {
+        Json part_key = key;
+        part_key["part"] = port;
+        const auto s = bound.stored_operator(part_key);
+        if (!s) { parts.clear(); break; }
+        nxr::expression::Array a;
+        a.rows = s->matrix.rows(); a.cols = s->matrix.cols();
+        a.data.resize(static_cast<std::size_t>(s->matrix.size()));
+        for (Eigen::Index r = 0; r < s->matrix.rows(); ++r) for (Eigen::Index c = 0; c < s->matrix.cols(); ++c) a.data[static_cast<std::size_t>(r * a.cols + c)] = s->matrix(r, c);
+        a.meta = s->provenance.is_object() ? s->provenance.value("meta", Json::object()) : Json::object();
+        parts[v] = std::move(a);
+      }
+      if (parts.size() != n.out.size()) { keyed_to_store.push_back({k, key}); continue; }
+      found_uses.insert(k);
+      Json outs = Json::array();
+      for (auto& [v, a] : parts) { outs.push_back(v); found_parts[v] = std::move(a); }
+      found_by_key.push_back(Json{{"node", n.spec->name}, {"outputs", outs}, {"key", nxr::io::sha256_hex(key.dump()).substr(0, 16)}});
+    }
+    if (!found_uses.empty() || !keyed_to_store.empty()) {
+      // the steps only the found ones read: dropped, back up the chain (a step any kept step or an output reads is kept)
+      std::set<std::size_t> dropped = found_uses;
+      auto read_by_kept = [&](const std::string& v) {
+        if (std::find(g.outputs.begin(), g.outputs.end(), v) != g.outputs.end()) return true;
+        for (std::size_t i = 0; i < checked.nodes.size(); ++i) {
+          if (dropped.count(i)) continue;
+          for (const auto& [port, w] : checked.nodes[i].in) if (w == v) return true;
+        }
+        return false;
+      };
+      for (bool more = true; more;) {
+        more = false;
+        for (std::size_t k = 0; k < g.before.size(); ++k) {
+          if (dropped.count(k)) continue;
+          bool feeds_dropped = false, needed = false;
+          for (const auto& [port, v] : checked.nodes[k].out) {
+            needed = needed || read_by_kept(v);
+            for (const std::size_t j : dropped) for (const auto& [q, w] : checked.nodes[j].in) feeds_dropped = feeds_dropped || w == v;
+          }
+          if (feeds_dropped && !needed) { dropped.insert(k); more = true; }
+        }
+      }
+      nxr::expression::Expression reduced = g;
+      reduced.before.clear();
+      for (std::size_t k = 0; k < g.before.size(); ++k) if (!dropped.count(k)) reduced.before.push_back(g.before[k]);
+      nxr::expression::Types reduced_types = types;
+      for (auto& [v, a] : found_parts) {
+        reduced.inputs.push_back(v);
+        reduced_types[v] = checked.values.at(v);
+        constants[v] = std::move(a);
+      }
+      for (const KeyedUse& ku : keyed_to_store)                            // a part to be stored is handed back by the executor as an output
+        for (const auto& [port, v] : checked.nodes[ku.node].out)
+          if (std::find(reduced.outputs.begin(), reduced.outputs.end(), v) == reduced.outputs.end()) reduced.outputs.push_back(v);
+      std::vector<std::size_t> kept;
+      for (std::size_t i = 0; i < checked.nodes.size(); ++i) if (!dropped.count(i)) kept.push_back(i);
+      std::map<std::size_t, std::size_t> renumbered;                       // a use to store, by its place in the reduced graph
+      for (std::size_t i = 0; i < kept.size(); ++i) renumbered[kept[i]] = i;
+      for (KeyedUse& ku : keyed_to_store) ku.node = renumbered.at(ku.node);
+      for (const std::size_t i : dropped) if (!found_uses.count(i)) found_by_key.push_back(Json{{"node", checked.nodes[i].spec->name}, {"dropped", "only a found step read it"}});
+      try {
+        checked = nxr::expression::check(reduced, reduced_types, Json::object(), node_registry(binding));
+      } catch (const std::invalid_argument& e) {
+        refuse(std::string("steps (the stored parts handed): ") + e.what());
+      }
+      step_of = kept;
+    }
+  }
   // EIGENMODES FIRST (the spec, question 6): when a step needs a surface's eigenmodes and none are stored, the runner runs the `eigenmodes` pipeline as its OWN run (its own provenance and
   // cache key), says what it made and why, and starts again: nothing is ever stored hidden inside this run. The Chebyshev series stays the announced fallback (`transform: chebyshev`).
   std::optional<nxr::expression::Execution> ex;
@@ -1862,12 +1970,42 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
     facts = Json{{"span", span_json}, {"projectors", projection_json}, {"chunks_read", Json::array()}, {"samples_read", 0}};
   }
   nxr::expression::Arrays data = ex->finish();                                  // not const: a declared measurement's values are released once stored (they are copied into the unit)
+  // the parts of a step stored by its key (above): offered to be stored together under the key, in this run's unit (stored with the offered operators below)
+  for (const KeyedUse& ku : keyed_to_store) {
+    const nxr::expression::CheckedNode& n = checked.nodes[ku.node];
+    std::string from, to;                                                  // the operator's ends: those of the first found operator it reads (a kernel: its channels to its cortex)
+    for (const auto& [port, v] : n.in)
+      if (from.empty() && P.found.count(v) && P.values.count(v) && P.values.at(v).cls == "operator" && P.values.at(v).manifolds.size() >= 2) { from = P.values.at(v).manifolds.front(); to = P.values.at(v).manifolds.back(); }
+    if (from.empty()) { say(Json{{"stage", "store"}, {"node", n.spec->name}, {"not_stored", "it reads no found operator whose ends its parts could record"}}); continue; }
+    for (const auto& [port, v] : n.out) {
+      if (!data.count(v)) continue;
+      const nxr::expression::Array& a = data.at(v);
+      const std::vector<double> values = a.values();
+      if (a.comps != 1 || static_cast<std::int64_t>(values.size()) != a.rows * a.cols) { say(Json{{"stage", "store"}, {"node", n.spec->name}, {"part", port}, {"not_stored", "not a real matrix [rows x cols]"}}); continue; }
+      auto matrix = std::make_shared<Eigen::MatrixXd>(a.rows, a.cols);
+      for (std::int64_t r = 0; r < a.rows; ++r) for (std::int64_t c = 0; c < a.cols; ++c) (*matrix)(r, c) = values[static_cast<std::size_t>(r * a.cols + c)];
+      Json meta = Json::object();
+      for (const auto& [k, mv] : a.meta.items()) if (!mv.is_binary()) meta[k] = mv;
+      MadeOperator op;
+      op.key = ku.key;
+      op.key["part"] = port;
+      op.matrix = std::move(matrix);
+      op.provenance = Json{{"node", n.spec->name}, {"part", port}, {"params", n.params}, {"meta", meta}};
+      op.name = n.spec->name + " " + port;
+      op.kind = n.spec->stored_by_key;
+      op.from_manifold_id = from; op.to_manifold_id = to;
+      op.description = std::string("the ") + port + " part of " + n.spec->name + ", stored with its other parts under one key and found by a later run instead of composed again";
+      bound.offer_operator(std::move(op));
+    }
+  }
   // what each step's preparation resolved (a degree chosen from a tolerance …): reported by the step (`record`), generic, into the provenance below
   Json prepared = Json::object();
   {
     const Json recorded = ex->record();
-    for (std::size_t i = 0; i < P.steps.size(); ++i)
-      if (P.steps[i].step->record && recorded[i]["resolved"].is_object() && !recorded[i]["resolved"].empty()) prepared[P.steps[i].step->name + ":" + P.steps[i].use.outs.front()] = recorded[i]["resolved"];
+    for (std::size_t i = 0; i < step_of.size() && i < recorded.size(); ++i) {
+      const Planned& st = P.steps[step_of[i]];
+      if (st.step->record && recorded[i]["resolved"].is_object() && !recorded[i]["resolved"].empty()) prepared[st.step->name + ":" + st.use.outs.front()] = recorded[i]["resolved"];
+    }
   }
   // what a step's preparation did or fell back on (a spatial band's Chebyshev fallback) is said, and kept in the report and the provenance: never silent
   Json warnings = Json::array(), messages = Json::array();
@@ -2076,6 +2214,8 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
   report["replaced"] = replaced;
   report["run"] = facts;
   report["prepared"] = prepared;
+  report["found_by_key"] = found_by_key;
+  report["steps_run"] = static_cast<std::int64_t>(checked.nodes.size());
   report["warnings"] = warnings;
   report["messages"] = messages;
   report["made_first"] = made_first;
