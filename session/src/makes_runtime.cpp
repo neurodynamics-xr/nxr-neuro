@@ -142,6 +142,52 @@ std::string name_of(const Json& a, const std::string& fallback) {
   return a.contains("name") && a["name"].is_string() && !a["name"].get<std::string>().empty() ? a["name"].get<std::string>() : fallback;
 }
 
+}  // namespace
+
+// THE STORED MODES OF A SURFACE as a scalar field's coordinates (L-B05), read from a solve's `eigenvalues`, `kinds` and `eigenvectors` and the vertex `mass` (shared by
+// eigenmode_gain and mode_power): the exact modes normalised to unit mass norm and the constant added (spectral::modeAnalysis, exact_and_constant, unit_mass).
+SurfaceModes surface_modes(const std::function<std::shared_ptr<io::classes::Instance>(const std::string& id)>& object, const Json& a, const std::string& operation) {
+  const auto eigenvalues = held<cl::Field>(object, a, "eigenvalues", operation, "the eigenvalues field of a solve");
+  const auto kinds = held<cl::Field>(object, a, "kinds", operation, "the kinds labelling of a solve");
+  const auto eigenvectors = held<cl::Operator>(object, a, "eigenvectors", operation, "the eigenvectors operator of a solve");
+  const auto mass = held<cl::Operator>(object, a, "mass", operation, "the vertex mass (a diagonal operator of cells 0 to 0)");
+  SurfaceModes out;
+  out.line = manifold_under(eigenvalues);
+  // the sizes, from the attributes
+  const auto mass_rows = mass->row().value("n_rows", std::int64_t{0});
+  const std::int64_t V = mass_rows;
+  const auto modes = eigenvectors->array("values");
+  if (!modes || modes->shape().size() != 2 || modes->shape()[0] < V) refuse(operation, "`eigenvectors` (" + eigenvectors->name() + ") is [(V + E + F) x K] mixed forms with V = " + std::to_string(V));
+  const std::int64_t K = modes->shape()[1];
+  out.lambda = doubles_of(*eigenvalues->array("values"));
+  const std::vector<double> kind_values = doubles_of(*kinds->array("values"));
+  if (static_cast<std::int64_t>(out.lambda.size()) != K || static_cast<std::int64_t>(kind_values.size()) != K) refuse(operation, "the eigenvalues and the kinds are one value a mode (" + std::to_string(K) + " modes)");
+  // the vertex mass: the diagonal of the operator
+  const auto data = doubles_of(*mass->array("data"));
+  const auto indices = doubles_of(*mass->array("indices"));
+  const auto pointer = doubles_of(*mass->array("indptr"));
+  if (static_cast<std::int64_t>(pointer.size()) != V + 1 || static_cast<std::int64_t>(data.size()) != V) refuse(operation, "`mass` (" + mass->name() + ") is not diagonal: one entry a vertex");
+  Eigen::VectorXd vertex_mass(V);
+  for (std::int64_t v = 0; v < V; ++v) {
+    if (pointer[static_cast<std::size_t>(v)] != static_cast<double>(v) || indices[static_cast<std::size_t>(v)] != static_cast<double>(v)) refuse(operation, "`mass` (" + mass->name() + ") is not diagonal: one entry a vertex");
+    vertex_mass[v] = data[static_cast<std::size_t>(v)];
+  }
+  // the 0-form parts [V x K] (the first V rows of the stored mixed forms, row-major)
+  const std::vector<double> stacked = doubles_of(*modes);
+  using RowMajor = Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
+  const Eigen::Map<const RowMajor> zero_forms(stacked.data(), V, K);
+  std::vector<int> kind(static_cast<std::size_t>(K));
+  for (std::int64_t k = 0; k < K; ++k) kind[static_cast<std::size_t>(k)] = static_cast<int>(kind_values[static_cast<std::size_t>(k)]);
+  try {
+    out.analysis = nxr::spectral::modeAnalysis(Eigen::MatrixXd(zero_forms), vertex_mass, kind, nxr::spectral::ModeKinds::exact_and_constant, nxr::spectral::ModeNormalisation::unit_mass);
+  } catch (const std::invalid_argument& e) { refuse(operation, e.what()); }
+  out.vertices = V;
+  out.eigenvalues_unit = eigenvalues->property("unit").is_string() ? eigenvalues->property("unit").get<std::string>() : std::string();
+  return out;
+}
+
+namespace {
+
 // ── eigenmode_gain ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 // `field`: a scalar field on the surface's vertices, [V] or [V x C] (C channels); `eigenvalues` (lambda on the eigenvalue line), `kinds` (its labelling) and `eigenvectors` (the mixed forms,
 // [(V + E + F) x K], whose first V rows are each mode's 0-form part): the stored eigenmodes (L-B05) of the surface's triangulation; `mass`: the diagonal operator of the vertex mass
@@ -151,10 +197,6 @@ std::string name_of(const Json& a, const std::string& fallback) {
 Made gain_make(const Object& object, const Json& a) {
   const Json ids = runtime_ids(kGain, a), parameters = gain_parameters(a);
   const auto field = held<cl::Field>(object, a, "field", kGain, "a field");
-  const auto eigenvalues = held<cl::Field>(object, a, "eigenvalues", kGain, "the eigenvalues field of a solve");
-  const auto kinds = held<cl::Field>(object, a, "kinds", kGain, "the kinds labelling of a solve");
-  const auto eigenvectors = held<cl::Operator>(object, a, "eigenvectors", kGain, "the eigenvectors operator of a solve");
-  const auto mass = held<cl::Operator>(object, a, "mass", kGain, "the vertex mass (a diagonal operator of cells 0 to 0)");
   const auto on = manifold_under(field);
   if (!on) refuse(kGain, "`field` (" + field->name() + ") lies on no manifold");
   // the shape: a real shape of lambda
@@ -168,40 +210,17 @@ Made gain_make(const Object& object, const Json& a) {
   nxr::spectral::shapes::Parameters q;
   for (const auto& [key, value] : parameters["parameters"].items()) q[key] = value.get<double>();
   // the sizes, from the attributes
-  const auto mass_rows = mass->row().value("n_rows", std::int64_t{0});
-  const std::int64_t V = mass_rows;
   const auto values = field->array("values");
   if (!values) refuse(kGain, "`field` holds no values");
+  const SurfaceModes surface = surface_modes(object, a, kGain);
+  const std::int64_t V = surface.vertices;
   const auto shape_of_field = values->shape();
   if (shape_of_field.empty() || shape_of_field.size() > 2 || shape_of_field[0] != V)
     refuse(kGain, "`field` (" + field->name() + ") is [" + std::to_string(V) + "] or [" + std::to_string(V) + " x channels] (one value a vertex of the mass's triangulation), not " + std::to_string(shape_of_field.empty() ? 0 : shape_of_field[0]) + " rows");
   const std::int64_t C = shape_of_field.size() == 2 ? shape_of_field[1] : 1;
-  const auto modes = eigenvectors->array("values");
-  if (!modes || modes->shape().size() != 2 || modes->shape()[0] < V) refuse(kGain, "`eigenvectors` (" + eigenvectors->name() + ") is [(V + E + F) x K] mixed forms with V = " + std::to_string(V));
-  const std::int64_t K = modes->shape()[1];
-  const std::vector<double> lambda = doubles_of(*eigenvalues->array("values"));
-  const std::vector<double> kind_values = doubles_of(*kinds->array("values"));
-  if (static_cast<std::int64_t>(lambda.size()) != K || static_cast<std::int64_t>(kind_values.size()) != K) refuse(kGain, "the eigenvalues and the kinds are one value a mode (" + std::to_string(K) + " modes)");
-  // the vertex mass: the diagonal of the operator
-  const auto data = doubles_of(*mass->array("data"));
-  const auto indices = doubles_of(*mass->array("indices"));
-  const auto pointer = doubles_of(*mass->array("indptr"));
-  if (static_cast<std::int64_t>(pointer.size()) != V + 1 || static_cast<std::int64_t>(data.size()) != V) refuse(kGain, "`mass` (" + mass->name() + ") is not diagonal: one entry a vertex");
-  Eigen::VectorXd vertex_mass(V);
-  for (std::int64_t v = 0; v < V; ++v) {
-    if (pointer[static_cast<std::size_t>(v)] != static_cast<double>(v) || indices[static_cast<std::size_t>(v)] != static_cast<double>(v)) refuse(kGain, "`mass` (" + mass->name() + ") is not diagonal: one entry a vertex");
-    vertex_mass[v] = data[static_cast<std::size_t>(v)];
-  }
-  // the 0-form parts [V x K] (the first V rows of the stored mixed forms, row-major)
-  const std::vector<double> stacked = doubles_of(*modes);
+  const nxr::spectral::ModeAnalysis& analysis = surface.analysis;
+  const std::vector<double>& lambda = surface.lambda;
   using RowMajor = Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
-  const Eigen::Map<const RowMajor> zero_forms(stacked.data(), V, K);
-  std::vector<int> kind(static_cast<std::size_t>(K));
-  for (std::int64_t k = 0; k < K; ++k) kind[static_cast<std::size_t>(k)] = static_cast<int>(kind_values[static_cast<std::size_t>(k)]);
-  nxr::spectral::ModeAnalysis analysis;
-  try {
-    analysis = nxr::spectral::modeAnalysis(Eigen::MatrixXd(zero_forms), vertex_mass, kind, nxr::spectral::ModeKinds::exact_and_constant, nxr::spectral::ModeNormalisation::unit_mass);
-  } catch (const std::invalid_argument& e) { refuse(kGain, e.what()); }
   // the gain at each kept mode's eigenvalue (the constant's is 0), then the one composed application: coefficients, gains on them, synthesis
   Eigen::VectorXd at(static_cast<Eigen::Index>(analysis.modes.size()));
   for (std::size_t i = 0; i < analysis.modes.size(); ++i) at[static_cast<Eigen::Index>(i)] = analysis.modes[i] < 0 ? 0.0 : lambda[static_cast<std::size_t>(analysis.modes[i])];

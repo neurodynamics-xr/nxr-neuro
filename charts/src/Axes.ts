@@ -722,12 +722,18 @@ export class Axes extends GraphicsObject implements AxesLike {
     }
   }
 
+  /** The 3-D scene's box in CSS px: the viewport less the colour bar's band on the right (the scene is centred in it, the bar drawn beside it, not over it). */
+  sceneBoxPx(): { w: number; h: number } {
+    const { w, h } = this.viewportPx()
+    return { w: Math.max(1, w - (this.colorbar ? COLORBAR_RESERVE : 0)), h }
+  }
+
   /** 3D framing: orbit the ortho camera around the data cube, aspect-corrected to the
    *  viewport, and aim the headlight down the view direction. */
   private syncFrame3D(): void {
-    const { w, h } = this.viewportPx()
+    const { h } = this.viewportPx(), box = this.sceneBoxPx(), reserve = this.colorbar ? COLORBAR_RESERVE : 0
     const center = cubeCenterRadius(this._xdata, this._ydata, this._zdata)
-    frameOrthoCube(this.camera, center, this.orbit, (w || 1) / (h || 1), this.upAxis)
+    frameOrthoCube(this.camera, center, this.orbit, (box.w || 1) / (h || 1), this.upAxis, reserve / (h || 1))
     if (this._light && this._fill) {
       // Re-aim the rig from the camera basis (right/up), so key/fill track the orbit
       // and keep consistent form as the surface spins.

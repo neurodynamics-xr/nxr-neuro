@@ -418,6 +418,12 @@ class Session:
             arguments["parameters"] = {k: float(v) for k, v in (parameters or {}).items()}
         return self.do("cross_spectrum_band", **arguments)
 
+    def mode_power(self, spectrum, interpolation, eigenvalues, kinds, eigenvectors, mass) -> dict:
+        """THE POWER OF A CROSS-SPECTRUM ON A SURFACE'S MODES (L-ME06, the spatial spectrum): p_k = (A C A^H)_kk with A = R T composed once, T `interpolation` (a dense operator from the
+        spectrum's factor to the surface) and R the analysis rows of the constant and the exact modes of the surface's solve at unit mass norm (`mass`: the vertex mass). With every mode
+        kept, sum_k p_k = tr(T C T^H M). `made`: `modes` (a line of the kept modes), `eigenvalues` and `power` on it"""
+        return self.do("mode_power", spectrum=_id(spectrum), interpolation=_id(interpolation), eigenvalues=_id(eigenvalues), kinds=_id(kinds), eigenvectors=_id(eigenvectors), mass=_id(mass))
+
     def sheet_position(self, even, odd_0, odd_1, odd_2, noise_volume, members, *, noise_sigma: float, noise_multiple: float, regularisation: float, energy_tie_break: float,
                        structure_sigma: float, suppression_step: float, congruency_threshold: float) -> dict:
         """WHERE A THIN DARK SHEET LIES (L-S13, a proposal for the library), made in the session from a bank's order-1 read (`even`, `odd_0..2`) of the `members` (the bank's, one level each;

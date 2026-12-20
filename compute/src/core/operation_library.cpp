@@ -1424,6 +1424,7 @@ const std::vector<OperationDeclaration> kLibrary = {
     {"C++", "scaleEnergy", "compute/include/nxr/signal/band_energy.h"},
     {"C++", "memberEnergy", "compute/include/nxr/signal/band_energy.h"},
     {"C++", "modePower", "compute/include/nxr/signal/mode_power.h"},
+    {"C++", "mode_power", "session/src/makes_product.cpp"},
     {"C++", "bandMoments", "compute/include/nxr/signal/band_energy.h"},
     {"C++", "bandPower", "compute/include/nxr/signal/band_energy.h"},
     {"C++", "hodgepower", "pipelines/definitions/meeg/hodgepower.yaml"},

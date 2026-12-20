@@ -1,4 +1,4 @@
-// THE RUNTIME MAKES (session/src/makes_runtime.h): eigenmode_gain (L-F02 through the stored eigenmodes L-B05), noise_field and delta_field (L-C04). Synthetic only: an octahedron subdivided twice
+// THE RUNTIME MAKES (session/src/makes_runtime.h), and mode_power (makes_product.h) which reads the same stored modes: eigenmode_gain (L-F02 through the stored eigenmodes L-B05), noise_field and delta_field (L-C04). Synthetic only: an octahedron subdivided twice
 // onto the sphere, solved with every mode (the complete basis), and a 101 x 101 lattice for the statistics of the noise.
 //   eigenmode_gain  heat at t = 0 returns the field; the resolvent 1/(1 + t lambda) equals the implicit step (M + t L) y = M f solved on the same triangulation (the cell form: independent of the modes);
 //                   the mass-weighted total is kept (the constant's gain is 1); the atom of a delta is mass-symmetric; a shape of mu, a complex shape, an unknown one are refused with the reason
@@ -171,6 +171,98 @@ int main() {
   CHECK(refused(s, "eigenmode_gain", {{"field", field->id()}, {"eigenvalues", sm["eigenvalues"]}, {"kinds", sm["kinds"]}, {"eigenvectors", sm["eigenvectors"]}, {"mass", cm["hodge0"]}, {"shape", "no_such_shape"}}, "no_such_shape"));
   CHECK(refused(s, "eigenmode_gain", {{"field", field->id()}, {"eigenvalues", sm["eigenvalues"]}, {"kinds", sm["kinds"]}, {"eigenvectors", sm["eigenvectors"]}, {"mass", cm["hodge0"]}, {"shape", "heat"}, {"parameters", {{"t", 1.0}, {"x", 2.0}}}}, "no parameter x"));
   CHECK(refused(s, "eigenmode_gain", {{"field", field->id()}, {"eigenvalues", sm["eigenvalues"]}, {"kinds", sm["kinds"]}, {"eigenvectors", sm["eigenvectors"]}, {"shape", "heat"}, {"parameters", {{"t", 1.0}}}}, "`mass`"));
+
+  // ── mode_power (L-ME06): the power of a cross-spectrum on the surface's modes, p_k = (A C A^H)_kk with A = R T ──
+  // the "sensors" are the surface's own vertices and T the identity, so A = R: a cross-spectrum of one mode's pattern puts all its power on that mode, and with every mode kept the
+  // sum over the modes is tr(C M) (Parseval with the mass)
+  {
+    std::vector<double> positions(P);
+    const auto sensors = cl::Manifold::points(cl::memory_source(std::move(positions), {V, 3}), "sensors at the vertices");
+    s.put_made(sensors);
+    std::vector<double> identity(static_cast<std::size_t>(V * V), 0.0);
+    for (std::int64_t v = 0; v < V; ++v) identity[static_cast<std::size_t>(v * V + v)] = 1.0;
+    const auto onto = cl::Operator::made(sensors, surface, cl::memory_source(std::move(identity), {V, V}), "sensors to the surface");
+    s.put_made(onto);
+    const auto modes_op = std::dynamic_pointer_cast<cl::Operator>(s.object(sm["eigenvectors"]));
+    std::vector<double> stacked;   // the stored mixed forms (float32 or float64), row-major [(V + E + F) x K]
+    if (modes_op->array("values")->dtype() == "float64") stacked = values_of<double>(*modes_op->array("values"));
+    else for (const float x : values_of<float>(*modes_op->array("values"))) stacked.push_back(x);
+    const std::int64_t K = modes_op->array("values")->shape()[1];
+    const auto kinds_source = std::dynamic_pointer_cast<cl::Field>(s.object(sm["kinds"]))->array("values");
+    std::vector<std::int64_t> kinds;
+    if (kinds_source->dtype() == "int64") kinds = values_of<std::int64_t>(*kinds_source);
+    else for (const auto k : values_of<std::int32_t>(*kinds_source)) kinds.push_back(k);
+    std::int64_t chosen = -1, exact_before = 0;   // the fifth exact mode
+    for (std::int64_t k = 0; k < K && chosen < 0; ++k) if (kinds[static_cast<std::size_t>(k)] == 0) { if (exact_before == 4) chosen = k; else ++exact_before; }
+    CHECK(chosen >= 0);
+    const std::complex<double> amplitude(1.5, -0.5);
+    std::vector<std::complex<double>> pattern(static_cast<std::size_t>(V));
+    double norm2 = 0;
+    for (std::int64_t v = 0; v < V; ++v) {
+      const double phi = stacked[static_cast<std::size_t>(v * K + chosen)];
+      pattern[static_cast<std::size_t>(v)] = amplitude * phi;
+      norm2 += mass[static_cast<std::size_t>(v)] * phi * phi;
+    }
+    const auto complex_field = [&](std::vector<std::complex<double>> values, std::vector<std::int64_t> shape, const std::string& name) {
+      auto buffer = std::make_shared<std::vector<std::complex<double>>>(std::move(values));
+      const void* data = buffer->data();
+      auto f = cl::Field::made(sensors, cl::memory_source(std::shared_ptr<const void>(buffer, data), data, "complex128", std::move(shape)), name, "complex", "fT");
+      s.put_made(f);
+      return f;
+    };
+    const auto mode_power = [&](const std::string& spectrum, const std::string& interpolation) {
+      return s.run("mode_power", {{"spectrum", spectrum}, {"interpolation", interpolation}, {"eigenvalues", sm["eigenvalues"]}, {"kinds", sm["kinds"]}, {"eigenvectors", sm["eigenvectors"]}, {"mass", cm["hodge0"]}});
+    };
+    // one mode's pattern: all its power on that mode, |amplitude|^2 times the pattern's mass norm squared
+    const auto one = complex_field(pattern, {V}, "one mode's pattern");
+    const Operation cross = s.run("cross_spectrum", {{"draws", one->id()}});
+    CHECK(cross.applied());
+    const Operation op = mode_power(cross.arguments["made"]["spectrum"], onto->id());
+    CHECK(op.applied());
+    if (!op.applied()) std::printf("  %s\n", op.result.c_str());
+    else {
+      const auto power = field_values(s, op.arguments["made"]["power"]), lambda = field_values(s, op.arguments["made"]["eigenvalues"]);
+      const auto line = std::dynamic_pointer_cast<cl::Manifold>(s.object(op.arguments["made"]["modes"]));
+      const auto mu = values_of<double>(*line->array("positions"));
+      const double expected = std::norm(amplitude) * norm2;
+      std::int64_t at = -1;
+      double elsewhere = 0, total = 0;
+      for (std::size_t i = 0; i < power.size(); ++i) {
+        total += power[i];
+        if (power[i] > 0.5 * expected) at = static_cast<std::int64_t>(i); else elsewhere = std::max(elsewhere, std::abs(power[i]));
+      }
+      const auto solved = field_values(s, sm["eigenvalues"]);
+      CHECK(at == 5);   // the constant first, then the exact modes: the fifth exact mode is row 5
+      CHECK(at >= 0 && std::abs(power[static_cast<std::size_t>(at)] - expected) < 1e-8 * expected && elsewhere < 1e-8 * expected);
+      CHECK(at >= 0 && std::abs(lambda[static_cast<std::size_t>(at)] - solved[static_cast<std::size_t>(chosen)]) < 1e-12 && lambda[0] == 0.0 && mu[0] == 0.0);
+      CHECK(at >= 0 && std::abs(mu[static_cast<std::size_t>(at)] * mu[static_cast<std::size_t>(at)] - lambda[static_cast<std::size_t>(at)]) < 1e-9 * (1 + lambda[static_cast<std::size_t>(at)]));
+      std::printf("mode_power, one mode's pattern: %.6g on its mode (expected %.6g), at most %.3g elsewhere, %zu kept modes\n", at >= 0 ? power[static_cast<std::size_t>(at)] : 0.0, expected, elsewhere, power.size());
+    }
+    // Parseval with the mass: three random draws, every mode kept, sum_k p_k = tr(C M) = sum over draws and vertices of m_v |z_v|^2
+    std::vector<std::complex<double>> random(static_cast<std::size_t>(V * 3));
+    double trace = 0;
+    for (std::int64_t v = 0; v < V; ++v)
+      for (int d = 0; d < 3; ++d) {
+        const std::complex<double> z(std::sin(1.7 * static_cast<double>(v) + d), std::cos(0.3 * static_cast<double>(v * v) - 2.0 * d));
+        random[static_cast<std::size_t>(v * 3 + d)] = z;
+        trace += mass[static_cast<std::size_t>(v)] * std::norm(z);
+      }
+    const auto three = complex_field(random, {V, 3}, "three draws");
+    const Operation cross3 = s.run("cross_spectrum", {{"draws", three->id()}});
+    const Operation all = mode_power(cross3.arguments["made"]["spectrum"], onto->id());
+    CHECK(cross3.applied() && all.applied());
+    if (all.applied()) {
+      double sum = 0;
+      for (const double p : field_values(s, all.arguments["made"]["power"])) sum += p;
+      CHECK(std::abs(sum - trace) < 1e-8 * trace);
+      std::printf("mode_power, Parseval: sum over the modes %.10g, tr(C M) %.10g\n", sum, trace);
+    }
+    // refused, with the reason: a map from another manifold; no mass
+    const auto stray = cl::Operator::made(surface, surface, cl::memory_source(std::vector<double>(static_cast<std::size_t>(V * V), 0.0), {V, V}), "from the surface");
+    s.put_made(stray);
+    CHECK(refused(s, "mode_power", {{"spectrum", cross.arguments["made"]["spectrum"]}, {"interpolation", stray->id()}, {"eigenvalues", sm["eigenvalues"]}, {"kinds", sm["kinds"]}, {"eigenvectors", sm["eigenvectors"]}, {"mass", cm["hodge0"]}}, "another manifold"));
+    CHECK(refused(s, "mode_power", {{"spectrum", cross.arguments["made"]["spectrum"]}, {"interpolation", onto->id()}, {"eigenvalues", sm["eigenvalues"]}, {"kinds", sm["kinds"]}, {"eigenvectors", sm["eigenvectors"]}}, "`mass`"));
+  }
 
   // ── noise_field: stated seed and distribution ──
   {

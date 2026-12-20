@@ -413,6 +413,89 @@ test('interpolate_sensors: one operator from the sensors to a surface (the spher
   assert.match(s.interpolate_sensors(elsewhere, ball).result, /different coordinate systems/);
 });
 
+test("mode_power: a band's cross-spectrum on the sensors read as power on a surface's modes (L-ME06), A = R T composed once; Parseval with the mass on a complete basis", { skip }, async (context) => {
+  const { nxr } = await load();
+  const s = new nxr.Session();
+  const frame = { name: 'head', unit: 'm' };
+  const made = s.parametric({ icosahedral: { subdivisions: 2 } }, ['0.09*x', '0.09*y', '0.09*z'], frame, 'ball');
+  const ball = s.object(made.arguments.made.surface);
+  const S = 24, positions = new Float64Array(S * 3);
+  for (let i = 0; i < S; ++i) {
+    const z = 0.1 + 0.9 * (i + 0.5) / S, r = Math.sqrt(1 - z * z), phi = i * 2.399963229728653;
+    positions.set([0.09 * r * Math.cos(phi), 0.09 * r * Math.sin(phi), 0.09 * z], 3 * i);
+  }
+  const sensors = nxr.Manifold.points(nxr.array(positions, [S, 3]), 'sensors', frame);
+  s.put_made(sensors);
+  const spline = s.object(s.interpolate_sensors(sensors, ball).arguments.made.interpolation);
+  const V = ball.n_vertices, E = V + ball.n_faces - 2;
+  const solve = s.eigensolve(ball, { modes: E });   // every mode: the complete basis
+  const calculus = s.exterior_calculus(ball, { mesh: 'intrinsic' });
+  assert.equal(solve.result, 'applied');
+  assert.equal(calculus.result, 'applied');
+  // two draws on the sensors: a smooth field (the height) with two phases
+  const draws = nxr.alloc('complex128', [S, 2]);
+  for (let i = 0; i < S; ++i) {
+    const h = positions[3 * i + 2] / 0.09, x = positions[3 * i] / 0.09;
+    draws[4 * i] = h; draws[4 * i + 1] = 0.3 * h; draws[4 * i + 2] = 0.5 * x; draws[4 * i + 3] = -0.2 * h;
+  }
+  const field = nxr.Field.made(sensors, draws, 'draws', 'complex', 'fT');
+  s.put_made(field);
+  const spectrum = s.object(s.cross_spectrum(field).arguments.made.spectrum);
+  const m = solve.arguments.made, hodge0 = calculus.arguments.made.hodge0;
+  const applied = s.mode_power(spectrum, spline, m.eigenvalues, m.kinds, m.eigenvectors, hodge0);
+  assert.equal(applied.result, 'applied');
+  const power = Array.from(s.object(applied.arguments.made.power).values.data ?? s.object(applied.arguments.made.power).values);
+  const lambda = Array.from(s.object(applied.arguments.made.eigenvalues).values.data ?? s.object(applied.arguments.made.eigenvalues).values);
+  assert.equal(power.length, V);   // the constant and the V - 1 exact modes of a closed surface
+  assert.equal(lambda[0], 0);
+  for (let k = 1; k < V; ++k) assert.ok(lambda[k] >= lambda[k - 1] - 1e-9, `eigenvalues in order at ${k}`);
+  // Parseval with the mass: sum_k p_k = tr(T C T^H M) = sum over draws and vertices of m_v |(T z)_v|^2
+  const T = spline.array('values'), t = T.data ?? T;
+  const mass = s.object(hodge0).array('data'), mv = mass.data ?? mass;
+  let trace = 0;
+  for (let d = 0; d < 2; ++d)
+    for (let v = 0; v < V; ++v) {
+      let re = 0, im = 0;
+      for (let i = 0; i < S; ++i) { re += t[v * S + i] * draws[4 * i + 2 * d]; im += t[v * S + i] * draws[4 * i + 2 * d + 1]; }
+      trace += mv[v] * (re * re + im * im);
+    }
+  const sum = power.reduce((a, b) => a + b, 0);
+  assert.ok(Math.abs(sum - trace) < 1e-8 * trace, `sum ${sum}, trace ${trace}`);
+  // a smooth field: most of its power in the constant and the three first exact modes (degree 0 and 1 on the sphere)
+  const low = power.slice(0, 4).reduce((a, b) => a + b, 0) / sum;
+  assert.ok(low > 0.8, `the lowest four modes hold ${low}`);
+  context.diagnostic(`mode_power: sum ${sum}, trace ${trace}, the lowest four modes hold ${low}`);
+  // refused: a map from another manifold
+  assert.match(s.mode_power(spectrum, s.object(m.eigenvectors), m.eigenvalues, m.kinds, m.eigenvectors, hodge0).result, /^refused: .*another manifold/);
+});
+
+test('fit_sphere: the sphere points lie on, answered in the note (nothing made); too few points and an unknown cost refused', { skip }, async () => {
+  const { nxr } = await load();
+  const s = new nxr.Session();
+  const frame = { name: 'head', unit: 'm' }, centre = [0.004, -0.012, 0.041], radius = 0.093;
+  const positions = new Float64Array(30 * 3);
+  for (let i = 0; i < 30; ++i) {   // a cap of points (the upper part of the sphere only, as a helmet's), off the origin
+    const z = 0.1 + 0.9 * (i + 0.5) / 30, r = Math.sqrt(1 - z * z), phi = i * 2.399963229728653;
+    positions.set([centre[0] + radius * r * Math.cos(phi), centre[1] + radius * r * Math.sin(phi), centre[2] + radius * z], 3 * i);
+  }
+  const cap = nxr.Manifold.points(nxr.array(positions, [30, 3]), 'cap', frame);
+  s.put_made(cap);
+  const answer = (args) => s.apply(s.propose('fit_sphere', args));
+  for (const cost of ['geometric', 'algebraic']) {
+    const done = answer({ points: cap.id, cost });
+    assert.equal(done.result, 'applied');
+    assert.deepEqual(Object.keys(done.arguments.made ?? {}), []);
+    const sphere = JSON.parse(String(done.note));
+    assert.equal(sphere.cost, cost);
+    assert.ok(Math.abs(sphere.radius - radius) < 1e-9 * radius, `${cost}: radius ${sphere.radius}`);
+    for (let a = 0; a < 3; ++a) assert.ok(Math.abs(sphere.centre[a] - centre[a]) < 1e-9 * radius, `${cost}: centre ${sphere.centre}`);
+  }
+  const three = nxr.Manifold.points(nxr.array(positions.slice(0, 9), [3, 3]), 'three', frame);
+  s.put_made(three);
+  assert.match(answer({ points: three.id }).result, /^refused: .*at least 4/);
+  assert.match(answer({ points: cap.id, cost: 'least' }).result, /^refused: .*geometric/);
+});
+
 test('the lines of a field on a tetrahedral mesh: the magnetic field of a centred dipole closes round its axis; outside the mesh a read is NaN', { skip }, async () => {
   const { nxr } = await load();
   const s = new nxr.Session();

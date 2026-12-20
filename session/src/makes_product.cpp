@@ -1,5 +1,6 @@
 // nxr::session — the makes of a field on a product M x M (makes_product.h).
 #include "makes_product.h"
+#include "makes_runtime.h"
 
 #include <algorithm>
 #include <atomic>
@@ -12,6 +13,7 @@
 #include "nxr/geometry/surface_arrays.h"
 #include "nxr/io/classes/made_objects.h"
 #include "nxr/io/identity.h"
+#include "nxr/signal/mode_power.h"
 #include "nxr/signal/shapes.h"
 
 namespace nxr::session::makes {
@@ -32,6 +34,7 @@ const char* kGain = "product_gain";
 const char* kLaplacian = "product_laplacian";
 const char* kComplex = "product_complex";
 const char* kBand = "cross_spectrum_band";
+const char* kModePower = "mode_power";
 
 [[noreturn]] void refuse(const std::string& operation, const std::string& why) { throw std::invalid_argument(operation + ": " + why); }
 
@@ -255,10 +258,10 @@ std::vector<std::pair<std::string, std::shared_ptr<const io::classes::ArraySourc
 }
 
 bool is_product_make(const std::string& name) {
-  return name == kCross || name == kSwap || name == kDiagonal || name == kCurrent || name == kNear || name == kGain || name == kLaplacian || name == kComplex || name == kBand;
+  return name == kCross || name == kSwap || name == kDiagonal || name == kCurrent || name == kNear || name == kGain || name == kLaplacian || name == kComplex || name == kBand || name == kModePower;
 }
 
-std::vector<std::string> product_make_names() { return {kCross, kSwap, kDiagonal, kCurrent, kNear, kGain, kLaplacian, kComplex, kBand}; }
+std::vector<std::string> product_make_names() { return {kCross, kSwap, kDiagonal, kCurrent, kNear, kGain, kLaplacian, kComplex, kBand, kModePower}; }
 
 std::string product_library_row(const std::string& name) {
   if (name == kCross) return "L-M40";
@@ -269,6 +272,7 @@ std::string product_library_row(const std::string& name) {
   if (name == kGain) return "L-E15";
   if (name == kLaplacian) return "L-E13";
   if (name == kComplex) return "L-M40";
+  if (name == kModePower) return "L-ME06";   // power per mode (the spatial spectrum): the diagonal of A C A^H (L-M18), A the analysis (L-B05) composed with a map (L-O02)
   if (name == kBand) return "L-ME04";   // a cross-spectrum summed over a cell (a band is a cell in frequency): coarser reads are sums of the stored draws
   throw std::invalid_argument(name + " is no product make");
 }
@@ -283,6 +287,7 @@ std::vector<std::string> product_roles(const std::string& name, const Json&) {
   if (name == kLaplacian) return {"laplacian"};
   if (name == kComplex) return {"degrees", "cells", "betti", "residual"};
   if (name == kBand) return {"band"};
+  if (name == kModePower) return {"modes", "eigenvalues", "power"};
   return {};
 }
 
@@ -339,6 +344,7 @@ Json product_ids(const std::string& name, const Json& a) {
   else if (name == kGain) from_inputs = derived(name, a, {"spectrum", "left_gain", "right_gain"});
   else if (name == kLaplacian) from_inputs = derived(name, a, {"spectrum", "eigenvalues"});
   else if (name == kBand) from_inputs = derived(name, a, {"spectrum"}, band_parameters(a));
+  else if (name == kModePower) from_inputs = derived(name, a, {"spectrum", "interpolation", "eigenvalues", "kinds", "eigenvectors", "mass"});
   else if (name == kComplex) {
     io::Inputs inputs;
     inputs["factors"] = factor_ids_of(a);
@@ -687,6 +693,63 @@ Made band_make(const Object& object, const Json& a) {
   return made;
 }
 
+// ── mode_power ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
+// THE POWER OF A CROSS-SPECTRUM ON THE MODES OF A SURFACE (L-ME06, the spatial spectrum): p_k = (A C A^H)_kk, A = R T. `spectrum`: a cross-spectrum C on M x M (one cell of the rest:
+// a bin or a band); `interpolation`: a dense operator T [V x n] from M to the surface (interpolate_sensors makes one); `eigenvalues`, `kinds`, `eigenvectors`: the surface's solve; `mass`: its
+// vertex mass. R [K' x V] are the analysis rows of the constant and the exact modes at unit mass norm (surface_modes, as eigenmode_gain reads them), so with every mode kept
+// sum_k p_k = tr(T C T^H M) (Parseval) and with fewer it is at most that (Bessel). A scalar field has no coexact 0-form part: the coexact modes are not read.
+// COMPOSE FIRST: A = R T is formed once at its smallest size [K' x n] (O(K' V n)); C is read through it on the diagonal only (geometry::product::readPairs: A on the draws, O(K' n D), or the
+// dense C once when the draws outnumber half the cells; a spectrum read back dense: spectral::modePower); C never reaches the vertices, and no [V x V] array is formed. Made: `modes`, a line of the K' kept modes (its coordinate mu: the
+// constant at 0 first, then the exact modes' mu = sqrt(lambda)), `eigenvalues` (lambda on it, the solve's unit) and `power` (p on it, the spectrum's unit).
+Made mode_power_make(const Object& object, const Json& a) {
+  const Json ids = product_ids(kModePower, a);
+  const auto spectrum = field_of(object(text_of(a, "spectrum", kModePower)), kModePower, "spectrum");
+  std::shared_ptr<cl::Manifold> factor;
+  on_product(spectrum, kModePower, &factor);
+  const auto interpolation = std::dynamic_pointer_cast<cl::Operator>(object(text_of(a, "interpolation", kModePower)));
+  if (!interpolation) refuse(kModePower, "`interpolation` is an operator from the spectrum's factor to the surface (interpolate_sensors makes one)");
+  if (interpolation->row().value("from_manifold_id", std::string()) != factor->id())
+    refuse(kModePower, "`interpolation` (" + interpolation->name() + ") maps from another manifold than the spectrum's factor '" + factor->name() + "'");
+  const SurfaceModes surface = surface_modes(object, a, kModePower);
+  const std::int64_t V = surface.vertices;
+  const auto map_values = interpolation->array("values");
+  const auto held = product_field_of(spectrum, factor, kModePower, "spectrum");
+  const std::int64_t n = held->leftCells();
+  if (!map_values || map_values->shape() != std::vector<std::int64_t>{V, n})
+    refuse(kModePower, "`interpolation` (" + interpolation->name() + ") is a dense [" + std::to_string(V) + " x " + std::to_string(n) + "] matrix: one row a vertex of the mass's triangulation, one column a cell of the spectrum's factor");
+  const std::vector<double> map = doubles_of(*map_values);
+  using RowMajor = Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
+  const Eigen::MatrixXd A = surface.analysis.rows * Eigen::Map<const RowMajor>(map.data(), V, n);   // [K' x n], once
+  const pr::ProductField& c = *held;
+  const Eigen::Index K = A.rows();
+  Eigen::VectorXd power(K);
+  if (c.hermitian() && c.rest == 1 && c.leftBasis.size() == 0) {
+    try { power = pr::readPairs(c, {A}, 1, {}, false).power.col(0); } catch (const std::invalid_argument& e) { refuse(kModePower, e.what()); }
+  } else if (c.storage == pr::ProductField::Storage::dense && c.values.size() == 1 && c.leftBasis.size() == 0) {   // read back from a store: the dense values once
+    power = nxr::spectral::modePower(A, {c.values[0].real()}).col(0);   // A real, C Hermitian: diag(A C A^T) = diag(A Re(C) A^T)
+  } else {
+    refuse(kModePower, "`spectrum` (" + spectrum->name() + ") is not a Hermitian cross-spectrum of one cell of the rest on the cells of its factor (cross_spectrum and cross_spectrum_band make one)");
+  }
+  // the kept modes' line: mu 0 for the constant, sqrt(lambda) for each exact mode
+  std::vector<double> mu(static_cast<std::size_t>(K)), lambda(static_cast<std::size_t>(K));
+  for (Eigen::Index i = 0; i < K; ++i) {
+    const std::int64_t m = surface.analysis.modes[static_cast<std::size_t>(i)];
+    const double l = m < 0 ? 0.0 : surface.lambda[static_cast<std::size_t>(m)];
+    lambda[static_cast<std::size_t>(i)] = l;
+    mu[static_cast<std::size_t>(i)] = std::sqrt(std::max(l, 0.0));
+  }
+  Json frame = surface.line ? surface.line->property("coordinate_system") : Json();
+  if (!frame.is_object() || !frame.contains("name")) frame = Json{{"name", "eigenvalue:mode_power"}};
+  const std::string unit = spectrum->property("unit").is_string() ? spectrum->property("unit").get<std::string>() : std::string();
+  Made made;
+  auto line = cl::Manifold::points(cl::memory_source(std::move(mu), {K}), spectrum->name() + " modes", frame, ids["modes"].get<std::string>());
+  made.push_back(line);
+  made.push_back(cl::Field::made(line, cl::memory_source(std::move(lambda), {K}), spectrum->name() + " eigenvalues", "scalar", surface.eigenvalues_unit, ids["eigenvalues"].get<std::string>()));
+  made.push_back(cl::Field::made(line, cl::memory_source(std::vector<double>(power.data(), power.data() + K), {K}), spectrum->name() + " power per mode", "scalar", unit,
+                                 ids["power"].get<std::string>()));
+  return made;
+}
+
 Made product_make(const std::string& name, const Object& object, const Json& a) {
   if (name == kCross) return cross_make(object, a);
   if (name == kSwap) return swap_make(object, a);
@@ -697,6 +760,7 @@ Made product_make(const std::string& name, const Object& object, const Json& a) 
   if (name == kLaplacian) return laplacian_make(object, a);
   if (name == kComplex) return complex_make(object, a);
   if (name == kBand) return band_make(object, a);
+  if (name == kModePower) return mode_power_make(object, a);
   throw std::invalid_argument(name + " is no product make");
 }
 

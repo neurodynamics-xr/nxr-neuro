@@ -1859,6 +1859,7 @@
             "product_laplacian",
             "product_complex",
             "cross_spectrum_band",
+            "mode_power",
             "run",
             "lattice_gain",
             "lattice_fill",

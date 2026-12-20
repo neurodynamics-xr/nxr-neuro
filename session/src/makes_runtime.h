@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "makes.h"
+#include "nxr/spectral_geometry/mode_spectrum.h"
 
 namespace nxr::session::makes {
 
@@ -31,5 +32,17 @@ Json runtime_ids(const std::string& name, const Json& arguments);
 Made runtime_make(const std::string& name, const std::function<std::shared_ptr<io::classes::Instance>(const std::string& id)>& object, const Json& arguments);
 /** the library row a runtime make is */
 std::string runtime_library_row(const std::string& name);
+
+/** THE STORED MODES OF A SURFACE as a scalar field's coordinates (L-B05): read from the arguments `eigenvalues`, `kinds`, `eigenvectors` (a solve's) and `mass` (the vertex mass of the
+ *  same triangulation), the constant and the exact modes at unit mass norm (spectral::modeAnalysis, exact_and_constant, unit_mass). Shared by eigenmode_gain and mode_power. */
+struct SurfaceModes {
+  nxr::spectral::ModeAnalysis analysis;               // rows [K' x V], synthesis [V x K'], modes [K'] (the constant at -1 first)
+  std::vector<double> lambda;                         // [K] every stored mode's eigenvalue (the Laplacian's lambda = mu^2)
+  std::int64_t vertices = 0;                          // V
+  std::shared_ptr<io::classes::Manifold> line;        // the solve's eigenvalue line
+  std::string eigenvalues_unit;                       // the eigenvalues' unit
+};
+/** std::invalid_argument "<operation>: <reason>" for arguments that do not fit */
+SurfaceModes surface_modes(const std::function<std::shared_ptr<io::classes::Instance>(const std::string& id)>& object, const Json& arguments, const std::string& operation);
 
 }  // namespace nxr::session::makes
