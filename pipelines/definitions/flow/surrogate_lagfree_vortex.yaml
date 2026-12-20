@@ -80,7 +80,7 @@ steps:
         with: {band: $band, shape: $shape, taps_half: $taps_half, seed: $seed}
         out:  y
       - {node: spectral.analytic_frames, in: {x: y, tiling: grid, within: bursts}, with: {band: $band, shape: $shape, frames_per_cycle: $frames_per_cycle, frames_per_tile: $frames_per_tile, origin: $origin}, out: z_frames}
-      - {node: operators.apply_kernel, in: {x: z_frames, kernel: kernel, tiles: tiles, glued: glued, pre_operator: mixing}, with: {spatial_scale: $spatial_scale, transform: $transform, modes: $modes, order: $order, tolerance: $tolerance, spatial_shape: $spatial_shape, form: curl_tan}, out: curl_frames}
+      - {node: operators.apply_kernel, in: {x: z_frames, kernel: kernel, tiles: tiles, glued: glued, pre_operator: mixing}, with: {spatial_scale: $spatial_scale, transform: $transform, modes: $modes, order: $order, tolerance: $tolerance, spatial_shape: $spatial_shape, form: curl_tan}, out: [curl_frames, fused_operator]}
       - node: selection.events.cores
         in:   {x: curl_frames, threshold: threshold, exclude: bad}
         with: {percentile: $percentile, block_frames: $block_frames, bad_segments: $bad_segments}

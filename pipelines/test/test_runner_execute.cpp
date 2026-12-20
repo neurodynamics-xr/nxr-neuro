@@ -16,6 +16,7 @@
 #include "check.h"
 #include "store_at.h"
 #include "nxr/io/entities.h"
+#include "nxr/io/testing/probe.h"
 #include "nxr/signal/timefilterbank.h"
 #include "nxr/io/yaml.h"
 #include "nxr/pipelines/frames.h"
@@ -206,14 +207,19 @@ steps:
     over: recording
     do:
       - {node: spectral.analytic, in: {x: recording}, with: {band: $band}, out: z}
-      - {node: operators.apply_kernel, in: {x: z, kernel: kernel}, out: j}
+      - {node: operators.apply_kernel, in: {x: z, kernel: kernel}, out: [j, fused_operator]}
       - {node: spectral.field_form, in: {x: j}, with: {form: power}, out: p}
       - {node: statistics.estimate, in: {x: p}, with: {method: sample}, out: power}
 outputs:
   power: {kind: statistic}
 )";
   const g::Definition pd = g::parse(parse_yaml(phase, "phase.yaml"), "phase.yaml", phase);
-  const auto r4 = g::run(ds, sub, pd, Json::object(), all);
+  // THE FUSED OPERATOR is apply_kernel's `operator` output, named `fused_operator` by the definitions: written under its key by the caller's store option. The band power runs
+  // above wrote theirs (the outputs' default, subject); the node writes nothing itself
+  const auto fused_rows = [&] { return nxr::io::testing::Probe(sub).rows("operator", {{"kind", nxr::io::V("fused kernel")}}).size(); };
+  const std::size_t fused_before_r4 = fused_rows();
+  CHECK(fused_before_r4 >= 1);
+  const auto r4 = g::run(ds, sub, pd, Json::object(), [&] { g::RunOptions o = all; o.store.assign("fused_operator=run"); return o; }());
   CHECK(r4.size() == 1);
   if (r4.size() == 1) {
     bad0 = bad1;   // ignore: no sample left out (the direct computation's bad span emptied)
@@ -221,6 +227,14 @@ outputs:
     CHECK(rel(read_statistic((sub.folder() / (r4[0]["stored"][0]["path"].get<std::string>()))), refa) < 1e-5);
     // (the phase current is a vector: its measure is `reduce`'s phase_current, tested with the measure pipeline; `estimate` takes a scalar)
   }
+  // the fixed kernel's fused operator was held for the run by the caller (`--store fused_operator=run`, below): nothing of it is written, and the report says why
+  if (r4.size() == 1) {
+    bool held = false;
+    for (const auto& e : r4[0]["stored"]) held = held || (e.value("output", std::string()) == "fused_operator" && e.value("stored", true) == false);
+    std::printf("  the fixed kernel's run with fused_operator=run: fused operator held %s, fused operators stored %zu (before: %zu)\n", held ? "yes" : "no", fused_rows(), fused_before_r4);
+    CHECK(held);
+  }
+  CHECK_EQ(fused_rows(), fused_before_r4);
   // the phase current's DISCRETISATION is a named option of the form (default the vertex gradient): `intrinsic_edges` binds, in preparation, the intrinsic Delaunay complex of the
   // field's stored surface, and per block gives Im(z̄_tail z_tip) on its edges back at the vertices by sharp (= the direct computation); a scalar field and a free current's three
   // components (summed) alike; the halo kept is the caller's
@@ -268,7 +282,7 @@ steps:
     over: recording
     do:
       - {node: spectral.analytic, in: {x: recording}, with: {band: [8.0, 12.0]}, out: z}
-      - {node: operators.apply_kernel, in: {x: z, kernel: kernel}, out: j}
+      - {node: operators.apply_kernel, in: {x: z, kernel: kernel}, out: [j, fused_operator]}
       - {node: spectral.form, in: {x: j}, with: {form: nx}, out: n}
       - {node: spectral.field_form, in: {x: n}, with: {form: power}, out: p}
       - {node: statistics.estimate, in: {x: p}, with: {method: sample}, out: power}

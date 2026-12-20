@@ -75,7 +75,7 @@ steps:
         with: {band: $band, shape: $shape, taps_half: $taps_half, seed: $seed}
         out:  y
       - {node: spectral.analytic_frames, in: {x: y, tiling: grid, within: bursts}, with: {band: $band, shape: $shape, frames_per_cycle: $frames_per_cycle, frames_per_tile: $frames_per_tile, origin: $origin}, out: z_frames}
-      - {node: operators.apply_kernel, in: {x: z_frames, kernel: kernel, tiles: tiles, glued: glued, pre_operator: mixing}, with: {spatial_scales: $spatial_scales, transform: $transform, modes: $modes, order: $order, tolerance: $tolerance, spatial_shape: $spatial_shape}, out: j}
+      - {node: operators.apply_kernel, in: {x: z_frames, kernel: kernel, tiles: tiles, glued: glued, pre_operator: mixing}, with: {spatial_scales: $spatial_scales, transform: $transform, modes: $modes, order: $order, tolerance: $tolerance, spatial_shape: $spatial_shape}, out: [j, fused_operator]}
       - {node: spectral.field_form, in: {x: j}, with: {form: power}, out: p}
       - {node: selection.relative, in: {x: p, baseline: baseline}, out: r}
       - {node: grid.at_level, in: {x: r}, with: {scale: $reference_scale}, out: r_ref}

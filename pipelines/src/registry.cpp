@@ -373,13 +373,13 @@ std::vector<StepSpec> build() {
                  y.origin = origin_s;
                  return Values{{"y", y}};
                }});
-  r.push_back({"operators.apply_kernel", "chunk", {"x", "kernel", "tiles", "pre_operator", "glued"}, {"tiles", "pre_operator", "glued"}, {"y"}, Json{{"spatial_scale", nullptr}, {"spatial_scales", nullptr}, {"transform", "auto"}, {"modes", 0}, {"order", 0}, {"tolerance", 0.01}, {"envelope", "temporal"}, {"spatial_shape", "mexhat"}, {"form", "none"}},
+  r.push_back({"operators.apply_kernel", "chunk", {"x", "kernel", "tiles", "pre_operator", "glued"}, {"tiles", "pre_operator", "glued"}, {"y", "operator"}, Json{{"spatial_scale", nullptr}, {"spatial_scales", nullptr}, {"transform", "auto"}, {"modes", 0}, {"order", 0}, {"tolerance", 0.01}, {"envelope", "temporal"}, {"spatial_shape", "mexhat"}, {"form", "none"}},
                "Studio adapters/nxr kernelOf (the kernel padded to every member, its from_selection's columns); nxr.io.adapter.kernel_from_rows; with `tiles`, the level's Weyl band folded into the kernel (nxr::spectral::graphfilterbank, pipelines/spatial_band.h)",
                "a linear operator from the field's first factor applied to it: x [members × time] → K x [target × time] (an imaging kernel: sensors → sources). `levels` (; instead of `level`) is ONE operator a hat level, all bound in preparation: the output is [vertex × level] (the rows of a vertex's levels consecutive, then a vertex's components: row = (vertex · levels + level) · components + component; `facts.levels` names them), the scale-space the spatial events' scale selection reads. `glued` (default false; a `form` is always glued) evaluates the band on EVERY vertex of the glued surface for a field with no form too (a free current: each component through the band, the bridge filled). `form` folds a LINEAR form of the free current into the same operator, in preparation: kernel (x y z a vertex) → its tangent part → curl_tan (or div_tan; `normal`: n·x) → the spatial band, ONE linear map before any non-linear step (D106); the output is ONE scalar a vertex (complex when x is: the analytic signal's curl; nxr vortex.Cortex.readings: div_curl(tangent(q)), then the hat of vortex_cores.hat_operator). With `tiles` the output is on EVERY vertex of the GLUED surface. With `tiles` (the target surface's "
                "tile ladder) and `level`: M x with M = (F_l ⊗ I) K, F_l the level's Weyl band on each component of the kernel's rows, bound ONCE in preparation (a linear map reads the chain "
                "before any non-linear step, D106; no graph filtering per sample). `envelope` temporal (the default: M x) | spatiotemporal. `spatial_shape` mexhat | meyer (the level IS its Weyl band: compact, the levels add up). `transform` auto, eigen, chebyshev (order 0: chosen from `tolerance`) or exact (dense modes of the mesh, ≤ 4096 vertices). "
                "`pre_operator` (optional): a linear operator on x's rows applied BEFORE the kernel (an array [M × M] over `meta.channels`, made by an earlier node: a surrogate's zero-lag mixing), COMPOSED once into the same operator (M · P, the type system's compose move; "
-               "spec docs/specs/2026-11-17-surrogates.md, section 5); x then awaits it (`awaits_operator` names what the operator is of) and the mark is cleared. The bound operator is cached across runs by its inputs' provenance",
+               "spec docs/specs/2026-11-17-surrogates.md, section 5); x then awaits it (`awaits_operator` names what the operator is of) and the mark is cleared. The bound operator is the second output, `operator` (from x's first factor to the target), made once by the preparation: the caller's store option writes it under its inputs' provenance (the outputs' default: written), and a later run finds it there instead of building it again",
                [](const Values& ins, const Json& p, const PlanContext& c) {
                  const Value &x = ins.at("x"), &k = ins.at("kernel");
                  need(k.cls == "operator", "apply_kernel: kernel must be an operator");
@@ -458,7 +458,12 @@ std::vector<StepSpec> build() {
                                                   {"ladder_levels", dictionary}, {"ladder_unit", lunit}};
                    if (!p["spatial_scales"].is_null()) { y.facts["spatial_band"]["levels"] = lvs; y.facts["levels"] = lvs; }
                  }
-                 return Values{{"y", y}};
+                 // the fused operator, the step's second output: from x's first factor to the kernel's target, made once by the preparation (never inside the loop)
+                 Value op;
+                 op.cls = "operator";
+                 op.manifolds = {x.manifolds[0], y.manifolds[0]};                     // y's first factor: the kernel's target, or its glued surface
+                 op.facts["made_by"] = "apply_kernel";
+                 return Values{{"y", y}, {"operator", op}};
                }});
   r.push_back({"magnitude", "chunk", {"x"}, {}, {"y"}, Json::object(), "compute: |x| per element, the norm over its components (the Studio's abs of a ℍ / ℂ field; nxr::spectral::power's square root)",
                "|x| per vertex per sample, the norm over the vertex's components and the complex part (a free current: no orientation assumed): pointwise, non-linear (nothing linear may follow, D106)",
@@ -765,7 +770,9 @@ std::function<double(double)> band_gain(const Json& p) {
   return tb::bandGain(shape);
 }
 struct AnalyticTaps { std::vector<float> even, odd; };
-struct KernelState { std::shared_ptr<const Eigen::MatrixXd> K; Json resolved; };
+// `made`: what the fused operator is, when this preparation BUILT it (its key, provenance, ends, name): the step's `operator` output carries it, and the runner writes it under its key by the
+// caller's store option. Empty when it was found stored (or composed from a found one): nothing to write.
+struct KernelState { std::shared_ptr<const Eigen::MatrixXd> K; Json resolved; Json made = Json(); };
 // the spatial band's choice for apply_kernel's request (eigenmodes stored or computable, else the series): null without `tiles`; one choice a level with `levels`
 Json spatial_band_choice(const Values& ins, const Json& p, const Bound& bound) {
   if (!ins.count("tiles")) return nullptr;
@@ -1164,21 +1171,28 @@ void bind_execution(std::vector<StepSpec>& r) {
     }
     c.shared[shared_key] = bound;
     {
-      // rule 32: the operator built is OFFERED to the runner, which stores it through io under its key with its provenance (found next time by `stored_operator`); no process-wide cache
-      const KernelState& ks = std::any_cast<const KernelState&>(bound);
-      nxr::pipelines::expression::MadeOperator op;
-      op.key = Json(shared_key);
-      op.matrix = ks.K;
-      op.provenance = Json{{"resolved", ks.resolved}, {"request", p}, {"kernel", nxr::io::text(k, "id")}};
-      op.name = "fused " + nxr::io::text(k, "name") + (pre ? " (pre-operator composed)" : "");
-      op.from_manifold_id = ins.at("x").manifolds[0];
-      op.to_manifold_id = ins.at("kernel").manifolds[1];
-      op.description = "the kernel with its form, spatial band and pre-operator folded into one linear operator";
-      c.bound.offer_operator(std::move(op));
+      // the operator built is the step's `operator` output (made at preparation): what it is, for the runner, which writes it under its key by the caller's store option (found next time
+      // by `stored_operator`); the node never writes and never decides writing
+      KernelState& ks = std::any_cast<KernelState&>(bound);
+      ks.made = Json{{"key", shared_key}, {"provenance", Json{{"resolved", ks.resolved}, {"request", p}, {"kernel", nxr::io::text(k, "id")}}},
+                     {"name", "fused " + nxr::io::text(k, "name") + (pre ? " (pre-operator composed)" : "")}, {"from", ins.at("x").manifolds[0]}, {"to", ins.at("kernel").manifolds[1]},
+                     {"description", "the kernel with its form, spatial band and pre-operator folded into one linear operator"}};
     }
     return bound;
   };
   ak.record = [](const std::any& st) { return std::any_cast<const KernelState&>(st).resolved; };
+  // THE FUSED OPERATOR as the step's output `operator` (rows: the target's, columns: x's first factor), made once by the preparation. Its meta says what it is (`made`: its key,
+  // provenance and ends when this run built it; absent when it was found stored). Where it is written is the caller's store option (the outputs' default: subject).
+  ak.made_at_prepare = [](const std::any& st) {
+    const KernelState& ks = std::any_cast<const KernelState&>(st);
+    nxr::expression::Array a;
+    a.rows = ks.K->rows(); a.cols = ks.K->cols();
+    a.data.resize(static_cast<std::size_t>(ks.K->size()));
+    for (Eigen::Index r = 0; r < ks.K->rows(); ++r) for (Eigen::Index c = 0; c < ks.K->cols(); ++c) a.data[static_cast<std::size_t>(r * a.cols + c)] = (*ks.K)(r, c);
+    a.meta = Json{{"operator_key", ks.resolved.value("operator_key", Json())}};
+    if (!ks.made.is_null()) a.meta["made"] = ks.made;
+    return Arrays{{"operator", std::move(a)}};
+  };
   // the spatial band's choice (eigenmodes stored or computable, else the series) enters the run's cache key, read before anything is computed or stored
   ak.resolve = [](const Values& ins, const Json& p, const Bound& bound) -> Json { return spatial_band_choice(ins, p, bound); };
   ak.chunk = [](const std::any& st, const Blocks& ins, std::int64_t keep) {

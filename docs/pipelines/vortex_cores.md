@@ -68,7 +68,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 | phase | node | in | with | out |
 |---|---|---|---|---|
 | chunks over `recording` | [`spectral.analytic_frames`](../nodes.md) | x=recording, tiling=grid, within=bursts | band=$band, shape=$shape, frames_per_cycle=$frames_per_cycle, frames_per_tile=$frames_per_tile, origin=$origin | z_frames |
-| chunks over `recording` | [`operators.apply_kernel`](../nodes.md) | x=z_frames, kernel=kernel, tiles=tiles, glued=glued | spatial_scale=$spatial_scale, transform=$transform, modes=$modes, order=$order, tolerance=$tolerance, spatial_shape=$spatial_shape, form=curl_tan | curl_frames |
+| chunks over `recording` | [`operators.apply_kernel`](../nodes.md) | x=z_frames, kernel=kernel, tiles=tiles, glued=glued | spatial_scale=$spatial_scale, transform=$transform, modes=$modes, order=$order, tolerance=$tolerance, spatial_shape=$spatial_shape, form=curl_tan | curl_frames, fused_operator |
 | chunks over `recording` | [`selection.events.cores`](../nodes.md) | x=curl_frames, threshold=threshold, exclude=bad | percentile=$percentile, block_frames=$block_frames, bad_segments=$bad_segments | cores, frame, sense, centre_vertex, centre, area, peak |
 | after | [`selection.events.tracks`](../nodes.md) | events=cores, frame=frame, sense=sense, centre=centre | link_mm=$link_mm, min_frames=$min_frames | tracks, track_first_frame, track_last_frame, track_n_frames, track_path_length, track_displacement, track_sense, core_track |
 | after | [`selection.tile_crossings`](../nodes.md) | events=cores, frame=frame, sense=sense, centre=centre, track=core_track, tiles=tiles, onset=onset, within=within, offset=offset | spatial_scale=$spatial_scale, stages=$stages | tile_crossings |

@@ -110,11 +110,6 @@ std::optional<StoredOperator> Bound::stored_operator(const io::Json& key) const 
   out.provenance = node->producer;
   return out;
 }
-void Bound::offer_operator(MadeOperator op) const {
-  if (!op.matrix) return;
-  for (const MadeOperator& have : *offered_) if (have.key == op.key) return;
-  offered_->push_back(std::move(op));
-}
 io::Json Bound::charts(const std::string& manifold_id) const {
   io::Json out = io::Json::array();
   for (const auto& c : subject_.charts(manifold_id)) {

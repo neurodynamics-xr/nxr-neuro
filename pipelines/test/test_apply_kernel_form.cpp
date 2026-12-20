@@ -48,7 +48,7 @@ std::vector<float> read_floats(const fs::path& p) {
 std::string def(const std::string& form, const std::string& shape, const std::string& extra = "") {
   return "pipeline: form_run\ninputs:\n  recording: {field: recording, each: true, where: {name: rest}}\n  kernel: {operator: inverse kernel, from: recording.manifold.0, where: {name: " + std::string(form == "fixed" ? "fixed" : "free") +
          "}}\n  tiles: {selection: ladder, manifold: kernel.to}\nsteps:\n  chunks:\n    over: recording\n    do:\n      - {node: spectral.analytic, in: {x: recording}, with: {band: [8.0, 12.0], shape: morlet}, out: z}\n"
-         "      - {node: operators.apply_kernel, in: {x: z, kernel: kernel, tiles: tiles}, with: {spatial_scale: \"index:3\", transform: exact, spatial_shape: " + shape + ", form: " + (form == "fixed" ? "none" : form) + extra + "}, out: j}\n"
+         "      - {node: operators.apply_kernel, in: {x: z, kernel: kernel, tiles: tiles}, with: {spatial_scale: \"index:3\", transform: exact, spatial_shape: " + shape + ", form: " + (form == "fixed" ? "none" : form) + extra + "}, out: [j, fused_operator]}\n"
          "      - {node: spectral.field_form, in: {x: j}, with: {form: power}, out: p}\n      - {node: statistics.estimate, in: {x: p}, with: {method: sample}, out: power}\noutputs:\n  power: {kind: statistic}\n";
 }
 }  // namespace

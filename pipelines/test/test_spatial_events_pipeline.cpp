@@ -208,7 +208,7 @@ int main() {
            "  tiling: {selection: spans, manifold: recording.time, where: {name: \"{recording} time grid frames 8-12 Hz 36 per cycle\"}}\n  bursts: {selection: spans, manifold: recording.time, where: {name: window}}\n"
            "  bad: {selection: spans, manifold: recording.time, where: {name: \"{recording}_bad_segments\"}, required: false}\n  baseline: {statistic: mean, where: {name: spatial_baseline.baseline.rest}}\n"
            "steps:\n  chunks:\n    over: recording\n    do:\n      - {node: spectral.analytic_frames, in: {x: recording, tiling: tiling, within: bursts}, with: {band: [8.0, 12.0], frames_per_cycle: 36}, out: zf}\n"
-           "      - {node: operators.apply_kernel, in: {x: zf, kernel: kernel, tiles: tiles, glued: glued}, with: {spatial_scales: [\"index:2\", \"index:3\"], transform: exact" + extra + "}, out: j}\n      - {node: spectral.field_form, in: {x: j}, with: {form: power}, out: p}\n" + x_step +
+           "      - {node: operators.apply_kernel, in: {x: zf, kernel: kernel, tiles: tiles, glued: glued}, with: {spatial_scales: [\"index:2\", \"index:3\"], transform: exact" + extra + "}, out: [j, fused_operator]}\n      - {node: spectral.field_form, in: {x: j}, with: {form: power}, out: p}\n" + x_step +
            "      - {node: grid.at_level, in: {x: r}, with: {scale: \"index:2\"}, out: r2}\n      - {node: grid.at_level, in: {x: r}, with: {scale: \"index:3\"}, out: r3}\n"
            "      - {node: statistics.estimate, in: {x: r2, exclude: bad}, with: {method: sample, bad_segments: exclude}, out: rel2}\n      - {node: statistics.estimate, in: {x: r3, exclude: bad}, with: {method: sample, bad_segments: exclude}, out: rel3}\noutputs:\n  rel2: {kind: statistic}\n  rel3: {kind: statistic}\n";
   };

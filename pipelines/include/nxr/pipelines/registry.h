@@ -98,6 +98,9 @@ struct StepSpec {
   std::function<std::any(const std::any& state)> start;
   std::function<void(const std::any& state, std::any& acc, const Blocks& ins, const Place& place)> fold;
   std::function<Arrays(const std::any& state, std::any& acc)> finish;
+  /** a chunk step's outputs that are constants of its inputs (its fused operator), made by its preparation: arrays by output port, never streamed. Where they are written is the
+   *  caller's store option, never the step's. Null: none. */
+  std::function<Arrays(const std::any& state)> made_at_prepare;
   /** a setup or after step: once, on arrays */
   std::function<Arrays(const std::any& state, const Arrays& ins, ExecContext& ctx)> run;
   /** the node's declared time behaviour and precision (see NodeTraits); set where the node is registered */

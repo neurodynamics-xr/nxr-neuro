@@ -284,7 +284,9 @@ Checked check(const Expression& g, const Types& inputs, const Json& params, cons
       if (t == n.planned.out.end()) fail("its plan gives no type for output '" + port + "'");
       PortType ot = t->second;
       ot.nonlinear = ot.nonlinear || any_nonlinear;
-      if (spec.kind == Kind::chunk && !ot.streamed() && !ot.per_block()) fail("output '" + port + "' of a chunk node must be streamed (axis samples or frames) or made once per block (on a line the node makes)");
+      // a chunk node's output that is a constant of its inputs (its fused operator) is made once by its preparation (`made_at_prepare`), never in the loop
+      if (spec.kind == Kind::chunk && !ot.streamed() && !ot.per_block() && !(spec.made_at_prepare && ot.cls == PortClass::operator_))
+        fail("output '" + port + "' of a chunk node must be streamed (axis samples or frames), made once per block (on a line the node makes), or an operator made once by its preparation");
       if (spec.kind != Kind::chunk && ot.per_block()) fail("output '" + port + "' of " + std::string(to_string(spec.kind)) + " node is an array; only a chunk node makes a value once per block");
       if (spec.kind != Kind::chunk && ot.streamed()) fail("output '" + port + "' of " + std::string(to_string(spec.kind)) + " node is an array, not a stream");
       const std::string& name = u.out[i];

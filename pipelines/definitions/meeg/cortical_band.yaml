@@ -53,8 +53,8 @@ steps:
   chunks:
     over: recording
     do:
-      - {node: operators.apply_kernel, in: {x: z, kernel: kernel, tiles: grid, glued: glued}, with: {spatial_scale: $spatial_scale, transform: $transform, modes: $modes, order: $order, tolerance: $tolerance, spatial_shape: $spatial_shape, envelope: $envelope, form: $form}, out: sources, when: $spatial_scale}
-      - {node: operators.apply_kernel, in: {x: z, kernel: kernel, glued: glued}, with: {transform: $transform, modes: $modes, order: $order, tolerance: $tolerance, spatial_shape: $spatial_shape, envelope: $envelope, form: $form}, out: sources, when: "!$spatial_scale"}
+      - {node: operators.apply_kernel, in: {x: z, kernel: kernel, tiles: grid, glued: glued}, with: {spatial_scale: $spatial_scale, transform: $transform, modes: $modes, order: $order, tolerance: $tolerance, spatial_shape: $spatial_shape, envelope: $envelope, form: $form}, out: [sources, fused_operator], when: $spatial_scale}
+      - {node: operators.apply_kernel, in: {x: z, kernel: kernel, glued: glued}, with: {transform: $transform, modes: $modes, order: $order, tolerance: $tolerance, spatial_shape: $spatial_shape, envelope: $envelope, form: $form}, out: [sources, fused_operator], when: "!$spatial_scale"}
 
 outputs:
   sources: {kind: field, kind_name: source estimate, name: "{recording} x {kernel} bands", on: kernel.to, derived_from: recording, by_operator: kernel}

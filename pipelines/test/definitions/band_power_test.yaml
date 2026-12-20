@@ -29,7 +29,7 @@ steps:
         out:  x_band
       - node: operators.apply_kernel
         in:   {x: x_band, kernel: kernel}
-        out:  sources
+        out:  [sources, fused_operator]
       - node: spectral.field_form
         in:   {x: sources}
         with: {form: power}

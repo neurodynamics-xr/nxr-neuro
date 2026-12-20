@@ -165,7 +165,7 @@ steps:
     over: recording
     do:
       - {node: spectral.analytic, in: {x: recording}, with: {band: [8.0, 12.0]}, out: z}
-      - {node: operators.apply_kernel, in: {x: z, kernel: kernel}, out: j}
+      - {node: operators.apply_kernel, in: {x: z, kernel: kernel}, out: [j, fused_operator]}
       - {node: spectral.phase_split, in: {x: j, package: package}, with: {one_form: phase_gradient}, out: [potential, stream, propagation, lag, timing, rotation, misfit]}
       - {node: statistics.estimate, in: {x: lag}, with: {method: sample}, out: e_lag}
       - {node: statistics.estimate, in: {x: timing}, with: {method: sample}, out: e_timing}

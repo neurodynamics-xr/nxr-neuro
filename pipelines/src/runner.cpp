@@ -218,6 +218,13 @@ nxr::expression::Expression graph_of(const Definition& d, const Json& params, co
     for (const auto& [k, v] : use.with.items()) u.with[k] = with_value(v, params);
     u.out = use.outs;
     for (const auto& o : use.outs) defined.insert(o);
+    if (st.made_at_prepare) {                                               // a step's outputs made by its preparation (a fused operator): handed back, so the store option can write them
+      std::vector<std::string> used;
+      const std::vector<std::string> only = st.outputs_for ? st.outputs_for(u.with) : std::vector<std::string>();
+      for (const auto& o : st.outputs) if (!st.outputs_for || std::find(only.begin(), only.end(), o) != only.end()) used.push_back(o);
+      for (std::size_t i = 1; i < used.size() && i < use.outs.size(); ++i)   // the first output is the streamed one
+        if (std::find(g.outputs.begin(), g.outputs.end(), use.outs[i]) == g.outputs.end()) g.outputs.push_back(use.outs[i]);
+    }
     (use.section == "before" ? g.before : use.section == "after" ? g.after : g.chunks).push_back(std::move(u));
   }
   return g;
@@ -1755,11 +1762,24 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
         if (const auto to = operator_matched_to(P, name)) match_operator_channels_by_name(sub, constants[name], text(*P.found.at(name).row, "from_manifold_id"), *to);   // `match: by_name`
       }
   }
-  // THE STEPS FOUND BY THEIR KEY (issue #279): a node whose outputs are constants of its inputs (NodeSpec::stored_by_key: spectral.source_mode_operator's mode operator, kernel columns and
+  // THE STEPS FOUND BY THEIR KEY (issue #279): a step whose outputs are constants of its inputs (`keyed_step` below: spectral.source_mode_operator's mode operator, kernel columns and
   // serving operator) is keyed on what it reads: a found input by its row's id and what is handed of it (a match by name included), a value made in `before` by the step that made it, its
   // parameters and its own inputs. When every part is stored under the key, the parts are handed as constants in place of the node, and the steps only it read are dropped: nothing is
-  // composed again. Otherwise the node runs and its parts are offered to be stored under the key (`Bound::offer_operator`, the route of meeg.apply_kernel's fused operator), in this run's
-  // one unit. The node stays a pure function of arrays: only the runner reads and stores.
+  // composed again. Otherwise the node runs and its parts are written under the key by the caller's store option, in this run's one unit. The node stays a pure function of arrays: only the runner reads and stores.
+  // WHICH STEPS ARE FOUND BY THEIR KEY: the runner's rule, from the steps' types and the names the definition gives their outputs (no node decides it): a step made once a run
+  // (`before`) that is a linear map of a found operator, whose every output is an operator, and one of whose outputs the definition gives back (`outputs:`) or the caller names in
+  // the store option. Its parts are then written together under its key by the caller's store option (below), and a later run finds them.
+  auto keyed_step = [&](const nxr::expression::CheckedNode& n) {
+    if (!n.spec->linear_map || n.out.empty()) return false;
+    bool reads_found_operator = false, named = false;
+    for (const auto& [port, v] : n.in) reads_found_operator = reads_found_operator || (P.found.count(v) && P.values.count(v) && P.values.at(v).cls == "operator");
+    for (const auto& [port, v] : n.out) {
+      const auto t = n.planned.out.find(port);
+      if (t == n.planned.out.end() || t->second.cls != nxr::expression::PortClass::operator_) return false;
+      named = named || d.outputs.contains(v) || opt.store.by_name.count(v);
+    }
+    return reads_found_operator && named;
+  };
   std::vector<std::size_t> step_of(checked.nodes.size());                  // a checked node -> its step (P.steps), the same until steps are dropped
   for (std::size_t i = 0; i < step_of.size(); ++i) step_of[i] = i;
   struct KeyedUse { std::size_t node; Json key; };
@@ -1791,7 +1811,7 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
     std::map<std::string, nxr::expression::Array> found_parts;
     for (std::size_t k = 0; k < g.before.size(); ++k) {
       const nxr::expression::CheckedNode& n = checked.nodes[k];
-      if (n.spec->stored_by_key.empty()) continue;
+      if (!keyed_step(n)) continue;
       Json in = Json::object();
       for (const auto& [port, v] : n.in) in[port] = key_of(v);
       const Json key = Json{{"pipeline", n.spec->name}, {"params", n.params}, {"in", in}};   // `pipeline`: the field io's lookup filters on (the node's name)
@@ -1971,33 +1991,68 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
     facts = Json{{"span", span_json}, {"projectors", projection_json}, {"chunks_read", Json::array()}, {"samples_read", 0}};
   }
   nxr::expression::Arrays data = ex->finish();                                  // not const: a declared measurement's values are released once stored (they are copied into the unit)
-  // the parts of a step stored by its key (above): offered to be stored together under the key, in this run's unit (stored with the offered operators below)
+  // THE OPERATORS THIS RUN COMPOSED ONCE, to be written under their key by the caller's store option: the parts of a step found by its key (above), and the operators a loop step
+  // made at its preparation (apply_kernel's fused operator: its `operator` output, whose meta says what it is when this run built it)
+  struct ComposedOperator {
+    Json key, provenance;
+    std::string name, kind, from_manifold_id, to_manifold_id, description, named;   // named: the name the definition gives it, by which the store option decides
+    std::int64_t rows = 0, cols = 0;
+    std::vector<double> values;                                            // row-major
+  };
+  std::vector<ComposedOperator> composed;
   for (const KeyedUse& ku : keyed_to_store) {
     const nxr::expression::CheckedNode& n = checked.nodes[ku.node];
     std::string from, to;                                                  // the operator's ends: those of the first found operator it reads (a kernel: its channels to its cortex)
     for (const auto& [port, v] : n.in)
       if (from.empty() && P.found.count(v) && P.values.count(v) && P.values.at(v).cls == "operator" && P.values.at(v).manifolds.size() >= 2) { from = P.values.at(v).manifolds.front(); to = P.values.at(v).manifolds.back(); }
     if (from.empty()) { say(Json{{"stage", "store"}, {"node", n.spec->name}, {"not_stored", "it reads no found operator whose ends its parts could record"}}); continue; }
+    std::string keyed_kind = "composed";                                   // the kind the definition declares for a part it gives back (`operator_kind`)
+    for (const auto& [port, v] : n.out)
+      if (d.outputs.contains(v) && d.outputs[v].contains("operator_kind")) { keyed_kind = d.outputs[v]["operator_kind"].get<std::string>(); break; }
     for (const auto& [port, v] : n.out) {
       if (!data.count(v)) continue;
       const nxr::expression::Array& a = data.at(v);
       const std::vector<double> values = a.values();
       if (a.comps != 1 || static_cast<std::int64_t>(values.size()) != a.rows * a.cols) { say(Json{{"stage", "store"}, {"node", n.spec->name}, {"part", port}, {"not_stored", "not a real matrix [rows x cols]"}}); continue; }
-      auto matrix = std::make_shared<Eigen::MatrixXd>(a.rows, a.cols);
-      for (std::int64_t r = 0; r < a.rows; ++r) for (std::int64_t c = 0; c < a.cols; ++c) (*matrix)(r, c) = values[static_cast<std::size_t>(r * a.cols + c)];
       Json meta = Json::object();
       for (const auto& [k, mv] : a.meta.items()) if (!mv.is_binary()) meta[k] = mv;
-      MadeOperator op;
+      ComposedOperator op;
       op.key = ku.key;
       op.key["part"] = port;
-      op.matrix = std::move(matrix);
+      op.rows = a.rows; op.cols = a.cols;
+      op.values = std::move(values);
       op.provenance = Json{{"node", n.spec->name}, {"part", port}, {"params", n.params}, {"meta", meta}};
       op.name = n.spec->name + " " + port;
-      op.kind = n.spec->stored_by_key;
+      op.kind = keyed_kind;
       op.from_manifold_id = from; op.to_manifold_id = to;
       op.description = std::string("the ") + port + " part of " + n.spec->name + ", stored with its other parts under one key and found by a later run instead of composed again";
       op.named = v;
-      bound.offer_operator(std::move(op));
+      composed.push_back(std::move(op));
+    }
+  }
+  for (std::size_t i = 0; i < checked.nodes.size(); ++i) {                 // the operators a loop step made at its preparation, built by this run (found ones carry no `made`)
+    const nxr::expression::CheckedNode& n = checked.nodes[i];
+    if (!n.spec->made_at_prepare) continue;
+    for (const auto& [port, v] : n.out) {
+      const auto t = n.planned.out.find(port);
+      if (t == n.planned.out.end() || t->second.cls != nxr::expression::PortClass::operator_ || !data.count(v)) continue;
+      nxr::expression::Array& a = data.at(v);
+      const Json made = a.meta.value("made", Json());
+      if (!made.is_object()) continue;
+      bool seen = false;                                                   // two uses of one operator (the same key): written once
+      for (const ComposedOperator& c : composed) seen = seen || c.key == made["key"];
+      if (seen) continue;
+      ComposedOperator op;
+      op.key = made["key"];
+      op.provenance = made.value("provenance", Json::object());
+      op.name = made.value("name", std::string());
+      op.kind = "fused kernel";
+      op.from_manifold_id = made.value("from", std::string()); op.to_manifold_id = made.value("to", std::string());
+      op.description = made.value("description", std::string());
+      op.named = v;
+      op.rows = a.rows; op.cols = a.cols;
+      op.values = a.values();
+      composed.push_back(std::move(op));
     }
   }
   // what each step's preparation resolved (a degree chosen from a tolerance …): reported by the step (`record`), generic, into the provenance below
@@ -2193,18 +2248,18 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
       throw nxr::io::Error(nxr::io::code::invalid_argument, "outputs." + o + ": a record it is stored from is incomplete (" + e.what() + ")");
     }
   }
-  // THE OPERATORS A NODE BUILT (the fused operator of a chain): stored through io as operators with their provenance, under the key they were found by, in this unit; the next run finds them
-  // (`Bound::stored_operator`) instead of rebuilding them. One already stored under the key is left as it is.
-  // A KEY-STORED STEP'S PARTS ARE ORDINARY OBJECTS OF THE RUN: written or held by the caller's store option under the names the definition gives them (the outputs' default, subject: today's
-  // writing), all of one key or none (a step is found when every part is): one part held for the run holds its key's other parts too, said with the reason
+  // THE OPERATORS THIS RUN COMPOSED ONCE (a fused kernel, a key-found step's parts): written through io as operators with their provenance, under their key, in this unit, when the
+  // caller's store option writes them (by the names the definition gives them; the outputs' default, subject: today's writing); the next run finds them instead of composing them
+  // again. One already stored under the key is left as it is. A key's parts are written all or none (a step is found when every part is): one part held for the run holds its
+  // key's other parts too, said with the reason
   std::map<std::string, std::string> held_key;                            // a key's text -> the part whose option holds it
-  for (const MadeOperator& op : bound.offered_operators()) {
+  for (const ComposedOperator& op : composed) {
     if (op.named.empty() || opt.store.for_output(op.named).stored()) continue;
     Json key = op.key;
     if (key.is_object()) key.erase("part");
     held_key.emplace(key.dump(), op.named);
   }
-  for (const MadeOperator& op : bound.offered_operators()) {
+  for (ComposedOperator& op : composed) {
     Json key = op.key;
     if (key.is_object()) key.erase("part");
     if (const auto h = held_key.find(key.dump()); h != held_key.end()) {
@@ -2223,9 +2278,8 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
     oo.producer = op.provenance.is_object() ? op.provenance : Json::object();
     oo.producer["pipeline"] = d.name;
     oo.cache_key = op.key;
-    oo.data.shape = {op.matrix->rows(), op.matrix->cols()};
-    oo.data.f64.resize(static_cast<std::size_t>(op.matrix->size()));
-    for (Eigen::Index r = 0; r < op.matrix->rows(); ++r) for (Eigen::Index c = 0; c < op.matrix->cols(); ++c) oo.data.f64[static_cast<std::size_t>(r * op.matrix->cols() + c)] = (*op.matrix)(r, c);
+    oo.data.shape = {op.rows, op.cols};
+    oo.data.f64 = std::move(op.values);
     unit.operator_(oo);
     stored.push_back(Json{{"output", oo.name}, {"kind", "operator"}, {"stored", true}, {"cache_key", op.key}});
   }

@@ -121,6 +121,13 @@ Execution::Execution(const Checked& checked, const Arrays& constants, const Disp
     dispatch(*n.spec, p, ctx_);
     prepared_[i] = std::move(p.made);
     if (n.uses_step()) { NodeCall s = NodeCall::start(prepared_[i]); dispatch(*n.spec, s, ctx_); states_[i] = std::move(s.made); }
+    // the node's outputs that are constants of its inputs (its fused operator): made once by its preparation, into the data under the names its use gives them
+    NodeCall m = NodeCall::made_at_prepare(prepared_[i]);
+    dispatch(*n.spec, m, ctx_);
+    for (auto& [port, a] : m.made_arrays) {
+      const auto o = n.out.find(port);
+      if (o != n.out.end()) data_[o->second] = std::move(a);              // a port the use does not name is not kept
+    }
   }
 }
 
@@ -195,6 +202,7 @@ Blocks Execution::block(const Blocks& in, const Place& at) {
       auto b = made.find(port);
       if (b == made.end()) {
         if (n.spec->kind == Kind::accumulate) continue;
+        if (n.spec->made_at_prepare && data_.count(name)) continue;        // an output made once by the preparation (a fused operator): not a block
         refuse(n.label + ": made no block for output '" + port + "'");
       }
       s[name] = std::move(b->second);

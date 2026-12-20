@@ -116,12 +116,16 @@ Signature s_apply_kernel() {
       .in("pre_operator", any_port().optional().because("A linear operator on x's rows made by an earlier node (a surrogate's zero-lag mixing), composed into the kernel's operator."))
       .in("glued", any_port().optional().because("The glued surface (made by `glue`) the field is made on and restored from."))
       .out("y", like("x").on({B, R, TF}))
+      .out("operator", make_of(PortClass::operator_).on({A}).onto({B}))   // the fused operator, made once by the preparation: from x's first factor to the kernel's target
       .refine([](Unified& u, const Json& p) {
         const PortType& x = u.type("x");
         const PortType& k = u.type("kernel");
         PortType& y = u.out.at("y");
         const std::string form = p.value("form", std::string("none"));
-        if (u.has("glued") || form != "none") y.domain.factors[0] = derived("glued", y.domain.factors[0]);   // the glued surface is an input; a form is taken on it
+        if (u.has("glued") || form != "none") {                         // the glued surface is an input; a form is taken on it
+          y.domain.factors[0] = derived("glued", y.domain.factors[0]);
+          if (u.out.count("operator") && !u.out.at("operator").target.factors.empty()) u.out.at("operator").target.factors[0] = y.domain.factors[0];
+        }
         y.res.ladder.clear(); y.res.levels.clear(); y.res.spatial_shape.clear();
         if (u.has("tiles")) {
           const PortType& t = u.in.at("tiles");

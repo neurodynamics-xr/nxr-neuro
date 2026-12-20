@@ -142,6 +142,7 @@ ng::NodeSpec node_of(const StepSpec& st, const std::shared_ptr<Binding>& binding
   if (s->kind == "chunk") {
     n.chunk = [s](const std::any& state, const Blocks& in, std::int64_t keep, const Place& at) { return s->chunk_at ? s->chunk_at(state, in, keep, at) : s->chunk(state, in, keep); };
     if (s->frame_place) n.frame_place = [s](const std::any& state, const Place& samples) { return s->frame_place(state, samples); };
+    if (s->made_at_prepare) n.made_at_prepare = [s](const std::any& state) { return s->made_at_prepare(state); };
   } else if (s->kind == "accumulate") {
     n.start = [s](const std::any& state) { return s->start(state); };
     n.step = [s](const std::any& state, std::any acc, const Blocks& in, std::int64_t, const Place& at) {

@@ -107,11 +107,6 @@ struct NodeSpec {
   /** the node applies the channels' projectors the CALLER chose to a stored chunk FFT it reads (the runner hands them with it, `meta.projectors`, and keys the result on them): a projector
    *  is a linear map of the channels, so on the coefficients, bin by bin, it equals applying it before the transform. Preparation only: no port, no type. */
   bool applies_projectors = false;
-  /** the node's outputs are constants of its inputs (a composition made once a run, as a kernel written in a cortex's eigenmode coordinates): the runner keys a use on what it reads
-   *  (found inputs by their ids and the values handed, made values by the steps that made them with their parameters), STORES its outputs together under that key as operators of
-   *  this kind (one part an output), and on a later run that finds every part hands them in place of running the node and the steps only it read. Empty: not stored. The node
-   *  itself stays a pure function of arrays; preparation only: no port, no type. */
-  std::string stored_by_key;
   std::string matches, description;       // the reference it is held equal to; one sentence
 
   /** PLAN: the arrows, on types only. `in` holds the types of the inputs that are present; `params` every parameter resolved. Refuses with refuse("...") naming the port and the reason. */
@@ -130,6 +125,9 @@ struct NodeSpec {
   std::function<Arrays(const std::any& prepared, std::any state)> finish;
   /** array: arrays in, arrays out */
   std::function<Arrays(const std::any& prepared, const Arrays& in)> run;
+  /** a LOOP node's outputs that are constants of its inputs (its fused operator, composed once by its preparation): arrays by output port, put in the run's data once, after
+   *  preparation, for the `after` nodes and the outputs; never streamed. Null: none. Where such an output is written is the caller's store option, never the node's. */
+  std::function<Arrays(const std::any& prepared)> made_at_prepare;
   /** a RETIMING chunk node (the frame tiling): where a block's own columns fall as frames; its outputs carry axis `frames` */
   std::function<FramePlace(const std::any& prepared, const Place& samples)> frame_place;
   /** what preparation resolved that the parameters leave open: into the provenance */

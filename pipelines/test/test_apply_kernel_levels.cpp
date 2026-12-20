@@ -47,7 +47,7 @@ std::vector<float> read_floats(const fs::path& p) {
 std::string def(const std::string& form, const std::string& levels, bool glued, const std::vector<int>& read) {
   std::string t = "pipeline: levels_run\ninputs:\n  recording: {field: recording, each: true, where: {name: rest}}\n  kernel: {operator: inverse kernel, from: recording.manifold.0, where: {name: free}}\n"
                   "  tiles: {selection: ladder, manifold: kernel.to}\n" + std::string(glued ? "  glued: {manifold: surface, where: {name: cortex_glued}}\n" : "") + "steps:\n  chunks:\n    over: recording\n    do:\n      - {node: spectral.analytic, in: {x: recording}, with: {band: [8.0, 12.0], shape: morlet}, out: z}\n"
-                  "      - {node: operators.apply_kernel, in: {x: z, kernel: kernel, tiles: tiles" + std::string(glued ? ", glued: glued" : "") + "}, with: {" + levels + ", transform: exact, spatial_shape: mexhat, form: " + form + "}, out: j}\n"
+                  "      - {node: operators.apply_kernel, in: {x: z, kernel: kernel, tiles: tiles" + std::string(glued ? ", glued: glued" : "") + "}, with: {" + levels + ", transform: exact, spatial_shape: mexhat, form: " + form + "}, out: [j, fused_operator]}\n"
                   "      - {node: spectral.field_form, in: {x: j}, with: {form: power}, out: p}\n";
   std::string outs = "outputs:\n";
   for (const int l : read) {
@@ -227,7 +227,7 @@ int main() {
   { std::string t = def("none", "spatial_scale: \"index:3\"", true, {});
     t.replace(t.find("transform: exact"), 16, "transform: exact");
     CHECK(refused("pipeline: x\ninputs:\n  recording: {field: recording, each: true, where: {name: rest}}\n  kernel: {operator: inverse kernel, from: recording.manifold.0, where: {name: free}}\n  glued: {manifold: surface, where: {name: cortex_glued}}\nsteps:\n  chunks:\n    over: recording\n    do:\n"
-                  "      - {node: spectral.analytic, in: {x: recording}, with: {band: [8.0, 12.0]}, out: z}\n      - {node: operators.apply_kernel, in: {x: z, kernel: kernel, glued: glued}, with: {transform: exact}, out: j}\n      - {node: spectral.field_form, in: {x: j}, with: {form: power}, out: p}\n"
+                  "      - {node: spectral.analytic, in: {x: recording}, with: {band: [8.0, 12.0]}, out: z}\n      - {node: operators.apply_kernel, in: {x: z, kernel: kernel, glued: glued}, with: {transform: exact}, out: [j, fused_operator]}\n      - {node: spectral.field_form, in: {x: j}, with: {form: power}, out: p}\n"
                   "      - {node: statistics.estimate, in: {x: p}, with: {method: sample}, out: power}\noutputs:\n  power: {kind: statistic}\n").find("needs `tiles`") != std::string::npos); }
   return nxrtest::finish("test_apply_kernel_levels") || g_failures ? 1 : 0;
 }

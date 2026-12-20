@@ -154,6 +154,34 @@ int main() {
                         {"columns", "channels"}, {"atoms", "atoms"}, {"bands", "bands"}, {"pairs", "atom_band_pairs"}, {"atom_bands", "atom_bands"},
                         {"overlap_samples", 128}, {"transform_samples", 512}, {"frequency_span", Json::array({0.0, 60.0})}, {"frequency_normalisation", "none"},
                         {"time_cells", true}, {"time_grid", "rest tiles"}, {"time_atoms", "rest whole cells"}, {"time_atom_bands", "rest cells"}, {"patterns", 50}, {"name", "sf"}};
+  // THE PARTS HELD (the caller's store option): a run that holds everything for the run (`--store-default run`) composes the mode operator's parts and writes none of them, each
+  // reported with the option that held it; the run below then writes them (it is not a hit: nothing of this one was written)
+  auto stored_parts_of = [&](const char* node) {
+    std::size_t n = 0;
+    for (const auto& r : probe.rows("operator", {{"kind", V("mode_analysis")}})) {
+      const Json pj = Json::parse(opt_text(r, "producer_json").value_or("{}"), nullptr, false);
+      n += pj.is_object() && pj.value("cache", Json::object()).value("pipeline", std::string()) == node;
+    }
+    return n;
+  };
+  {
+    Json held_run = run;
+    held_run["name"] = "sf_held";
+    nxr::pipelines::expression::RunOptions o;
+    o.chunks = "all";
+    o.store.assign("default=run");
+    std::vector<Json> held;
+    std::string held_why;
+    try { held = nxr::pipelines::expression::run(ds, sub, nxr::pipelines::expression::load("source_flow"), held_run, o); } catch (const std::exception& x) { held_why = x.what(); }
+    std::size_t parts_held = 0;
+    if (!held.empty())
+      for (const auto& e : held.front().value("stored", Json::array()))
+        parts_held += e.value("kind", std::string()) == "operator" && e.value("stored", true) == false && e.value("why", std::string()).find("store option") != std::string::npos;
+    std::printf("  a run holding everything for the run: %zu mode-operator parts held, %zu written  %s\n", parts_held, stored_parts_of("spectral.source_mode_operator"), held_why.substr(0, 300).c_str());
+    CHECK(held_why.empty());
+    CHECK_EQ(parts_held, std::size_t(6));
+    CHECK_EQ(stored_parts_of("spectral.source_mode_operator"), std::size_t(0));
+  }
   std::string why;
   std::vector<Json> first;
   try { first = nxrtest::run_definition(ds, sub, "source_flow", run); CHECK(!first.empty()); } catch (const std::exception& x) { why = x.what(); }
