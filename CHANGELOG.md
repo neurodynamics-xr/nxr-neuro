@@ -3,6 +3,8 @@
 ## Unreleased (0.5.26 to 0.5.39)
 
 ### Added
+- SURFACE_NONCROSSING'S GAP BETWEEN THE SURFACES ONLY (L-M29, #409): the make `surface_noncrossing` (node `geometry.surface_noncrossing`) takes `gap_within_surface` (default true, as
+  before), passed to the repair's flow. The definition `anatomy/surface_fit` states it false (`repair_gap_within_surface`), with its reason.
 - THE REPAIR'S GAP BETWEEN THE SURFACES ONLY (L-M29): `repair_white_pial` takes `gap_within_surface` (default true, as before: every pair keeps the gap, within the white, within the pial and
   between them; false: the gap is kept between the white and the pial only, a pair within one surface still never crossing and keeping `least`). The barrier's `Options::surface` (a label a
   vertex) carries it. With a gap near the mesh's edge length (the reconstruction app's 0.5 mm on surfaces of about 0.6 mm edges) the pairs within one surface hold most vertices short of their

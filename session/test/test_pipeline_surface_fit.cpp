@@ -5,7 +5,8 @@
 //      near the truth (mean distance to it), the facing gaps are stored on the pials, the time of the run is printed;
 //   2. run again: every node found by its derivation (L-C07, L-M36, L-M29, L-ME22), nothing computed;
 //   3. refused before anything runs: a parameter the definition lacks; no length unit for surfaces whose frame states none; a strategy the regrowth does not know;
-//   4. a stored derived surface answers `positions` (the made one's, from where the store keeps them) and the session's `thickness` reads the stored fits of the white and the pial (#418).
+//   4. a stored derived surface answers `positions` (the made one's, from where the store keeps them) and the session's `thickness` reads the stored fits of the white and the pial (#418);
+//   5. surface_noncrossing's `gap_within_surface` is a stated option (true and false are two derivations) and a non-boolean is refused (#409).
 #include <unistd.h>
 
 #include <chrono>
@@ -245,6 +246,18 @@ int main() {
     const auto op = session.run("thickness", {{"white", first.outputs.at("white_left_fit")->id()}, {"pial", first.outputs.at("pial_left_fit")->id()}, {"cap", 8.0}});
     if (!op.applied()) std::printf("  refused: %s\n", op.result.c_str());
     CHECK(op.applied());
+    // 5. surface_noncrossing's `gap_within_surface` (#409): the definition states false (the gap between the white and the pial only); true keeps it within each surface
+    //    too. Each is a stated option of the make (another value, another derivation), both leave no face crossing, and a value that is not true or false is refused.
+    const Json pair{{"white", first.outputs.at("white_left_fit")->id()}, {"pial", first.outputs.at("pial_left_fit")->id()}, {"method", "repair"}, {"gap", 0.01}};
+    Json within = pair, between = pair, wrong = pair;
+    within["gap_within_surface"] = true;
+    between["gap_within_surface"] = false;
+    wrong["gap_within_surface"] = 1;
+    const auto kept = session.run("surface_noncrossing", within), apart = session.run("surface_noncrossing", between), refusal = session.run("surface_noncrossing", wrong);
+    if (!kept.applied()) std::printf("  refused: %s\n", kept.result.c_str());
+    if (!apart.applied()) std::printf("  refused: %s\n", apart.result.c_str());
+    CHECK(kept.applied() && apart.applied() && kept.arguments["made"]["white"] != apart.arguments["made"]["white"]);
+    CHECK(!refusal.applied() && refusal.result.find("true or false") != std::string::npos);
   }
   auto refused = [](auto&& f) { try { f(); } catch (const std::exception& e) { std::printf("  refused: %s\n", e.what()); return true; } return false; };
   Json bad = given;
