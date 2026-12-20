@@ -159,6 +159,24 @@ void signed_distance_grid_of_a_sphere() {
 
 }  // namespace
 
+// #362: where the angle-weighted normal vanishes the closest point still has a unit normal, so a repair's move along it moves the vertex
+void closest_normal_never_zero() {
+  // a face with no area (three points on the x axis) whose segment reaches past its neighbour: the point above x = 3 is nearest to it alone
+  const std::vector<double> V{0, 0, 0, 2, 0, 0, 4, 0, 0, 1, -1, 0};
+  const std::vector<std::int32_t> F{0, 1, 2, 0, 3, 1};
+  const auto c = sm::closestPoints(V, F, {3, 0.5, 0.3});
+  CHECK_EQ(c.face[0], 0);
+  const double l = std::sqrt(c.normal[0] * c.normal[0] + c.normal[1] * c.normal[1] + c.normal[2] * c.normal[2]);
+  CHECK(std::abs(l - 1) < 1e-12);
+  CHECK(std::abs(std::abs(c.normal[2]) - 1) < 1e-12);   // its neighbour's normal, the only face with an area that shares its corners
+  // a fin folded back: one triangle twice with opposite orientations; their normals cancel at every interior point
+  const std::vector<double> W{0, 0, 0, 1, 0, 0, 0, 1, 0};
+  const std::vector<std::int32_t> G{0, 1, 2, 0, 2, 1};
+  const auto d = sm::closestPoints(W, G, {0.2, 0.2, 0.5});
+  const double m = std::sqrt(d.normal[0] * d.normal[0] + d.normal[1] * d.normal[1] + d.normal[2] * d.normal[2]);
+  CHECK(std::abs(m - 1) < 1e-12);
+}
+
 int main() {
   signed_distance_grid_of_a_sphere();
   closest_point_on_a_sphere();
@@ -172,5 +190,6 @@ int main() {
   pushed_in_vertex();
   white_inside_pial();
   outside_at_a_vertex_weighs_angles();
+  closest_normal_never_zero();
   return nxrtest::finish("test_surface_measures");
 }

@@ -18,7 +18,8 @@ double segmentDistanceSquared(const std::array<double, 3>& p1, const std::array<
 
 /** for each query point: the distance to the surface, the closest point [3], its face, and the surface's unit normal there (the angle-weighted
  *  pseudo-normal, whose side is exact on a closed surface: a face's own inside it, the two faces' mean on an edge, at a vertex its faces each
- *  weighted by its angle there) */
+ *  weighted by its angle there). Where that vanishes (normals that cancel, a face with no area), the closest face's unit normal, or when that face
+ *  has no area, the mean of the unit normals of the faces sharing a vertex with it; zero only when all of those have no area. */
 struct Closest {
   std::vector<double> distance;
   std::vector<double> point;

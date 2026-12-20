@@ -270,7 +270,25 @@ Closest closestPoints(const std::vector<double>& P, const std::vector<std::int32
       }
       normal = add(normal, scale(faceNormal(P, F, f), weight));
     }
-    const double l = norm(normal);
+    double l = norm(normal);
+    // WHEN THE PSEUDO-NORMAL VANISHES (the angle-weighted normals cancel, as on a fin folded back onto itself, or the closest face has no area): the
+    // closest face's own normal; when that face has no area either, the mean of the unit normals of the faces found that share a vertex with it. A
+    // zero normal would leave every caller's move along it (a repair's push off the other surface) doing nothing, pass after pass.
+    if (!(l > 0) && bestFace >= 0) {
+      normal = faceNormal(P, F, bestFace);
+      l = norm(normal);
+      if (!(l > 0)) {
+        const std::int32_t* corners = &F[static_cast<std::size_t>(3 * bestFace)];
+        for (const auto& [f, d] : seen) {
+          if (f == bestFace) continue;
+          bool shares = false;
+          for (int a = 0; a < 3 && !shares; ++a)
+            for (int b = 0; b < 3 && !shares; ++b) shares = F[static_cast<std::size_t>(3 * f + a)] == corners[b];
+          if (shares) normal = add(normal, faceNormal(P, F, f));
+        }
+        l = norm(normal);
+      }
+    }
     if (l > 0) normal = scale(normal, 1 / l);
     out.distance[q] = best;
     out.face[q] = bestFace;
