@@ -141,7 +141,7 @@ Json field_doc(const cl::Field& f) {
   if (bidegree.empty()) rank = rank_in(f.property("cells"), "the field '" + f.name() + "'");
   else for (const auto& r : bidegree) rank += r.get<int>();
   Json doc{{"id", f.id()}, {"name", f.name()}, {"manifold", manifold_doc(*m)}, {"rank", rank},
-           {"channels", channels}, {"components", channels}, {"value_type", f.property("value_type")}};
+           {"channels", channels}, {"components", channels}, {"value_type", f.property("value_type")}, {"data_type", f.array("values")->dtype()}};
   if (!bidegree.empty()) doc["bidegree"] = bidegree;
   if (shape.empty() || shape[0] != cells_of(doc))
     throw std::invalid_argument("the field '" + f.name() + "' (" + f.id() + ") does not hold one row of values a cell of its manifold");
@@ -738,6 +738,16 @@ Json check(const Written& w) {
   }
   for (const auto& h : w.held)
     if (!fields.count(h.get<std::string>())) throw std::invalid_argument("the held field '" + h.get<std::string>() + "' is not a field of the composition");
+  // PRECISION FOLLOWS THE INPUT: every made field holds the run's precision, float64 when any input field is float64 and float32 when the input fields' real
+  // values are all float32 (integer input fields alone, or none: float64, the precision an engine computes in then); an integer labelling holds int32 codes
+  bool any_double = false, any_float = false;
+  for (std::size_t k = 0; k < w.fields.size(); ++k) {
+    const std::string dt = out[k].value("data_type", std::string());
+    any_double = any_double || dt == "float64";
+    any_float = any_float || dt == "float32";
+  }
+  const std::string precision = any_float && !any_double ? "float32" : "float64";
+  for (std::size_t k = w.fields.size(); k < out.size(); ++k) out[k]["data_type"] = out[k].value("value_type", Json()) == "integer" ? std::string("int32") : precision;
   return out;
 }
 

@@ -73,9 +73,10 @@ int main() {
   flow.barrier.separation = separation;
   flow.barrier.surface = labels;
   flow.maxSteps = 60;
-  // the engine holds its result in float32, so it raises the resolution to 32 float32 spacings at the coordinates' largest magnitude (1.35 here: 2^-23 each)
-  flow.barrier.resolution = 32 * std::ldexp(1.0, -23);
+  // float64 fields: the result is held in float64 (precision follows the input), so the engine keeps the stated resolution (0) and flowToward's positions as
+  // they are; float32 fields: held in float32, so it raises the resolution to 32 float32 spacings at the coordinates' largest magnitude (1.35 here: 2^-23 each)
   const sb::Flowed want = sb::flowToward(start, faces, target, flow);
+  const double float32_resolution = 32 * std::ldexp(1.0, -23);
 
   const auto run = [&](bool single, Json params, std::map<std::string, std::shared_ptr<const cl::ArraySource>> arrays, Json* record = nullptr) {
     const auto as = [&](const std::vector<double>& v, const std::string& name) {
@@ -103,12 +104,13 @@ int main() {
     CHECK(held != nullptr);
     if (held) {
       const auto got = doubles_of(held);
-      // the engine holds a made field in float32: flowToward's double result rounded to it
+      // a float64 run holds the made field in float64: flowToward's double result exactly, at the stated resolution
+      CHECK(held->array("values")->dtype() == "float64" && doc["fields"].back()["data_type"] == "float64");
       double worst = 0;
-      for (std::size_t k = 0; k < got.size(); ++k) worst = std::max(worst, std::abs(got[k] - static_cast<double>(static_cast<float>(want.positions[k]))));
+      for (std::size_t k = 0; k < got.size(); ++k) worst = std::max(worst, std::abs(got[k] - want.positions[k]));
       CHECK(worst == 0);
       CHECK(record["barrier_flows"].size() == 1 && record["barrier_flows"][0]["steps"] == want.steps && record["barrier_flows"][0]["reached"] == want.reached &&
-            record["barrier_flows"][0]["resolution"] == flow.barrier.resolution);
+            record["barrier_flows"][0]["resolution"] == 0.0);
       const auto crossing = nxr::geometry::surface_measures::selfIntersections(want.positions, faces);
       CHECK(std::count(crossing.begin(), crossing.end(), 1) == 0);
       CHECK(want.reached > n && want.reached < 2 * n);   // most vertices reach their targets, the bulge's stop short
@@ -117,9 +119,12 @@ int main() {
   }
   {   // float32 fields: the engine's float32 values; the flow is the same up to the rounding of its start and targets
     const auto [c, op] = run(true, params, told);
-    const auto held = std::dynamic_pointer_cast<cl::Field>(execute(c).at("flowed"));
+    Json record;
+    const auto held = std::dynamic_pointer_cast<cl::Field>(execute(c, &record).at("flowed"));
     CHECK(held != nullptr);
     if (held) {
+      CHECK(held->array("values")->dtype() == "float32" && describe(c).document["fields"].back()["data_type"] == "float32");
+      CHECK(record["barrier_flows"][0]["resolution"] == float32_resolution);
       const auto got = doubles_of(held);
       const auto crossing = nxr::geometry::surface_measures::selfIntersections(got, faces);
       CHECK(std::count(crossing.begin(), crossing.end(), 1) == 0);

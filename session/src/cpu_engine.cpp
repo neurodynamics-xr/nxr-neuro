@@ -1,6 +1,6 @@
 // THE C++ ENGINE (nxr/session/describe.h `execute`): a description run on the CPU. The session planned it (check_fits, describe); this plans how to run it and
 // executes. Values are [cells x channels], channels fastest, held in the PRECISION OF THE INPUT FIELDS (float32 when they are float32, double when any is
-// float64); outputs are handed back as float32 (the description's 4 bytes a value).
+// float64); outputs are handed back in the type the description states for each (its data_type: the run's precision).
 //
 // HOW IT RUNS (the same rules the TSL engine's plan follows; costs are bytes moved and serial chains, not operations):
 //  - THE PLAN (before anything runs, from the document alone):
@@ -904,15 +904,17 @@ std::map<std::string, std::shared_ptr<cl::Instance>> run(const Composition& comp
           apply_all(epilogue, out, c0, c1, channels);
         });
         epilogue_done = true;
-      } else if (form == "barrier_flow") {   // L-M29: flowToward in double (surface_barrier.h), the result held in float32
+      } else if (form == "barrier_flow") {   // L-M29: flowToward in double (surface_barrier.h), the result held in the output's data_type
         const std::vector<T>& start = field_values(x_id);
         const std::vector<T>& target = field_values(in.at("target").get<std::string>());
-        // THE RESULT IS HELD IN FLOAT32 (every held field is): a pair the flow brings closer than float32 can tell apart at these coordinates would cross when the
-        // positions are rounded to it, so the resolution is raised to 32 float32 spacings at the coordinates' largest magnitude (as the TSL engine does), and recorded
+        // A RESULT HELD IN FLOAT32 (the description's data_type for a float32 run; the TSL engine's always): a pair the flow brings closer than float32 can tell
+        // apart at these coordinates would cross when the positions are rounded to it, so the resolution is raised to 32 float32 spacings at the coordinates'
+        // largest magnitude (as the TSL engine does), and recorded. A result held in float64 keeps flowToward's positions as they are: no raise
+        const bool held_in_float32 = out_doc.value("data_type", std::string()) == "float32" || std::is_same_v<T, float>;
         double largest = 0;
         for (const T v : start) largest = std::max(largest, std::abs(static_cast<double>(v)));
         for (const T v : target) largest = std::max(largest, std::abs(static_cast<double>(v)));
-        const double spacing = largest > 0 ? std::ldexp(1.0, std::ilogb(static_cast<float>(largest)) - 23) : std::ldexp(1.0, -149);
+        const double spacing = !held_in_float32 ? 0.0 : largest > 0 ? std::ldexp(1.0, std::ilogb(static_cast<float>(largest)) - 23) : std::ldexp(1.0, -149);
         nxr::geometry::surface_barrier::Flow flow;
         flow.barrier.separation = p.at("separation").get<double>();
         flow.barrier.share = p.at("share").get<double>();
@@ -1034,13 +1036,22 @@ std::map<std::string, std::shared_ptr<cl::Instance>> run(const Composition& comp
       held[id] = cl::Field::labelling(on, cl::memory_source(std::move(codes), {cells}), {}, bidegree.empty() ? f.value("rank", 0) : 0, name, id, bidegree);
       continue;
     }
-    std::vector<float> f32;
-    if constexpr (std::is_same_v<T, float>) f32 = std::move(v);
-    else f32.assign(v.begin(), v.end());
-    f32.resize(static_cast<std::size_t>(cells * channels));
+    // HELD IN THE TYPE THE DESCRIPTION STATES (its data_type: the run's precision, precision following the input); float32 only where it says so
     std::vector<std::int64_t> shape{cells};
     if (channels > 1) shape.push_back(channels);
-    held[id] = cl::Field::made(on, cl::memory_source(std::move(f32), shape), name, f.value("value_type", std::string("scalar")), f.value("unit", std::string()), id, bidegree.empty() ? f.value("rank", 0) : 0, bidegree);
+    const auto size = static_cast<std::size_t>(cells * channels);
+    const auto held_in = [&](auto zero) {
+      using V = decltype(zero);
+      std::vector<V> out;
+      if constexpr (std::is_same_v<T, V>) out = std::move(v);
+      else out.assign(v.begin(), v.end());
+      out.resize(size);
+      return cl::memory_source(std::move(out), shape);
+    };
+    const std::string data_type = f.value("data_type", std::string(std::is_same_v<T, float> ? "float32" : "float64"));
+    if (data_type != "float32" && data_type != "float64") throw std::invalid_argument("the held field '" + name + "': the C++ engine holds float32 or float64 values, not " + data_type);
+    held[id] = cl::Field::made(on, data_type == "float32" ? held_in(float{}) : held_in(double{}), name, f.value("value_type", std::string("scalar")), f.value("unit", std::string()), id,
+                               bidegree.empty() ? f.value("rank", 0) : 0, bidegree);
   }
   return held;
 }

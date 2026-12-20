@@ -150,6 +150,9 @@ int main() {
     float x0;
     std::memcpy(&x0, first.data(), sizeof x0);
     CHECK(std::abs(last[0] - (x0 + 8.0f)) < 1e-5f);
+    // a float32 input: the description states float32 for the made field, and it is held so
+    CHECK(std::dynamic_pointer_cast<cl::Field>(out.at(previous))->array("values")->dtype() == "float32");
+    for (const auto& f : ss::describe(chain).document.at("fields")) CHECK(f.at("data_type") == "float32");
     CHECK(measured["peak_bytes"].get<std::int64_t>() <= 100000 * 4);   // the eight additions fused into one step, in place over the input: one field
     CHECK(measured["steps"].size() == 1 && measured["steps"][0]["epilogue"].size() == 7);
     // a float64 input: the values are held in double
@@ -160,7 +163,22 @@ int main() {
     doubled.held = {"y64"};
     Json measured64;
     const auto out64 = ss::execute(doubled, &measured64);
-    CHECK(measured64["value_bytes"] == 8 && std::abs(values_of(out64.at("y64"))[0] - 1.25f) < 1e-6f);
+    CHECK(measured64["value_bytes"] == 8);
+    // PRECISION FOLLOWS THE INPUT (#461): the description states float64 for the made field and the held field keeps the double values exactly (1 + 1e-12 is
+    // not a float32 number); before, every held field was rounded to float32
+    const auto y64 = std::dynamic_pointer_cast<cl::Field>(out64.at("y64"));
+    CHECK(y64->array("values")->dtype() == "float64");
+    for (const auto& f : ss::describe(doubled).document.at("fields")) CHECK(f.at("data_type") == "float64");
+    const auto x_fine = cl::Field::made(line, cl::memory_source(std::vector<double>(100000, 1e-12), {100000}), "x fine", "scalar", "1");
+    ss::Composition fine;
+    fine.fields = {x_fine};
+    fine.steps.push_back({cl::Operator::function("add", line, line, Json{{"c", 1.0}}, {}, "plus one"), {{"x", x_fine->id()}}, "y fine", ""});
+    fine.held = {"y fine"};
+    const auto held_fine = std::dynamic_pointer_cast<cl::Field>(ss::execute(fine).at("y fine"));
+    const auto fine_bytes = held_fine->array("values")->read();
+    std::vector<double> fine_values(fine_bytes.size() / sizeof(double));
+    std::memcpy(fine_values.data(), fine_bytes.data(), fine_bytes.size());
+    CHECK(held_fine->array("values")->dtype() == "float64" && fine_values.size() == 100000 && fine_values[0] == 1.0 + 1e-12 && fine_values[99999] == 1.0 + 1e-12);
   }
   return nxrtest::finish("test_stored_function_operator");
 }

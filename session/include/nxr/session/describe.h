@@ -59,7 +59,7 @@ Description describe(const Composition& composition);
  *  rectifier or by an add of two fields runs with it as ONE matrix product over the stacked inputs, the biases summed; GATHER, an added field made by a
  *  neighbour_sum only that map reads is summed in the map's epilogue from the neighbour sum's input; EPILOGUE, an add, multiply, maximum or threshold whose
  *  running value only it reads runs in the epilogue of the step that makes that value.
- *  Returns the held outputs by id: a Field (float32 [cells x channels], in memory), or for a threshold a Selection of the cells it keeps (its binary field's
+ *  Returns the held outputs by id: a Field ([cells x channels], in memory, in the data_type the description states for it: the run's precision), or for a threshold a Selection of the cells it keeps (its binary field's
  *  1s). An expression's formulas read the manifold's coordinates and the step's input fields, each bound to the variable of its role's name (read at each cell, or
  *  broadcast when its manifold has one cell). Forms run here: expression, threshold, laplacian, add, multiply, maximum, dense (over channels, or over the cells into as many cells), sparse,
  *  neighbour_sum, restriction, convolution (with its epilogue), sample_at_points, channel_map, reduce (minimum, maximum), barrier_flow (L-M29: the start

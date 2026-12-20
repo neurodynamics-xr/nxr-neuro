@@ -53,6 +53,12 @@ std::vector<T> values_of(const cl::ArraySource& s) {
   std::memcpy(v.data(), b.data(), b.size());
   return v;
 }
+// a field's real values as doubles, float32 or float64
+std::vector<double> reals_of(const cl::ArraySource& s) {
+  if (s.dtype() == "float64") return values_of<double>(s);
+  const auto f = values_of<float>(s);
+  return std::vector<double>(f.begin(), f.end());
+}
 }  // namespace
 
 int main() {
@@ -183,11 +189,11 @@ int main() {
         const auto held = execute(c);
         const auto gradient = std::dynamic_pointer_cast<cl::Field>(held.at("gradient")), curl = std::dynamic_pointer_cast<cl::Field>(held.at("curl"));
         CHECK(gradient && gradient->property("cells")["parts"][0]["rank"] == 1 && curl && curl->property("cells")["parts"][0]["rank"] == 2);
-        const auto g = values_of<float>(*gradient->array("values")), k = values_of<float>(*curl->array("values"));
+        const auto g = reals_of(*gradient->array("values")), k = reals_of(*curl->array("values"));   // in the made fields' precision (that of their input)
         double worst = 0, worst_curl = 0;
         for (std::int64_t e = 0; e < nE; ++e)   // each edge: the field at its tip minus at its tail
           worst = std::max(worst, std::abs(g[static_cast<std::size_t>(e)] - (x[static_cast<std::size_t>(ends[static_cast<std::size_t>(2 * e + 1)])] - x[static_cast<std::size_t>(ends[static_cast<std::size_t>(2 * e)])])));
-        for (const float v : k) worst_curl = std::max(worst_curl, static_cast<double>(std::abs(v)));
+        for (const double v : k) worst_curl = std::max(worst_curl, std::abs(v));
         CHECK(g.size() == static_cast<std::size_t>(nE) && worst < 1e-6 && k.size() == static_cast<std::size_t>(nF) && worst_curl < 1e-6);
         // a field on the vertices is not what d1 reads (it reads edges): refused on attributes, before anything runs
         bool refused = false;

@@ -221,6 +221,10 @@
 - THE SHEET DETECTOR: where thin dark sheets lie in a volume (a sulcus gap) and how wide they are. `clip`, `sheetPosition` (phase congruency of a bank's monogenic reads, a ridge across the sheet along the normal of the smoothed structure tensor) and `sheetWidth` (the mass of a blurred box at one fixed scale from the Hessian's largest eigenvalue) in `nxr/geometry/lattice_sheets.h`; THE MAKES `lattice_clip` (L-P02), `sheet_position` (L-S13) and `sheet_width` (L-ME20), on every face; THE DEFINITION `sheet_detection` (a pipeline of nodes the session runs, every value stated), tested on a stored synthetic volume against a numpy golden. A pipeline now keeps what its outputs were derived through, and a step is kept whole. L-S13 and L-ME20 are proposals for the library.
 
 ### Fixed
+- PRECISION FOLLOWS THE INPUT in the C++ engine (#461): the description states each field's `data_type` (an input field's, its values' type; a made field's, the run's
+  precision: float64 when any input field is float64, float32 when the input fields' real values are all float32), and the engine holds each made field in it; before,
+  every held field was rounded to float32. `barrier_flow` raises its resolution to 32 float32 spacings only when its result is held in float32. Tests:
+  `test_stored_function_operator`, `test_form_barrier_flow`.
 - A made points manifold keeps `coordinate_system.axes` when given (three letters of R L A P S I) and fills them from the known axes of a known frame name (scs is ALS); `properties()` returns them in the C++ core, the Python
   face and the web face (#448). Charts: `axes.draw` of a field on a product of points and a line reads the product's layout, its first factor fastest (#449); axis labels are kept as given, and the colorbar takes its
   range from any layer coloured by the colormap, not only an Image (#450).

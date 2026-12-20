@@ -30,6 +30,8 @@ export interface Description {
     unit?: string;
     /** a made expression of 2 or more components: the frame its components are in (tangent only on a surface) */
     frame?: "ambient" | "tangent";
+    /** the type its values are held in: an input field's, its values' element type; a made field's, the run's precision (precision follows the input: float64 when any input field is float64, float32 when the input fields' real values are all float32, float64 when there are none), int32 for an integer labelling's codes */
+    data_type?: "float32" | "float64" | "int32" | "int64" | "uint8";
   }>;
   operators: Array<{
     /** the Operator's id */

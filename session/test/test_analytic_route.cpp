@@ -20,8 +20,14 @@ namespace ss = nxr::session;
 using nxr::io::Json;
 
 namespace {
+// a made field's values as floats, whichever precision it is held in (precision follows the input: float64 inputs give float64 values)
 std::vector<float> floats_of(const cl::ArraySource& a) {
   const auto bytes = a.read();
+  if (a.dtype() == "float64") {
+    std::vector<double> d(bytes.size() / 8);
+    std::memcpy(d.data(), bytes.data(), bytes.size());
+    return std::vector<float>(d.begin(), d.end());
+  }
   std::vector<float> v(bytes.size() / 4);
   std::memcpy(v.data(), bytes.data(), bytes.size());
   return v;

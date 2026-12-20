@@ -33,6 +33,12 @@ std::vector<T> values_of(const cl::ArraySource& s) {
   std::memcpy(v.data(), b.data(), b.size());
   return v;
 }
+// a field's real values as doubles, float32 or float64
+std::vector<double> reals_of(const cl::ArraySource& s) {
+  if (s.dtype() == "float64") return values_of<double>(s);
+  const auto f = values_of<float>(s);
+  return std::vector<double>(f.begin(), f.end());
+}
 struct Counted {
   std::int64_t vertices = 0, edges = 0, faces = 0;
   std::int64_t euler() const { return vertices - edges + faces; }
@@ -240,7 +246,7 @@ int main() {
       const auto held = execute(c);
       const auto gradient = std::dynamic_pointer_cast<cl::Field>(held.at("gradient")), curl = std::dynamic_pointer_cast<cl::Field>(held.at("curl"));
       CHECK(gradient && curl && gradient->property("cells")["parts"][0]["rank"] == 1 && curl->property("cells")["parts"][0]["rank"] == 2);
-      const auto g = values_of<float>(*gradient->array("values")), k = values_of<float>(*curl->array("values"));
+      const auto g = reals_of(*gradient->array("values")), k = reals_of(*curl->array("values"));   // in the made fields' precision (that of their input)
       const auto positions = values_of<double>(*mesh->array("positions"));
       const auto ends = values_of<std::int32_t>(*mesh->array("edges"));
       auto potential_at = [&](std::int32_t v) { return positions[3 * v] * positions[3 * v + 1] + std::sin(positions[3 * v + 2] / 10); };
@@ -250,7 +256,7 @@ int main() {
         worst = std::max(worst, std::abs(g[e] - expected));
         scale = std::max(scale, std::abs(expected));
       }
-      for (const float v : k) worst_curl = std::max(worst_curl, static_cast<double>(std::abs(v)));
+      for (const double v : k) worst_curl = std::max(worst_curl, std::abs(v));
       CHECK(g.size() == static_cast<std::size_t>(E) && k.size() == static_cast<std::size_t>(F) && worst < 1e-5 * scale && worst_curl < 1e-5 * scale);
       std::printf("a 1-form as d0 of a formula on a parametric sphere (%lld edges): the difference of the formula's values within %.2g of %.3g; its d1 within %.2g\n",
                   static_cast<long long>(E), worst, scale, worst_curl);
