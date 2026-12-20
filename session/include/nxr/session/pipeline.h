@@ -21,6 +21,8 @@
 //               computed and what only it reads is not made.
 //   look up     a step's outputs by their derived ids: this run's held objects, then the session's objects in play, then the subject's store (written objects
 //               only: a recipe is never a hit).
+//   missing     an input found as a recipe (not written) is made again from its derivation (`recompute`, said with its recipe and its bytes) or refused
+//               (`refuse`), by the caller's option.
 //
 // No time loop yet: a definition with a chunk loop (`chunks:`) is refused, naming it. A step whose node has no realisation in the session is refused
 // naming it, before anything is computed.
@@ -61,17 +63,22 @@ struct PipelineRun {
   std::map<std::string, std::string> names;                                     // output name -> the name it is kept under
   std::vector<std::string> computed, found;                                     // the steps (node names) computed, and those found by derivation
   io::Json stored = io::Json::array();                                          // what was written, held or kept as a recipe: {name, id, state (written | held | recipe), option}
+  io::Json recomputed = io::Json::array();                                      // the inputs found as recipes and made again (`missing: recompute`): {input, id, recipe, bytes}
 };
 
 /** run the pipeline `name_or_path` on `subject` with `parameters` (and the preset `preset`, empty: none); its declared outputs kept in the subject's
  *  store. std::invalid_argument (or io::Error) with the reason for a definition, an input or a parameter that does not fit. */
+/** `missing`: what the run does with an input it needs that was not written (found as a RECIPE: its rows and derivation, no arrays) or that is absent and made by
+ *  another pipeline: `recompute` (the default: the recipe is run, its inputs found the same way, and what it does and the bytes it makes are said in `recomputed`;
+ *  the absent input made by its pipeline) or `refuse` (refused before any step is computed, naming the input, its recipe and the bytes it would make). Refused in
+ *  both: a recipe whose operation no node of the session realises, or whose inputs are neither written nor recipes. */
 /** `store`: the caller's store options (a name the definition does not make is refused, naming the names it makes; `file:` is refused: the session runner writes no
  *  object file yet; `session` needs a session). `session`: the session whose objects in play are looked up (by derived id) and that holds what is stored `session`,
  *  and whose derivations record what this run made; null: none (the run keeps its derivations for its own length). */
 PipelineRun run_pipeline(const std::shared_ptr<io::classes::Subject>& subject, const std::string& name_or_path,
                          const io::Json& parameters = io::Json::object(), const std::string& preset = "",
                          const std::vector<std::shared_ptr<io::classes::Subject>>& references = {},
-                         const io::StoreOptions& store = {}, Session* session = nullptr);
+                         const io::StoreOptions& store = {}, Session* session = nullptr, io::Missing missing = io::Missing::recompute);
 
 /** keep `object` in `subject`'s store under `kept_as` with its derivation (and every object its records name that a pipeline made, with theirs, from
  *  `derivations`): `written`, its arrays written (a made volume, surface or points with its placement); `recipe`, its rows and derivation only, no array read or written. */

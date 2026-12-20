@@ -101,6 +101,9 @@ bool kept_as_recipe(const Database& db, const std::string& object_id);
 
 // the hash of how a made object was made, from its row and its inputs (nullopt: imported, or no such object)
 std::optional<std::string> derivation_id_of(const Database& db, const std::string& object_id);
+// HOW A MADE OBJECT WAS MADE: its derivation (operator, inputs by slot, parameters, code), from its row and its inputs, read through their keys (nullopt: imported,
+// or no such object). What a recipe is run from.
+std::optional<Derivation> derivation_of(const Database& db, const std::string& object_id);
 
 class ObjectStore {
  public:

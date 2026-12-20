@@ -284,6 +284,25 @@ outputs:
     const auto one_again = run("gain one", Json());
     CHECK(one_again.computed.empty() && one_again.found.size() == 1);
     CHECK(one_again.outputs.at("gained")->id() == one.outputs.at("gained")->id());
+    // MISSING: a run reading the spectrum, which is a recipe (not written): refused, naming its recipe and its bytes, under `missing: refuse`; made again from its
+    // derivation under `recompute` (the default), under the same id, held for the run (its recipe stays), said with its recipe and bytes
+    {
+      const fs::path reader_yaml = root / "recipe_reader.yaml";
+      std::ofstream(reader_yaml) << "pipeline: recipe_reader\nversion: 1\ndescription: the power of a cross-spectrum kept as a recipe\nscope: subject\ninputs:\n"
+                                 << "  spectrum: {field: any, where: {name: \"store_option: spectrum\"}}\nsteps:\n  before:\n"
+                                 << "    - {node: geometry.product_diagonal, in: {spectrum: spectrum}, out: [power]}\noutputs:\n  power: {kind: field, name: \"recipe power\"}\n";
+      std::string refusal;
+      try { nxr::session::run_pipeline(cl::Dataset::open(folder)->subject("S1"), reader_yaml.string(), Json::object(), "", {}, {}, nullptr, nxr::io::Missing::refuse); }
+      catch (const std::exception& e) { refusal = e.what(); }
+      std::printf("  missing refuse: %s\n", refusal.c_str());
+      CHECK(refusal.find("was not written") != std::string::npos && refusal.find("product_cross_spectrum") != std::string::npos && refusal.find("bytes") != std::string::npos);
+      CHECK(state(one.outputs.at("gained")->id()) == "written");   // nothing computed or written by the refused run
+      const auto reread = nxr::session::run_pipeline(cl::Dataset::open(folder)->subject("S1"), reader_yaml.string(), Json::object());
+      std::printf("  missing recompute: %s\n", reread.recomputed.dump().c_str());
+      CHECK(reread.recomputed.size() == 1 && reread.computed.size() == 1);
+      if (reread.recomputed.size() == 1) CHECK(reread.recomputed[0]["id"] == spectrum_id);
+      CHECK(state(spectrum_id) == "recipe" && !fs::exists(package / "objects" / spectrum_id));   // held for the run: its recipe stays
+    }
     // 2. held for the run: nothing written, the same ids
     const auto two = run("gain two", Json{{"default", "run"}});
     CHECK(two.computed.size() == 2 && state(two.outputs.at("gained")->id()) == "absent");

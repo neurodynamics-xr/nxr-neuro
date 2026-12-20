@@ -370,16 +370,24 @@ std::optional<std::string> ObjectStore::find(const std::string& derivation_id, c
   return orm::object_key(db_, id) ? std::optional<std::string>(id) : std::nullopt;
 }
 
-std::optional<std::string> derivation_id_of(const Database& db, const std::string& object_id) {
+std::optional<Derivation> derivation_of(const Database& db, const std::string& object_id) {
   const auto o = orm::object_key(db, object_id);
   if (!o || !o->operator_id) return std::nullopt;
-  Inputs inputs;
+  Derivation d;
+  d.operator_id = *o->operator_id;
   for (const auto& i : orm::input_key(db, object_id)) {   // by slot, in position order
-    auto& slot = inputs[i.slot];
+    auto& slot = d.inputs[i.slot];
     if (slot.size() <= static_cast<std::size_t>(i.position)) slot.resize(static_cast<std::size_t>(i.position) + 1);
     slot[static_cast<std::size_t>(i.position)] = i.input_id;
   }
-  return derivation_id(*o->operator_id, inputs, Json::parse(*o->parameters), *o->code_version);
+  d.parameters = Json::parse(*o->parameters);
+  d.code_version = *o->code_version;
+  return d;
+}
+std::optional<std::string> derivation_id_of(const Database& db, const std::string& object_id) {
+  const auto d = derivation_of(db, object_id);
+  if (!d) return std::nullopt;
+  return d->id();
 }
 
 namespace {
