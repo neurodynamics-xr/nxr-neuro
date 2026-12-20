@@ -15,6 +15,7 @@
 
 #include "nxr/io/classes/classes.h"
 #include "nxr/io/classes/object_file.h"
+#include "nxr/io/identity.h"
 #include "nxr/session/objects.h"
 #include "nxr/pipelines/face.h"
 
@@ -298,15 +299,16 @@ void bind_classes(nb::module_& m) {
       .def("cells", nb::overload_cast<int>(&cl::Manifold::cells, nb::const_), nb::arg("rank"), "the count of its cells of a rank as stored (None: not recorded)")
       .def_static("line", &cl::Manifold::line, "count"_a, "spacing"_a, "unit"_a = "", "origin"_a = 0.0, "name"_a = "line", "dimension"_a = "time",
                   "A MADE line (runtime, no row, a new id): `count` points `spacing` apart from `origin`, in `unit`, along `dimension`.")
-      .def_static("surface", [](const AnyArray& positions, const AnyArray& faces, const std::string& name, std::optional<nb::dict> tree, nb::handle coordinate_system) {
+      .def_static("surface", [](const AnyArray& positions, const AnyArray& faces, const std::string& name, std::optional<nb::dict> tree, nb::handle coordinate_system, const std::string& id) {
              const Json frame = frame_of(coordinate_system);
-             if (!tree) return cl::Manifold::surface(source_of(positions), source_of(faces), name, nullptr, Json(), frame);
+             if (!tree) return cl::Manifold::surface(source_of(positions), source_of(faces), name, nullptr, Json(), frame, id);
              // the record crosses as JSON text (the face converts, no maths)
              const auto record = nxr::io::Json::parse(nb::cast<std::string>(nb::module_::import_("json").attr("dumps")((*tree)["record"])));
-             return cl::Manifold::surface(source_of(positions), source_of(faces), name, source_of(nb::cast<AnyArray>((*tree)["codes"])), record, frame);
+             return cl::Manifold::surface(source_of(positions), source_of(faces), name, source_of(nb::cast<AnyArray>((*tree)["codes"])), record, frame, id);
            },
-                  "positions"_a, "faces"_a, "name"_a = "surface", "tree"_a = nb::none(), "coordinate_system"_a = nb::none(),
+                  "positions"_a, "faces"_a, "name"_a = "surface", "tree"_a = nb::none(), "coordinate_system"_a = nb::none(), "id"_a = "",
                   "A MADE surface from its mesh: positions [n x 3] (float32 or float64) and faces [m x 3] (int32 or int64), held without a copy; its area and bounding box "
+                  "computed now; `id` its id (a derived one, `made_id`; empty: a new id). "
                   "computed now. `tree` (optional) its grid tree as `SurfaceGrid.tree()` gives it, {codes [n] int32 or int64, record {method, version, depth, slots}}: "
                   "the grid is then read from it, not made again. `coordinate_system` (optional) the frame its positions are in: a dict {name, unit ('m', 'mm' or none), ...}, "
                   "or a Manifold whose frame it inherits (the manifold it is made over); none by default.")
@@ -338,10 +340,11 @@ void bind_classes(nb::module_& m) {
                    "A MADE labelling: a code a cell [n] (int32 or int64, -1 none) and the codes' names; an integer field into its lookup table (`parts`). `bidegree` (a "
                    "product only): the codes are one each of the product's cells of that bidegree, one rank a factor (a volume x a line's [3, 1]: rank 4, above 3 named only so).")
       .def_prop_ro("parts", &cl::Field::parts, "a labelling's parts: its lookup table, a points manifold whose point k is code k (what its parts' measurements lie on)")
-      .def_static("made", [](const std::shared_ptr<cl::Manifold>& on, nb::handle values, const std::string& name, const std::string& value_type, const std::string& unit, int rank, std::vector<int> bidegree) {
-                     return cl::Field::made(on, on_a_device(values) ? device_source_of(values) : source_of(nb::cast<AnyArray>(values)), name, value_type, unit, "", rank, std::move(bidegree));
-                   }, "manifold"_a, "values"_a, "name"_a = "field", "value_type"_a = "scalar", "unit"_a = "", "rank"_a = 0, "bidegree"_a = std::vector<int>{},
-                   "A MADE field on any manifold from its values [n] or [n x components ...] (n its points, or the cells of `rank` (0 to 3), or of `bidegree` (a "
+      .def_static("made", [](const std::shared_ptr<cl::Manifold>& on, nb::handle values, const std::string& name, const std::string& value_type, const std::string& unit, int rank, std::vector<int> bidegree,
+                             const std::string& id) {
+                     return cl::Field::made(on, on_a_device(values) ? device_source_of(values) : source_of(nb::cast<AnyArray>(values)), name, value_type, unit, id, rank, std::move(bidegree));
+                   }, "manifold"_a, "values"_a, "name"_a = "field", "value_type"_a = "scalar", "unit"_a = "", "rank"_a = 0, "bidegree"_a = std::vector<int>{}, "id"_a = "",
+                   "A MADE field (`id` its id: a derived one, `made_id`; empty: a new id) on any manifold from its values [n] or [n x components ...] (n its points, or the cells of `rank` (0 to 3), or of `bidegree` (a "
                    "product only: one rank a factor, a volume x a line's [3, 1], above rank 3); a product's, the first factor fastest), held without a copy in "
                    "their own dtype. Values on a device (a torch tensor on cuda or mps) stay there: THE GPU SOURCE, read to RAM by region only when asked; "
                    "`values_on(device)` gives the same tensor back, and a store copies it down once.")
@@ -451,6 +454,12 @@ void bind_classes(nb::module_& m) {
   m.def("product", [](const std::shared_ptr<cl::Selection>& a, const std::shared_ptr<cl::Selection>& b) { return cl::product(std::vector{a, b}); }, nb::arg("a"),
         nb::arg("b"), "The stored selection made by the product a × b.");
   m.def("factor", [](const std::shared_ptr<cl::Manifold>& p) { return cl::factor(p); }, nb::arg("made"), "The factors of a manifold made by a product.");
+  m.def("derivation_id", [](const std::string& operation, const std::map<std::string, std::vector<std::string>>& inputs, const std::string& parameters, const std::string& version) {
+          return nxr::io::derivation_id(operation, inputs, nxr::io::Json::parse(parameters), version);
+        }, "operation"_a, "inputs"_a, "parameters"_a, "version"_a,
+        "The id of a derivation (identity by derivation): `operation` applied to `inputs` (slot: [object ids]) with `parameters` (JSON text) by `version`; the same recipe "
+        "gives the same id on every host.");
+  m.def("made_id", &nxr::io::made_id, "derivation"_a, "output"_a, "The id of the object a derivation makes at its output slot `output`.");
   m.def("factor", [](const std::shared_ptr<cl::Selection>& p) { return cl::factor(p); }, nb::arg("made"), "The factors of a selection made by a product.");
   (void)instance;
   (void)node;

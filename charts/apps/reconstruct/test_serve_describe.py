@@ -79,3 +79,30 @@ def test_a_stored_composition_is_described_and_its_values_served_by_id(app):
 def test_a_binding_the_run_does_not_give_is_refused(app):
     with pytest.raises(ValueError):
         app.describe_stored({"subject": "tiny", "composition": "composition", "inputs": {"image": app.given.id}})
+
+
+def test_values_and_surfaces_brought_back_under_derived_ids_are_found_again(app):
+    """the page's values come back under the id the native run gives them (a derivation), and a surface made from a field's rows under an id derived from its
+    arguments: the second time, the objects already in play are returned, so what was made from them is found, not made again"""
+    out = app.describe_stored({"subject": "tiny", "composition": "composition", "inputs": {"image": app.given.id}, "bindings": {"floor": 0.5}, "outputs": ["total"]})
+    assert out["made"] == {}   # the page's own bindings: no derivation names them, no derived id
+    ids = app.session.propose("run_stored_composition", subject="tiny", composition="composition", inputs={"image": app.given.id}, moving="image", transition="t",
+                              outputs=["total"])["arguments"]["made"]
+    assert ids == app.session.propose("run_stored_composition", subject="tiny", composition="composition", inputs={"image": app.given.id}, moving="image",
+                                      transition="t", outputs=["total"])["arguments"]["made"]   # the same recipe, the same id
+    points = app.session.subject("tiny").manifold("p")
+    values = np.arange(6, dtype=np.float32).tobytes()
+    first = app.field_from_values(points.id, "total from the page", 2, "vector2", values, ids["total"])
+    assert first.id == ids["total"] and app.session.object(ids["total"]) is not None
+    again = app.field_from_values(points.id, "total from the page", 2, "vector2", values, ids["total"])
+    assert again.id == first.id
+    assert app.field_from_values(points.id, "total from the page", 2, "vector2", values).id != first.id   # no id given: a new one, as before
+    triangle = nn.Manifold.surface(np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0]], float), np.array([[0, 1, 2]], np.int32), "triangle")
+    app.session.put_made(triangle)
+    corners = nn.Field.made(points, np.array([[0, 0, 0], [2, 0, 0], [0, 2, 0], [0, 0, 3]], np.float32)[:3], "corners", "vector3", "")
+    app.session.put_made(corners)
+    body = {"name": "half", "positions": corners.id, "start": 0, "stop": 3, "faces": triangle.id, "coordinate_system": None}
+    surface = app.surface_from_rows(body)
+    assert app.surface_from_rows(body).id == surface.id
+    assert app.surface_from_rows({**body, "name": "other"}).id != surface.id
+    assert np.allclose(np.asarray(surface.array("positions")), [[0, 0, 0], [2, 0, 0], [0, 2, 0]])

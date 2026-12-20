@@ -310,6 +310,51 @@ void timing() {
   }
 }
 
+// THE SURFACES TOLD APART (Options::surface): a flat patch squeezed in its own plane to half its size while rising toward a second patch above it. With one label for
+// all, every pair keeps the separation (0.6, above the patch's half spacing): the squeeze stops near it. With a label a patch, the pairs within the lower patch keep only
+// their share of the distance, so the squeeze is allowed whole (its least distance halves, to about 0.35), while the pairs between the patches still keep the separation; nothing crosses
+void surfaces_told_apart() {
+  const double separation = 0.6;
+  const Mesh lower = patch(8, 1.0, 0), upper = patch(8, 1.0, 1.0);
+  const Mesh m = joined(lower, upper);
+  std::vector<double> step(m.V.size(), 0);
+  for (int v = 0; v < lower.nV(); ++v) {
+    for (int a = 0; a < 2; ++a) step[3 * std::size_t(v) + std::size_t(a)] = -0.5 * (m.V[3 * std::size_t(v) + std::size_t(a)] - 4.0);
+    step[3 * std::size_t(v) + 2] = 0.3;
+  }
+  const auto inPlane = [&](const Mesh& after) {   // the least distance from a vertex of the lower patch to a face of it it is not a vertex of
+    Mesh low;
+    low.V.assign(after.V.begin(), after.V.begin() + static_cast<std::ptrdiff_t>(lower.V.size()));
+    low.F = lower.F;
+    return leastVertexFace(low);
+  };
+  const auto between = [&](const Mesh& after) {
+    double least = 1e300;
+    const std::vector<double> top(after.V.begin() + static_cast<std::ptrdiff_t>(lower.V.size()), after.V.end());
+    for (int v = 0; v < lower.nV(); ++v) {
+      const std::vector<double> p(after.V.begin() + 3 * v, after.V.begin() + 3 * v + 3);
+      least = std::min(least, sm::closestPoints(top, upper.F, p).distance[0]);
+    }
+    return least;
+  };
+  sb::Options o;
+  o.separation = separation;
+  const Mesh one = moved(m, sb::limitStep(m.V, m.F, step, o).step);
+  o.surface.assign(std::size_t(m.nV()), 0);
+  std::fill(o.surface.begin() + lower.nV(), o.surface.end(), 1);
+  const auto r = sb::limitStep(m.V, m.F, step, o);
+  const Mesh apart = moved(m, r.step);
+  CHECK(inPlane(one) >= separation);
+  CHECK(inPlane(apart) < 0.4 && inPlane(apart) > 0.3);
+  CHECK(between(one) >= separation && between(apart) >= separation);
+  CHECK_EQ(count(sm::selfIntersections(apart.V, apart.F)), 0);
+  std::printf("surfaces told apart: least within the lower patch %.4f (one surface %.4f), between the patches %.4f\n", inPlane(apart), inPlane(one), between(apart));
+  o.surface.pop_back();   // not one label a vertex
+  bool refused = false;
+  try { sb::limitStep(m.V, m.F, step, o); } catch (const std::invalid_argument&) { refused = true; }
+  CHECK(refused);
+}
+
 void refused() {
   const Mesh s = icosphere(1);
   const auto refuses = [&](const std::vector<double>& step, const sb::Options& o) {
@@ -346,6 +391,7 @@ int main() {
   random_steps_never_cross();
   flow_toward_targets();
   pulled_together_keeps_least();
+  surfaces_told_apart();
   refused();
   timing();
   return nxrtest::finish("test_surface_barrier");

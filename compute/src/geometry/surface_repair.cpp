@@ -338,6 +338,10 @@ RepairedPair repairWhitePial(const std::vector<double>& white, const std::vector
   barrierFlow.moveTolerance = flow.moveTolerance;
   barrierFlow.maxSteps = flow.maxSteps;
   barrierFlow.stallSteps = flow.stallSteps;
+  if (!flow.gapWithinSurface) {   // the white's vertices one surface, the pial's the other
+    barrierFlow.barrier.surface.assign(2 * (white.size() / 3), 0);
+    std::fill(barrierFlow.barrier.surface.begin() + static_cast<std::ptrdiff_t>(white.size() / 3), barrierFlow.barrier.surface.end(), 1);
+  }
   const std::size_t n = white.size() / 3;
   const Neighbours nb = neighbours(static_cast<std::int64_t>(n), faces);
   // 1. the white untangled
