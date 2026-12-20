@@ -164,6 +164,7 @@ test_sensor_surface	integration
 test_copy_nodes	integration
 test_histogram	golden
 test_hodge_dirac	unit
+test_dirac_gain_series	unit
 test_hodge_power	integration
 test_hodge_atoms	unit
 test_hodge_weights	golden

@@ -49,12 +49,18 @@ public:
      *  λmax MUST bound the operator's whole spectrum — a smaller value makes the series diverge; one below 0.99 of a cheap
      *  estimate throws. `order` is the series degree (Rheome default 40). */
     ChebyshevOperator(const Eigen::SparseMatrix<double>& L, const Eigen::SparseMatrix<double>& mass = {}, double lmax = 0, int order = 40);
+    /** A SIGNED SPECTRUM (an indefinite L, e.g. the Hodge–Dirac stiffness, spectrum ±μ): the series on [−b, b], b = `bound` (≤ 0: estimated, |λ|max by
+     *  Lanczos, power iteration when it fails, × 1.01). The same rules for a bound below the spectrum as above. */
+    static ChebyshevOperator symmetric(const Eigen::SparseMatrix<double>& L, const Eigen::SparseMatrix<double>& mass = {}, double bound = 0, int order = 40);
     ~ChebyshevOperator();
     ChebyshevOperator(ChebyshevOperator&&) noexcept;
     ChebyshevOperator& operator=(ChebyshevOperator&&) noexcept;
     int rows() const;
-    double lmax() const;
+    double lmax() const;     // the interval's upper end
+    double lower() const;    // the interval's lower end: 0, or −lmax() for a symmetric operator
     int order() const;
+    /** M⁻¹L Y: one application of the operator the series is in (a sparse product and the mass solve) */
+    Eigen::MatrixXd apply(const Eigen::MatrixXd& Y) const;
     friend Eigen::MatrixXd chebyshev(const ChebyshevOperator& op, const Gain& g, const Eigen::MatrixXd& X);
 private:
     struct Impl; std::unique_ptr<Impl> p_;
@@ -69,6 +75,12 @@ double estimateLmax(const Eigen::SparseMatrix<double>& L, const Eigen::SparseMat
 
 /** The Chebyshev coefficients of g on [0, lmax] at order+1 Chebyshev nodes (Rheome's graphtransform.chebyshev; c₀ halved). */
 Eigen::VectorXd chebyshevCoefficients(const Gain& g, double lmax, int order);
+/** The same on [lower, upper] (a signed spectrum): the coefficients of g(· + lower) on [0, upper − lower]. */
+Eigen::VectorXd chebyshevCoefficients(const Gain& g, double lower, double upper, int order);
+/** THE ONE RECURRENCE (Clenshaw) of a series Σ c_k T_k(x̃) on [lower, upper], x̃ = (2 A − (lower + upper)) / (upper − lower), A applied by `apply` (one sparse
+ *  product and the mass solve a step; no modes). Every Chebyshev route (a gain of the pencil, the session's form `chebyshev`) runs it. */
+Eigen::MatrixXd chebyshevSeries(const std::function<Eigen::MatrixXd(const Eigen::MatrixXd&)>& apply, const Eigen::VectorXd& coefficients, double lower, double upper,
+                                const Eigen::MatrixXd& X);
 /** The series Σ c_k T_k(2λ/lmax − 1) at λ (Clenshaw). */
 double chebyshevEval(const Eigen::VectorXd& c, double lmax, double lambda);
 

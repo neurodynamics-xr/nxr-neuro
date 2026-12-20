@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numeric>
+#include <stdexcept>
 #include <string>
 
 namespace nxr::geometry::hodgedirac {
@@ -131,6 +132,40 @@ Eigen::SparseMatrix<double> massMatrix(const HodgeDirac& h) {
     Eigen::SparseMatrix<double> M(h.M.size(), h.M.size());
     M = h.M.asDiagonal();
     return M;
+}
+
+
+std::pair<Eigen::SparseMatrix<double>, Eigen::SparseMatrix<double>> gainPencil(const HodgeDirac& h, int rank) {
+    if (rank < -1 || rank > 2) throw std::invalid_argument("gainPencil: rank " + std::to_string(rank) + " is -1 (the stacked cells) or 0, 1, 2");
+    if (h.M.size() != h.K.rows() || (h.M.array() <= 0).any()) throw std::invalid_argument("gainPencil: the mass is not positive on every cell (name a star1 floor)");
+    if (rank < 0) return {h.K, massMatrix(h)};
+    const int start = rank == 0 ? 0 : rank == 1 ? h.nV : h.nV + h.nE, size = rank == 0 ? h.nV : rank == 1 ? h.nE : h.nF;
+    const Eigen::VectorXd inverseMass = h.M.cwiseInverse();
+    // the rank's columns of K, then K M⁻¹ K restricted to them: the D² block's stiffness (D² is block-diagonal: no other rank's rows survive)
+    const Eigen::SparseMatrix<double> columns = h.K.middleCols(start, size);
+    const Eigen::SparseMatrix<double> square = Eigen::SparseMatrix<double>(columns.transpose()) * inverseMass.asDiagonal() * columns;
+    Eigen::SparseMatrix<double> mass(size, size);
+    mass.reserve(Eigen::VectorXi::Constant(size, 1));
+    for (int i = 0; i < size; ++i) mass.insert(i, i) = h.M(start + i);
+    return {square, mass};
+}
+
+GainSeries gainSeries(const HodgeDirac& h, int rank, int order, double bound) {
+    const auto [stiffness, mass] = gainPencil(h, rank);
+    if (rank < 0) return GainSeries{spectral::graphtransforms::ChebyshevOperator::symmetric(stiffness, mass, bound, order), rank};
+    return GainSeries{spectral::graphtransforms::ChebyshevOperator(stiffness, mass, bound > 0 ? bound * bound : 0.0, order), rank};
+}
+
+Eigen::VectorXd gainCoefficients(const GainSeries& s, const spectral::graphtransforms::Gain& gainOfMu) {
+    namespace gt = spectral::graphtransforms;
+    if (!s.squared()) return gt::chebyshevCoefficients(gainOfMu, s.series.lower(), s.series.lmax(), s.series.order());
+    return gt::chebyshevCoefficients([&](double lambda) { return gainOfMu(std::sqrt(std::max(lambda, 0.0))); }, 0.0, s.series.lmax(), s.series.order());
+}
+
+Eigen::MatrixXd applyGain(const GainSeries& s, const spectral::graphtransforms::Gain& gainOfMu, const Eigen::MatrixXd& X) {
+    if (X.rows() != s.series.rows()) throw std::invalid_argument("applyGain: the cochain has " + std::to_string(X.rows()) + " rows, the series' cells " + std::to_string(s.series.rows()));
+    return spectral::graphtransforms::chebyshevSeries([&](const Eigen::MatrixXd& Y) { return s.series.apply(Y); }, gainCoefficients(s, gainOfMu), s.series.lower(),
+                                                      s.series.lmax(), X);
 }
 
 }  // namespace nxr::geometry::hodgedirac

@@ -7,8 +7,10 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 #include "nxr/geometry/mesh.h"
+#include "nxr/signal/graphtransforms.h"
 
 namespace nxr::geometry {
 using core::Error;
@@ -101,6 +103,25 @@ void requireComplete(const HodgeDirac& h);
 // zero within rounding: a cocircular quad, a boundary edge opposite a right angle). Returns how many were raised.
 double star1RoundingLevel(const Eigen::VectorXd& star1);
 int raiseStar1(Eigen::VectorXd& star1, double star1Floor);
+// THE CELL FORM OF A GAIN ON μ (L-F02, L-E08's cell form for gains on the Hodge–Dirac eigenvalue; L-M11 the bound): g(D) applied to a cochain by a Chebyshev
+// series in the pencil, no modes. The announced fallback where the Hodge–Dirac modes are not stored (their spectral form: g(μ_k) on the coefficients, L-B05).
+//  * rank −1, D = M⁻¹K on the stacked cells 0 + 1 + 2 (any gain, odd ones included): the series on [−b, b], b ≥ |μ|max;
+//  * rank 0, 1 or 2, the block of D² = M⁻¹K M⁻¹K on the cells of that rank (the Hodge Laplacian Δ_k, stiffness d_kᵀ⋆d_k + ⋆d_{k−1}⋆⁻¹d_{k−1}ᵀ⋆, L-E16): an
+//    EVEN gain, read as g(√λ) on [0, b²]. D² is block-diagonal, so a k-form's gain never leaves rank k.
+// `bound` ≤ 0: estimated (Lanczos on the largest magnitude, power iteration when it fails, × 1.01) and kept in the operator (lmax(), lower()); a bound below the
+// spectrum is refused. `order` is the series degree. The gain is a bank's member (nxr::spectral::shapes::gainOf: heat, meyer_band, ...).
+struct GainSeries {
+    spectral::graphtransforms::ChebyshevOperator series;   // its interval [lower, lmax]: [−b, b] (rank −1) or [0, b²] (a rank)
+    int rank = -1;                                         // −1: the stacked cells; 0, 1, 2: the cells of that rank
+    bool squared() const { return rank >= 0; }
+};
+/** the pencil (stiffness, mass) the series of `rank` runs in: rank −1 (K, M); rank k the D² block (S_k, M_k) */
+std::pair<Eigen::SparseMatrix<double>, Eigen::SparseMatrix<double>> gainPencil(const HodgeDirac& h, int rank);
+GainSeries gainSeries(const HodgeDirac& h, int rank, int order, double bound = 0);
+/** the Chebyshev coefficients of the gain g(μ) on the series' interval (g(√λ) for a rank: its even part is what D² can carry) */
+Eigen::VectorXd gainCoefficients(const GainSeries& s, const spectral::graphtransforms::Gain& gainOfMu);
+/** g(D) X, X a cochain of the series' cells (columns pass through) */
+Eigen::MatrixXd applyGain(const GainSeries& s, const spectral::graphtransforms::Gain& gainOfMu, const Eigen::MatrixXd& X);
 } // namespace nxr::geometry::hodgedirac
 
 namespace nxr::geometry::spin {

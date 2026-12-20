@@ -61,7 +61,7 @@ struct ChebyshevOperator::Impl {
     Eigen::SparseMatrix<double> L, M;
     bool hasMass = false;
     Eigen::SimplicialLLT<Eigen::SparseMatrix<double>> llt;
-    double lmax = 0;
+    double lmax = 0, lower = 0;
     int order = 40;
     Eigen::MatrixXd Aop(const Eigen::MatrixXd& X) const {
         Eigen::MatrixXd Y = L * X;
@@ -100,19 +100,38 @@ ChebyshevOperator& ChebyshevOperator::operator=(ChebyshevOperator&&) noexcept = 
 int ChebyshevOperator::rows() const { return static_cast<int>(p_->L.rows()); }
 double ChebyshevOperator::lmax() const { return p_->lmax; }
 int ChebyshevOperator::order() const { return p_->order; }
+double ChebyshevOperator::lower() const { return p_->lower; }
+Eigen::MatrixXd ChebyshevOperator::apply(const Eigen::MatrixXd& Y) const { return p_->Aop(Y); }
 
-Eigen::MatrixXd chebyshev(const ChebyshevOperator& op, const Gain& g, const Eigen::MatrixXd& X) {
-    const int K = op.p_->order;
-    const Eigen::VectorXd c = chebyshevCoefficients(g, op.p_->lmax, K);
-    const double a = op.p_->lmax / 2;
-    // Clenshaw on Ltil = L/a − I, which maps [0, λmax] onto [−1, 1]
-    auto Ltil = [&](const Eigen::MatrixXd& Y) -> Eigen::MatrixXd { return op.p_->Aop(Y) / a - Y; };
+ChebyshevOperator ChebyshevOperator::symmetric(const Eigen::SparseMatrix<double>& L, const Eigen::SparseMatrix<double>& mass, double bound, int order) {
+    // the constructor's checks and estimate (|λ|max: Lanczos on the largest magnitude, power iteration when it fails) give the bound of a signed spectrum too
+    ChebyshevOperator op(L, mass, bound, order);
+    op.p_->lower = -op.p_->lmax;
+    return op;
+}
+
+Eigen::VectorXd chebyshevCoefficients(const Gain& g, double lower, double upper, int order) {
+    if (!(upper > lower)) throw std::invalid_argument("chebyshevCoefficients: the interval's upper end is not above its lower end");
+    return chebyshevCoefficients([&](double x) { return g(x + lower); }, upper - lower, order);
+}
+
+Eigen::MatrixXd chebyshevSeries(const std::function<Eigen::MatrixXd(const Eigen::MatrixXd&)>& apply, const Eigen::VectorXd& c, double lower, double upper,
+                                const Eigen::MatrixXd& X) {
+    if (c.size() < 1) throw std::invalid_argument("chebyshevSeries: no coefficient");
+    if (!(upper > lower)) throw std::invalid_argument("chebyshevSeries: the interval's upper end is not above its lower end");
+    const double half = (upper - lower) / 2, centre = (upper + lower) / 2;
+    auto Atil = [&](const Eigen::MatrixXd& Y) -> Eigen::MatrixXd { return (apply(Y) - centre * Y) / half; };   // [lower, upper] onto [−1, 1]
     Eigen::MatrixXd b2 = Eigen::MatrixXd::Zero(X.rows(), X.cols()), b1 = b2;
-    for (int k = K; k >= 1; --k) {
-        Eigen::MatrixXd bk = 2 * Ltil(b1) - b2 + c(k) * X;
+    for (Eigen::Index k = c.size() - 1; k >= 1; --k) {
+        Eigen::MatrixXd bk = 2 * Atil(b1) - b2 + c(k) * X;
         b2 = std::move(b1); b1 = std::move(bk);
     }
-    return Ltil(b1) - b2 + c(0) * X;
+    return Atil(b1) - b2 + c(0) * X;
+}
+
+Eigen::MatrixXd chebyshev(const ChebyshevOperator& op, const Gain& g, const Eigen::MatrixXd& X) {
+    const Eigen::VectorXd c = chebyshevCoefficients(g, op.p_->lower, op.p_->lmax, op.p_->order);
+    return chebyshevSeries([&](const Eigen::MatrixXd& Y) { return op.p_->Aop(Y); }, c, op.p_->lower, op.p_->lmax, X);
 }
 
 Eigen::MatrixXcd chebyshev(const ChebyshevOperator& op, const Gain& g, const Eigen::MatrixXcd& X) {
