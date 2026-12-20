@@ -286,6 +286,15 @@ int main() {
       CHECK(got.result["array_backed"] == true && got.result["values_a_member"] == 3);
     }
     CHECK(has(thrown([&] { task::add_measurements(am); }), "already_exists"));
+    {   // --rows-on: the rows a member are checked against the manifold's vertices (#332: 2 rows on the 3 sensors were stored)
+      task::AddMeasurementsRequest ro = am;
+      ro.rows_on = "sensors";
+      ro.declare = {R"J({"name": "spread", "merge": "none", "description": "a value a sensor"})J"};
+      ro.measure = {"spread=" + npy(root / "in" / "map_rows2.npy", "float64", {2, 2}, std::vector<double>{1, 2, 3, 4}).string()};
+      CHECK(has(thrown([&] { task::add_measurements(ro); }), "has 2 rows a member; --rows-on sensors has 3 vertices"));
+      ro.measure = {"spread=" + npy(root / "in" / "map_rows3.npy", "float64", {2, 3}, std::vector<double>{1, 2, 3, 4, 5, 6}).string()};
+      task::add_measurements(ro);
+    }
     am.measure = {"bad=" + npy(root / "in" / "bad.npy", "float64", {3, 2}, std::vector<double>{1, 2, 3, 4, 5, 6}).string()};
     CHECK(has(thrown([&] { task::add_measurements(am); }), "the values of 'parts' are [2]"));
     // DELETE ONE MEASURE (`delete subject --node measurement:SELECTION:MEASURE`): its rows and the arrays only they name; the selection and its other measures stay
