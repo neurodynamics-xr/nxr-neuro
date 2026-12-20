@@ -2,6 +2,9 @@
 #include "nxr/io/classes/object_file.h"
 
 #include <algorithm>
+#include <cstring>
+#include <functional>
+#include <numeric>
 #include <fstream>
 #include <mutex>
 #include <set>
@@ -45,7 +48,10 @@ struct Items {
 
 Json group_document(const Json& attributes) { return Json{{"zarr_format", 3}, {"node_type", "group"}, {"attributes", attributes}}; }
 
-// AN ARRAY OF AN OBJECT FILE: its dtype and shape as the file's description gives them (nothing read), its bytes read by region at the first read
+// AN ARRAY OF AN OBJECT FILE: its dtype and shape as the file's description gives them (nothing read), its bytes read by region at the first read.
+// RESIDENT ONCE READ WHOLE: a read of the whole array keeps its bytes, and every later read (whole or a region) is served from them, never from the store
+// again (an operation applied many times to an opened mesh reads it once); they are released with the object (the source dies with it). A read of a
+// region alone is not kept (a recording is streamed by regions).
 class FileSource final : public ArraySource {
  public:
   FileSource(std::shared_ptr<const FolderStore> store, std::string key, std::string dtype, std::vector<std::int64_t> shape)
@@ -53,17 +59,59 @@ class FileSource final : public ArraySource {
   std::vector<std::int64_t> shape() const override { return shape_; }
   std::string dtype() const override { return dtype_; }
   std::vector<std::uint8_t> read(const std::vector<std::int64_t>& start, const std::vector<std::int64_t>& stop) const override {
+    bool whole = start.size() == shape_.size() && stop.size() == shape_.size();
+    for (std::size_t a = 0; whole && a < shape_.size(); ++a) whole = start[a] == 0 && stop[a] == shape_[a];
+    {
+      std::lock_guard<std::mutex> hold(resident_lock_);
+      if (resident_) return whole ? *resident_ : region_of(*resident_, start, stop);
+    }
     std::call_once(opened_, [&] { reader_ = std::make_unique<ArrayReader>(ArrayReader::open(store_, key_)); });
-    return reader_->read(start, stop);
+    std::vector<std::uint8_t> bytes = reader_->read(start, stop);
+    if (whole) {
+      std::lock_guard<std::mutex> hold(resident_lock_);
+      if (!resident_) resident_ = std::make_shared<const std::vector<std::uint8_t>>(bytes);
+    }
+    return bytes;
   }
   bool in_memory() const override { return false; }
 
  private:
+  // a region of the resident bytes (C order), the rows of the first axis that differ copied in runs of the last axis
+  std::vector<std::uint8_t> region_of(const std::vector<std::uint8_t>& all, const std::vector<std::int64_t>& start, const std::vector<std::int64_t>& stop) const {
+    const std::size_t rank = shape_.size();
+    if (start.size() != rank || stop.size() != rank) throw std::invalid_argument("FileSource: a region of " + std::to_string(rank) + " axes");
+    for (std::size_t a = 0; a < rank; ++a)
+      if (start[a] < 0 || stop[a] > shape_[a] || start[a] > stop[a]) throw std::invalid_argument("FileSource: a region outside the array");
+    const std::size_t item = rank == 0 ? all.size() : all.size() / static_cast<std::size_t>(std::max<std::int64_t>(1, std::accumulate(shape_.begin(), shape_.end(), std::int64_t{1}, std::multiplies<>())));
+    if (rank == 0) return all;
+    std::int64_t count = 1;
+    for (std::size_t a = 0; a < rank; ++a) count *= stop[a] - start[a];
+    std::vector<std::uint8_t> out(static_cast<std::size_t>(count) * item);
+    if (count == 0) return out;
+    const std::size_t run = static_cast<std::size_t>(stop[rank - 1] - start[rank - 1]) * item;
+    std::vector<std::int64_t> at(start.begin(), start.end());
+    std::size_t o = 0;
+    while (true) {
+      std::int64_t flat = 0;
+      for (std::size_t a = 0; a < rank; ++a) flat = flat * shape_[a] + at[a];
+      std::memcpy(out.data() + o, all.data() + static_cast<std::size_t>(flat) * item, run);
+      o += run;
+      std::size_t a = rank - 1;
+      while (a-- > 0) {
+        if (++at[a] < stop[a]) break;
+        at[a] = start[a];
+      }
+      if (a == static_cast<std::size_t>(-1)) break;
+    }
+    return out;
+  }
   std::shared_ptr<const FolderStore> store_;
   std::string key_, dtype_;
   std::vector<std::int64_t> shape_;
   mutable std::once_flag opened_;
   mutable std::unique_ptr<ArrayReader> reader_;
+  mutable std::mutex resident_lock_;
+  mutable std::shared_ptr<const std::vector<std::uint8_t>> resident_;
 };
 
 // THE CONTENT HASH (object_file.h): names, ids and times never enter it

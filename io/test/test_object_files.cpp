@@ -243,6 +243,46 @@ void product_and_replace(const fs::path& base) {
   CHECK(!fs::exists(field_file.string() + ".replacing"));
 }
 
+// RESIDENT ONCE READ: an opened object's array read whole is kept, so a later read (whole or a region) does not go to the store again; it is released
+// with the object (a new open reads the file)
+void resident_once_read(const fs::path& dir) {
+  std::vector<float> values(24);
+  for (int k = 0; k < 24; ++k) values[k] = static_cast<float>(k) - 3.5f;
+  const auto volume = Manifold::volume({3, 2, 2}, {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}, {"i", "j", "k"}, "box");   // 12 points, two channels a point
+  const fs::path file = dir / ("resident" + object_file_extension("field"));
+  fs::remove_all(file);
+  save_object(*Field::made(volume, memory_source(values, {12, 2}), "resident", "vector2", "V"), file);
+  std::vector<double> want(values.begin(), values.end());
+  {
+    const auto opened = open_object(file);
+    const auto source = opened->array("values");
+    CHECK_EQ(as_doubles(*source), want);
+    // the array's own files gone: a store read would fail now
+    std::vector<fs::path> gone;
+    for (const auto& e : fs::recursive_directory_iterator(file))
+      if (e.is_directory() && e.path().filename() == "values") gone.push_back(e.path());
+    CHECK(!gone.empty());
+    for (const auto& g : gone) fs::remove_all(g);
+    CHECK_EQ(as_doubles(*opened->array("values")), want);   // whole, from the resident bytes
+    const auto region = [&](std::vector<std::int64_t> from, std::vector<std::int64_t> to) {
+      const auto bytes = source->read(from, to);
+      std::vector<float> got(bytes.size() / sizeof(float));
+      std::memcpy(got.data(), bytes.data(), bytes.size());
+      return got;
+    };
+    CHECK_EQ(region({1, 0}, {3, 2}), (std::vector<float>{values[2], values[3], values[4], values[5]}));   // points 1 and 2, both channels
+    CHECK_EQ(region({2, 1}, {5, 2}), (std::vector<float>{values[5], values[7], values[9]}));             // the second channel of points 2 to 4
+  }
+  // released with the object: opened anew, the array is read from the store, which no longer holds it
+  bool refused = false;
+  try {
+    as_doubles(*open_object(file)->array("values"));
+  } catch (const std::exception&) {
+    refused = true;
+  }
+  CHECK(refused);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -259,6 +299,7 @@ int main(int argc, char** argv) {
     write_all(dir);
     read_all(dir);
     product_and_replace(dir);
+    resident_once_read(dir);
   } catch (const std::exception& e) {
     std::printf("  threw: %s\n", e.what());
     ++nxrtest::failures();
