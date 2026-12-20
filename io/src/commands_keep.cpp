@@ -28,6 +28,16 @@ CommandResult keep_object(const KeepObjectRequest& rq, const Progress& progress)
   Json written = Json::array();
   for (auto& a : own.arrays) {   // its arrays first: a record never names bytes that are not there
     if (a.value("layout", std::string()) == "analytic") continue;
+    if (rq.state == StoredState::recipe) {   // A RECIPE: no array written; its row says where the array would be and what it would hold, nothing about a file
+      const std::string part = a.value("part", std::string());
+      a["path"] = "objects/" + rq.id + "/" + part;
+      if (const auto in = rq.arrays.find(part); in != rq.arrays.end()) {
+        a["dtype"] = in->second.dtype;
+        a["shape"] = in->second.shape;
+      }
+      for (const char* about_a_file : {"chunks", "codecs", "fill_value"}) a.erase(about_a_file);
+      continue;
+    }
     const std::string part = a.value("part", std::string());
     const auto in = rq.arrays.find(part);
     if (in == rq.arrays.end()) throw Refused("keep object '" + rq.name + "': no values for its array '" + part + "'");
@@ -50,11 +60,12 @@ CommandResult keep_object(const KeepObjectRequest& rq, const Progress& progress)
     for (const auto& a : records[k].arrays)
       if (a.value("path", std::string()).rfind("memory:", 0) == 0 && !store.object(records[k].id()))
         throw Refused("keep object '" + rq.name + "': it names an object with arrays the store does not hold (" + records[k].id() + "): store that one first");
-  for (const auto& r : records) store.keep(r);
+  for (std::size_t k = 0; k + 1 < records.size(); ++k) store.keep(records[k]);
+  store.keep(own, rq.state);
   store.set_ref(RefScope{sub.id(), ""}, rq.name, rq.id);
   store.close();
   CommandResult out;
-  out.result = Json{{"stored", "object"}, {"name", rq.name}, {"id", rq.id}, {"arrays", written}};
+  out.result = Json{{"stored", "object"}, {"name", rq.name}, {"id", rq.id}, {"arrays", written}, {"state", text(rq.state)}};
   return out;
 }
 

@@ -605,6 +605,26 @@ struct Homology {
   }
 };
 
+// the table `recipe`
+struct Recipe {
+  static constexpr const char* table = "recipe";
+  std::string object_id{};
+  // its columns, for conditions (query.h): `Recipe::col::object_id`
+  struct col {
+    static constexpr Column<std::string> object_id{"recipe", "object_id"};
+  };
+  static Recipe from_row(const Row& r) {
+    Recipe x;
+    x.object_id = text(r, "object_id");
+    return x;
+  }
+  Json to_json() const {
+    Json j = Json::object();
+    j["object_id"] = object_id;
+    return j;
+  }
+};
+
 // the table `field`
 struct Field {
   static constexpr const char* table = "field";
@@ -1071,6 +1091,10 @@ inline std::vector<Homology> homology_key(const Database& db, const std::string&
   for (const auto& r : db.all("SELECT * FROM homology WHERE manifold_id = ?", {V(manifold_id)})) out.push_back(Homology::from_row(r));
   return out;
 }
+inline std::optional<Recipe> recipe_key(const Database& db, const std::string& object_id) {
+  const auto r = db.one("SELECT * FROM recipe WHERE object_id = ?", {V(object_id)});
+  return r ? std::optional<Recipe>(Recipe::from_row(*r)) : std::nullopt;
+}
 inline std::optional<Field> field_key(const Database& db, const std::string& object_id) {
   const auto r = db.one("SELECT * FROM field WHERE object_id = ?", {V(object_id)});
   return r ? std::optional<Field>(Field::from_row(*r)) : std::nullopt;
@@ -1229,6 +1253,7 @@ inline const std::vector<Lookup>& lookups() {
       {"cells_key/1", "SELECT * FROM cells WHERE manifold_id = ?", 1},
       {"homology_key/2", "SELECT * FROM homology WHERE manifold_id = ? AND rank = ?", 2},
       {"homology_key/1", "SELECT * FROM homology WHERE manifold_id = ?", 1},
+      {"recipe_key/1", "SELECT * FROM recipe WHERE object_id = ?", 1},
       {"field_key/1", "SELECT * FROM field WHERE object_id = ?", 1},
       {"grid_key/1", "SELECT * FROM grid WHERE manifold_id = ?", 1},
       {"point_label_key/2", "SELECT * FROM point_label WHERE manifold_id = ? AND point = ?", 2},

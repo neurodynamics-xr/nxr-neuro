@@ -1427,6 +1427,7 @@ std::shared_ptr<Instance> Subject::made_by(const std::string& derivation_id, con
   if (!o) return nullptr;
   const auto id = o->find(derivation_id, output);
   if (!id) return nullptr;
+  if (o->stored_state(*id) == StoredState::recipe) return nullptr;   // a recipe (rows, no arrays) is never a cache hit: the step is computed
   const auto kept = o->object(*id);
   if (!kept) return nullptr;
   if (kept->cls == "manifold") return manifold(*id);

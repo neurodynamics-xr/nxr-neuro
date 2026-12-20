@@ -11,6 +11,7 @@
 #include "nxr/io/database.h"
 #include "nxr/io/identity.h"
 #include "nxr/io/json_text.h"
+#include "nxr/io/store_option.h"
 
 namespace nxr::io {
 
@@ -77,6 +78,7 @@ struct KeptObject {
   std::vector<Json> factors, arrays, labels;
   Json grid;   // a manifold's grid row, or null
   std::vector<std::int64_t> betti;   // a manifold's Betti numbers by rank; empty when not computed
+  StoredState state = StoredState::written;   // recipe: its rows and derivation only, no arrays (the `recipe` table)
 };
 
 // the operations library shipped with nxr-neuro (io/schema/operations.csv): every operation as a general operator object, and its version
@@ -94,6 +96,9 @@ ObjectRecord library_operator(const std::string& library_id);
 // a manifold's Betti numbers by rank from a store's rows (ObjectStore::homology without the store); empty when none were kept, or the store has no homology table yet
 std::vector<std::int64_t> kept_homology(const Database& db, const std::string& manifold_id);
 
+// whether an object of a store is kept as a recipe (its row in the `recipe` table); false in a store made before the table
+bool kept_as_recipe(const Database& db, const std::string& object_id);
+
 // the hash of how a made object was made, from its row and its inputs (nullopt: imported, or no such object)
 std::optional<std::string> derivation_id_of(const Database& db, const std::string& object_id);
 
@@ -108,7 +113,13 @@ class ObjectStore {
   // keep an object whole; returns its id; an object already kept is returned as it is (nothing written). One id, one object: a record of another class
   // or with another type row under a kept id (a given id reused for another object) is refused (already_exists), never answered with the first one's rows
   std::string keep(const ObjectRecord& record);
-  // the object a derivation made at `output`, if kept (reuse)
+  // KEEP AN OBJECT IN A STORED STATE: `written` as keep(record); `recipe`: its rows and derivation, its array rows describing the arrays it would have, no
+  // array written (an unwritten input of a written object). Keeping WRITTEN an object kept as a recipe fills it in place (same id): its array rows take the
+  // record's (where the arrays now are) and it is a recipe no more. Keeping a recipe of an object written is nothing.
+  std::string keep(const ObjectRecord& record, StoredState state);
+  // an object's stored state (nullopt: not kept); a store made before the `recipe` table holds written objects only
+  std::optional<StoredState> stored_state(const std::string& id) const;
+  // the object a derivation made at `output`, if kept (reuse), in either stored state: a caller that reuses it asks stored_state (a recipe is never a hit)
   std::optional<std::string> find(const std::string& derivation_id, const std::string& output) const;
   std::optional<KeptObject> object(const std::string& id) const;
   // the objects made from `object_id` (one of their derivation's inputs)

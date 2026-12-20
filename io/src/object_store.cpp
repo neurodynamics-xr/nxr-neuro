@@ -171,10 +171,12 @@ ObjectStore ObjectStore::open(const fs::path& file, bool read_only) {
                                           (version > 0 && version < kStoreFormat ? " (convert it first: nxr-neuro migrate store)" : ""));
   if (!read_only) {
     db.value("PRAGMA journal_mode = WAL");
-    // a store made before the homology table gains it: its statement is the schema's own (CREATE TABLE IF NOT EXISTS), found by its name
+    // a store made before an additive table (homology, recipe) gains it: its statement is the schema's own (CREATE TABLE IF NOT EXISTS), found by its name
     const std::string sql = store_sql();
-    const auto from = sql.find("CREATE TABLE IF NOT EXISTS homology");
-    if (from != std::string::npos) db.exec_script(sql.substr(from, sql.find(";\n", from) + 2 - from));
+    for (const char* table : {"homology", "recipe"}) {
+      const auto from = sql.find(std::string("CREATE TABLE IF NOT EXISTS ") + table + " ");
+      if (from != std::string::npos) db.exec_script(sql.substr(from, sql.find(";\n", from) + 2 - from));
+    }
   }
   return ObjectStore(std::move(db), !read_only);
 }
@@ -201,8 +203,36 @@ namespace {
 void refuse_another_object(const Database& db, const ObjectRecord& r, const std::string& id, const std::string& kept_class);
 }
 
-std::string ObjectStore::keep(const ObjectRecord& r) {
+std::string ObjectStore::keep(const ObjectRecord& r) { return keep(r, StoredState::written); }
+
+bool kept_as_recipe(const Database& db, const std::string& object_id) {
+  static const std::string kTable = "SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = 'recipe'";   // a store made before the table has none
+  if (!db.one(kTable)) return false;
+  return orm::recipe_key(db, object_id).has_value();
+}
+
+std::optional<StoredState> ObjectStore::stored_state(const std::string& id) const {
+  if (!orm::object_key(db_, id)) return std::nullopt;
+  return kept_as_recipe(db_, id) ? StoredState::recipe : StoredState::written;
+}
+
+std::string ObjectStore::keep(const ObjectRecord& r, StoredState state) {
   const std::string id = r.id();
+  if (const auto kept = orm::object_key(db_, id); kept && state == StoredState::written && kept_as_recipe(db_, id)) {
+    // A RECIPE FILLED IN PLACE: the same object (its type rows agree), its arrays now written; its array rows take the record's, and it is a recipe no more
+    refuse_another_object(db_, r, id, kept->class_);
+    db_.execute("BEGIN IMMEDIATE");
+    try {
+      db_.execute("DELETE FROM array WHERE object_id = ?", {id});
+      for (const auto& a : r.arrays) insert(db_, "array", "object_id", id, a);
+      db_.execute("DELETE FROM recipe WHERE object_id = ?", {id});
+      db_.execute("COMMIT");
+    } catch (...) {
+      db_.execute("ROLLBACK");
+      throw;
+    }
+    return id;
+  }
   type_table(r.cls);   // refuses an unknown class before the transaction
   if (const auto kept = orm::object_key(db_, id)) {
     refuse_another_object(db_, r, id, kept->class_);
@@ -211,7 +241,10 @@ std::string ObjectStore::keep(const ObjectRecord& r) {
   db_.execute("BEGIN IMMEDIATE");   // one writer at a time; the check again under the lock
   try {
     if (const auto kept = orm::object_key(db_, id)) refuse_another_object(db_, r, id, kept->class_);
-    else write(r, id);
+    else {
+      write(r, id);
+      if (state == StoredState::recipe) db_.execute("INSERT INTO recipe (object_id) VALUES (?)", {id});
+    }
     db_.execute("COMMIT");
   } catch (...) {
     db_.execute("ROLLBACK");
@@ -404,6 +437,7 @@ std::optional<KeptObject> ObjectStore::object(const std::string& id) const {
   k.output = o->output;
   k.home = o->home.value_or("");
   k.import_source = o->import_source ? Json::parse(*o->import_source) : Json(nullptr);
+  k.state = kept_as_recipe(db_, id) ? StoredState::recipe : StoredState::written;
   if (k.cls == "manifold") {
     k.betti = homology(id);
     k.type = type_json(orm::manifold_key(db_, id));
@@ -473,7 +507,7 @@ std::vector<std::string> ObjectStore::remove(const std::string& id) {
     throw Error(code::invalid_argument, "object " + id + " is used by " + list + ": delete those first (nothing was deleted)");
   }
   std::vector<std::string> paths;
-  if (kept->home.empty())
+  if (kept->home.empty() && kept->state == StoredState::written)   // a recipe holds no array file
     for (const auto& a : kept->arrays)
       if (a.contains("path") && a["path"].is_string() && a["path"].get<std::string>().rfind("memory:", 0) != 0) paths.push_back(a["path"].get<std::string>());
   db_.execute("BEGIN IMMEDIATE");
@@ -487,6 +521,7 @@ std::vector<std::string> ObjectStore::remove(const std::string& id) {
     db_.execute("DELETE FROM point_label WHERE manifold_id = ?", {id});
     db_.execute("DELETE FROM grid WHERE manifold_id = ?", {id});
     db_.execute("DELETE FROM homology WHERE manifold_id = ?", {id});
+    db_.execute("DELETE FROM recipe WHERE object_id = ?", {id});
     for (const char* table : {"field", "selection", "operator"}) db_.execute(std::string("DELETE FROM ") + table + " WHERE object_id = ?", {id});
     db_.execute("DELETE FROM cells WHERE manifold_id = ?", {id});
     db_.execute("DELETE FROM manifold WHERE object_id = ?", {id});

@@ -316,6 +316,9 @@ struct KeepObjectRequest {
   std::vector<ObjectRecord> records;
   std::map<std::string, ArrayInput> arrays;   // by part
   std::string created_by;
+  // written: its arrays written (each part's values in `arrays`); recipe: its rows and derivation only, no array written (its array rows describe the arrays it
+  // would have, at the path it would have them; `arrays` may be empty): an unwritten input of a written object
+  StoredState state = StoredState::written;
 };
 CommandResult keep_object(const KeepObjectRequest& request, const Progress& progress = {});
 

@@ -190,6 +190,14 @@ CREATE TABLE IF NOT EXISTS homology (
   PRIMARY KEY (manifold_id, rank)
 ) STRICT, WITHOUT ROWID;
 
+-- AN OBJECT KEPT AS A RECIPE: its rows and its derivation, with no arrays (its array rows describe the arrays it would have; no file is written). An unwritten
+-- input of a written object is kept so, so that the store never names an input it has no row for and a later run can make it again: provenance, not data.
+-- An object with no row here is WRITTEN (its arrays are files). A recipe is never a cache hit; writing the object later fills its arrays in place (same id)
+-- and removes its row here. IF NOT EXISTS: a store made before this table opens for writing and gains it (ObjectStore::open); read only, it has no recipes.
+CREATE TABLE IF NOT EXISTS recipe (
+  object_id TEXT PRIMARY KEY REFERENCES object (id) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+
 -- a field: a cochain with values in a coefficient structure, or a map into a manifold (values_in)
 CREATE TABLE field (
   object_id       TEXT PRIMARY KEY REFERENCES object (id),

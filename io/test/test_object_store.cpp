@@ -1,6 +1,6 @@
 // The object store (nxr/io/object_store.h): objects kept whole and read back with their types; a recipe kept twice is one object (reuse by one
 // lookup); two writers keeping one recipe at once make one object; refs name objects and move without changing them; what was made from an object;
-// the operators that take a field on a manifold; a kept object that breaks a rule leaves nothing behind; another format is refused. Synthetic only.
+// the operators that take a field on a manifold; an object kept as a recipe (rows, no arrays) and filled later; a kept object that breaks a rule leaves nothing behind; another format is refused. Synthetic only.
 #include <unistd.h>
 
 #include <filesystem>
@@ -106,6 +106,28 @@ int main() {
     theirs.home = "template-subject";
     const std::string t = s.keep(theirs);
     CHECK(s.object(t)->home == "template-subject" && s.object(t)->type["n2"] == 1 && s.object(m)->home.empty());
+
+    // A RECIPE: an unwritten input of a written object, kept as its rows and derivation with no array; never a cache hit (the caller asks stored_state);
+    // kept again as a recipe it is nothing; kept WRITTEN later it is filled in place (same id, its array rows the record's) and a recipe no more
+    ObjectRecord rc = applied(op, k, 3.0);
+    rc.factors[0]["manifold_id"] = m;
+    rc.arrays = {Json{{"part", "values"}, {"layout", "dense"}, {"dtype", "float32"}, {"shape", {3}}, {"path", "objects/r/values"}}};
+    const std::string rid = s.keep(rc, StoredState::recipe);
+    CHECK(s.stored_state(rid) == StoredState::recipe);
+    CHECK(s.stored_state(made) == StoredState::written);
+    CHECK(!s.stored_state("no such object"));
+    CHECK(s.find(rc.derivation->id(), "y") == rid);   // its rows are found; that it is a recipe is its state
+    CHECK(s.object(rid)->state == StoredState::recipe && s.object(rid)->arrays.size() == 1 && s.object(rid)->type["unit"] == "mm-3");   // attributes from its rows
+    CHECK_EQ(s.keep(rc, StoredState::recipe), rid);
+    rc.arrays[0]["chunks"] = Json::array({3});
+    CHECK_EQ(s.keep(rc), rid);   // filled in place
+    CHECK(s.stored_state(rid) == StoredState::written);
+    CHECK(s.object(rid)->arrays[0]["chunks"] == Json::array({3}));
+    CHECK_EQ(s.keep(rc, StoredState::recipe), rid);   // a recipe of a written object: nothing
+    CHECK(s.stored_state(rid) == StoredState::written);
+    const std::string rid2 = s.keep([&] { ObjectRecord r = rc; r.derivation->parameters = Json{{"scale", 4.0}}; return r; }(), StoredState::recipe);
+    CHECK(s.remove(rid2).empty() && !s.stored_state(rid2));   // removed with its recipe row
+    CHECK(!s.database().one("SELECT 1 AS present FROM recipe WHERE object_id = ?", {rid2}));
 
     // a record that breaks a rule leaves nothing behind
     ObjectRecord bad = curvature(m);
