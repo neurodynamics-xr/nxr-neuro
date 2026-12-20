@@ -17,6 +17,7 @@
 #include <set>
 
 #include "check.h"
+#include "stored_draws.h"
 #include "mesh_helpers.h"
 #include "nxr/io/entities.h"
 #include "nxr/io/array_reader.h"
@@ -216,13 +217,13 @@ int main() {
   };
   const auto first_power = measure_values("atoms", "power"), first_current = measure_values("atom_band_pairs", "phase_current");
   {   // the chunk FFT was made first (made_by rfft, over the whole recording, full resolution), once, on the recording's channels; a second run over the same span makes nothing
-    const StoredStatistic cs = read_statistic(sub, "rest_rfft", false);
+    const nxrtest::StoredDraws cs = nxrtest::read_draws(sub, "rest_rfft", false);
     CHECK(cs.shape.size() == 4 && cs.shape[0] == 8 && cs.shape[2] == M);
     // THE STORED FFT IS FULL RESOLUTION (2026-11-29): every bin of the 512-sample transform, 0 to Nyquist; the run read its region (the bins of [0, 60) Hz)
     CHECK_EQ(cs.shape[1], std::int64_t(512 / 2 + 1));
-    CHECK_EQ(read_statistic(sub, "sf_chunk_spectra", false).shape[1], std::int64_t(120));
+    CHECK_EQ(nxrtest::read_draws(sub, "sf_chunk_spectra", false).shape[1], std::int64_t(120));
     // the run is still over the recording's span, though it streams nothing: the span is in its cache key (a span run and the whole run are two results)
-    const Json flowSpan = read_statistic(sub, "sf_chunk_spectra", false).producer.value("cache", Json()).value("input", Json()).value("span", Json());
+    const Json flowSpan = nxrtest::read_draws(sub, "sf_chunk_spectra", false).producer.value("cache", Json()).value("input", Json()).value("span", Json());
     CHECK(flowSpan.is_object() && flowSpan.value("start_sample", std::int64_t(-1)) == 0 && flowSpan.value("stop_sample", std::int64_t(-1)) == T);
     std::vector<Json> rerun;
     try { rerun = nxrtest::run_definition(ds, sub, "source_flow", run, true); } catch (const std::exception& x) { std::printf("  rerun: %s\n", x.what()); }
@@ -264,14 +265,17 @@ int main() {
     CHECK(same_shape);
     CHECK(worst == 0.0);
   }
-  {   // the chunk spectra: a statistic whose three axes name what they run along
-    const StoredStatistic st = read_statistic(sub, "sf_chunk_spectra");
-    CHECK(st.axes.size() == 3);
-    if (st.axes.size() == 3) {
-      CHECK(st.axes[0]["name"] == "chunk" && st.axes[0]["values"].size() == 8 && st.axes[0]["values"][0]["manifold_id"] == id_of("manifold", "rest_time"));   // each chunk a span of the time line
-      CHECK(st.axes[1]["name"] == "frequency" && st.axes[1].contains("manifold_id"));
-      CHECK(st.axes[2]["name"] == "coordinate" && st.axes[2].contains("manifold_id") && st.axes[2]["manifold_id"] == id_of("manifold", "sensors"));
-      CHECK(st.axes[2]["members"].size() == static_cast<std::size_t>(M) && st.axes[2]["members"][3] == 3);
+  {   // the chunk spectra: the cross-spectrum field kept as its draws (layout factored) on coordinates x coordinates x the transform's frequency line, one draw a chunk
+    const nxrtest::StoredDraws st = nxrtest::read_draws(sub, "sf_chunk_spectra");
+    CHECK(st.shape.size() == 4 && st.shape[0] == 8 && st.shape[2] == M && st.producer.value("chunks", Json::array()).size() == 8);
+    CHECK(st.factors.size() == 3);
+    if (st.factors.size() == 3) {
+      CHECK(st.factors[0] == id_of("manifold", "sensors") && st.factors[1] == id_of("manifold", "sensors"));
+      {   // the transform's one-sided frequency line (keyed by the time line, n and the rate)
+        const auto line = probe.rows("manifold", {{"id", V(st.factors[2])}});
+        if (line.size() == 1) std::printf("  the spectra's frequency factor: %s (%s)\n", text(line.front(), "name").c_str(), opt_text(line.front(), "path").value_or("-").c_str());
+        CHECK(line.size() == 1 && text(line.front(), "type") == "line");
+      }
     }
   }
   // cortical_flow's float32 measurements: one per hemisphere (the rows' manifold in the key), per atom and per band pair
@@ -308,7 +312,7 @@ int main() {
   try { CHECK(!nxrtest::run_definition(ds, sub, "source_flow", again, true).empty()); } catch (const std::exception& x) { why = x.what(); }
   std::printf("  source_flow --spectra: %s\n", why.empty() ? "stored" : why.substr(0, 300).c_str());
   CHECK(why.empty());
-  CHECK(probe.rows("statistic", {{"name", V("sf_chunk_spectra")}}).size() == 1);
+  CHECK(probe.rows("field", {{"name", V("sf_chunk_spectra")}}).size() == 1);
   CHECK(measured("atoms", "power").size() == 2 && measured("atom_band_pairs", "phase_current").size() == 2);
 
   // ── 3. another channel set: the empty room on its own channels, the rest's kernel matched by name ──

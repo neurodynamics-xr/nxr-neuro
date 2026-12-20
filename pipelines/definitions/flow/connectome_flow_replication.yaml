@@ -10,8 +10,8 @@ description: the run-to-run replication of the flow through the fibre network - 
 scope: subject
 
 inputs:
-  first_spectra:  {statistic: any, where: {name: $first}, hint: "the chunk spectra one run's connectome flow read (its measurements are of them)"}
-  second_spectra: {statistic: any, where: {name: $second}, hint: "the chunk spectra the other run's connectome flow read"}
+  first_spectra:  {field: any, where: {name: $first}, hint: "the chunk spectra one run's connectome flow read (its measurements are of them)"}
+  second_spectra: {field: any, where: {name: $second}, hint: "the chunk spectra the other run's connectome flow read"}
   atoms:  {selection: any, where: {name: $atoms}, hint: "the frequency atoms both runs were read with"}
   first:  {measurement: mean_edge_flow, of: first_spectra, over: atoms, hint: "one run's connectome flow: its mean edge flow per pair and atom (`nxr-neuro run connectome_flow` first)"}
   second: {measurement: mean_edge_flow, of: second_spectra, over: atoms, hint: "the other run's, on the same network and atoms"}

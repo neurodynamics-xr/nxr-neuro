@@ -17,8 +17,8 @@ nxr-neuro run connectome_flow_replication --dataset D --subject S --first RUN1_S
 
 | input | what it is | required |
 |---|---|---|
-| `first_spectra` | statistic any, where {"name": "$first"} (the chunk spectra one run's connectome flow read (its measurements are of them)) | yes |
-| `second_spectra` | statistic any, where {"name": "$second"} (the chunk spectra the other run's connectome flow read) | yes |
+| `first_spectra` | field any, where {"name": "$first"} (the chunk spectra one run's connectome flow read (its measurements are of them)) | yes |
+| `second_spectra` | field any, where {"name": "$second"} (the chunk spectra the other run's connectome flow read) | yes |
 | `atoms` | selection any, where {"name": "$atoms"} (the frequency atoms both runs were read with) | yes |
 | `first` | measurement mean_edge_flow, of first_spectra, over atoms (one run's connectome flow: its mean edge flow per pair and atom (`nxr-neuro run connectome_flow` first)) | yes |
 | `second` | measurement mean_edge_flow, of second_spectra, over atoms (the other run's, on the same network and atoms) | yes |

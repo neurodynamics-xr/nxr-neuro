@@ -27,7 +27,7 @@ one_of: [band, bands]
 inputs:
   recording: {field: recording, each: true, where: {name: $recording}, read: {shape: {domain: frequency}}}
   recording_channels: {manifold: any, is: recording.manifold.0, hint: "the recording's channels: their stored projectors (the projector step reads them)"}
-  spectra:   {statistic: any, where: {name: "{recording}_rfft"}, made_by: {pipeline: rfft, with: {recording: $recording, overlap_samples: $overlap_samples, transform_samples: $transform_samples}, span: recording}, region: {chunks: run, frequency_span: $frequency_span}, when: {domain: frequency}, hint: "the recording's stored chunk FFT (`nxr-neuro run rfft`; made first when missing)"}
+  spectra:   {field: any, where: {name: "{recording}_rfft"}, made_by: {pipeline: rfft, with: {recording: $recording, overlap_samples: $overlap_samples, transform_samples: $transform_samples}, span: recording}, region: {chunks: run, frequency_span: $frequency_span}, when: {domain: frequency}, hint: "the recording's stored chunk FFT (`nxr-neuro run rfft`; made first when missing)"}
   bands:     {selection: spans, where: {name: $bands}, when: $bands, hint: "the band set (`nxr-neuro run select_bands` first); absent when ONE band is given as `band`"}
   channels_of: {statistic: welch, where: {name: $channels}, required: false, hint: "the channels kept: those of this stored cross-spectrum (a surrogate's band power); none: every channel"}
 

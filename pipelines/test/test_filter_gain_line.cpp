@@ -1,5 +1,5 @@
 // A FILTER'S GAIN FROM THE FREQUENCY LINE ALONE (`gain_from: frequency_line`), on a tiny synthetic subject (6 channels, 1024 samples at 256 Hz; never a real dataset):
-//   1. `run lowpass --gain_from frequency_line` stores `rest_lowpass_gain` with NO stored chunk FFT (no `rest_rfft` statistic is made) and writes no recording;
+//   1. `run lowpass --gain_from frequency_line` stores `rest_lowpass_gain` with NO stored chunk FFT (no `rest_rfft` cross-spectrum is made) and writes no recording;
 //   2. the same filter the old way (gain_from stored_fft, the default: the FFT made first and stored) gives the gain bin for bin equal, on the same frequency line, with the same
 //      producer fields (sfreq, transform_samples, overlap_samples, first_bin, bins);
 //   3. a frequency_span keeps the bins the pipeline rfft would keep: the gain is the first bins of the full one, first_bin and bins recorded;
@@ -65,7 +65,7 @@ int main() {
   const nxr::io::testing::Probe probe(sub);
   const Json common = Json{{"recording", "rest"}, {"overlap_samples", overlap}, {"transform_samples", transform}, {"upper", 40.0}, {"transition", 10.0}, {"remove_mean", false}};
   auto with = [&](Json extra) { Json j = common; for (auto& [k, v] : extra.items()) j[k] = v; return j; };
-  auto stored = [&](const std::string& name) { return !probe.rows("statistic", {{"name", V(name)}}).empty(); };
+  auto stored = [&](const std::string& name) { return !probe.rows("statistic", {{"name", V(name)}}).empty() || !probe.rows("field", {{"name", V(name)}}).empty(); };
 
   // ── 1. the gain from the frequency line alone: nothing but the gain is stored ──
   std::string why;

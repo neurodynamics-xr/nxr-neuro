@@ -392,6 +392,13 @@ std::vector<std::map<std::string, Value>> resolve(const Database& db, const std:
           shown.erase("hint");
           std::string line = "inputs." + name + label + ": nothing in the subject matches " + shown.dump();
           if (spec.contains("hint") && spec["hint"].is_string()) line += " \xe2\x80\x94 " + param(spec["hint"], params, &found).get<std::string>();
+          // A FIELD STORED AS A STATISTIC BY AN EARLIER VERSION (the chunk spectra before they were the cross-spectrum field kept as its draws): never read as the old kind; named, so the
+          // caller makes it again (its pipeline, or the run with missing: recompute)
+          if (spec.contains("field") && spec.contains("where") && spec["where"].contains("name") && has_table(db, "statistic")) {
+            const Json nm = param(spec["where"]["name"], params, &found);
+            if (nm.is_string() && db.one("SELECT 1 FROM statistic WHERE subject_id = ? AND name = ? AND status = 'complete' LIMIT 1", {V(subject_id), V(nm.get<std::string>())}))
+              line += " \xe2\x80\x94 '" + nm.get<std::string>() + "' is stored as a statistic, the kind an earlier version stored; a field input never reads it: make it again";
+          }
           missing += (missing.empty() ? "" : "\n") + line;
         }
         continue;
