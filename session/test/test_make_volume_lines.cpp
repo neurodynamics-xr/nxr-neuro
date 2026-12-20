@@ -11,6 +11,9 @@
 #include <cstdlib>
 #include <cstring>
 
+#include <chrono>
+
+#include "nxr/exterior_calculus/volume_conduction.h"
 #include "nxr/io/classes/classes.h"
 #include "nxr/session/session.h"
 
@@ -171,6 +174,130 @@ int main() {
     std::printf("  B lines: %d of %zu closed; radius from the axis within %.2f%%, height within %.3f mm\n", closed_count, closed.size(), 100 * worst_radius, worst_height);
     CHECK(closed_count == static_cast<int>(closed.size()));
     CHECK(worst_radius < 0.03 && worst_height < 0.5);
+  }
+
+  // ── THE MAGNETIC FIELD ON A GRID against the direct sum over the elements (volume_biot_savart / volume_streamlines `field`: grid | direct). Outside the
+  // current, at a distance d_e from element e, the grid's error is bounded by the Taylor remainders of its four steps, each ~ h^2 / R^4 for an element I_e
+  // (the third derivatives of 1 / R are at most 3! / R^4, Legendre):
+  //   deposit (trilinear weights; second moment at most 3 h^2 / 4):                       (1/2)(6)(3/4)  = 9/4
+  //   the circulation of A by the midpoint rule on the edges (opposite edges cancel):    h^2 / 2
+  //   a face's flux over its area against B_n at its centre (the mean over a square):    h^2 / 2
+  //   the trilinear read of the faces' values at the point (h^2 / 8 an axis, 3 axes):    (3/8)(6)       = 9/4
+  //   |B_grid - B_direct| <= mu_0 / (4 pi) 5.5 h^2 sum_e |I_e| / (d_e - 4 h)^4, R = d_e - 4 h the least distance over the two stencils.
+  {
+    const auto mesh_manifold = std::dynamic_pointer_cast<cl::Manifold>(s.object(mesh["mesh"].get<std::string>()));
+    const std::vector<double> mesh_positions = positions(mesh_manifold);
+    std::vector<std::int32_t> tetrahedra;
+    {
+      const auto b = mesh_manifold->array("volumes")->read();
+      tetrahedra.resize(b.size() / 4);
+      std::memcpy(tetrahedra.data(), b.data(), b.size());
+    }
+    const std::vector<double> current = reals(s.object(solved["volume_current"].get<std::string>()));
+    const auto elements = nxr::geometry::volume_conduction::currentElements(mesh_positions, tetrahedra, current);
+    std::vector<double> outside;   // points 12 to 30 mm outside the sphere (Fibonacci spirals), where the bound holds
+    for (const double r : {52.0, 70.0})
+      for (int k = 0; k < 40; ++k) {
+        const double z = 1 - (2 * k + 1) / 80.0, rho = std::sqrt(1 - z * z), phi = k * 2.399963229728653;
+        outside.insert(outside.end(), {r * rho * std::cos(phi), r * rho * std::sin(phi), r * z});
+      }
+    const std::string at = points_of(s, outside, "outside");
+    const double mu0 = 1.2566370614359173e-6, scale = mu0 / (4 * 3.14159265358979323846);
+    const auto field_at = [&](const Json& extra) {
+      Json args = {{"current", solved["volume_current"]}, {"points", at}, {"permeability", mu0}};
+      args.update(extra);
+      return reals(s.object(must(s, "volume_biot_savart", args).arguments["made"]["magnetic"].get<std::string>()));
+    };
+    const std::vector<double> direct = field_at({{"field", "direct"}});
+    for (const double h : {1.0, 2.0, 3.0}) {
+      const std::vector<double> grid = field_at({{"field", "grid"}, {"grid_spacing", h}, {"grid_padding", 4.0}});
+      double worst_ratio = 0, worst_relative = 0;
+      for (std::size_t q = 0; q < outside.size() / 3; ++q) {
+        double bound = 0;
+        for (std::size_t e = 0; e < elements.element.size() / 3; ++e) {
+          const double d = std::sqrt(std::pow(outside[3 * q] * 1e-3 - elements.centre[3 * e], 2) + std::pow(outside[3 * q + 1] * 1e-3 - elements.centre[3 * e + 1], 2) +
+                                     std::pow(outside[3 * q + 2] * 1e-3 - elements.centre[3 * e + 2], 2)) - 4 * h * 1e-3;
+          bound += std::sqrt(std::pow(elements.element[3 * e], 2) + std::pow(elements.element[3 * e + 1], 2) + std::pow(elements.element[3 * e + 2], 2)) / std::pow(d, 4);
+        }
+        bound *= scale * 5.5 * std::pow(h * 1e-3, 2);
+        const double error = std::sqrt(std::pow(grid[3 * q] - direct[3 * q], 2) + std::pow(grid[3 * q + 1] - direct[3 * q + 1], 2) + std::pow(grid[3 * q + 2] - direct[3 * q + 2], 2));
+        const double size = std::sqrt(std::pow(direct[3 * q], 2) + std::pow(direct[3 * q + 1], 2) + std::pow(direct[3 * q + 2], 2));
+        worst_ratio = std::max(worst_ratio, error / bound);
+        worst_relative = std::max(worst_relative, error / size);
+        CHECK(error <= bound);
+      }
+      std::printf("  B on a grid of %.0f mm, 12 to 30 mm outside the current: error at most %.2g of the derived bound, %.2g of |B|\n", h, worst_ratio, worst_relative);
+    }
+    // INSIDE THE CONDUCTOR, where the lines run: the exact field of the volume current. A centred dipole's current is axisymmetric, so by Ampere the whole field
+    // on a circle round the axis is mu_0 I / (2 pi rho) with I the current through the circle's disc, (Q / 2) rho^2 (1 / r^3 - 1 / R^3) (the potential
+    // Q cos(theta) / (4 pi sigma) (1 / r^2 + 2 r / R^3)); less the primary's mu_0 Q rho / (4 pi r^3), the volume current's is -mu_0 Q rho / (4 pi R^3) phi-hat.
+    std::vector<double> inside;
+    for (const double rho : {6.0, 10.0, 15.0, 20.0, 25.0})
+      for (const double z : {-12.0, -5.0, 4.0, 11.0})
+        for (int k = 0; k < 12; ++k) inside.insert(inside.end(), {rho * std::cos(0.5236 * k + 0.1), rho * std::sin(0.5236 * k + 0.1), z});
+    const std::string in_at = points_of(s, inside, "inside");
+    const auto inside_at = [&](const Json& extra) {
+      Json args = {{"current", solved["volume_current"]}, {"points", in_at}, {"permeability", mu0}};
+      args.update(extra);
+      return reals(s.object(must(s, "volume_biot_savart", args).arguments["made"]["magnetic"].get<std::string>()));
+    };
+    std::vector<double> medians;
+    for (const Json& how : {Json{{"field", "direct"}}, Json{{"field", "grid"}, {"grid_spacing", 1.0}}, Json{{"field", "grid"}, {"grid_spacing", 2.0}}, Json{{"field", "grid"}, {"grid_spacing", 3.0}}}) {
+      const std::vector<double> B = inside_at(how);
+      std::vector<double> relative;
+      for (std::size_t q = 0; q < inside.size() / 3; ++q) {
+        const double x = inside[3 * q], y = inside[3 * q + 1], want_scale = -mu0 * kMoment / (4 * 3.14159265358979323846 * std::pow(kRadius * 1e-3, 3)) * 1e-3;   // per mm of rho
+        const double want[3] = {-y * want_scale, x * want_scale, 0};
+        relative.push_back(std::sqrt(std::pow(B[3 * q] - want[0], 2) + std::pow(B[3 * q + 1] - want[1], 2) + std::pow(B[3 * q + 2] - want[2], 2)) / std::hypot(want[0], want[1]));
+      }
+      std::sort(relative.begin(), relative.end());
+      medians.push_back(relative[relative.size() / 2]);
+      std::printf("  B of the volume current inside the conductor (%s%s): against the exact field, %.1f%% (median), %.1f%% (95th percentile)\n", how["field"].get<std::string>().c_str(),
+                  how.contains("grid_spacing") ? (", " + std::to_string(how["grid_spacing"].get<double>()).substr(0, 3) + " mm").c_str() : "", 100 * relative[relative.size() / 2],
+                  100 * relative[relative.size() * 95 / 100]);
+    }
+    CHECK(medians[3] < medians[0] && medians[2] < medians[0]);   // the grid (3 mm, the default; and 2 mm) is nearer the exact field than the sum over point elements, where the lines run
+  }
+
+  // ── the magnetic lines summed directly and on the grid: the same closed circles, the grid's far cheaper; the lines' smoothness (the turn between consecutive
+  // steps against the circle's own, step / radius) for both
+  {
+    const Operation seeds = must(s, "volume_seeds", {{"kind", "moment_circles"}, {"dipole_position", {0, 0, 0}}, {"dipole_moment", {0, 0, kMoment}}, {"radii", {6.0, 12.0, 20.0}}, {"heights", {4.0, -5.0}}});
+    const std::vector<double> seed_positions = positions(s.object(seeds.arguments["made"]["seeds"].get<std::string>()));
+    for (const char* field : {"direct", "grid"}) {
+      const auto t0 = std::chrono::steady_clock::now();
+      const Operation lines = must(s, "volume_streamlines", {{"kind", "magnetic"}, {"current", solved["volume_current"]}, {"seeds", seeds.arguments["made"]["seeds"]}, {"step", 1.0},
+                                                            {"max_length", 200.0}, {"permeability", 1.2566370614359173e-6}, {"dipole_position", {0, 0, 0}}, {"dipole_moment", {0, 0, kMoment}},
+                                                            {"field", field}, {"grid_padding", 10.0}});   // (not the default's padding: not served from the cache)
+      const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+      const std::vector<double> p = positions(s.object(lines.arguments["made"]["paths"].get<std::string>())), line = reals(s.object(lines.arguments["made"]["line"].get<std::string>()));
+      const std::vector<double> closed = reals(s.object(lines.arguments["made"]["closed"].get<std::string>()));
+      double worst_radius = 0, turn_excess = 0;
+      std::size_t turns = 0;
+      for (std::size_t k = 0; k < line.size(); ++k) {
+        const auto l = static_cast<std::size_t>(line[k]);
+        const double want_radius = std::hypot(seed_positions[3 * l], seed_positions[3 * l + 1]);
+        worst_radius = std::max(worst_radius, std::abs(std::hypot(p[3 * k], p[3 * k + 1]) - want_radius) / want_radius);
+        if (k + 2 < line.size() && line[k + 1] == line[k] && line[k + 2] == line[k]) {   // the turn at k + 1 against a circle's step / radius
+          double u[3], v[3];
+          for (int c = 0; c < 3; ++c) { u[c] = p[3 * (k + 1) + c] - p[3 * k + c]; v[c] = p[3 * (k + 2) + c] - p[3 * (k + 1) + c]; }
+          const double cosine = (u[0] * v[0] + u[1] * v[1] + u[2] * v[2]) / (std::sqrt(u[0] * u[0] + u[1] * u[1] + u[2] * u[2]) * std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]));
+          turn_excess += std::abs(std::acos(std::min(1.0, std::max(-1.0, cosine))) - 1.0 / want_radius);
+          ++turns;
+        }
+      }
+      int closed_count = 0;
+      for (const double c : closed) closed_count += c == 1;
+      std::printf("  B lines (%s): %.3f s; %d of %zu closed; radius within %.2f%%; the turn a step differs from the circle's by %.4f rad (mean)\n", field, seconds, closed_count,
+                  closed.size(), 100 * worst_radius, turn_excess / std::max<std::size_t>(1, turns));
+      CHECK(closed_count == static_cast<int>(closed.size()));
+      CHECK(worst_radius < 0.03);
+    }
+    const Operation bad = s.run("volume_streamlines", {{"kind", "magnetic"}, {"current", solved["volume_current"]}, {"seeds", seeds.arguments["made"]["seeds"]}, {"step", 1.0},
+                                                       {"max_length", 20.0}, {"permeability", 1.2566370614359173e-6}, {"field", "tree"}});
+    CHECK(!s.run("volume_streamlines", {{"kind", "magnetic"}, {"current", solved["volume_current"]}, {"seeds", seeds.arguments["made"]["seeds"]}, {"step", 1.0}, {"max_length", 20.0},
+                                        {"permeability", 1.2566370614359173e-6}, {"grid_spacing", 0.0}}).applied());
+    CHECK(!bad.applied());
   }
 
   // ── refusals

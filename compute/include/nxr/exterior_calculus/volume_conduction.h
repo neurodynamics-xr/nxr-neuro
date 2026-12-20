@@ -153,6 +153,11 @@ struct CurrentElements {
   std::vector<double> element, centre;
 };
 CurrentElements currentElements(const std::vector<double>& positions, const std::vector<std::int32_t>& tetrahedra, const std::vector<double>& current);
+/** the subtraction's unbounded part as current elements (A.m at points in m): at each quadrature point of each face where the conductivity jumps, the moment
+ *  -(sigma_t - sigma_s) w u_inf n_t of unboundedCurrentField below (whose field is these elements' field, fieldOfElements); made once for many reads, or deposited
+ *  on a lattice with the tetrahedra's elements (lattice_conduction::depositElements) */
+CurrentElements unboundedCurrentElements(const std::vector<double>& positions, const std::vector<std::int32_t>& tetrahedra, const std::vector<double>& conductivity,
+                                         const VertexStar& star, const Triple& position, const Triple& moment, double sigma, int quadrature);
 /** the magnetic field (T, [P x 3]) at points (mm) of current elements: mu_0 / (4 pi) sum_e I_e x (r - c_e) / |r - c_e|^3, over blocks of elements read once for every
  *  point, threaded, the same result on any number of threads; O(E P) */
 std::vector<double> fieldOfElements(const CurrentElements& elements, const std::vector<double>& points, double permeability);
