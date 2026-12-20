@@ -17,7 +17,7 @@ nxr-neuro run connectome_flow --dataset D --subject S --spectra REC_chunk_spectr
 
 | input | what it is | required |
 |---|---|---|
-| `spectra` | statistic any, where {"name": "$spectra"} (the chunk spectra the sensor flow pipeline stored (`nxr-neuro run sensor_flow` first: <name>_chunk_spectra)) | yes |
+| `spectra` | field any, where {"name": "$spectra"} (the chunk spectra the sensor flow pipeline stored (`nxr-neuro run sensor_flow` first: <name>_chunk_spectra)) | yes |
 | `package` | operator eigenvectors, where {"name": "${package}_eigenvectors"} (the sensor surface's Hodge-Dirac solve the spectra were served with) | yes |
 | `channel_map` | field any, where {"name": "$channel_map"} (the sensor surface's vertex-to-channel map) | yes |
 | `atoms` | selection any, where {"name": "$atoms"} (the frequency atoms, a kernel set on the spectra's frequency line (the sensor flow's)) | yes |
@@ -73,14 +73,14 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | output | stored as |
 |---|---|
-| `pair_cells` | kind measurement, over time_atoms, of_statistic spectra |
-| `tile_cells` | kind measurement, over time_atoms, of_statistic spectra |
-| `pair_flow` | kind measurement, over atoms, of_statistic spectra |
-| `tile_power` | kind measurement, over atoms, of_statistic spectra |
-| `consistency` | kind measurement, over atoms, of_statistic spectra |
-| `network_tiles` | kind measurement, rows network.manifold.0, over atoms, of_statistic spectra |
-| `network_modes` | kind measurement, rows modes.from, over atoms, of_statistic spectra |
-| `network_totals` | kind measurement, over atoms, of_statistic spectra |
+| `pair_cells` | kind measurement, over time_atoms, of spectra |
+| `tile_cells` | kind measurement, over time_atoms, of spectra |
+| `pair_flow` | kind measurement, over atoms, of spectra |
+| `tile_power` | kind measurement, over atoms, of spectra |
+| `consistency` | kind measurement, over atoms, of spectra |
+| `network_tiles` | kind measurement, rows network.manifold.0, over atoms, of spectra |
+| `network_modes` | kind measurement, rows modes.from, over atoms, of spectra |
+| `network_totals` | kind measurement, over atoms, of spectra |
 
 ## Notes from the definition
 

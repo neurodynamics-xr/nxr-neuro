@@ -621,7 +621,11 @@ std::vector<std::pair<task::Cls, std::string>> declared_places(const Plan& P, co
   std::vector<std::pair<task::Cls, std::string>> out;
   if (k == "field") {
     if (spec.contains("on") && spec["on"].is_string() && !product_factors(spec["on"].get<std::string>()).empty()) {
-      // a product of manifolds: its id is known when io finds or makes it (the store); its node's place is checked there
+      // a product of manifolds: its id is known when io finds or makes it (the store, a made frequency line among its factors); before, the place of a field of that name already
+      // stored is its place, so a re-run is a hit by its key and another job's is refused or replaced (none stored: no place, a miss)
+      task::Want w;
+      w.cls = task::Cls::field; w.name = name;
+      for (const auto& f : ts.find_all(w)) if (f.path) out.emplace_back(task::Cls::field, *f.path);
       return out;
     }
     std::string mid = spec.contains("on") ? link_of(P, spec, "on", nullptr, o) : P.values.at(o).manifolds.at(0);
@@ -783,6 +787,7 @@ Json store_declared(task::Unit& unit, nxr::io::SubjectWriter& sub, const Plan& P
   if (k == "field") {
     task::FieldOut f;
     f.name = name; f.output = o; f.kind = spec["kind_name"].get<std::string>();
+    std::optional<task::ProductOut> on_product;                            // the product it lies on, when it does: made again after another job's field there is replaced (below)
     if (spec.contains("on") && spec["on"].is_string() && !product_factors(spec["on"].get<std::string>()).empty()) {
       task::ProductOut pr;
       const Json made_factors = made_line_factors(spec, o);
@@ -799,6 +804,7 @@ Json store_declared(task::Unit& unit, nxr::io::SubjectWriter& sub, const Plan& P
         pr.factors.push_back(unit.frequency_line(link(P, fd["of_time"].get<std::string>(), &made, o), fft["n"].get<std::int64_t>(), fft["fs"].get<double>(), nxr::io::safe_name(fill(P, fd["line"].get<std::string>()))));
       }
       f.manifold_id = unit.product(pr);
+      on_product = std::move(pr);
     } else {
       f.manifold_id = spec.contains("on") ? link_of(P, spec, "on", &made, o) : P.values.at(o).manifolds.at(0);
     }
@@ -854,6 +860,8 @@ Json store_declared(task::Unit& unit, nxr::io::SubjectWriter& sub, const Plan& P
     }
     const std::string path = unit.path_of(f);
     clear(task::Cls::field, path);
+    // a PRODUCT exists only for what lies on it: replacing another job's field that was the last on it removed it, so it is found or made again (the same factors, the same path)
+    if (on_product) f.manifold_id = unit.product(*on_product);
     report["id"] = unit.field(f); report["path"] = path;
     made[o] = report["id"].get<std::string>();
     made["path:" + o] = path;

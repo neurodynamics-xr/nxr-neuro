@@ -1,8 +1,8 @@
 // `run rfft` STORES each chunk's FFT with its overlap, on the recording's channels, end to end on a tiny synthetic subject (6 channels, 2048 samples at 256 Hz in chunks of
 // 256; never a real dataset):
 //   0. the store option: `spectra=run` computes and writes nothing (reported with the option); a consumer with `missing: refuse` is refused, naming rfft; an unknown name refused;
-//   1. the statistic `rest_rfft` is stored with three axes (the chunks on the time line, the bins on the transform's frequency line, the coordinates on the channels,
-//      every channel in order), and each chunk's values equal numpy's: the chunk with its overlap (reflected where the recording ends) through one rfft, the bins of the span;
+//   1. the cross-spectrum field `rest_rfft` is stored as its draws (layout factored) on channels x channels x the transform's frequency line, one draw a chunk (the chunks
+//      in its producer, every channel in order), and each chunk's values equal numpy's: the chunk with its overlap (reflected where the recording ends) through one rfft, the bins of the span;
 //   2. a second run with the same parameters is a cache hit: nothing is computed again;
 //   3. refused: an overlap with no transform length;
 //   4. a FILTER IN THE FREQUENCY DOMAIN (the filter definitions' default, `domain: frequency`): `run lowpass` stores the design's zero-phase gain on the stored FFT's bins
@@ -22,6 +22,7 @@
 #include <Eigen/Dense>
 
 #include "check.h"
+#include "stored_draws.h"
 #include "nxr/bst/projectors.h"
 #include "nxr/io/statistic.h"
 #include "nxr/io/store_option.h"
@@ -91,7 +92,7 @@ int main() {
   //       `missing: refuse` (nothing computed) and recomputes otherwise (part 1, which then stores them); a name the definition does not make is refused ──
   {
     auto written_anywhere = [&](const std::string& name) {
-      if (!probe.rows("statistic", {{"name", V(name)}}).empty()) return true;
+      if (!probe.rows("statistic", {{"name", V(name)}}).empty() || !probe.rows("field", {{"name", V(name)}}).empty()) return true;
       for (const auto& e : fs::recursive_directory_iterator(root)) if (e.path().filename().string().find(name) != std::string::npos) return true;
       return false;
     };
@@ -132,15 +133,17 @@ int main() {
   std::printf("  rfft, reading the recording: %s\n", why.empty() ? "stored" : why.substr(0, 300).c_str());
   CHECK(why.empty() && !first.empty());
   if (!why.empty()) return nxrtest::finish("test_rfft_store");
-  const StoredStatistic st = read_statistic(sub, "rest_rfft");
+  const nxrtest::StoredDraws st = nxrtest::read_draws(sub, "rest_rfft");
   const std::int64_t chunks = T / chunk, bins = 120;                     // [0, 60) Hz at 256 / 512 = 0.5 Hz a bin
   CHECK(st.shape.size() == 4 && st.shape[0] == chunks && st.shape[1] == bins && st.shape[2] == M && st.shape[3] == 2);
-  CHECK(st.axes.size() == 3);
-  if (st.axes.size() == 3) {
-    CHECK(st.axes[0]["name"] == "chunk" && st.axes[0]["values"].size() == static_cast<std::size_t>(chunks));
-    CHECK(st.axes[1]["name"] == "frequency" && st.axes[1].contains("manifold_id"));
-    CHECK(st.axes[2]["name"] == "coordinate" && st.axes[2]["manifold_id"] == id_of("manifold", "sensors"));
-    CHECK(st.axes[2]["members"].size() == static_cast<std::size_t>(M) && st.axes[2]["members"][M - 1] == M - 1);
+  CHECK(st.kind == "cross_spectrum" && st.producer.value("chunks", Json::array()).size() == static_cast<std::size_t>(chunks));
+  CHECK(st.factors.size() == 3);                                         // channels x channels x the transform's frequency line
+  if (st.factors.size() == 3) {
+    CHECK(st.factors[0] == id_of("manifold", "sensors") && st.factors[1] == id_of("manifold", "sensors"));
+    {   // the transform's one-sided frequency line (a line in the frequency folder, keyed by the time line, n and the rate)
+      const auto line = probe.rows("manifold", {{"id", V(st.factors[2])}});
+      CHECK(line.size() == 1 && text(line.front(), "type") == "line" && opt_text(line.front(), "path").value_or("").rfind("frequency/", 0) == 0);
+    }
   }
   CHECK(st.producer.value("transform_samples", std::int64_t(0)) == transform && st.producer.value("overlap_samples", std::int64_t(0)) == overlap);
   Eigen::MatrixXd x(M, T);
@@ -182,13 +185,13 @@ int main() {
   CHECK(!again.empty() && again.front().value("hit", false));
   {   // THE CODE'S VERSION NEVER DECIDES REUSE (the PI, 2026-11-30: "The FFT is valid regardless of commit"): it is recorded beside the key, and a result stored by
       // another commit (its key written with that version, as before the rule) is reused all the same
-    const auto row = probe.rows("statistic", {{"name", V(std::string("rest_rfft"))}});
+    const auto row = probe.rows("field", {{"name", V(std::string("rest_rfft"))}});
     CHECK(!row.empty());
     if (!row.empty()) {
       Json pr = Json::parse(text(row.front(), "producer_json"));
       CHECK(pr.contains("cache") && !pr["cache"].contains("compute") && pr.contains("made_with") && pr["made_with"].contains("nxr_compute"));
       pr["cache"]["compute"] = "0.0.1+deadbeef";                            // as another commit would have keyed it
-      probe.set_producer("statistic", text(row.front(), "id"), pr.dump());
+      probe.set_producer("field", text(row.front(), "id"), pr.dump());
       const std::vector<Json> other = nxrtest::run_definition(ds, sub, "rfft", run);
       std::printf("  a result stored by another commit: %s\n", !other.empty() && other.front().value("hit", false) ? "reused" : "made again");
       CHECK(!other.empty() && other.front().value("hit", false));
@@ -210,11 +213,11 @@ int main() {
     if (gwhy.empty()) {
       // the stored FFT above kept [0, 60) Hz; the filter's made_by stores it at full resolution (the rfft's default: every bin, 0 to Nyquist), and the gain is on all its bins
       const StoredStatistic g = read_statistic(sub, "rest_lowpass_gain");
-      const StoredStatistic full = read_statistic(sub, "rest_rfft");
+      const nxrtest::StoredDraws full = nxrtest::read_draws(sub, "rest_rfft");
       const std::int64_t all_bins = transform / 2 + 1;
       CHECK(full.shape.size() == 4 && full.shape[1] == all_bins);
       CHECK(g.shape.size() == 1 && g.shape[0] == all_bins);
-      CHECK(g.axes.size() == 1 && st.axes.size() == 3 && full.axes.size() == 3 && g.axes[0].value("manifold_id", std::string()) == full.axes[1].value("manifold_id", std::string("?")));   // the FFT's own frequency line
+      CHECK(g.axes.size() == 1 && full.factors.size() == 3 && g.axes[0].value("manifold_id", std::string()) == full.factors[2]);   // the FFT's own frequency line
       nxr::spectral::filters::FilterOptions o = nxr::spectral::filters::brainstormFilterOptions(sfreq);
       o.kind = nxr::spectral::filters::Kind::Lowpass; o.upperEdge = 40.0; o.transitionBandwidth = 10.0; o.removeMean = false;
       const nxr::spectral::filters::Design d = nxr::spectral::filters::design(o);

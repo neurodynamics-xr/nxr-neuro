@@ -17,7 +17,7 @@ nxr-neuro run sensor_bispectrum --dataset D --subject S --spectra NAME_chunk_spe
 
 | input | what it is | required |
 |---|---|---|
-| `spectra` | statistic any, where {"name": "$spectra"} (the chunk spectra the sensor flow pipeline stored (`nxr-neuro run sensor_flow` first: <name>_chunk_spectra)) | yes |
+| `spectra` | field any, where {"name": "$spectra"} (the chunk spectra the sensor flow pipeline stored (`nxr-neuro run sensor_flow` first: <name>_chunk_spectra)) | yes |
 | `atoms` | selection any, where {"name": "$atoms"} (the frequency atoms, a kernel set on the spectra's frequency line (the flow's: `nxr-neuro run select_kernels --profile gaussian`)) | yes |
 | `package` | operator eigenvectors, where {"name": "${package}_eigenvectors"}, required false (the sensor surface's Hodge-Dirac solve the coordinates are on (space surface or band_triples)) | no |
 | `bands` | selection any, where {"name": "$bands"}, when {"banded": true} (the eigenvalue bands, a kernel set on the eigenvalue line (`nxr-neuro run select_kernels --profile cos2_partition`)) | yes |

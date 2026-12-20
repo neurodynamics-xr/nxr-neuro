@@ -16,7 +16,7 @@ scope: subject
 inputs:
   recording: {field: recording, each: true, where: {name: $recording}, read: shape}   # its shape only: the blocks' places (the values are the stored FFT's)
   recording_channels: {manifold: any, is: recording.manifold.0, hint: "the recording's channels: their stored projectors (the projector step reads them)"}
-  spectra:   {statistic: any, where: {name: "{recording}_rfft"}, made_by: {pipeline: rfft, with: {recording: $recording, overlap_samples: $overlap_samples, transform_samples: $transform_samples}, span: recording}, region: {chunks: run, frequency_span: $frequency_span}, hint: "the recording's stored chunk FFT (`nxr-neuro run rfft`; made first when missing)"}
+  spectra:   {field: any, where: {name: "{recording}_rfft"}, made_by: {pipeline: rfft, with: {recording: $recording, overlap_samples: $overlap_samples, transform_samples: $transform_samples}, span: recording}, region: {chunks: run, frequency_span: $frequency_span}, hint: "the recording's stored chunk FFT (`nxr-neuro run rfft`; made first when missing)"}
   kernel:    {operator: inverse kernel, from: recording.manifold.0, where: {name: $kernel}}
   grid:      {selection: any, manifold: recording.time, where: {name: $grid}, hint: "the frame grid of the member's band (`nxr-neuro run select_time_grid --rule frames --band 8-12Hz` first)"}
 

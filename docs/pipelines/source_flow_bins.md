@@ -19,7 +19,7 @@ nxr-neuro run source_flow_bins --dataset D --subject S --recording REC --all --k
 |---|---|---|
 | `recording` | field recording, each true, where {"name": "$recording"}, read shape | yes |
 | `recording_channels` | manifold any, is recording.manifold.0 (the recording's channels: their stored projectors (the projector step reads them)) | yes |
-| `channel_spectra` | statistic any, where {"name": "${recording}_rfft"}, made_by {"pipeline": "rfft", "with": {"recording": "$recording", "overlap_samples": "$overlap_samples", "transform_samples": "$transform_samples"}, "span": "recording"}, region {"chunks": "run", "frequency_span": "$frequency_span"} (the recording's chunk FFT on its channels (`nxr-neuro run rfft`): found, or made first over this run's span when it is not stored for it) | yes |
+| `channel_spectra` | field any, where {"name": "${recording}_rfft"}, made_by {"pipeline": "rfft", "with": {"recording": "$recording", "overlap_samples": "$overlap_samples", "transform_samples": "$transform_samples"}, "span": "recording"}, region {"chunks": "run", "frequency_span": "$frequency_span"} (the recording's chunk FFT on its channels (`nxr-neuro run rfft`): found, or made first over this run's span when it is not stored for it) | yes |
 | `kernel` | operator inverse kernel, from recording.manifold.0, where {"name": "$kernel"} (a free-orientation minimum-norm kernel (`nxr-neuro run inverse` first)) | yes |
 | `left` | operator eigenvectors, where {"name": "${left}_eigenvectors"}, when {"cortex": "per_hemisphere"} (the left hemisphere's Hodge-Dirac solve) | yes |
 | `right` | operator eigenvectors, where {"name": "${right}_eigenvectors"}, when {"cortex": "per_hemisphere"} (the right hemisphere's Hodge-Dirac solve) | yes |
@@ -90,7 +90,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | output | stored as |
 |---|---|
-| `spectra` | kind statistic, name {name}_chunk_spectra, of recording, axes [{"name": "chunk", "on": "recording.time"}, {"name": "frequency", "line": "{recording}_freq_overlapped", "of_time": "recording.time"}, {"name": "coordinate", "on": "sensor_package.from\|recording.manifold.0"}] |
+| `spectra` | kind field, kind_name cross_spectrum, name {name}_chunk_spectra, of recording, on sensor_package.from\|recording.manifold.0 x sensor_package.from\|recording.manifold.0 x frequency, factors {"frequency": {"line": "{recording}_freq_overlapped", "of_time": "recording.time"}}, layout factored |
 | `left_whole_vertices` | kind statistic, name {name}_left_flow_vertices, of recording, when {"cortex": "per_hemisphere", "grouped": false} |
 | `left_group_vertices` | kind measurement, rows left.to, over groups, of recording, when {"cortex": "per_hemisphere", "grouped": true} |
 | `left_whole_edges` | kind statistic, name {name}_left_flow_edges, of recording, when {"cortex": "per_hemisphere", "grouped": false} |

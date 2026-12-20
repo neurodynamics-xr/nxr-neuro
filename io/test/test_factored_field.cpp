@@ -10,6 +10,7 @@
 
 #include "check.h"
 #include "nxr/io/catalogue.h"
+#include "nxr/io/finder.h"
 #include "nxr/io/classes/classes.h"
 #include "nxr/io/task/commands.h"
 
@@ -161,6 +162,22 @@ int main() {
     CHECK(text(*db.one("PRAGMA quick_check"), "quick_check") == "ok");
     CHECK(text(*db.one("SELECT attributes FROM field_attributes WHERE id = ?", {V(id)}), "attributes").find("\"parts_json\"") != std::string::npos);
     CHECK(!allow_factored_layout(db));   // once: nothing left to relax
+    // THE EARLIER KIND IS NEVER READ: a statistic of the name a field input asks for (chunk spectra as an earlier version stored them) is not found as the field; the
+    // refusal names it, so the caller makes it again. The factored field itself is found by its name.
+    const std::vector<double> old_values = {1.0, 2.0};
+    sub.compose([&] {
+      StatisticSpec st;
+      st.name = "old_spectra"; st.measure = "power_density"; st.method = "welch"; st.detached = true;
+      st.axes = Json::array({Json{{"name", "frequency"}, {"size", 2}, {"values", Json::array({0.0, 1.0})}, {"unit", "Hz"}}});
+      st.data = view(old_values, {2});
+      sub.statistic(st);
+    });
+    std::string why;
+    try { finder::resolve(db, sub.id(), Json{{"spectra", Json{{"field", "any"}, {"where", Json{{"name", "old_spectra"}}}}}}, Json::object()); } catch (const Error& e) { why = e.what(); }
+    std::printf("  a field input naming a statistic of the earlier kind: %s\n", why.substr(0, 300).c_str());
+    CHECK(why.find("stored as a statistic") != std::string::npos);
+    const auto found = finder::resolve(db, sub.id(), Json{{"spectra", Json{{"field", "any"}, {"where", Json{{"name", "cross"}}}}}}, Json::object());
+    CHECK(found.size() == 1 && found.front().count("spectra") && found.front().at("spectra").row);
     w.close();
   }
   return nxrtest::finish("test_factored_field");

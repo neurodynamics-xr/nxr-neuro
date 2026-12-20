@@ -42,7 +42,7 @@ scope: subject
 inputs:
   recording:      {field: recording, each: true, where: {name: $recording}, read: shape}
   recording_channels: {manifold: any, is: recording.manifold.0, hint: "the recording's channels: their stored projectors (the projector step reads them)"}
-  channel_spectra: {statistic: any, where: {name: "${recording}_rfft"}, made_by: {pipeline: rfft, with: {recording: $recording, overlap_samples: $overlap_samples, transform_samples: $transform_samples}, span: recording}, region: {chunks: run, frequency_span: $frequency_span}, when: "!$spectra", hint: "the recording's chunk FFT on its channels (`nxr-neuro run rfft`): found, or made first over this run's span when it is not stored for it"}
+  channel_spectra: {field: any, where: {name: "${recording}_rfft"}, made_by: {pipeline: rfft, with: {recording: $recording, overlap_samples: $overlap_samples, transform_samples: $transform_samples}, span: recording}, region: {chunks: run, frequency_span: $frequency_span}, when: "!$spectra", hint: "the recording's chunk FFT on its channels (`nxr-neuro run rfft`): found, or made first over this run's span when it is not stored for it"}
   kernel:         {operator: inverse kernel, from: recording.manifold.0, match: by_name, where: {name: $kernel}, hint: "a free-orientation minimum-norm kernel (`nxr-neuro run inverse` first); one on another channel set of the subject (the rest's, for the empty room) is matched to the recording's channels by name"}
   left:           {operator: eigenvectors, where: {name: "${left}_eigenvectors"}, when: {cortex: per_hemisphere}, hint: "the left hemisphere's Hodge-Dirac solve (`nxr-neuro run eigensolve --surface <left hemisphere>`)"}
   right:          {operator: eigenvectors, where: {name: "${right}_eigenvectors"}, when: {cortex: per_hemisphere}, hint: "the right hemisphere's Hodge-Dirac solve"}
@@ -52,7 +52,7 @@ inputs:
   atoms:          {selection: any, where: {name: $atoms}, hint: "the frequency atoms, a kernel set (`nxr-neuro run select_kernels --profile gaussian --chart linear --width-rule proportional` first)"}
   pairs:          {selection: any, where: {name: $pairs}, hint: "the band pairs' members: atoms x bands x bands (`nxr-neuro run select_kernel_product --factors 3 --first ATOMS --second BANDS --third BANDS` first)"}
   atom_bands:     {selection: any, where: {name: $atom_bands}, hint: "the sign-flip test's members per band: atoms x bands (`nxr-neuro run select_kernel_product --factors 2` first)"}
-  spectra:        {statistic: any, where: {name: $spectra}, when: $spectra, hint: "the chunk spectra stored before: the sensor flow's (`nxr-neuro run sensor_flow` first: <recording>_<package>_chunk_spectra; option A) or an earlier source flow's (option B)"}
+  spectra:        {field: any, where: {name: $spectra}, when: $spectra, hint: "the chunk spectra stored before: the sensor flow's (`nxr-neuro run sensor_flow` first: <recording>_<package>_chunk_spectra; option A) or an earlier source flow's (option B)"}
   time_grid:      {selection: any, manifold: recording.time, where: {name: $time_grid}, when: {time_cells: true}, hint: "the recording's stored time grid, whose tiles are the time cells (`nxr-neuro run select_time_grid --rule tiles --duration D` first)"}
   time_atoms:     {selection: any, where: {name: $time_atoms}, when: {time_cells: true}, hint: "the whole field's cells' product: the time grid x the atoms (`nxr-neuro run select_product --time-grid GRID --atoms ATOMS` first)"}
   time_atom_bands: {selection: any, where: {name: $time_atom_bands}, when: {time_cells: true}, hint: "the bands' cells' product: the time grid x the atoms x the bands (`nxr-neuro run select_product --time-grid GRID --atoms ATOMS --scales BANDS` first)"}
@@ -126,7 +126,7 @@ outputs:
   # names (issue #264; the measure_suffix of the nodes is no longer used here)
   # the axes as the sensor flow's (#292): the chunks on the recording's time line, the bins on its overlapped transform's frequency line, the coordinates the serving operator's
   # (option A: the sensor surface's modes on its eigen line; option B: the kernel's channels on the recording's channels)
-  spectra: {kind: statistic, name: "{name}_chunk_spectra", of: recording, axes: [{name: chunk, on: recording.time}, {name: frequency, line: "{recording}_freq_overlapped", of_time: recording.time}, {name: coordinate, on: "sensor_package.from|recording.manifold.0"}], when: "!$spectra"}   # stored by the run that reads the recording; a run given --spectra stores none
+  spectra: {kind: field, kind_name: cross_spectrum, name: "{name}_chunk_spectra", of: recording, on: "sensor_package.from|recording.manifold.0 x sensor_package.from|recording.manifold.0 x frequency", factors: {frequency: {line: "{recording}_freq_overlapped", of_time: recording.time}}, layout: factored, when: "!$spectra"}   # stored by the run that reads the recording; a run given --spectra stores none
   left_whole_vertices: {kind: measurement, rows: left.to, over: atoms, of: recording, when: {cortex: per_hemisphere}}
   left_whole_edges: {kind: measurement, rows: left.to, over: atoms, of: recording, when: {cortex: per_hemisphere}}
   left_whole_modes: {kind: measurement, rows: left.from, over: atoms, of: recording, when: {cortex: per_hemisphere}}

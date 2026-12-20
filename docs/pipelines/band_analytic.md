@@ -19,7 +19,7 @@ nxr-neuro run band_analytic --dataset <folder> --subject sub-01 --recording rest
 |---|---|---|
 | `recording` | field recording, each true, where {"name": "$recording"}, read {"shape": {"domain": "frequency"}} | yes |
 | `recording_channels` | manifold any, is recording.manifold.0 (the recording's channels: their stored projectors (the projector step reads them)) | yes |
-| `spectra` | statistic any, where {"name": "{recording}_rfft"}, made_by {"pipeline": "rfft", "with": {"recording": "$recording", "overlap_samples": "$overlap_samples", "transform_samples": "$transform_samples"}, "span": "recording"}, region {"chunks": "run", "frequency_span": "$frequency_span"}, when {"domain": "frequency"} (the recording's stored chunk FFT (`nxr-neuro run rfft`; made first when missing)) | yes |
+| `spectra` | field any, where {"name": "{recording}_rfft"}, made_by {"pipeline": "rfft", "with": {"recording": "$recording", "overlap_samples": "$overlap_samples", "transform_samples": "$transform_samples"}, "span": "recording"}, region {"chunks": "run", "frequency_span": "$frequency_span"}, when {"domain": "frequency"} (the recording's stored chunk FFT (`nxr-neuro run rfft`; made first when missing)) | yes |
 | `bands` | selection spans, where {"name": "$bands"}, when $bands (the band set (`nxr-neuro run select_bands` first); absent when ONE band is given as `band`) | yes |
 | `channels_of` | statistic welch, where {"name": "$channels"}, required false (the channels kept: those of this stored cross-spectrum (a surrogate's band power); none: every channel) | no |
 

@@ -19,7 +19,7 @@ nxr-neuro run sensor_flow_bins --dataset D --subject S --recording REC --all --p
 |---|---|---|
 | `recording` | field recording, each true, where {"name": "$recording"}, read shape | yes |
 | `recording_channels` | manifold any, is recording.manifold.0 (the recording's channels: their stored projectors (the projector step reads them)) | yes |
-| `channel_spectra` | statistic any, where {"name": "${recording}_rfft"}, made_by {"pipeline": "rfft", "with": {"recording": "$recording", "overlap_samples": "$overlap_samples", "transform_samples": "$transform_samples"}, "span": "recording"}, region {"chunks": "run", "frequency_span": "$frequency_span"} (the recording's chunk FFT on its channels (`nxr-neuro run rfft`): found, or made first over this run's span when it is not stored for it) | yes |
+| `channel_spectra` | field any, where {"name": "${recording}_rfft"}, made_by {"pipeline": "rfft", "with": {"recording": "$recording", "overlap_samples": "$overlap_samples", "transform_samples": "$transform_samples"}, "span": "recording"}, region {"chunks": "run", "frequency_span": "$frequency_span"} (the recording's chunk FFT on its channels (`nxr-neuro run rfft`): found, or made first over this run's span when it is not stored for it) | yes |
 | `package` | operator eigenvectors, where {"name": "${package}_eigenvectors"}, made_by {"pipeline": "eigensolve", "with": {"surface": "$surface", "modes": "$package_modes"}} (the sensor surface's Hodge-Dirac solve: found, or made first by `eigenmodes --surface $surface` when none is stored) | yes |
 | `channel_map` | field any, where {"name": "$channel_map"} (the sensor surface's vertex-to-channel map (`nxr-neuro run sensor_surface` first)) | yes |
 | `groups` | selection any, where {"name": "$groups"}, required false (sharp groups of bins: a kernel set of boxes on the frequency line (`nxr-neuro run select_kernels --profile box --chart linear`)) | no |
@@ -62,7 +62,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | output | stored as |
 |---|---|
-| `spectra` | kind statistic, name {name}_chunk_spectra, of recording, axes [{"name": "chunk", "on": "recording.time"}, {"name": "frequency", "line": "{recording}_freq_overlapped", "of_time": "recording.time"}, {"name": "coordinate", "on": "package.from"}] |
+| `spectra` | kind field, kind_name cross_spectrum, name {name}_chunk_spectra, of recording, on package.from x package.from x frequency, factors {"frequency": {"line": "{recording}_freq_overlapped", "of_time": "recording.time"}}, layout factored |
 | `whole_vertices` | kind statistic, name {name}_flow_vertices, of recording, when {"frequency_weighting": "every_bin"} |
 | `whole_edges` | kind statistic, name {name}_flow_edges, of recording, when {"frequency_weighting": "every_bin"} |
 | `whole_modes` | kind statistic, name {name}_flow_modes, of recording, when {"frequency_weighting": "every_bin"} |
