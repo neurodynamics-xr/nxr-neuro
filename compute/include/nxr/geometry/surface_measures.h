@@ -19,12 +19,16 @@ double segmentDistanceSquared(const std::array<double, 3>& p1, const std::array<
 /** for each query point: the distance to the surface, the closest point [3], its face, and the surface's unit normal there (the angle-weighted
  *  pseudo-normal, whose side is exact on a closed surface: a face's own inside it, the two faces' mean on an edge, at a vertex its faces each
  *  weighted by its angle there). Where that vanishes (normals that cancel, a face with no area), the closest face's unit normal, or when that face
- *  has no area, the mean of the unit normals of the faces sharing a vertex with it; zero only when all of those have no area. */
+ *  has no area, the mean of the unit normals of the faces sharing a vertex with it; zero only when all of those have no area.
+ *  `ambiguous` [m] is 1 where another face within `kClosestTie` of the mean edge length of the least distance, its closest point elsewhere, puts
+ *  the point on the other side of its own plane (two sheets a hair apart, as a crease folded back onto itself): there the side can turn on a tiny move. */
+constexpr double kClosestTie = 1e-4;
 struct Closest {
   std::vector<double> distance;
   std::vector<double> point;
   std::vector<std::int32_t> face;
   std::vector<double> normal;
+  std::vector<std::uint8_t> ambiguous;
 };
 Closest closestPoints(const std::vector<double>& positions, const std::vector<std::int32_t>& faces, const std::vector<double>& query);
 
@@ -34,7 +38,9 @@ Closest closestPoints(const std::vector<double>& positions, const std::vector<st
 std::vector<double> thickness(const std::vector<double>& white, const std::vector<double>& pial, const std::vector<std::int32_t>& faces, double cap = 5.0);
 
 /** 1 where a point lies outside the surface: on the side of its outward normal at the closest point. Exact on a closed surface that does not
- *  cross itself; near a self-intersection the closest point can lie on a part folded through, and the side is then wrong (surface_repair first). */
+ *  cross itself; near a self-intersection the closest point can lie on a part folded through, and the side is then wrong (surface_repair first).
+ *  Where the closest point is ambiguous (Closest::ambiguous: sheets a hair apart, a crease folded back onto itself), the side is the generalised
+ *  winding number's (outside below one half), which a move smaller than the tie does not flip. */
 std::vector<std::uint8_t> outside(const std::vector<double>& points, const std::vector<double>& positions, const std::vector<std::int32_t>& faces);
 
 /** the SIGNED DISTANCE GRID of a closed surface: at the centre of every voxel of a lattice of `counts` (voxel (i, j, k) at the millimetre position `voxel_to_mm` gives it, a

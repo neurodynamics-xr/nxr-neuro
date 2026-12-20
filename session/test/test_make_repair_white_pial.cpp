@@ -143,11 +143,9 @@ int main() {
         if (left != 0) std::printf("  the noisy pair's %s is %g\n", count, left);
         CHECK(left == 0);
       }
-      // a vertex a tenth of an edge off the other surface, not moving, may be counted on the wrong side by the closest-feature side test where the noisy white's creases
-      // fold back on themselves without crossing anything (its side flips between steps of 1e-6 in the white): no face crosses, and the flow starts with every white vertex
-      // inside the pial and never crosses, so at most one such vertex is allowed each way (with the band at the gap, #455, the pairs regrown at the gap keep it and one
-      // white vertex on such a crease is counted outside)
-      CHECK(scalar_of(session, m["pial_inside_after"].get<std::string>()) <= 1 && scalar_of(session, m["white_outside_after"].get<std::string>()) <= 1);
+      // where the noisy white's creases fold back onto themselves without crossing, the closest-feature side test is ambiguous; the side there is the winding
+      // number's (#429), so no vertex is counted on the wrong side
+      CHECK(scalar_of(session, m["pial_inside_after"].get<std::string>()) == 0 && scalar_of(session, m["white_outside_after"].get<std::string>()) == 0);
       CHECK(scalar_of(session, m["steps"].get<std::string>()) >= 1 && scalar_of(session, m["mean_moved"].get<std::string>()) > 0);
       const Operation again = session.run("repair_white_pial", {{"white", nw->id()}, {"pial", np->id()}, {"gap", 0.1}, {"smoothing_times", Json::array({1, 2, 4, 8, 16, 32, 64})}, {"smoothing_rings", 2},
                                                                  {"share", 0.9}, {"least", 0.0}, {"band", 1e-6}, {"resolution", 0.0}, {"step_share", 0.5}, {"tolerance", 1e-3}, {"move_tolerance", 1e-3}, {"max_steps", 500}, {"stall_steps", 0}, {"gap_within_surface", true}});

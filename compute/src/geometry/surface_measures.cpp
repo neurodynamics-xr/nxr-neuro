@@ -222,11 +222,18 @@ Closest closestPoints(const std::vector<double>& P, const std::vector<std::int32
   out.point.resize(3 * m);
   out.face.resize(m);
   out.normal.resize(3 * m);
+  out.ambiguous.assign(m, 0);
   const auto& n = grid.n();
   // each query is independent: ranges of queries on the process's threads, each with its own scratch (the results are the serial loop's)
   nxr::core::forRanges(static_cast<std::int64_t>(m), nxr::core::processThreads(), [&](std::int64_t begin, std::int64_t end) {
   std::vector<std::int64_t> stamp(static_cast<std::size_t>(nf), -1);
-  std::vector<std::pair<std::int32_t, double>> seen;
+  struct Seen {
+    std::int32_t face;
+    double distance;
+    V3 point;
+  };
+  std::vector<Seen> seen;
+  const double tie = kClosestTie * grid.h() / 2;   // the grid's cells are twice the mean edge
   for (std::size_t q = static_cast<std::size_t>(begin); q < static_cast<std::size_t>(end); ++q) {
     const V3 p = at(query, static_cast<std::int64_t>(q));
     const std::int64_t c[3] = {grid.cellOf(p[0], 0), grid.cellOf(p[1], 1), grid.cellOf(p[2], 2)};
@@ -249,7 +256,7 @@ Closest closestPoints(const std::vector<double>& P, const std::vector<std::int32
               const V3 x = closestOnTriangle(p, at(P, F[static_cast<std::size_t>(3 * f)]), at(P, F[static_cast<std::size_t>(3 * f + 1)]),
                                              at(P, F[static_cast<std::size_t>(3 * f + 2)]));
               const double d = norm(sub(p, x));
-              seen.emplace_back(f, d);
+              seen.push_back(Seen{f, d, x});
               if (d < best) { best = d; bestPoint = x; bestFace = f; }
             }
           }
@@ -258,7 +265,7 @@ Closest closestPoints(const std::vector<double>& P, const std::vector<std::int32
     // the angle-weighted pseudo-normal (Baerentzen & Aanaes 2005), whose side is exact on a closed surface: at a vertex each face weighs its angle
     // there (a plain mean can point to the wrong side at a saddle); on an edge the two faces weigh alike; inside a face, the face's own
     V3 normal{0, 0, 0};
-    for (const auto& [f, d] : seen) {
+    for (const auto& [f, d, x] : seen) {
       if (d > best + 1e-9 * (1 + best)) continue;
       double weight = 1.0;
       for (int corner = 0; corner < 3; ++corner) {
@@ -279,7 +286,7 @@ Closest closestPoints(const std::vector<double>& P, const std::vector<std::int32
       l = norm(normal);
       if (!(l > 0)) {
         const std::int32_t* corners = &F[static_cast<std::size_t>(3 * bestFace)];
-        for (const auto& [f, d] : seen) {
+        for (const auto& [f, d, x] : seen) {
           if (f == bestFace) continue;
           bool shares = false;
           for (int a = 0; a < 3 && !shares; ++a)
@@ -290,6 +297,16 @@ Closest closestPoints(const std::vector<double>& P, const std::vector<std::int32
       }
     }
     if (l > 0) normal = scale(normal, 1 / l);
+    // AMBIGUOUS (#429): another face within `tie` of the least distance, its closest point elsewhere, puts the point on the other side of its own plane
+    // (two sheets a hair apart, as a crease folded back onto itself): which is nearer, and so the side, can turn on a move smaller than the tie
+    {
+      const double side = dot(sub(p, bestPoint), normal);
+      for (const auto& [f, d, x] : seen) {
+        if (d > best + tie || norm(sub(x, bestPoint)) <= 1e-9 * (1 + norm(bestPoint))) continue;
+        const double other = dot(sub(p, x), faceNormal(P, F, f));
+        if ((side > 0) != (other > 0)) { out.ambiguous[q] = 1; break; }
+      }
+    }
     out.distance[q] = best;
     out.face[q] = bestFace;
     for (int x = 0; x < 3; ++x) { out.point[3 * q + x] = bestPoint[x]; out.normal[3 * q + x] = normal[x]; }
@@ -348,11 +365,30 @@ std::vector<double> thickness(const std::vector<double>& white, const std::vecto
 std::vector<std::uint8_t> outside(const std::vector<double>& points, const std::vector<double>& P, const std::vector<std::int32_t>& F) {
   const Closest c = closestPoints(P, F, points);
   std::vector<std::uint8_t> out(c.distance.size());
+  std::vector<std::size_t> ambiguous;
   for (std::size_t q = 0; q < out.size(); ++q) {
     double s = 0;
     for (int x = 0; x < 3; ++x) s += (points[3 * q + x] - c.point[3 * q + x]) * c.normal[3 * q + x];
     out[q] = s > 0 ? 1 : 0;
+    if (c.ambiguous[q]) ambiguous.push_back(q);
   }
+  // where the closest feature is ambiguous, the side is the generalised winding number's (the faces' solid angles summed, Van Oosterom & Strackee 1983):
+  // outside below one half. It is continuous in the positions away from the surface, so sheets folded back onto each other cancel and a hair's move does
+  // not flip the side. Its cost is every face a point, paid only by the ambiguous points (few: folded creases)
+  const auto nf = static_cast<std::int64_t>(F.size() / 3);
+  nxr::core::forRanges(static_cast<std::int64_t>(ambiguous.size()), nxr::core::processThreads(), [&](std::int64_t begin, std::int64_t end) {
+    for (std::int64_t i = begin; i < end; ++i) {
+      const std::size_t q = ambiguous[static_cast<std::size_t>(i)];
+      const V3 p = at(points, static_cast<std::int64_t>(q));
+      double solid = 0;
+      for (std::int64_t f = 0; f < nf; ++f) {
+        const V3 a = sub(at(P, F[static_cast<std::size_t>(3 * f)]), p), b = sub(at(P, F[static_cast<std::size_t>(3 * f + 1)]), p), d = sub(at(P, F[static_cast<std::size_t>(3 * f + 2)]), p);
+        const double la = norm(a), lb = norm(b), ld = norm(d);
+        solid += 2 * std::atan2(dot(a, cross(b, d)), la * lb * ld + dot(a, b) * ld + dot(b, d) * la + dot(d, a) * lb);
+      }
+      out[q] = solid / (4 * std::acos(-1.0)) < 0.5 ? 1 : 0;
+    }
+  });
   return out;
 }
 

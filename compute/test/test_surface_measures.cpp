@@ -177,6 +177,20 @@ void closest_normal_never_zero() {
   CHECK(std::abs(m - 1) < 1e-12);
 }
 
+// #429: a crease folded back onto itself (two faces on one edge, one over the other a hair apart): a point above them keeps its side while the
+// fold moves by less than the tie, whichever sheet is the nearer
+void outside_stable_on_a_folded_crease() {
+  std::uint8_t side[2] = {2, 2};
+  const double lift[2] = {1e-6, -1e-6};
+  for (int k = 0; k < 2; ++k) {
+    // face 0 (normal -z) and face 1 folded back over it (normal about +z), its far corner lifted by `lift`
+    const std::vector<double> V{0, 0, 0, 0, 1, 0, 1, 0.5, 0, 1, 0.5, lift[k]};
+    const std::vector<std::int32_t> F{0, 1, 2, 1, 0, 3};
+    side[k] = sm::outside({0.5, 0.5, 0.07}, V, F)[0];
+  }
+  CHECK_EQ(side[0], side[1]);
+}
+
 int main() {
   signed_distance_grid_of_a_sphere();
   closest_point_on_a_sphere();
@@ -191,5 +205,6 @@ int main() {
   white_inside_pial();
   outside_at_a_vertex_weighs_angles();
   closest_normal_never_zero();
+  outside_stable_on_a_folded_crease();
   return nxrtest::finish("test_surface_measures");
 }
