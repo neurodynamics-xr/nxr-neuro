@@ -72,6 +72,9 @@ export interface VolumeOptions {
    *  below every threshold of `iso`, so a shell closes on the edge of the defined region instead of being cut ragged by cells the GPU cannot compare. A GPU buffer is
    *  read as it is: make it finite where it is written. */
   voidValue?: number
+  /** The value range the axes' colorbar states while this volume is drawn (`[lo, hi]`, read by `Axes.colorbarClim` as `PathLines` and `Surface` are). Default none: the
+   *  volume adds no colorbar of its own, which is right where another layer states the range. */
+  colorKey?: Limits | null
 }
 
 /**
@@ -178,6 +181,7 @@ export class Volume extends Drawable {
     this.slices = (uniform as any)(new Vector3(...(opts.slices ?? centre)))
     this.placement = placement
     this._clim = opts.clim ?? [0, 1]
+    this._key = opts.colorKey ?? null
     this._field = this.own(resolveField(values instanceof Float32Array ? withVoidValue(values, opts.voidValue ?? VOID_VALUE) : values, 'float'))
     this._W = W; this._H = H; this._D = D
     this._tp = typeof opts.timepoint === 'number'
@@ -197,6 +201,11 @@ export class Volume extends Drawable {
     this.invalidate()
   }
 
+  private _key: Limits | null = null
+  /** the range the colorbar states, while the volume is visible; null: it states none */
+  override colorKey(): Limits | null { return this._key && this.visible ? this._key : null }
+  /** replace the colorbar's range (null: none) */
+  setColorKey(key: Limits | null): void { this._key = key; this.invalidate() }
   dataBounds(): Bounds { return this.placement.bounds() }   // the lattice's box where its placement places it
 
   /** The range is a uniform — a write, never a rebuild (`Drawable.onClimChanged`). */

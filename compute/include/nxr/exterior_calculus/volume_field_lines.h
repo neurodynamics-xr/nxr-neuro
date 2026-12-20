@@ -64,6 +64,7 @@ struct Lines {
   std::vector<double> magnitude;       // [N] |field| at the point
   std::vector<double> length;          // [S] mm of polyline a line
   std::vector<std::uint8_t> closed;    // [S] 1 where the forward way returned to the seed
+  std::vector<std::uint8_t> undefinedEnds;   // [S] how many of the line's two ends (0 to 2) stopped where the reader said the field is undefined (outside the mesh, the conductor or the lattice), not where it is 0
 };
 /** the lines through `seeds` (mm, [S x 3]); std::invalid_argument for a step or length not above 0, or seeds not [S x 3] */
 Lines trace(const Reader& field, const std::vector<double>& seeds, const TraceOptions& options);

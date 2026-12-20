@@ -190,6 +190,7 @@ namespace {
 struct Way {
   std::vector<double> points, magnitude;
   bool closed = false;
+  bool undefined = false;   // the way ended where the field is undefined (outside the mesh, the conductor or the lattice), not where it is 0
 };
 
 void walk(const Reader& field, const std::vector<double>& seeds, const std::vector<std::int64_t>& which, double sign, const TraceOptions& o, std::vector<Way>& ways,
@@ -236,6 +237,7 @@ void walk(const Reader& field, const std::vector<double>& seeds, const std::vect
     for (std::size_t i = 0; i < n; ++i) {
       const std::size_t w = active[i];
       if (!ok[i]) {   // the field is undefined or 0 here: the way ended; the point it was just given (outside) is dropped
+        if (!defined[i]) ways[w].undefined = true;
         if (it > 0) { ways[w].points.resize(ways[w].points.size() - 3); ways[w].magnitude.pop_back(); }
         continue;
       }
@@ -305,6 +307,7 @@ Lines trace(const Reader& field, const std::vector<double>& seeds, const TraceOp
   Lines out;
   out.length.assign(S, 0.0);
   out.closed.assign(S, 0);
+  out.undefinedEnds.assign(S, 0);
   for (std::size_t s = 0; s < S; ++s) {
     const std::size_t nb = backward[s].points.size() / 3, nf = forward[s].points.size() / 3;
     const std::size_t first = out.positions.size() / 3;
@@ -319,6 +322,7 @@ Lines trace(const Reader& field, const std::vector<double>& seeds, const TraceOp
     const std::size_t count = nb + 1 + nf;
     out.line.insert(out.line.end(), count, static_cast<std::int32_t>(s));
     out.closed[s] = forward[s].closed ? 1 : 0;
+    out.undefinedEnds[s] = static_cast<std::uint8_t>((forward[s].undefined ? 1 : 0) + (backward[s].undefined ? 1 : 0));
     for (std::size_t k = 1; k < count; ++k) {
       const double* a = &out.positions[3 * (first + k - 1)];
       const double* b = &out.positions[3 * (first + k)];
