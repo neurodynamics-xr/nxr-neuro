@@ -8,6 +8,12 @@
   in double and records each flow's measures (`barrier_flows`); the type schema's forms list it. Test: `test_form_barrier_flow`.
   Its result is held in float32, so it raises the resolution to 32 float32 spacings at the coordinates' largest magnitude (recorded), and rounding cannot make a crossing.
   The charts' TSL engine runs the same description (`runBarrierFlow`, nine compute programs, the state on the device); browser test `apps/reconstruct/barrier.gpu.test.ts`.
+- THE BARRIER'S BAND LEAVES NO ROOM AND IS AT LEAST THE RESOLUTION WIDE (L-M29, #462): a pair with separation - max(band separation, resolution) <= d0 <= separation is not
+  brought closer (its floor is d0; before, the band's lower end). Pairs pressed against the gap close a share of the room above it each step, so their room shrinks to the
+  rounding of their distance; the floor then left no room just above the separation and the band's width just below it, so the last bits decided whether a vertex slid along
+  the other surface or stopped, and two realisations (double with absolute or relative coordinates, float32) ended far apart (2,548, 2,013 and 1,945 of 5,124 vertices on
+  their inputs after 500 steps on the tight folds). Now the floor leaves no room on either side and the outcomes agree (2,019, 2,018, 1,993). The TSL engine holds each vertex
+  as its displacement from its target, so a move is rounded relative to it (1,993 to 2,020). The browser test's parity holds over the whole 500 steps (C++ 1,960, TSL 1,947).
 - The parallel helpers (`forRanges`, `orderedPieces`) start no thread in a WebAssembly build, whatever count the caller asks for (the white and pial repair was refused there).
 - THE BARRIER'S BAND AT THE GAP AND ITS RESOLUTION (L-M29, #455): `surface_barrier::Options` takes `band` (relative, default 1e-6) and `resolution` (a distance, default 0). A pair with
   separation (1 - band) <= d0 <= separation counts as at the separation and keeps the gap (its floor the band's lower end): before, the floor jumped at d0 = separation from the

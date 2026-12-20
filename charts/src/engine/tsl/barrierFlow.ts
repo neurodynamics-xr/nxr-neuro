@@ -20,10 +20,12 @@
  *   READ BACK  per step: 16 bytes of the proposal's measures (largest distance left, vertices at their target, the largest move, vertices held), 4 bytes of the
  *              memberships' count (the members' buffer grows when over), 4 bytes of the pairs' count (sizes the rounds; the pairs' buffer grows when over), and
  *              4 bytes every 4 rounds (whether the last round lowered a share). At the end, the positions.
- *   PRECISION  float32 throughout; the coordinates of a pair are taken relative to its first vertex. The resolution is raised to 32 spacings of float32 at the
- *              coordinates' largest magnitude (recorded): a pair closer than it is not brought closer, so rounding a move cannot close it.
+ *   PRECISION  float32 throughout. A vertex is held as its DISPLACEMENT from its target (the input, in its own buffer): a move is rounded relative to the
+ *              displacement, not to the coordinates' size, and a vertex on its target is exactly on it. A pair's coordinates are taken relative to its first
+ *              vertex (the targets' differences plus the displacements' differences). The resolution is raised to 32 spacings of float32 at the coordinates'
+ *              largest magnitude (recorded): a pair closer than it is not brought closer, and the band at the separation is at least that wide (#462).
  *
- * Storage buffers per program: at most 7 (pairs); the charts ask the device for 8.
+ * Storage buffers per program: at most 8 (pairs); the charts ask the device for 8.
  */
 // @ts-ignore — three/tsl runtime types are looser than the build-time export
 import { Break, Continue, Fn, If, Loop, Return, atomicAdd, atomicLoad, atomicMax, atomicMin, atomicStore, attributeArray, bool, clamp, dot, float, floatBitsToInt, floatBitsToUint, floor, instanceIndex, int, intBitsToFloat, ivec3, length, max, min, select, sqrt, storage, uint, uintBitsToFloat, uniform, vec3 } from 'three/tsl'
@@ -212,14 +214,15 @@ export class BarrierFlow {
       pairs_most: 0, members_most: 0, programs: 0, dispatches: 0, reads_back: 0, bytes_read_back: 0, grown: 0, ms: {}, total_ms: 0 }
 
     // THE BUFFERS (made on the device only; the host keeps no copy)
-    const vertices = new Float32Array(8 * n)   // x y z label | u_x u_y u_z |u|
-    for (let v = 0; v < n; v++) { for (let a = 0; a < 3; a++) vertices[8 * v + a] = start[3 * v + a]!; vertices[8 * v + 3] = surface ? surface[v]! : 0 }
+    const vertices = new Float32Array(8 * n)   // the displacement from the target (x y z) label | u_x u_y u_z |u|
+    const target32 = (this.#target32 = Float32Array.from(target))
+    for (let v = 0; v < n; v++) { for (let a = 0; a < 3; a++) vertices[8 * v + a] = start[3 * v + a]! - target32[3 * v + a]!; vertices[8 * v + 3] = surface ? surface[v]! : 0 }
     const itemVertices = new Int32Array(3 * items).fill(-1)
     for (let v = 0; v < n; v++) itemVertices[3 * v] = v
     for (let e = 0; e < ne; e++) { itemVertices[3 * (n + e)] = edges[2 * e]!; itemVertices[3 * (n + e) + 1] = edges[2 * e + 1]! }
     itemVertices.set(faces, 3 * (n + ne))
     this.#make('vertices', 8 * n, 'float', vertices)
-    this.#make('target', 3 * n, 'float', Float32Array.from(target))
+    this.#make('target', 3 * n, 'float', target32)
     this.#make('shares', 4 * n, 'uint')
     this.#make('stats', STAT_WORDS, 'uint')
     this.#make('items', 3 * items, 'int', itemVertices)
@@ -244,6 +247,8 @@ export class BarrierFlow {
   }
   readonly still: number
   readonly near: number
+  /** the targets as the device holds them (the positions read back are these plus the displacements) */
+  #target32!: Float32Array
 
   #make(name: string, elements: number, type: 'float' | 'int' | 'uint', values?: Float32Array | Int32Array): void {
     const node = attributeArray(1, type)
@@ -274,16 +279,21 @@ export class BarrierFlow {
 
   #build(): void {
     const U = this.#u
-    const position = (b: any, v: any) => vec3(b.element(v.mul(8)), b.element(v.mul(8).add(1)), b.element(v.mul(8).add(2)))
+    const displacement = (b: any, v: any) => vec3(b.element(v.mul(8)), b.element(v.mul(8).add(1)), b.element(v.mul(8).add(2)))
+    const targetOf = (t: any, v: any) => vec3(t.element(v.mul(3)), t.element(v.mul(3).add(1)), t.element(v.mul(3).add(2)))
+    const position = (b: any, t: any, v: any) => targetOf(t, v).add(displacement(b, v))
+    /** a pair's vertex relative to its first: the targets' difference plus the displacements' difference (each exact to its own size) */
+    const relative = (b: any, t: any, v: any, first: any) => targetOf(t, v).sub(targetOf(t, first)).add(displacement(b, v).sub(displacement(b, first)))
     const motion = (b: any, v: any) => vec3(b.element(v.mul(8).add(4)), b.element(v.mul(8).add(5)), b.element(v.mul(8).add(6)))
     const shareOf = (s: any, v: any) => uintBitsToFloat(atomicLoad(s.element(v)))
     const kindOfItem = (i: any) => select(i.lessThan(U.n), int(0), select(i.lessThan(U.n.add(U.ne)), int(1), int(2)))
     const cellOf = (p: any) => clamp(ivec3(floor(p.sub(vec3(U.ox, U.oy, U.oz)).div(U.side))), ivec3(0, 0, 0), ivec3(U.cx.sub(1), U.cy.sub(1), U.cz.sub(1)))
     const cellIndex = (c0: any, c1: any, c2: any) => c0.mul(U.cy).add(c1).mul(U.cz).add(c2)
     const floorOf = (d0: any, sep: any) => {
-      const lower = sep.mul(float(1).sub(U.band))
+      // THE BAND (#455, #462): a pair within max(band separation, resolution) below the separation is not brought closer (no room on either side of it)
+      const lower = sep.sub(max(sep.mul(U.band), U.resolution))
       const f = select(d0.greaterThan(sep), sep.add(float(1).sub(U.share).mul(d0.sub(sep))),
-        select(sep.greaterThan(0).and(d0.greaterThanEqual(lower)), lower, float(1).sub(U.share).mul(d0))).toVar()
+        select(sep.greaterThan(0).and(d0.greaterThanEqual(lower)), d0, float(1).sub(U.share).mul(d0))).toVar()
       If(d0.greaterThan(U.least), () => { f.assign(max(f, U.least)) })
         .ElseIf(d0.greaterThan(U.least.mul(1e-6)), () => { f.assign(max(f, U.least.mul(1e-6))) })
         .Else(() => { f.assign(d0) })
@@ -298,18 +308,18 @@ export class BarrierFlow {
 
     // THE PROPOSAL AND THE MOVE (a vertex a thread)
     {
-      const vtx = this.#slot('vertices', 'float'), target = this.#slot('target', 'float').toReadOnly(), s = this.#slot('shares', 'uint', true), stats = this.#slot('stats', 'uint', true)
+      const vtx = this.#slot('vertices', 'float'), s = this.#slot('shares', 'uint', true), stats = this.#slot('stats', 'uint', true)
       this.#program('move_propose', (v) => {
-        const p = position(vtx, v).toVar(), t = vec3(target.element(v.mul(3)), target.element(v.mul(3).add(1)), target.element(v.mul(3).add(2))).toVar()
+        const p = displacement(vtx, v).toVar()   // from the target: the target is at 0
         If(U.apply.equal(1), () => {
           const u = motion(vtx, v).toVar(), ulen = vtx.element(v.mul(8).add(7)).toVar(), sv = shareOf(s, v).toVar(), moved = float(0).toVar()
-          If(length(t.sub(p)).lessThanEqual(U.cap).and(sv.equal(1)), () => { p.assign(t); moved.assign(ulen) })
+          If(length(p).lessThanEqual(U.cap).and(sv.equal(1)), () => { p.assign(vec3(0, 0, 0)); moved.assign(ulen) })
             .Else(() => { p.assign(p.add(u.mul(sv))); moved.assign(sv.mul(ulen)) })
           vtx.element(v.mul(8)).assign(p.x); vtx.element(v.mul(8).add(1)).assign(p.y); vtx.element(v.mul(8).add(2)).assign(p.z)
           atomicMax(stats.element(2), floatBitsToUint(moved))
           If(sv.equal(0).and(ulen.greaterThan(0)), () => { atomicAdd(stats.element(3), uint(1)) })
         })
-        const d = t.sub(p).toVar(), l = length(d).toVar()
+        const d = p.negate().toVar(), l = length(d).toVar()
         const u = d.mul(select(l.greaterThan(U.cap), U.cap.div(l), float(1))).toVar()
         vtx.element(v.mul(8).add(4)).assign(u.x); vtx.element(v.mul(8).add(5)).assign(u.y); vtx.element(v.mul(8).add(6)).assign(u.z); vtx.element(v.mul(8).add(7)).assign(length(u))
         const one = floatBitsToUint(float(1))
@@ -319,12 +329,12 @@ export class BarrierFlow {
       })
     }
     // an item's box: its vertices' positions and steps, inflated by half the floor a pair of it can have (at most a quarter of the reach)
-    const boxOf = (vtx: any, itemsBuf: any, i: any, write: (lo: any, hi: any, largest: any) => void) => {
+    const boxOf = (vtx: any, target: any, itemsBuf: any, i: any, write: (lo: any, hi: any, largest: any) => void) => {
       const lo = vec3(BIG, BIG, BIG).toVar(), hi = vec3(-BIG, -BIG, -BIG).toVar(), largest = float(0).toVar()
       for (let j = 0; j < 3; j++) {
         const v = itemsBuf.element(i.mul(3).add(j)).toVar()
         If(v.greaterThanEqual(0), () => {
-          const x = position(vtx, v).toVar(), y = x.add(motion(vtx, v)).toVar()
+          const x = position(vtx, target, v).toVar(), y = x.add(motion(vtx, v)).toVar()
           lo.assign(min(lo, min(x, y))); hi.assign(max(hi, max(x, y)))
           largest.assign(max(largest, vtx.element(v.mul(8).add(7))))
         })
@@ -343,9 +353,10 @@ export class BarrierFlow {
     }
     // THE BOXES (an item a thread): the box, whether the item moves, and its cells counted (by kind)
     {
-      const vtx = this.#slot('vertices', 'float').toReadOnly(), itemsBuf = this.#slot('items', 'int').toReadOnly(), boxes = this.#slot('boxes', 'float'), counts = this.#slot('counts', 'int', true)
+      const vtx = this.#slot('vertices', 'float').toReadOnly(), target = this.#slot('target', 'float').toReadOnly(), itemsBuf = this.#slot('items', 'int').toReadOnly()
+      const boxes = this.#slot('boxes', 'float'), counts = this.#slot('counts', 'int', true)
       this.#program('boxes', (i) => {
-        boxOf(vtx, itemsBuf, i, (lo, hi, largest) => {
+        boxOf(vtx, target, itemsBuf, i, (lo, hi, largest) => {
           const blo = lo.toVar(), bhi = hi.toVar()
           boxes.element(i.mul(8)).assign(blo.x); boxes.element(i.mul(8).add(1)).assign(blo.y); boxes.element(i.mul(8).add(2)).assign(blo.z)
           boxes.element(i.mul(8).add(3)).assign(select(largest.greaterThan(0), float(1), float(0)))
@@ -399,6 +410,7 @@ export class BarrierFlow {
     {
       const vtx = this.#slot('vertices', 'float').toReadOnly(), itemsBuf = this.#slot('items', 'int').toReadOnly(), boxes = this.#slot('boxes', 'float').toReadOnly()
       const starts = this.#slot('starts', 'int').toReadOnly(), members = this.#slot('members', 'int').toReadOnly(), pairs = this.#slot('pairs', 'int'), stats = this.#slot('stats', 'uint', true)
+      const target = this.#slot('target', 'float').toReadOnly()
       this.#program('pairs', (a) => {
         const ba = boxRead(boxes, a)
         If(ba.moves.greaterThan(0), () => {
@@ -426,8 +438,7 @@ export class BarrierFlow {
                 .ElseIf(ka.equal(2), () => { q[0]!.assign(vb[0]); q[1]!.assign(va[0]); q[2]!.assign(va[1]); q[3]!.assign(va[2]) })
                 .ElseIf(a.lessThan(b), () => { q[0]!.assign(va[0]); q[1]!.assign(va[1]); q[2]!.assign(vb[0]); q[3]!.assign(vb[1]) })
                 .Else(() => { q[0]!.assign(vb[0]); q[1]!.assign(vb[1]); q[2]!.assign(va[0]); q[3]!.assign(va[1]) })
-              const origin = position(vtx, q[0]).toVar()
-              const x = q.map((v) => position(vtx, v).sub(origin).toVar()), u = q.map((v) => motion(vtx, v).toVar())
+              const x = q.map((v) => relative(vtx, target, v, q[0]).toVar()), u = q.map((v) => motion(vtx, v).toVar())
               const fall = select(kind.equal(0), max(max(mostOf(u[0], u[1]), mostOf(u[0], u[2])), mostOf(u[0], u[3])),
                 max(max(mostOf(u[0], u[2]), mostOf(u[0], u[3])), max(mostOf(u[1], u[2]), mostOf(u[1], u[3])))).toVar()
               If(fall.greaterThan(0).not(), () => { Continue() })
@@ -449,14 +460,14 @@ export class BarrierFlow {
     // ONE ROUND (a pair a thread): tested in the first round, then only when one of its vertices was lowered in the last round
     {
       const vtx = this.#slot('vertices', 'float').toReadOnly(), pairs = this.#slot('pairs', 'int').toReadOnly(), s = this.#slot('shares', 'uint', true), stats = this.#slot('stats', 'uint', true)
+      const target = this.#slot('target', 'float').toReadOnly()
       this.#program('round_pairs', (p) => {
         const w = p.mul(5), coded = pairs.element(w.add(3)).toVar(), kind = select(coded.lessThan(0), int(1), int(0)).toVar()
         const q = [pairs.element(w).toVar(), pairs.element(w.add(1)).toVar(), pairs.element(w.add(2)).toVar(), select(coded.lessThan(0), coded.negate().sub(1), coded).toVar()]
         const changed = q.map((v) => atomicLoad(s.element(v.add(U.n.mul(2)))).notEqual(uint(0)))
         If(U.round.greaterThan(0).and(changed[0].or(changed[1]).or(changed[2]).or(changed[3]).not()), () => { Return() })
         const shares = q.map((v) => shareOf(s, v).toVar())
-        const origin = position(vtx, q[0]).toVar()
-        const x = q.map((v) => position(vtx, v).sub(origin).toVar()), u = q.map((v, k) => motion(vtx, v).mul(shares[k]).toVar())
+        const x = q.map((v) => relative(vtx, target, v, q[0]).toVar()), u = q.map((v, k) => motion(vtx, v).mul(shares[k]).toVar())
         const d0 = intBitsToFloat(pairs.element(w.add(4))).toVar()
         const bound = relativeMotion(kind, u).toVar()
         const accept = floorOf(d0, separationOf(vtx, q)), stop = accept.add(d0.sub(accept).mul(0.1)).toVar()
@@ -581,7 +592,7 @@ export class BarrierFlow {
       steps++
     }
     const values = new Float32Array(await this.#read('vertices', 0, 8 * n)), positions = new Float32Array(3 * n)
-    for (let v = 0; v < n; v++) for (let a = 0; a < 3; a++) positions[3 * v + a] = values[8 * v + a]!
+    for (let v = 0; v < n; v++) for (let a = 0; a < 3; a++) positions[3 * v + a] = this.#target32[3 * v + a]! + values[8 * v + a]!   // the target plus the displacement, rounded once
     Object.assign(rec, { steps, reached: atTarget, held, settled, stalled, largest_left: largestLeft, largest_move: largestMove, total_ms: performance.now() - started })
     return positions
   }

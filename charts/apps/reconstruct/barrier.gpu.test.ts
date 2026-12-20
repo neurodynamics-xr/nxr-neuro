@@ -3,9 +3,9 @@
  * radius 10, 24 valleys 4 deep, the pial 0.3 outside the white, Gaussian noise of a tenth of the mean edge) is repaired by the session up to the flow
  * (`repair_white_pial` with max_steps 0: the white untangled, the pial regrown outside it); the flow back toward the inputs is described once by the session
  * and run by both engines: the C++ engine (`operations.execute`, in double) and the TSL engine (`runBarrierFlow`, float32, on the charts' renderer).
- * Parity over the first 32 steps: the vertices on their inputs agree within 0.5% of the vertices, and neither result has a crossing (each surface's own, and
- * between the two). Over 500 steps neither result has a crossing; the counts on the inputs drift apart (float32 against double on a pair that does not settle:
- * the float32 flow reaches fewer), so they are printed, not compared. The time of each kind of step on the device is printed (a second, profiled run).
+ * Parity: the vertices on their inputs agree within 0.5% of the vertices, over 32 steps and over the whole 500 (a pair that does not settle: #462, the band
+ * at the separation at least the resolution wide and leaving no room, and the TSL engine's vertices held as displacements from their inputs), and neither
+ * result has a crossing (each surface's own, and between the two). The time of each kind of step on the device is printed (a second, profiled run).
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { ChartSession } from '../../src/index'
@@ -117,7 +117,8 @@ describe('the barrier flow on the TSL engine', () => {
       expect(Math.abs(out.reachedGpu - out.reachedCpu)).toBeLessThanOrEqual(0.005 * out.vertices)
     }, 300_000)
   }
-  it('makes no crossing over 500 steps (the counts on the inputs and the time of each kind of step printed)', async () => {
-    await bothEngines(false, 500, true)
+  it('agrees with the C++ engine over 500 steps, with no crossing (the time of each kind of step printed)', async () => {
+    const out = await bothEngines(false, 500, true)
+    expect(Math.abs(out.reachedGpu - out.reachedCpu)).toBeLessThanOrEqual(0.005 * out.vertices)
   }, 300_000)
 })

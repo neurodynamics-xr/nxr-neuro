@@ -58,7 +58,7 @@ struct Smoothing {
 struct RepairFlow {
   double share = 0.9;              // the share of the room above the gap one step may close
   double least = 0;                // the least distance (in the positions' unit) the barrier lets a pair come to; 0: a thousandth of the mean edge
-  double band = 1e-6;              // the barrier's band at the gap (relative): a pair started within it of the gap counts as at the gap and keeps it (surface_barrier::Options::band)
+  double band = 1e-6;              // the barrier's band at the gap (relative): a pair within it of the gap (or within the resolution) counts as at the gap and is not brought closer (surface_barrier::Options::band)
   double resolution = 0;           // the barrier's resolution (in the positions' unit): a pair closer than it is not brought closer at all (surface_barrier::Options::resolution)
   double stepShare = 0.5;          // the longest move of a vertex in one step, as a share of the white's mean edge
   double tolerance = 1e-3;         // a share of the mean edge: a vertex this near its input is on it (counted in `reached`)

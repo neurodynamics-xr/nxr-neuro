@@ -6,8 +6,10 @@
 // vertex of, and the edge against an edge it shares no vertex with. Along the straight path x + tau s u (tau in [0, 1], u the proposed step, s each
 // vertex's share of it), every pair at distance d0 at the start stays at least its FLOOR away:
 //   floor = min(reach / 2, separation + (1 - share) (d0 - separation))   when d0 > separation,
-//   floor = separation (1 - band)                                        when separation (1 - band) <= d0 <= separation (THE BAND: a pair started at the
-//                                                                        separation up to rounding counts as at it and keeps the gap),
+//   floor = d0                                                           when separation - w <= d0 <= separation, w = max(band separation, resolution)
+//                                                                        (THE BAND: a pair at the separation up to rounding counts as at it and is not
+//                                                                        brought closer; no room on either side of the separation, so rounding does not
+//                                                                        decide whether a pair pressed against the gap moves),
 //   floor = (1 - share) d0                                               otherwise,
 // so a pair already closer than `separation` never comes closer than a share of its distance, and no step closes more than `share` of the room
 // above `separation`. A pair closer than `resolution` is not brought closer at all (its floor is its distance). A surface that does not cross itself at the start therefore does not cross itself after any number of steps.
@@ -35,8 +37,9 @@ struct Options {
   double reach = 0;               // the broad phase's reach (> 2 separation): a pair further apart than this all along the step is not tested; 0: 2 separation + the mean edge
   std::int64_t maxRounds = 16;    // rounds of shares before the vertices of unresolved pairs are held still
   std::int64_t maxIterations = 64;   // advancement steps of one pair's time of impact (what it returns when they run out is still safe)
-  double band = 1e-6;              // THE BAND AT THE SEPARATION (relative, 0 <= band < 1): a pair with separation (1 - band) <= d0 <= separation counts as at the separation
-                                   // and keeps the gap (its floor separation (1 - band)), so which floor a pair started at the separation gets is not decided by rounding
+  double band = 1e-6;              // THE BAND AT THE SEPARATION (relative, 0 <= band < 1): a pair with separation - max(band separation, resolution) <= d0 <= separation counts
+                                   // as at the separation and is not brought closer (its floor is d0), so rounding decides neither which floor a pair at the separation
+                                   // gets nor whether it moves
   double resolution = 0;           // the distance (>= 0, in the positions' unit) below which a pair is not brought closer at all (its floor is its distance): a realisation whose
                                    // positions are rounded more coarsely than double (float32) raises it to a few of its spacings, so rounding a step cannot close a pair
   std::vector<std::int32_t> surface; // THE SURFACES TOLD APART (empty: not): a label a vertex [n]; then `separation` is kept between two surfaces only (a pair whose four vertices

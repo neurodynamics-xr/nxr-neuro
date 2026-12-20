@@ -120,11 +120,14 @@ double relativeMotion(std::uint8_t kind, const std::array<V3, 4>& u) {
 // pulled together does not close tenfold a step down to rounding); a pair closer still does not close at all
 constexpr double kTouching = 1e-6;
 // `separation` is the pair's: the options' between two surfaces (or when no surfaces are told apart), 0 within one surface when they are (Options::surface)
-// THE BAND (#455): a pair with separation (1 - band) <= d0 <= separation counts as at the separation and keeps the gap, its floor the band's lower end (never above d0),
-// so a pair started at the separation keeps it whichever way its distance rounds. RESOLUTION: a pair closer than it keeps its distance (not brought closer at all).
+// THE BAND (#455, #462): a pair with separation - width <= d0 <= separation, width = max(band separation, resolution), counts as at the separation and is not
+// brought closer (its floor is its distance). Pairs pressed against the gap converge to the separation from above (each step closes a share of the room above
+// it, so the room shrinks geometrically down to the rounding), so the floor must leave no room on either side of the separation: then whether such a pair
+// counts as above the separation or in the band, decided by the last bits of its distance, does not decide whether it moves. The band is at least the
+// resolution wide, so a pair at the separation that rounding takes below it stays in the band. RESOLUTION: a pair closer than it keeps its distance.
 double floorOf(double d0, const Options& o, double separation, double reach, double least) {
-  const double lower = separation * (1 - o.band);
-  double f = d0 > separation ? separation + (1 - o.share) * (d0 - separation) : (separation > 0 && d0 >= lower) ? lower : (1 - o.share) * d0;
+  const double lower = separation - std::max(separation * o.band, o.resolution);
+  double f = d0 > separation ? separation + (1 - o.share) * (d0 - separation) : (separation > 0 && d0 >= lower) ? d0 : (1 - o.share) * d0;
   if (d0 > least) f = std::max(f, least);
   else if (d0 > kTouching * least) f = std::max(f, kTouching * least);
   else f = d0;
