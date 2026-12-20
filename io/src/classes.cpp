@@ -1050,6 +1050,17 @@ std::shared_ptr<T> from_store(const Subject::Impl& i, const std::string& id, con
     if (const auto v = paths.find("values"); v != paths.end()) {
       row["layout"] = "dense";
       row["path"] = v->second;
+      // A DENSE OPERATOR KEEPS WHAT IT WAS MADE WITH (#465): its numbers (`over`: channels or cells), kept where it was made, and its rows and columns from its
+      // values' array row (no array opened)
+      if (kept->import_source.is_object() && kept->import_source.contains("made_as") && kept->import_source["made_as"].is_object())
+        row["params_json"] = kept->import_source["made_as"].value("parameters", Json::object());
+      for (const auto& a : kept->arrays) {
+        if (a.value("part", std::string()) != "values") continue;
+        Json shape = a.value("shape", Json());
+        if (shape.is_string()) shape = Json::parse(shape.get<std::string>(), nullptr, false);
+        if (shape.is_array() && shape.size() == 2) { row["n_rows"] = shape[0]; row["n_cols"] = shape[1]; }
+        if (a.contains("dtype") && a["dtype"].is_string()) row["data_type"] = a["dtype"];
+      }
     }
     return std::make_shared<Operator>(std::move(row), s);
   }

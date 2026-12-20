@@ -1,5 +1,5 @@
 // THE FILES A COLD DESCRIPTION READS FROM A RELEASED MODEL (issue #438): a model package holding 200 dense operators of [64, 64] float32 values and a stored
-// composition chaining them is released and opened by reference; reading the composition's definition and every array its operators name (what an engine reads once)
+// composition chaining them is released and opened by reference; describing the composition and reading every array it names (what an engine reads once)
 // is counted in files the store opens (nxr::io::files_read). Each small array is its own Zarr array today (a zarr.json and one chunk), so the count grows
 // with the arrays: two files an array. The test states that count; a release that groups the small arrays into a few files lowers the bound. Synthetic only.
 #include <unistd.h>
@@ -79,14 +79,17 @@ int main() {
   if (!opened.applied()) { std::printf("  %s\n", opened.result.c_str()); return nxrtest::finish("test_release_files_read"); }
   const auto subject = session.subject("many");
 
-  // every operator of the stored composition and its array, read once (what describe_stored_composition hands an engine; describing the stored dense operators
-  // themselves is held up by #465: their stored rows lose the parameters they were made with)
+  const auto units = subject->manifold("units");
+  const auto x = cl::Field::made(units, cl::memory_source(std::vector<float>(kPoints, 1.0f), {kPoints}), "x");
+
+  // the composition described (what an engine is handed) and every stored array it names read once
   const auto before = nxr::io::files_read();
-  const auto definition = ss::read_definition(subject, "composition");
+  const auto d = ss::describe_stored_composition(subject, "composition", {{"x", x}}, "", {});
   std::size_t arrays = 0;
-  for (const auto& [key, spec] : definition.at("operators").items()) {
-    (void)key;
-    subject->operator_(spec.at("stored").get<std::string>())->array("values")->read();
+  for (const auto& [id, source] : d.description.arrays) {
+    (void)id;
+    if (source->in_memory()) continue;
+    source->read();
     ++arrays;
   }
   const auto files = nxr::io::files_read() - before;
