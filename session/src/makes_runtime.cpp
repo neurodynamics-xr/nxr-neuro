@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <complex>
 #include <cstring>
 #include <limits>
 #include <random>
@@ -12,7 +13,10 @@
 
 #include "nxr/io/classes/made_objects.h"
 #include "nxr/io/identity.h"
+#include "nxr/signal/chunk_transform.h"
 #include "nxr/signal/shapes.h"
+#include "nxr/signal/timefilterbank.h"
+#include "nxr/signal/wavelet.h"
 #include "nxr/spectral_geometry/mode_spectrum.h"
 
 namespace nxr::session::makes {
@@ -25,6 +29,8 @@ namespace {
 const char* kGain = "eigenmode_gain";
 const char* kNoise = "noise_field";
 const char* kDelta = "delta_field";
+const char* kSpectrum = "recording_spectrum";
+const char* kAnalysis = "filterbank_analysis";
 
 [[noreturn]] void refuse(const std::string& operation, const std::string& why) { throw std::invalid_argument(operation + ": " + why); }
 
@@ -100,6 +106,36 @@ Json noise_parameters(const Json& a) {
 
 Json delta_parameters(const Json& a) {
   return Json{{"rank", whole_of(a, "rank", kDelta, 0, false)}, {"cell", whole_of(a, "cell", kDelta, 0, true)}, {"amplitude", number_of(a, "amplitude", kDelta, 1.0, false)}};
+}
+
+// recording_spectrum: the chunking, each stated (no default: the caller's choice, as the rfft definition states its own)
+Json spectrum_parameters(const Json& a) {
+  Json p{{"samples_a_chunk", whole_of(a, "samples_a_chunk", kSpectrum, 0, true)}, {"overlap_samples", whole_of(a, "overlap_samples", kSpectrum, 0, true)},
+         {"transform_samples", whole_of(a, "transform_samples", kSpectrum, 0, true)}};
+  const std::int64_t chunk = p["samples_a_chunk"].get<std::int64_t>();
+  if (chunk < 1 || (chunk & (chunk - 1)) != 0) refuse(kSpectrum, "a chunk is 2^n samples of the time line's grid, not " + std::to_string(chunk) + " (`samples_a_chunk`)");
+  if (p["transform_samples"].get<std::int64_t>() < p["samples_a_chunk"].get<std::int64_t>() + p["overlap_samples"].get<std::int64_t>())
+    refuse(kSpectrum, "`transform_samples` holds the left overlap and the chunk (overlap_samples + samples_a_chunk at least)");
+  return p;
+}
+
+// filterbank_analysis: the bank (bands [lo, hi] in Hz and a band shape of the gain library, no default), the decimation of the time grid (no default), the channel (optional: every channel)
+Json analysis_parameters(const Json& a) {
+  if (!a.contains("bands") || !a["bands"].is_array() || a["bands"].empty()) refuse(kAnalysis, "`bands` is a list of at least one [lo, hi] in Hz (it has no default)");
+  Json bands = Json::array();
+  for (const auto& b : a["bands"]) {
+    if (!b.is_array() || b.size() != 2 || !b[0].is_number() || !b[1].is_number()) refuse(kAnalysis, "a band is [lo, hi] in Hz, not " + b.dump());
+    const double lo = b[0].get<double>(), hi = b[1].get<double>();
+    if (!(lo > 0) || !(hi > lo)) refuse(kAnalysis, "a band is [lo, hi] with 0 < lo < hi, not " + b.dump());
+    bands.push_back(Json::array({lo, hi}));
+  }
+  if (!a.contains("shape") || !a["shape"].is_string()) refuse(kAnalysis, "`shape` is morlet or power_partition (it has no default)");
+  const std::string shape = a["shape"].get<std::string>();
+  try { (void)nxr::spectral::timefilterbank::bandFamilyOf(shape); } catch (const std::invalid_argument& e) { refuse(kAnalysis, e.what()); }
+  Json p{{"bands", bands}, {"shape", shape}, {"decimation", whole_of(a, "decimation", kAnalysis, 0, true)}};
+  if (p["decimation"].get<std::int64_t>() < 1) refuse(kAnalysis, "`decimation` is at least 1");
+  if (a.contains("channel") && !a["channel"].is_null()) p["channel"] = whole_of(a, "channel", kAnalysis, 0, true);
+  return p;
 }
 
 std::string name_of(const Json& a, const std::string& fallback) {
@@ -231,15 +267,166 @@ Made delta_make(const Object& object, const Json& a) {
   return made;
 }
 
+// ── recording_spectrum (L-B01) and filterbank_analysis (L-B02 giving L-T02) ────────────────────────────────────────────────────────────────────────────────────────────
+// THE RECORDING'S SPECTRUM AS PREPARE MAKES IT, kept as its draws: a field on sensors x sensors x frequency in the factored layout (the part `draws`, complex64 [chunks x bins x
+// sensors], the sensor fastest; C(a, b, f) = sum over chunks of z(a, f) conj z(b, f)), as the pipeline rfft stores `{recording}_rfft`. Its values are read through its parts
+// (cross_spectrum_band); the chunking it was made with travels with it, so the filterbank analysis places each chunk's own samples.
+class ChunkSpectra final : public cl::ArraySource {
+ public:
+  ChunkSpectra(std::shared_ptr<const cl::ArraySource> draws, std::int64_t cells, Json chunking) : draws_(std::move(draws)), cells_(cells), chunking_(std::move(chunking)) {}
+  std::vector<std::int64_t> shape() const override { return {cells_}; }
+  std::string dtype() const override { return "complex64"; }
+  std::vector<std::uint8_t> read(const std::vector<std::int64_t>&, const std::vector<std::int64_t>&) const override {
+    throw std::invalid_argument("the recording's spectrum is held as its draws (a factored layout): read a band of it (cross_spectrum_band) or its draws");
+  }
+  bool in_memory() const override { return true; }
+  std::vector<std::pair<std::string, std::shared_ptr<const cl::ArraySource>>> parts() const override { return {{"draws", draws_}}; }
+  const cl::ArraySource& draws() const { return *draws_; }
+  const Json& chunking() const { return chunking_; }
+
+ private:
+  std::shared_ptr<const cl::ArraySource> draws_;
+  std::int64_t cells_;
+  Json chunking_;
+};
+
+bool is_time_line(const std::shared_ptr<cl::Manifold>& m) {
+  if (!m || m->property("kind") != Json("line")) return false;
+  const Json dims = m->property("dimensions");
+  return dims.is_array() && !dims.empty() && dims[0].value("name", Json()) == Json("time");
+}
+
+// `field` a recording: a real field on the product of a sensor set and a time line in seconds, values [T x C] (the sensors fastest). Each chunk of `samples_a_chunk`, with
+// `overlap_samples` of its neighbours on each side (reflected where the recording ends), is transformed ONCE by the chunk transform of the pipeline rfft's node
+// (spectral::chunkTransform: one transform of `transform_samples`, no window, no taper, unscaled), every bin kept. A chunk is 2^n samples of the time line's grid
+// (`samples_a_chunk`), as the session's application over time chunks a made field. Made: `spectrum`, the field on sensors x sensors x frequency held as its draws.
+Made spectrum_make(const Object& object, const Json& a) {
+  const Json ids = runtime_ids(kSpectrum, a), p = spectrum_parameters(a);
+  const auto field = held<cl::Field>(object, a, "field", kSpectrum, "a field");
+  const auto on = manifold_under(field);
+  const auto factors = on && on->made_by() ? cl::factor(on) : std::vector<std::shared_ptr<cl::Manifold>>{};
+  if (factors.size() != 2 || !is_time_line(factors[1])) refuse(kSpectrum, "`field` (" + field->name() + ") is not a recording: a field on the product of a sensor set and a time line");
+  const auto& sensors = factors[0];
+  const auto& line = factors[1];
+  if (!(line->property("unit") == Json("s"))) refuse(kSpectrum, "the time line '" + line->name() + "' is not in seconds: the frequencies are in Hz");
+  const double spacing = line->property("spacing").get<double>();
+  if (!(spacing > 0)) refuse(kSpectrum, "the time line's spacing must be positive");
+  const double rate = 1.0 / spacing;
+  const std::int64_t T = line->property("n_vertices").get<std::int64_t>(), C = sensors->property("n_vertices").get<std::int64_t>();
+  const auto values = field->array("values");
+  if (!values || values->size() != T * C) refuse(kSpectrum, "`field` (" + field->name() + ") does not hold one value a sample a sensor");
+  if (values->dtype().rfind("complex", 0) == 0) refuse(kSpectrum, "`field` (" + field->name() + ") is complex: the recording's one-sided spectrum is of a real field");
+  const std::int64_t chunk = p["samples_a_chunk"].get<std::int64_t>(), overlap = p["overlap_samples"].get<std::int64_t>(), transform = p["transform_samples"].get<std::int64_t>();
+  const std::vector<double> x = doubles_of(*values);   // [T x C]
+  const std::int64_t chunks = (T + chunk - 1) / chunk, bins = transform / 2 + 1;
+  auto draws = std::make_shared<std::vector<std::complex<float>>>(static_cast<std::size_t>(chunks * bins * C));
+  for (std::int64_t k = 0; k < chunks; ++k) {
+    // the chunk with the overlap its neighbours give, then THE chunk transform the pipeline rfft's node makes (nxr/signal/chunk_transform.h), handed on in float32 as it stores it
+    const std::int64_t start = k * chunk, own = std::min(chunk, T - start), left = std::min(overlap, start), right = std::min(transform - overlap - own, T - start - own);
+    Eigen::MatrixXd present(C, left + own + right);
+    for (std::int64_t t = 0; t < present.cols(); ++t)
+      for (std::int64_t r = 0; r < C; ++r) present(r, t) = static_cast<float>(x[static_cast<std::size_t>((start - left + t) * C + r)]);
+    Eigen::MatrixXcd X;   // [C x bins]
+    try { X = nxr::spectral::chunkTransform(present, left, own, overlap, transform); } catch (const std::invalid_argument& e) { refuse(kSpectrum, e.what()); }
+    for (std::int64_t f = 0; f < bins; ++f)
+      for (std::int64_t r = 0; r < C; ++r) (*draws)[static_cast<std::size_t>((k * bins + f) * C + r)] = std::complex<float>(X(r, f));
+  }
+  const void* data = draws->data();
+  auto part = cl::memory_source(std::shared_ptr<const void>(draws, data), data, "complex64", {chunks, bins, C});
+  const Json chunking{{"samples_a_chunk", chunk}, {"overlap_samples", overlap}, {"transform_samples", transform}, {"chunks", chunks}, {"samples", T}, {"rate", rate},
+                      {"origin", line->property("origin").is_number() ? line->property("origin").get<double>() : 0.0}};
+  const auto frequency = cl::Manifold::line(bins, rate / static_cast<double>(transform), "Hz", 0.0, field->name() + " frequency", "frequency");
+  const std::string unit = field->property("unit").is_string() ? field->property("unit").get<std::string>() : std::string();
+  Made made;
+  made.push_back(cl::Field::made(cl::product({sensors, sensors, frequency}), std::make_shared<ChunkSpectra>(std::move(part), C * C * bins, chunking),
+                                 name_of(a, field->name() + " spectrum"), "complex", unit.empty() ? unit : unit + "^2", ids["spectrum"].get<std::string>()));
+  return made;
+}
+
+// THE ONE SHARED FILTERBANK ANALYSIS reading the recording's spectrum: a bank of the gain library (one member a band [lo, hi] Hz of `shape`, designed once on the transform's
+// grid), each member's row an inverse transform of transform / `decimation` points at baseband over the member's own bins (spectral::wtDecimated: exactly the coefficients at
+// every decimation-th sample, not a filter), each chunk's own samples kept. Made: `coefficients`, complex, [S x B] on a time line of S = the recording's samples / decimation
+// (one channel: `channel`) or [S C x B] on the sensors x that line (every channel), `envelope` |coefficients| (L-T02), and `bands`, a points manifold, a point a band (its
+// centre sqrt(lo hi) Hz, then lo and hi), on which the columns lie.
+Made analysis_make(const Object& object, const Json& a) {
+  const Json ids = runtime_ids(kAnalysis, a), p = analysis_parameters(a);
+  const auto spectrum = held<cl::Field>(object, a, "spectrum", kAnalysis, "a field");
+  const auto source = std::dynamic_pointer_cast<const ChunkSpectra>(spectrum->array("values"));
+  if (!source) refuse(kAnalysis, "`spectrum` (" + spectrum->name() + ") is not a recording's spectrum made by recording_spectrum (its chunking places the coefficients)");
+  const auto factors = cl::factor(manifold_under(spectrum));
+  const auto& sensors = factors[0];
+  const Json& ch = source->chunking();
+  const std::int64_t chunk = ch["samples_a_chunk"], overlap = ch["overlap_samples"], transform = ch["transform_samples"], chunks = ch["chunks"], T = ch["samples"];
+  const double rate = ch["rate"], origin = ch["origin"];
+  const std::int64_t C = sensors->property("n_vertices").get<std::int64_t>(), bins = transform / 2 + 1, D = p["decimation"].get<std::int64_t>();
+  if (chunk % D || overlap % D || transform % D) refuse(kAnalysis, "the decimation " + std::to_string(D) + " does not divide the chunk (" + std::to_string(chunk) + "), the overlap (" + std::to_string(overlap) + ") and the transform (" + std::to_string(transform) + ")");
+  const bool one = p.contains("channel");
+  const std::int64_t channel = one ? p["channel"].get<std::int64_t>() : 0, K = one ? 1 : C;
+  if (one && channel >= C) refuse(kAnalysis, "the channel " + std::to_string(channel) + " is outside the " + std::to_string(C) + " sensors");
+  std::vector<std::pair<double, double>> bands;
+  for (const auto& b : p["bands"]) {
+    bands.emplace_back(b[0].get<double>(), b[1].get<double>());
+    if (!(bands.back().second < rate / 2)) refuse(kAnalysis, "the band " + b.dump() + " reaches the Nyquist frequency (" + std::to_string(rate / 2) + " Hz)");
+  }
+  namespace tb = nxr::spectral::timefilterbank;
+  // the peak gain 2 (one-sided bins counted twice), so |coefficients| is the amplitude of a sinusoid at the band's centre: the analytic signal, as spectral::bandAnalytic
+  tb::Design design(tb::bandFamilyOf(p["shape"].get<std::string>()), 2.0, tb::Sides::Analytic);
+  design.bands = bands;
+  tb::TimeFilterbank bank;
+  try { bank = tb::timeBank(design, static_cast<std::size_t>(transform), rate); } catch (const std::invalid_argument& e) { refuse(kAnalysis, e.what()); }
+  const std::int64_t B = bank.size();
+  if (B != static_cast<std::int64_t>(bands.size())) refuse(kAnalysis, "the bank made " + std::to_string(B) + " members for " + std::to_string(bands.size()) + " bands");
+  const std::int64_t S = (T + D - 1) / D;
+  std::vector<std::complex<double>> out(static_cast<std::size_t>(S * K * B));   // [S K x B], the bands fastest
+  std::int64_t s0 = 0;
+  for (std::int64_t t = 0; t < chunks; ++t) {
+    // the chunk's bins of the kept sensors, read by region
+    const auto bytes = one ? source->draws().read({t, 0, channel}, {t + 1, bins, channel + 1}) : source->draws().read({t, 0, 0}, {t + 1, bins, C});
+    Eigen::MatrixXcd X(bins, K);
+    for (std::int64_t f = 0; f < bins; ++f)
+      for (std::int64_t k = 0; k < K; ++k) {
+        std::complex<float> c;
+        std::memcpy(&c, bytes.data() + 8 * static_cast<std::size_t>(f * K + k), 8);
+        X(f, k) = std::complex<double>(c);
+      }
+    const std::int64_t own = std::min(chunk, T - t * chunk), kept = (own + D - 1) / D, first = overlap / D;
+    for (std::int64_t m = 0; m < B; ++m) {
+      Eigen::MatrixXcd W;   // [K x transform / D]
+      try { W = nxr::spectral::wtDecimated(bank, static_cast<int>(m), X, static_cast<int>(D)); } catch (const std::invalid_argument& e) { refuse(kAnalysis, e.what()); }
+      for (std::int64_t i = 0; i < kept; ++i)
+        for (std::int64_t k = 0; k < K; ++k) out[static_cast<std::size_t>(((s0 + i) * K + k) * B + m)] = W(k, first + i);
+    }
+    s0 += kept;
+  }
+  std::vector<double> envelope(out.size());
+  for (std::size_t i = 0; i < out.size(); ++i) envelope[i] = std::abs(out[i]);
+  std::vector<double> positions;
+  for (const auto& [lo, hi] : bands) positions.insert(positions.end(), {std::sqrt(lo * hi), lo, hi});
+  const auto line = cl::Manifold::line(S, static_cast<double>(D) / rate, "s", origin, spectrum->name() + " coefficient times", "time");
+  const auto on = one ? line : cl::product({sensors, line});
+  const std::string unit = spectrum->property("unit").is_string() ? spectrum->property("unit").get<std::string>() : std::string();
+  const std::string draw_unit = unit.size() > 2 && unit.substr(unit.size() - 2) == "^2" ? unit.substr(0, unit.size() - 2) : unit;
+  const std::string name = name_of(a, spectrum->name() + (one ? " channel " + std::to_string(channel) : std::string()) + " filterbank analysis");
+  Made made;
+  made.push_back(cl::Manifold::points(cl::memory_source(std::move(positions), {B, 3}), spectrum->name() + " bands", Json{{"name", "frequency"}}, ids["bands"].get<std::string>()));
+  auto held_values = std::make_shared<std::vector<std::complex<double>>>(std::move(out));
+  const auto values = cl::memory_source(std::shared_ptr<const void>(held_values, held_values.get()), held_values->data(), "complex128", {S * K, B});
+  made.push_back(cl::Field::made(on, values, name, "complex", draw_unit, ids["coefficients"].get<std::string>()));
+  made.push_back(cl::Field::made(on, cl::memory_source(std::move(envelope), {S * K, B}), name + " envelope", "scalar", draw_unit, ids["envelope"].get<std::string>()));
+  return made;
+}
+
 }  // namespace
 
-bool is_runtime_make(const std::string& name) { return name == kGain || name == kNoise || name == kDelta; }
+bool is_runtime_make(const std::string& name) { return name == kGain || name == kNoise || name == kDelta || name == kSpectrum || name == kAnalysis; }
 
-std::vector<std::string> runtime_make_names() { return {kGain, kNoise, kDelta}; }
+std::vector<std::string> runtime_make_names() { return {kGain, kNoise, kDelta, kSpectrum, kAnalysis}; }
 
 std::string runtime_library_row(const std::string& name) {
   if (name == kGain) return "L-F02";
   if (name == kNoise || name == kDelta) return "L-C04";
+  if (name == kSpectrum) return "L-B01";
+  if (name == kAnalysis) return "L-B02";
   throw std::invalid_argument(name + " is no runtime make");
 }
 
@@ -247,6 +434,8 @@ std::vector<std::string> runtime_roles(const std::string& name, const Json&) {
   if (name == kGain) return {"filtered"};
   if (name == kNoise) return {"noise"};
   if (name == kDelta) return {"delta"};
+  if (name == kSpectrum) return {"spectrum"};
+  if (name == kAnalysis) return {"bands", "coefficients", "envelope"};
   return {};
 }
 
@@ -259,6 +448,12 @@ Json runtime_ids(const std::string& name, const Json& a) {
   } else if (name == kNoise || name == kDelta) {
     inputs["manifold"] = {text_of(a, "manifold", name, "a manifold")};
     parameters = name == kNoise ? noise_parameters(a) : delta_parameters(a);
+  } else if (name == kSpectrum) {
+    inputs["field"] = {text_of(a, "field", name, "a field")};
+    parameters = spectrum_parameters(a);
+  } else if (name == kAnalysis) {
+    inputs["spectrum"] = {text_of(a, "spectrum", name, "a field")};
+    parameters = analysis_parameters(a);
   } else {
     throw std::invalid_argument(name + " is no runtime make");
   }
@@ -277,6 +472,8 @@ Made runtime_make(const std::string& name, const Object& object, const Json& a) 
   if (name == kGain) return gain_make(object, a);
   if (name == kNoise) return noise_make(object, a);
   if (name == kDelta) return delta_make(object, a);
+  if (name == kSpectrum) return spectrum_make(object, a);
+  if (name == kAnalysis) return analysis_make(object, a);
   throw std::invalid_argument(name + " is no runtime make");
 }
 

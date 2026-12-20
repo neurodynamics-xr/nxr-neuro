@@ -562,6 +562,8 @@ export function coreApi(M, NxrError) {
     noise_field(manifold, seed, distribution, options = {}) { return this.run('noise_field', given({ manifold: idOf(manifold), seed, distribution, ...options })); }
     /** a field that is `amplitude` (default 1) at the cell `cell` (no default) of the manifold's cells of `rank` (default 0) and 0 elsewhere, L-C04; arguments.made.delta */
     delta_field(manifold, cell, options = {}) { return this.run('delta_field', given({ manifold: idOf(manifold), cell, ...options })); }
+    recording_spectrum(field, samples_a_chunk, overlap_samples, transform_samples, options = {}) { return this.run('recording_spectrum', given({ field: idOf(field), samples_a_chunk, overlap_samples, transform_samples, ...options })); }
+    filterbank_analysis(spectrum, bands, shape, decimation, options = {}) { return this.run('filterbank_analysis', given({ spectrum: idOf(spectrum), bands, shape, decimation, ...options })); }
     /** the eigen-decomposition of a symmetric 3 x 3 field (L-P12) at every voxel and level: the six components as fields; arguments.made: largest, middle, smallest, direction_0..2 */
     lattice_symmetric_eigen(h_00, h_11, h_22, h_01, h_02, h_12) { return this.run('lattice_symmetric_eigen', { h_00: idOf(h_00), h_11: idOf(h_11), h_22: idOf(h_22), h_01: idOf(h_01), h_02: idOf(h_02), h_12: idOf(h_12) }); }
     /** the best level of a bank (L-P13) at every voxel: `score` [voxels x levels], `level_values`, `logarithmic` (no default); arguments.made: best, level (refined), index */

@@ -5,6 +5,10 @@
 //                   each mode's eigenvalue lambda, the synthesis: ONE composed operator, applied once, on the K coefficients (never a vertices x vertices matrix)
 //   noise_field     L-C04: a field of random values on any manifold's cells of a rank, from a stated seed and distribution
 //   delta_field     L-C04: a field that is one amplitude at one stated cell and zero elsewhere (with eigenmode_gain, the atom of a bank member, L-B06)
+//   recording_spectrum   L-B01: the recording's spectrum as prepare makes it, each chunk with its overlap transformed once by the pipeline rfft's node (spectral.rfft), held
+//                        as its draws on sensors x sensors x frequency (the factored layout of `{recording}_rfft`)
+//   filterbank_analysis  L-B02 giving L-T02: THE shared filterbank analysis reading that spectrum: a bank of the gain library, each member's row a short inverse transform at
+//                        baseband over its own bins (spectral::wtDecimated), each chunk's own samples kept; the coefficients and their envelope
 #pragma once
 #include <functional>
 #include <memory>
@@ -15,7 +19,7 @@
 
 namespace nxr::session::makes {
 
-/** whether `name` is a runtime make: eigenmode_gain, noise_field, delta_field */
+/** whether `name` is a runtime make: eigenmode_gain, noise_field, delta_field, recording_spectrum, filterbank_analysis */
 bool is_runtime_make(const std::string& name);
 /** every make of this file, by name (the check that the type schema lists them all) */
 std::vector<std::string> runtime_make_names();

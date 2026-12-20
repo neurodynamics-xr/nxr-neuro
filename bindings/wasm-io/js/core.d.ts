@@ -293,6 +293,14 @@ export declare class Session {
   noise_field(manifold: Manifold | string, seed: number, distribution: 'normal' | 'uniform', options?: { rank?: number; mean?: number; standard_deviation?: number; low?: number; high?: number; name?: string }): Applied;
   /** a field that is `amplitude` (default 1) at cell `cell` of the manifold's cells of `rank` (default 0) and 0 elsewhere, L-C04. `arguments.made.delta` */
   delta_field(manifold: Manifold | string, cell: number, options?: { rank?: number; amplitude?: number; name?: string }): Applied;
+  /** the recording's spectrum as prepare makes it (L-B01): each chunk of `samples_a_chunk` (2^n samples) with `overlap_samples` of its neighbours on each side (reflected at the recording's ends),
+   *  one transform of `transform_samples` by the pipeline rfft's chunk transform, every bin kept; `arguments.made`: spectrum (a field on sensors x sensors x frequency held as its draws
+   *  [chunks x bins x sensors]: read a band of it with cross_spectrum_band, or analyse it with filterbank_analysis) */
+  recording_spectrum(field: Field | string, samples_a_chunk: number, overlap_samples: number, transform_samples: number, options?: { name?: string }): Applied;
+  /** THE shared filterbank analysis reading a recording's spectrum (L-B02 giving L-T02): one member a band [lo, hi] Hz of `shape` (morlet | power_partition), each member's row a
+   *  short inverse transform at baseband (every `decimation`-th sample), each chunk's own samples kept; `channel` one sensor (else every sensor); `arguments.made`: bands (a points
+   *  manifold, a point a band: centre, lo, hi in Hz), coefficients (complex, [samples / decimation x bands] or [samples / decimation x sensors x bands]), envelope (|coefficients|) */
+  filterbank_analysis(spectrum: Field | string, bands: [number, number][], shape: 'morlet' | 'power_partition', decimation: number, options?: { channel?: number; name?: string }): Applied;
   /** the eigen-decomposition of a symmetric 3 x 3 field (L-P12) at every voxel and level; `arguments.made`: largest, middle, smallest, direction_0..2 (the largest's unit eigenvector) */
   lattice_symmetric_eigen(h_00: Field | string, h_11: Field | string, h_22: Field | string, h_01: Field | string, h_02: Field | string, h_12: Field | string): Applied;
   /** the best level of a bank (L-P13) at every voxel; `arguments.made`: best, level (refined by a parabola, on the logarithm when `logarithmic`), index */
