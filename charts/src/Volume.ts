@@ -24,6 +24,8 @@ export type { VolumeSeams, VolumeGrid } from './volumeSample'
  *             value below the range's floor (see-through: the planes behind show there).
  */
 export type VolumeStyle = 'density' | 'mip' | 'iso' | 'slices'
+/** What a void voxel (not a number) reads as by default: the lowest finite 32-bit float, below every range and every threshold (a finite value: the GPU compares it). */
+export const VOID_VALUE = -3.4028234663852886e38
 /** Up to this many iso thresholds — nested shells (a uniform vec4). */
 export const ISO_MAX = 4
 
@@ -65,9 +67,10 @@ export interface VolumeOptions {
   seams?: VolumeSeams
   /** `slices` style: the three planes' places, [x, y, z] in the placement's coordinates (default the box's centre) — a live uniform (`setSlices`). */
   slices?: readonly [number, number, number]
-  /** What a voxel that is not a number (NaN: a field read outside the conductor) reads as, in a `Float32Array` given as the values. Default: the range's floor (`clim[0]`), so
-   *  such a voxel is below every threshold of a shell above the floor and never drawn in `mip`: a shell then closes on the edge of the defined region instead of
-   *  being cut ragged by cells the GPU cannot compare. A GPU buffer is read as it is: make it finite where it is written. */
+  /** What a voxel that is not a number (NaN: a field read outside the conductor) reads as, in a `Float32Array` given as the values. Default: `VOID_VALUE`, the lowest
+   *  finite float, below every range: such a voxel is see-through on a plane of `slices` (below the floor), adds nothing in `density`, is never drawn in `mip`, and is
+   *  below every threshold of `iso`, so a shell closes on the edge of the defined region instead of being cut ragged by cells the GPU cannot compare. A GPU buffer is
+   *  read as it is: make it finite where it is written. */
   voidValue?: number
 }
 
@@ -175,7 +178,7 @@ export class Volume extends Drawable {
     this.slices = (uniform as any)(new Vector3(...(opts.slices ?? centre)))
     this.placement = placement
     this._clim = opts.clim ?? [0, 1]
-    this._field = this.own(resolveField(values instanceof Float32Array ? withVoidValue(values, opts.voidValue ?? this._clim[0]) : values, 'float'))
+    this._field = this.own(resolveField(values instanceof Float32Array ? withVoidValue(values, opts.voidValue ?? VOID_VALUE) : values, 'float'))
     this._W = W; this._H = H; this._D = D
     this._tp = typeof opts.timepoint === 'number'
       ? (uniform as any)(opts.timepoint)          // static: a fixed volume, off the clock (as every drawable takes it)

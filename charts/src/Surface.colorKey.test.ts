@@ -27,7 +27,7 @@ describe('Surface.colorKey', () => {
 })
 
 describe('AxesColorbar label', () => {
-  it('writes the axes colorbarLabel above the bar', () => {
+  it('writes the axes colorbarLabel up the side of the bar', () => {
     const made: Array<{ textContent: string; style: Record<string, string>; children: unknown[]; appendChild(c: unknown): void; replaceChildren(): void; remove(): void }> = []
     const element = () => {
       const e = { textContent: '', style: {} as Record<string, string>, children: [] as unknown[], appendChild(c: unknown) { this.children.push(c) }, replaceChildren() { this.children = [] }, remove() {} }
@@ -42,7 +42,12 @@ describe('AxesColorbar label', () => {
       viewportPx: () => ({ left: 0, top: 0 }), plotBoxPx: () => ({ left: 0, top: 0, w: 10, h: 10 }),
     }
     try { bar.redraw(axes as any) } catch { /* the gradient needs a loaded colormap: the label is set before */ }
-    expect(made.some(e => e.textContent === 'T')).toBe(true)
+    const label = made.find(e => e.textContent === 'T')!
+    expect(label).toBeTruthy()
+    // beside the ticks, up the bar's height: never above the bar, where the axes' top margin clipped a long label
+    expect(label.style.cssText).toContain('writing-mode:vertical-rl')
+    expect(label.style.cssText).not.toContain('bottom:')
+    expect((container.children[0] as { children: unknown[] }).children.at(-1)).toBe(label)
     delete (globalThis as any).document
   })
 })

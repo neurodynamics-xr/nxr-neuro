@@ -3,8 +3,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <stdexcept>
 #include <string>
+
+#include <Eigen/Dense>
 
 #include "nxr/core/parallel.h"
 
@@ -18,37 +21,139 @@ double norm3(const double* v) { return std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2
 Interpolation interpolationOf(const std::string& name) {
   if (name == "cell") return Interpolation::cell;
   if (name == "vertex") return Interpolation::vertex;
-  throw std::invalid_argument("interpolation is cell or vertex, not " + name);
+  if (name == "recovered") return Interpolation::recovered;
+  throw std::invalid_argument("interpolation is cell, vertex or recovered, not " + name);
 }
-const char* interpolationName(Interpolation interpolation) { return interpolation == Interpolation::cell ? "cell" : "vertex"; }
+const char* interpolationName(Interpolation interpolation) {
+  return interpolation == Interpolation::cell ? "cell" : interpolation == Interpolation::vertex ? "vertex" : "recovered";
+}
 
-CellVectorField::CellVectorField(const std::vector<double>& positions, const std::vector<std::int32_t>& tetrahedra, std::vector<double> vectors, Interpolation interpolation)
+namespace {
+// the tetrahedra round each vertex (compressed rows)
+struct Star {
+  std::vector<std::int64_t> offset;
+  std::vector<std::int32_t> tetrahedron;
+};
+Star starOf(const std::vector<std::int32_t>& tetrahedra, std::size_t n) {
+  Star s;
+  s.offset.assign(n + 1, 0);
+  for (const auto v : tetrahedra) ++s.offset[static_cast<std::size_t>(v) + 1];
+  for (std::size_t v = 0; v < n; ++v) s.offset[v + 1] += s.offset[v];
+  s.tetrahedron.resize(tetrahedra.size());
+  std::vector<std::int64_t> at(s.offset.begin(), s.offset.end() - 1);
+  for (std::size_t k = 0; k < tetrahedra.size(); ++k) s.tetrahedron[static_cast<std::size_t>(at[static_cast<std::size_t>(tetrahedra[k])]++)] = static_cast<std::int32_t>(k / 4);
+  return s;
+}
+double volumeOf(const std::vector<double>& positions, const std::int32_t* corners) {
+  const double* x[4];
+  for (int r = 0; r < 4; ++r) x[r] = &positions[3 * static_cast<std::size_t>(corners[r])];
+  double e[3][3];
+  for (int c = 0; c < 3; ++c)
+    for (int a = 0; a < 3; ++a) e[c][a] = x[c + 1][a] - x[0][a];
+  return std::abs(e[0][0] * (e[1][1] * e[2][2] - e[1][2] * e[2][1]) - e[0][1] * (e[1][0] * e[2][2] - e[1][2] * e[2][0]) + e[0][2] * (e[1][0] * e[2][1] - e[1][1] * e[2][0])) / 6;
+}
+}  // namespace
+
+CellVectorField::CellVectorField(const std::vector<double>& positions, const std::vector<std::int32_t>& tetrahedra, std::vector<double> vectors, Interpolation interpolation,
+                                 const std::vector<double>& regions)
     : tetrahedra_(tetrahedra), interpolation_(interpolation), cell_(std::move(vectors)), locator_(positions, tetrahedra) {
-  const std::size_t M = tetrahedra.size() / 4;
+  const std::size_t M = tetrahedra.size() / 4, n = positions.size() / 3;
   if (cell_.size() != 3 * M) throw std::invalid_argument("CellVectorField: a vector [m x 3], one a tetrahedron");
-  if (interpolation == Interpolation::vertex) {   // the volume-weighted mean of the vectors of the tetrahedra around a vertex (those with a vector only)
-    const std::size_t n = positions.size() / 3;
-    vertex_.assign(3 * n, 0.0);
-    std::vector<double> volume(n, 0.0);
-    for (std::size_t t = 0; t < M; ++t) {
-      if (cell_[3 * t] == 0 && cell_[3 * t + 1] == 0 && cell_[3 * t + 2] == 0) continue;
-      const double* x[4];
-      for (int r = 0; r < 4; ++r) x[r] = &positions[3 * static_cast<std::size_t>(tetrahedra[4 * t + static_cast<std::size_t>(r)])];
-      double e[3][3];
-      for (int c = 0; c < 3; ++c)
-        for (int a = 0; a < 3; ++a) e[c][a] = x[c + 1][a] - x[0][a];
-      const double det = e[0][0] * (e[1][1] * e[2][2] - e[1][2] * e[2][1]) - e[0][1] * (e[1][0] * e[2][2] - e[1][2] * e[2][0]) + e[0][2] * (e[1][0] * e[2][1] - e[1][1] * e[2][0]);
-      const double v = std::abs(det) / 6;
-      for (int r = 0; r < 4; ++r) {
-        const auto vertex = static_cast<std::size_t>(tetrahedra[4 * t + static_cast<std::size_t>(r)]);
-        volume[vertex] += v;
-        for (int a = 0; a < 3; ++a) vertex_[3 * vertex + static_cast<std::size_t>(a)] += v * cell_[3 * t + static_cast<std::size_t>(a)];
+  if (!regions.empty() && regions.size() != M) throw std::invalid_argument("CellVectorField: the regions are one value a tetrahedron");
+  if (interpolation == Interpolation::cell) return;
+  const auto carries = [&](std::size_t t) { return cell_[3 * t] != 0 || cell_[3 * t + 1] != 0 || cell_[3 * t + 2] != 0; };
+  const auto region = [&](std::size_t t) { return regions.empty() ? 0.0 : regions[t]; };
+  // A VALUE A VERTEX AND REGION (a vertex on an interface takes one value a side), its slot: the corners of a tetrahedron read the slots of their own region
+  const Star star = starOf(tetrahedra, n);
+  std::vector<std::int64_t> first(n + 1, 0);   // the slots of vertex v: first[v] .. first[v + 1], one a region present round it, in increasing value
+  std::vector<double> slotRegion;
+  for (std::size_t v = 0; v < n; ++v) {
+    std::vector<double> seen;
+    for (auto k = star.offset[v]; k < star.offset[v + 1]; ++k) {
+      const auto t = static_cast<std::size_t>(star.tetrahedron[static_cast<std::size_t>(k)]);
+      if (carries(t)) seen.push_back(region(t));
+    }
+    std::sort(seen.begin(), seen.end());
+    seen.erase(std::unique(seen.begin(), seen.end()), seen.end());
+    slotRegion.insert(slotRegion.end(), seen.begin(), seen.end());
+    first[v + 1] = first[v] + static_cast<std::int64_t>(seen.size());
+  }
+  const auto S = static_cast<std::size_t>(first[n]);
+  vertex_.assign(3 * S, 0.0);
+  corner_.assign(4 * M, -1);
+  for (std::size_t t = 0; t < M; ++t)
+    for (int r = 0; r < 4; ++r) {
+      const auto v = static_cast<std::size_t>(tetrahedra[4 * t + static_cast<std::size_t>(r)]);
+      for (auto k = first[v]; k < first[v + 1]; ++k)
+        if (slotRegion[static_cast<std::size_t>(k)] == region(t)) corner_[4 * t + static_cast<std::size_t>(r)] = static_cast<std::int32_t>(k);
+    }
+  std::vector<double> volume(M, 0.0), centroid(3 * M, 0.0);
+  for (std::size_t t = 0; t < M; ++t) {
+    volume[t] = volumeOf(positions, &tetrahedra[4 * t]);
+    for (int r = 0; r < 4; ++r)
+      for (int a = 0; a < 3; ++a) centroid[3 * t + static_cast<std::size_t>(a)] += positions[3 * static_cast<std::size_t>(tetrahedra[4 * t + static_cast<std::size_t>(r)]) + static_cast<std::size_t>(a)] / 4;
+  }
+  core::forRanges(static_cast<std::int64_t>(n), core::processThreads(), [&](std::int64_t begin, std::int64_t end) {
+    std::vector<std::int32_t> patch;
+    for (std::int64_t vi = begin; vi < end; ++vi) {
+      const auto v = static_cast<std::size_t>(vi);
+      for (auto slot = first[v]; slot < first[v + 1]; ++slot) {
+        const double here = slotRegion[static_cast<std::size_t>(slot)];
+        double* out = &vertex_[3 * static_cast<std::size_t>(slot)];
+        // the patch: the tetrahedra of the region round the vertex (and round their vertices, when that is too few to fit a plane well)
+        patch.clear();
+        for (auto k = star.offset[v]; k < star.offset[v + 1]; ++k) {
+          const auto t = star.tetrahedron[static_cast<std::size_t>(k)];
+          if (carries(static_cast<std::size_t>(t)) && region(static_cast<std::size_t>(t)) == here) patch.push_back(t);
+        }
+        // the volume-weighted mean of the patch: the `vertex` value, and the recovery's fallback
+        double mean[3] = {0, 0, 0}, total = 0;
+        for (const auto t : patch) {
+          total += volume[static_cast<std::size_t>(t)];
+          for (int a = 0; a < 3; ++a) mean[a] += volume[static_cast<std::size_t>(t)] * cell_[3 * static_cast<std::size_t>(t) + static_cast<std::size_t>(a)];
+        }
+        for (int a = 0; a < 3; ++a) out[a] = total > 0 ? mean[a] / total : 0;
+        if (interpolation_ == Interpolation::vertex) continue;
+        // SUPERCONVERGENT PATCH RECOVERY (Zienkiewicz and Zhu, Int. J. Numer. Methods Eng. 33:1331-1364, 1992): the vector fitted by least squares as a linear function
+        // of position to the cells' vectors at their centroids (where a linear element's gradient is most accurate), read at the vertex. The fit is exact for a
+        // linear field, so the value's error is the field's second-order remainder over the patch.
+        for (int ring = 0; ring < 2; ++ring) {
+          if (ring == 1) {   // grow the patch by the region's tetrahedra round its vertices
+            std::vector<std::int32_t> grown(patch);
+            for (const auto t : patch)
+              for (int r = 0; r < 4; ++r) {
+                const auto u = static_cast<std::size_t>(tetrahedra[4 * static_cast<std::size_t>(t) + static_cast<std::size_t>(r)]);
+                for (auto k = star.offset[u]; k < star.offset[u + 1]; ++k) {
+                  const auto w = star.tetrahedron[static_cast<std::size_t>(k)];
+                  if (carries(static_cast<std::size_t>(w)) && region(static_cast<std::size_t>(w)) == here) grown.push_back(w);
+                }
+              }
+            std::sort(grown.begin(), grown.end());
+            grown.erase(std::unique(grown.begin(), grown.end()), grown.end());
+            patch.swap(grown);
+          }
+          if (patch.size() < 8) continue;
+          double scale = 0;
+          for (const auto t : patch)
+            for (int a = 0; a < 3; ++a) scale = std::max(scale, std::abs(centroid[3 * static_cast<std::size_t>(t) + static_cast<std::size_t>(a)] - positions[3 * v + static_cast<std::size_t>(a)]));
+          if (!(scale > 0)) continue;
+          Eigen::Matrix4d normal = Eigen::Matrix4d::Zero();
+          Eigen::Matrix<double, 4, 3> right = Eigen::Matrix<double, 4, 3>::Zero();
+          for (const auto t : patch) {
+            const auto tt = static_cast<std::size_t>(t);
+            const Eigen::Vector4d row(1, (centroid[3 * tt] - positions[3 * v]) / scale, (centroid[3 * tt + 1] - positions[3 * v + 1]) / scale, (centroid[3 * tt + 2] - positions[3 * v + 2]) / scale);
+            normal += row * row.transpose();
+            right += row * Eigen::RowVector3d(cell_[3 * tt], cell_[3 * tt + 1], cell_[3 * tt + 2]);
+          }
+          const Eigen::SelfAdjointEigenSolver<Eigen::Matrix4d> eigen(normal, Eigen::EigenvaluesOnly);
+          if (!(eigen.eigenvalues()(0) > 1e-6 * eigen.eigenvalues()(3))) continue;   // the centroids nearly in a plane: the slope is not determined
+          const Eigen::Matrix<double, 4, 3> fit = normal.ldlt().solve(right);
+          for (int a = 0; a < 3; ++a) out[a] = fit(0, a);
+          break;
+        }
       }
     }
-    for (std::size_t v = 0; v < n; ++v)
-      if (volume[v] > 0)
-        for (int a = 0; a < 3; ++a) vertex_[3 * v + static_cast<std::size_t>(a)] /= volume[v];
-  }
+  });
 }
 
 void CellVectorField::read(const std::vector<double>& points, std::vector<double>& vectors, std::vector<std::uint8_t>& defined) const {
@@ -65,9 +170,12 @@ void CellVectorField::read(const std::vector<double>& points, std::vector<double
       for (int a = 0; a < 3; ++a) {
         if (interpolation_ == Interpolation::cell) {
           v[a] = cell_[3 * t + static_cast<std::size_t>(a)];
-        } else {
+        } else {   // linear between the corners' values of the tetrahedron's own region (a corner with none: the tetrahedron carries no vector, read as 0)
           v[a] = 0;
-          for (int r = 0; r < 4; ++r) v[a] += f.barycentric[static_cast<std::size_t>(r)] * vertex_[3 * static_cast<std::size_t>(tetrahedra_[4 * t + static_cast<std::size_t>(r)]) + static_cast<std::size_t>(a)];
+          for (int r = 0; r < 4; ++r) {
+            const std::int32_t slot = corner_[4 * t + static_cast<std::size_t>(r)];
+            if (slot >= 0) v[a] += f.barycentric[static_cast<std::size_t>(r)] * vertex_[3 * static_cast<std::size_t>(slot) + static_cast<std::size_t>(a)];
+          }
         }
       }
       if (!(norm3(v) > 0)) continue;

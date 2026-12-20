@@ -641,20 +641,19 @@ std::vector<double> cellCurrentField(const std::vector<double>& positions, const
   return fieldOfElements(currentElements(positions, tetrahedra, current), points, permeability);
 }
 
-std::vector<double> unboundedCurrentField(const std::vector<double>& positions, const std::vector<std::int32_t>& tetrahedra, const std::vector<double>& conductivity,
-                                          const VertexStar& star, const Triple& position, const Triple& moment, double sigma, const std::vector<double>& points,
-                                          double permeability, int quadrature) {
+CurrentElements unboundedCurrentElements(const std::vector<double>& positions, const std::vector<std::int32_t>& tetrahedra, const std::vector<double>& conductivity,
+                                         const VertexStar& star, const Triple& position, const Triple& moment, double sigma, int quadrature) {
   if (quadrature < 1) throw std::invalid_argument("unboundedCurrentField: the quadrature has at least 1 point an axis");
   if (!(sigma > 0)) throw std::invalid_argument("unboundedCurrentField: the unbounded conductivity is above 0");
-  const std::size_t M = tetrahedra.size() / 4, P = points.size() / 3;
+  const std::size_t M = tetrahedra.size() / 4;
   const Eigen::Vector3d r0(position[0] * 1e-3, position[1] * 1e-3, position[2] * 1e-3), Q(moment[0], moment[1], moment[2]);
   // the faces where the conductivity jumps, each once (from the side of the greater conductivity, or the lower index when both conduct): its quadrature points
   // (m), each point's weight times the jump and u_inf there, and the face's normal out of that side
-  struct Element { Eigen::Vector3d at, normal_weighted; };   // normal_weighted = -(sigma_t - sigma_s) w u_inf n_t
+  // each an element: at a quadrature point, the moment -(sigma_t - sigma_s) w u_inf n_t
   std::vector<double> nodes, weights, fine_nodes, fine_weights;
   gaussLegendre(quadrature, nodes, weights);
   gaussLegendre(4 * quadrature, fine_nodes, fine_weights);
-  std::vector<Element> elements;
+  CurrentElements elements;
   for (std::size_t t = 0; t < M; ++t) {
     if (!(conductivity[t] > 0)) continue;
     for (int r = 0; r < 4; ++r) {
@@ -684,25 +683,20 @@ std::vector<double> unboundedCurrentField(const std::vector<double>& positions, 
           const Eigen::Vector3d at = x[0] + u * (x[1] - x[0]) + u * v * (x[2] - x[1]);
           const Eigen::Vector3d d = at - r0;
           const double unbounded = Q.dot(d) / (4 * kPi * sigma * std::pow(d.norm(), 3));
-          elements.push_back({at, normal * (-jump * weight * unbounded)});
+          const Eigen::Vector3d element = normal * (-jump * weight * unbounded);
+          elements.element.insert(elements.element.end(), {element(0), element(1), element(2)});
+          elements.centre.insert(elements.centre.end(), {at(0), at(1), at(2)});
         }
     }
   }
+  return elements;
+}
+
+std::vector<double> unboundedCurrentField(const std::vector<double>& positions, const std::vector<std::int32_t>& tetrahedra, const std::vector<double>& conductivity,
+                                          const VertexStar& star, const Triple& position, const Triple& moment, double sigma, const std::vector<double>& points,
+                                          double permeability, int quadrature) {
   // B(r) = mu_0 / (4 pi) sum over the elements of (n w (-jump) u_inf) x (r - r') / |r - r'|^3
-  std::vector<double> B(3 * P, 0.0);
-  const double scale = permeability / (4 * kPi);
-  core::forRanges(static_cast<std::int64_t>(P), core::processThreads(), [&](std::int64_t begin, std::int64_t end) {
-    for (std::int64_t p = begin; p < end; ++p) {
-      const Eigen::Vector3d r(points[3 * static_cast<std::size_t>(p)] * 1e-3, points[3 * static_cast<std::size_t>(p) + 1] * 1e-3, points[3 * static_cast<std::size_t>(p) + 2] * 1e-3);
-      Eigen::Vector3d sum = Eigen::Vector3d::Zero();
-      for (const Element& e : elements) {
-        const Eigen::Vector3d R = r - e.at;
-        sum += e.normal_weighted.cross(R) / std::pow(R.norm(), 3);
-      }
-      for (int a = 0; a < 3; ++a) B[3 * static_cast<std::size_t>(p) + static_cast<std::size_t>(a)] = scale * sum(a);
-    }
-  });
-  return B;
+  return fieldOfElements(unboundedCurrentElements(positions, tetrahedra, conductivity, star, position, moment, sigma, quadrature), points, permeability);
 }
 
 }  // namespace nxr::geometry::volume_conduction

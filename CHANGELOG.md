@@ -21,6 +21,19 @@
   seeds, by the fourth-order Runge-Kutta rule with steps of `step` mm of arc, each way cut at `max_length` or on leaving the mesh; a forward way that returns to its seed ends there, the line closed (`closing`). All lines advance together: four batched
   reads of the field a step. It makes the paths (points), their line labelling and magnitude, and per seed whether the line closed and its length. `volume_seeds` makes the seeds of the field view: `source_sphere` (points of a sphere round the
   source, each carrying the same outflow of the current) and `moment_circles` (circles round the moment's axis, for the magnetic field). Tests: `test_make_volume_lines` (the current's lines against the invariant of the dipole in a sphere with an insulating boundary; the magnetic field's lines close round the axis).
+- `volume_streamlines` (`kind` current) and `volume_seeds` (`source_sphere`) read the current `recovered` by default (`interpolation`: recovered | vertex | cell): at each
+  vertex the vector fitted by least squares as a linear function of position to the tetrahedra's vectors at their centroids (superconvergent patch recovery,
+  Zienkiewicz and Zhu 1992; the patch grown a ring where it is too small or flat), linear in each tetrahedron; second order (on the Kuhn lattice's symmetric stars it
+  equals the vertex mean). An optional `conductivity` makes the tetrahedra of one conductivity a region: a vertex on an interface takes one value a side (vertex and
+  recovered). `test_make_volume_lines` holds the drift of the sphere's line invariant to a bound derived from the mesh size (K h^2 |D^3 phi| / |grad phi| along the
+  line, K = 0.737 for the Kuhn star and the linear reading) at 4, 2.83 and 2 mm, and the drift falls as h^2.
+- `volume_streamlines` (`kind` magnetic) and `volume_biot_savart` take `field`: `grid` or `direct` (L-M33). `grid` deposits the current's elements (and the subtraction's
+  interface elements, `unboundedCurrentElements`) once on a lattice of `grid_spacing` mm (default 3) with `grid_padding` mm (default 20) round them and the points
+  (`lattice_conduction::depositElements`, `latticeAround`: counts of factors 2, 3 and 5), takes A = mu_0 G * J by the FFT on twice the lattice and B = dA, and reads B at
+  each point trilinearly (O(1) a point; a point off the lattice is summed directly); `direct` sums every element at every point (O(E) a point). The default is `grid`
+  for the lines (read at every Runge-Kutta stage) and `direct` for `volume_biot_savart` (a sensor's reading). Outside the current the grid's error is within the
+  derived bound mu_0 / (4 pi) 5.5 h^2 sum_e |I_e| / (d_e - 4 h)^4; inside the conductor it is nearer the exact field than the sum over point elements, whose
+  near field made the magnetic lines jagged. Test: `test_make_volume_lines`.
 - `volume_biot_savart` takes `normals` (a vector field on `points`: a coil's normal at each sensor) and then also makes `normal_component`, B . n / |n| at each point.
 - `volume_read_points` reads NaN outside the mesh (before: a value clamped to the nearest tetrahedron near the mesh, NaN farther) and makes `inside` (1 where a value was read). `outside_distance` (mm, default 0) keeps the clamped read within that distance, for
   a sensor on a faceted scalp.

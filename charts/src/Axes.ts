@@ -40,8 +40,8 @@ export type Projection = '2d' | '3d'
 /** The screen-fixed chrome an axes draws (2D rulers or the 3D cube). */
 interface AxesChrome { redraw(axes: Axes): void; dispose(): void }
 
-/** Extra right-margin px reserved for the colorbar when it's shown. */
-export const COLORBAR_RESERVE = 72
+/** Extra right-margin px reserved for the colorbar when it's shown: the inset, the bar, its ticks and the label running up beside them. */
+export const COLORBAR_RESERVE = 80
 /** Scratch for `syncFrame3D` — right, up, forward, centre — so a frame allocates no vectors. */
 const DEFAULT_AMBIENT = 0.5
 const _basis = [new Vector3(), new Vector3(), new Vector3(), new Vector3()] as const

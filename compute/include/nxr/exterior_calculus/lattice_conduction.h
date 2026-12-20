@@ -28,7 +28,7 @@
 //                                padding to twice the lattice; the kernel's own transform; at 0 the kernel's mean over a cube, 2.38008 / h for a cube of side h)
 //   magnetic field B = d1 A      per face, Wb (the flux through it: the circulation of A round it, Stokes)
 //
-//   insideToConductivity, edgeStar, dipoleCurrent, coboundary0 (d0^T), d0, d1, solveConduction, freeSpacePotential (G * edge values), readAtPoints (the sharp
+//   insideToConductivity, edgeStar, dipoleCurrent (one element), depositElements (many), latticeAround, coboundary0 (d0^T), d0, d1, solveConduction, freeSpacePotential (G * edge values), readAtPoints (the sharp
 //   of a form at points: the value over the cell's measure, trilinear on the cell's own staggered sub-lattice), streamlines (through readAtPoints).
 #include <array>
 #include <cstdint>
@@ -66,6 +66,14 @@ std::vector<double> coboundary0(const Lattice& g, const std::vector<double>& edg
 std::vector<double> d1(const Lattice& g, const std::vector<double>& edgeValues);
 /** the primary current of a current dipole `moment` (A.m) at `position` (mm), per edge (A); std::invalid_argument when the point is outside the lattice */
 std::vector<double> dipoleCurrent(const Lattice& g, const Triple& position, const Triple& moment);
+/** the primary current (A, per edge) of many current elements, each as dipoleCurrent spreads one: `moments` (A.m, [E x 3]) at `centres` (m, [E x 3]; a tetrahedral
+ *  mesh's current elements, volume_conduction::currentElements). It keeps each element's moment and centre (the trilinear weights' mean is the point), so the
+ *  field it makes differs from the elements' own by a second moment of the spread, at most 3 h^2 / 4 an element. One pass over the elements a call.
+ *  std::invalid_argument for sizes that disagree, or an element outside the lattice */
+std::vector<double> depositElements(const Lattice& g, const std::vector<double>& moments, const std::vector<double>& centres);
+/** the lattice of `spacing` mm on every axis that holds the box [low, high] (mm) and at least `padding` mm more on each side, centred on the box; each count is the
+ *  least at or above the need whose only prime factors are 2, 3 and 5 (the free-space convolution's FFT runs on twice the counts) */
+Lattice latticeAround(const Triple& low, const Triple& high, double spacing, double padding);
 
 struct ConductionSolution {
   std::vector<double> potential;   // per point, V

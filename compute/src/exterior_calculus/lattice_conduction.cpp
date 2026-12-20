@@ -244,9 +244,10 @@ std::vector<double> d1(const Lattice& g, const std::vector<double>& e) {
   return out;
 }
 
-std::vector<double> dipoleCurrent(const Lattice& g, const Triple& position, const Triple& moment) {
-  check(g, "dipoleCurrent");
-  std::vector<double> out(static_cast<std::size_t>(edges(g)), 0.0);
+namespace {
+// one current element (moment A.m at `position` mm) added to the edges: each component over the edges of its axis by the trilinear weights of the point among their
+// midpoints, as the flux moment / h_a; false when the point is outside the lattice's edges of some axis
+bool depositOne(const Lattice& g, std::vector<double>& out, const double* position, const double* moment) {
   for (int a = 0; a < 3; ++a) {
     const Block b = edgeBlock(g, a);
     std::int64_t base[3];
@@ -255,8 +256,9 @@ std::vector<double> dipoleCurrent(const Lattice& g, const Triple& position, cons
       const double f = (position[x] - g.origin[x] - (x == a ? g.spacing[a] / 2 : 0)) / g.spacing[x];
       base[x] = static_cast<std::int64_t>(std::floor(f));
       t[x] = f - static_cast<double>(base[x]);
-      if (base[x] < 0 || base[x] + 1 >= b.dims[x]) throw std::invalid_argument("dipoleCurrent: the dipole is not inside the lattice");
+      if (base[x] < 0 || base[x] + 1 >= b.dims[x]) return false;
     }
+    if (moment[a] == 0) continue;
     const double flux = moment[a] / (g.spacing[a] * kMetre);
     for (int corner = 0; corner < 8; ++corner) {
       double w = 1;
@@ -269,7 +271,43 @@ std::vector<double> dipoleCurrent(const Lattice& g, const Triple& position, cons
       out[static_cast<std::size_t>(b.at(idx[0], idx[1], idx[2]))] += flux * w;
     }
   }
+  return true;
+}
+}  // namespace
+
+std::vector<double> dipoleCurrent(const Lattice& g, const Triple& position, const Triple& moment) {
+  check(g, "dipoleCurrent");
+  std::vector<double> out(static_cast<std::size_t>(edges(g)), 0.0);
+  if (!depositOne(g, out, position.data(), moment.data())) throw std::invalid_argument("dipoleCurrent: the dipole is not inside the lattice");
   return out;
+}
+
+std::vector<double> depositElements(const Lattice& g, const std::vector<double>& moments, const std::vector<double>& centres) {
+  check(g, "depositElements");
+  if (moments.size() != centres.size() || moments.size() % 3 != 0) throw std::invalid_argument("depositElements: moments and centres, [E x 3] each");
+  std::vector<double> out(static_cast<std::size_t>(edges(g)), 0.0);
+  for (std::size_t e = 0; e < moments.size() / 3; ++e) {
+    const double at[3] = {centres[3 * e] / kMetre, centres[3 * e + 1] / kMetre, centres[3 * e + 2] / kMetre};
+    if (!depositOne(g, out, at, &moments[3 * e]))
+      throw std::invalid_argument("depositElements: element " + std::to_string(e) + " lies outside the lattice (at least one cell from its border)");
+  }
+  return out;
+}
+
+Lattice latticeAround(const Triple& low, const Triple& high, double spacing, double padding) {
+  if (!(spacing > 0) || !(padding >= 0)) throw std::invalid_argument("latticeAround: a spacing above 0 and a padding at least 0");
+  Lattice g;
+  for (int a = 0; a < 3; ++a) {
+    if (!(high[a] >= low[a])) throw std::invalid_argument("latticeAround: a box whose high corner is not below its low one");
+    const double extent = high[a] - low[a] + 2 * padding;
+    std::int64_t count = std::max<std::int64_t>(2, static_cast<std::int64_t>(std::ceil(extent / spacing)) + 1);
+    const auto smooth = [](std::int64_t n) { for (const std::int64_t f : {2, 3, 5}) while (n % f == 0) n /= f; return n == 1; };
+    while (!smooth(count)) ++count;   // a count of factors 2, 3 and 5 only: the FFT on twice the lattice stays fast (a large prime factor made it ten times slower)
+    g.counts[a] = count;
+    g.spacing[a] = spacing;
+    g.origin[a] = 0.5 * (low[a] + high[a]) - 0.5 * static_cast<double>(g.counts[a] - 1) * spacing;   // centred on the box
+  }
+  return g;
 }
 
 ConductionSolution solveConduction(const Lattice& g, const std::vector<double>& star, const std::vector<double>& rhs, double tolerance, int maxIterations) {

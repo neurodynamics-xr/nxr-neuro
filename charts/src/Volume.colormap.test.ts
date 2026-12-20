@@ -95,3 +95,18 @@ describe('Volume — the render style is structural, the iso shells are uniforms
     expect(typeof (v as unknown as { _tp: { value?: number } })._tp.value).toBe('number')
   })
 })
+
+describe('Volume — a void voxel (not a number) is see-through', () => {
+  it('reads below every range by default, so a plane of `slices` (drawn at or above the floor) shows what is behind it there', async () => {
+    const { VOID_VALUE } = await import('./Volume')
+    const given = new Float32Array([1, NaN, 3, Infinity, 5, 6, 7, 8])
+    const v = new Volume(axesWith('viridis'), given, { shape: [2, 2, 2], clim: [1, 8], style: 'slices' })
+    const read = (v as unknown as { _field: { values: Float32Array } })._field.values
+    expect([read[1], read[3]]).toEqual([VOID_VALUE, VOID_VALUE])
+    expect(read[1]! < v.clim()[0]).toBe(true)          // below the floor: the plane is see-through there, not the floor's colour
+    expect(Number.isFinite(read[1]!)).toBe(true)        // finite: the GPU compares it
+    expect([read[0], read[2]]).toEqual([1, 3])
+    const chosen = new Volume(axesWith('viridis'), given, { shape: [2, 2, 2], clim: [1, 8], voidValue: 0 })
+    expect((chosen as unknown as { _field: { values: Float32Array } })._field.values[1]).toBe(0)
+  })
+})

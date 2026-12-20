@@ -9,6 +9,7 @@
 #include <limits>
 #include <stdexcept>
 
+#include "nxr/exterior_calculus/lattice_conduction.h"
 #include "nxr/exterior_calculus/volume_complex.h"
 #include "nxr/exterior_calculus/volume_conduction.h"
 #include "nxr/exterior_calculus/volume_field_lines.h"
@@ -66,6 +67,8 @@ const char* kBiotSavart = "volume_biot_savart";
 namespace vcd = geometry::volume_conduction;
 namespace vfl = geometry::volume_field_lines;
 const char* kStreamlines = "volume_streamlines";
+// the magnetic lines' lattice (volume_streamlines field grid): its spacing and padding, mm, by default (see the make's test for the accuracy at each spacing)
+constexpr double kGridSpacing = 3, kGridPadding = 20;
 const char* kSeeds = "volume_seeds";
 
 std::vector<double> numbers_of(const Json& a, const char* key, const std::string& operation, std::size_t count, const char* meaning) {
@@ -295,27 +298,57 @@ Made read_points_make(const Object& object, const Json& a, const Json& ids) {
   return made;
 }
 
-// the magnetic field of a current on the mesh, read at any points: the tetrahedra's current elements (made once), the primary dipole's own element when it is given, and for the
-// subtraction (a `conductivity` is given) the unbounded dipole's currents through the interfaces
+// the magnetic field of a current on the mesh, read at any points: the tetrahedra's current elements (made once), the primary dipole's own element when it is given,
+// and for the subtraction (a `conductivity` is given) the unbounded dipole's currents through the interfaces, as elements too (made once). Two ways to sum the
+// elements (L-M33): DIRECT, the Biot-Savart sum over every element at every point (O(E) a point); GRID, the elements deposited once on a lattice of `spacing`
+// mm round them and the points (lattice_conduction::depositElements), A = mu_0 G * J by the FFT on twice the lattice, B = dA on its faces, then a trilinear
+// read a point (O(1)); a point outside the lattice (less than one cell in from its border) is summed directly. The primary dipole's field is exact either way.
+namespace lcd = geometry::lattice_conduction;
 struct Magnetic {
-  const Tetrahedra* mesh = nullptr;
   vcd::CurrentElements elements;
   double permeability = 0;
-  bool dipole = false, subtraction = false;
-  std::vector<double> sigma;
-  vcd::VertexStar star;
-  double sigma_infinity = 0;
+  bool dipole = false;
   vcd::Triple position{}, moment{};
-  int quadrature = 4;
+  bool grid = false;
+  lcd::Lattice lattice;
+  std::vector<double> flux;   // B through the lattice's faces, Wb
+  double low[3]{}, high[3]{};  // where the grid is read
+  // the field on the lattice, once: the elements' box (and `also`, mm [P x 3]: the seeds) with `padding` mm more each side
+  void use_grid(double spacing, double padding, const std::vector<double>& also) {
+    vcd::Triple lo{1e300, 1e300, 1e300}, hi{-1e300, -1e300, -1e300};
+    const auto take = [&](const double* x, double scale) {
+      for (int a = 0; a < 3; ++a) { lo[a] = std::min(lo[a], x[a] * scale); hi[a] = std::max(hi[a], x[a] * scale); }
+    };
+    for (std::size_t e = 0; e < elements.centre.size() / 3; ++e) take(&elements.centre[3 * e], 1e3);
+    for (std::size_t q = 0; q < also.size() / 3; ++q) take(&also[3 * q], 1);
+    if (dipole) take(position.data(), 1);
+    if (!(hi[0] >= lo[0])) return;   // nothing to hold: no element and no point
+    lattice = lcd::latticeAround(lo, hi, spacing, padding + spacing);   // one cell more, so the box's own points are read in the lattice
+    flux = lcd::d1(lattice, lcd::freeSpacePotential(lattice, lcd::depositElements(lattice, elements.element, elements.centre), permeability));
+    for (int a = 0; a < 3; ++a) {
+      low[a] = lattice.origin[a] + lattice.spacing[a];
+      high[a] = lattice.origin[a] + static_cast<double>(lattice.counts[a] - 2) * lattice.spacing[a];
+    }
+    grid = true;
+  }
   std::vector<double> at(const std::vector<double>& points) const {
-    std::vector<double> B = vcd::fieldOfElements(elements, points, permeability);
-    if (subtraction) {   // + the currents -sigma grad u_inf of every tetrahedron, as surface integrals on the interfaces
-      try {
-        const std::vector<double> unbounded = vcd::unboundedCurrentField(mesh->positions, mesh->tetrahedra, sigma, star, position, moment, sigma_infinity, points, permeability, quadrature);
-        for (std::size_t k = 0; k < B.size(); ++k) B[k] += unbounded[k];
-      } catch (const std::invalid_argument& e) {
-        refuse(kBiotSavart, e.what());
+    std::vector<double> B;
+    if (!grid) {
+      B = vcd::fieldOfElements(elements, points, permeability);
+    } else {
+      std::vector<double> in, out;
+      std::vector<std::size_t> in_at, out_at;
+      for (std::size_t q = 0; q < points.size() / 3; ++q) {
+        const double* x = &points[3 * q];
+        const bool inside = x[0] >= low[0] && x[0] <= high[0] && x[1] >= low[1] && x[1] <= high[1] && x[2] >= low[2] && x[2] <= high[2];
+        (inside ? in : out).insert((inside ? in : out).end(), {x[0], x[1], x[2]});
+        (inside ? in_at : out_at).push_back(q);
       }
+      B.assign(points.size(), 0.0);
+      const std::vector<double> read = in.empty() ? std::vector<double>{} : lcd::readAtPoints(lattice, flux, lcd::Measure::Face, in);
+      const std::vector<double> summed = out.empty() ? std::vector<double>{} : vcd::fieldOfElements(elements, out, permeability);
+      for (std::size_t k = 0; k < in_at.size(); ++k) for (int c = 0; c < 3; ++c) B[3 * in_at[k] + static_cast<std::size_t>(c)] = read[3 * k + static_cast<std::size_t>(c)];
+      for (std::size_t k = 0; k < out_at.size(); ++k) for (int c = 0; c < 3; ++c) B[3 * out_at[k] + static_cast<std::size_t>(c)] = summed[3 * k + static_cast<std::size_t>(c)];
     }
     if (dipole) {   // the primary dipole: a current element Q at its position (L-M30's free-space field)
       const double scale = permeability / (4 * 3.14159265358979323846);
@@ -334,7 +367,6 @@ struct Magnetic {
 Magnetic magnetic_of(const Object& object, const Json& a, const std::string& operation, const Tetrahedra& mesh, const std::vector<double>& current) {
   const Json p = biot_savart_parameters(a);
   Magnetic m;
-  m.mesh = &mesh;
   m.permeability = p["permeability"].get<double>();
   try {
     m.elements = vcd::currentElements(mesh.positions, mesh.tetrahedra, current);
@@ -347,17 +379,36 @@ Magnetic magnetic_of(const Object& object, const Json& a, const std::string& ope
     m.position = {r0[0], r0[1], r0[2]};
     m.moment = {Q[0], Q[1], Q[2]};
   }
-  if (a.contains("conductivity")) {
-    m.subtraction = true;
-    m.sigma = conductivity_of(object, a, operation, mesh);
-    m.quadrature = p["boundary_quadrature"].get<int>();
+  if (a.contains("conductivity")) {   // + the currents -sigma grad u_inf of every tetrahedron, as elements on the interfaces (Geselowitz's surface form, L-M34)
+    const std::vector<double> sigma = conductivity_of(object, a, operation, mesh);
     const vcd::Locator locator(mesh.positions, mesh.tetrahedra);
     const vcd::Locator::Found f = locator.locate(m.position);
     if (f.tetrahedron < 0 || f.least < -1e-9) refuse(operation, "no tetrahedron holds the dipole's position");
-    m.star = vcd::vertexStar(mesh.tetrahedra, static_cast<std::int64_t>(mesh.positions.size() / 3));
-    m.sigma_infinity = m.sigma[static_cast<std::size_t>(f.tetrahedron)];
+    try {
+      const vcd::CurrentElements unbounded = vcd::unboundedCurrentElements(mesh.positions, mesh.tetrahedra, sigma, vcd::vertexStar(mesh.tetrahedra, static_cast<std::int64_t>(mesh.positions.size() / 3)),
+                                                                           m.position, m.moment, sigma[static_cast<std::size_t>(f.tetrahedron)], p["boundary_quadrature"].get<int>());
+      m.elements.element.insert(m.elements.element.end(), unbounded.element.begin(), unbounded.element.end());
+      m.elements.centre.insert(m.elements.centre.end(), unbounded.centre.begin(), unbounded.centre.end());
+    } catch (const std::invalid_argument& e) {
+      refuse(operation, e.what());
+    }
   }
   return m;
+}
+
+// HOW B IS SUMMED over the current's elements (`field`): grid (B once on a lattice of `grid_spacing` mm, `grid_padding` mm round the current and the points, by
+// the FFT, then read at each point: O(1) a point, within the bound of the make's test) or direct (the sum over every element at every point: O(E) a point);
+// `fallback` is the make's default, stated in its derivation
+Json sum_parameters(const Json& a, const char* operation, const char* fallback) {
+  if (a.contains("field") && !(a["field"] == "grid" || a["field"] == "direct"))
+    refuse(operation, "`field` is grid (B once on a lattice of `grid_spacing` mm by the FFT, read at the points) or direct (the sum over every element at every point)");
+  Json p{{"field", a.value("field", std::string(fallback))}};
+  if (p["field"] == "grid") {
+    p["grid_spacing"] = number_or(a, "grid_spacing", kGridSpacing, "the lattice's spacing, mm");
+    p["grid_padding"] = number_or(a, "grid_padding", kGridPadding, "mm of lattice round the current and the points (a point beyond it is summed directly)");
+    if (!(p["grid_spacing"].get<double>() > 0) || !(p["grid_padding"].get<double>() >= 0)) refuse(operation, "`grid_spacing` is above 0 and `grid_padding` at least 0");
+  }
+  return p;
 }
 
 Made biot_savart_make(const Object& object, const Json& a, const Json& ids) {
@@ -367,7 +418,10 @@ Made biot_savart_make(const Object& object, const Json& a, const Json& ids) {
   if (rank_of(current) != 3 || values.size() != 3 * (mesh.tetrahedra.size() / 4)) refuse(kBiotSavart, "`current` is a current density on the mesh's tetrahedra ([m x 3], A/m^2)");
   const auto target = std::dynamic_pointer_cast<cl::Manifold>(object(text_of(a, "points", kBiotSavart)));
   const std::vector<double> at = positions_of(target, kBiotSavart, "points");
-  std::vector<double> B = magnetic_of(object, a, kBiotSavart, mesh, values).at(at);
+  Magnetic magnetic = magnetic_of(object, a, kBiotSavart, mesh, values);
+  const Json sum = sum_parameters(a, kBiotSavart, "direct");   // a sensor's reading: the direct sum by default
+  if (sum["field"] == "grid") magnetic.use_grid(sum["grid_spacing"].get<double>(), sum["grid_padding"].get<double>(), at);
+  std::vector<double> B = magnetic.at(at);
   const auto n = static_cast<std::int64_t>(at.size() / 3);
   std::vector<double> along;   // the component of B along each point's direction (a coil's normal): B . n / |n|
   if (a.contains("normals")) {
@@ -400,8 +454,10 @@ std::string kind_of(const Json& a, const char* operation, const std::vector<std:
   return kind;
 }
 vfl::Interpolation interpolation_of(const Json& a, const char* operation) {
-  if (!a.contains("interpolation")) return vfl::Interpolation::cell;
-  if (!a["interpolation"].is_string()) refuse(operation, "`interpolation` is cell (default: the vector of the tetrahedron) or vertex (continuous: linear between the vertices' means)");
+  if (!a.contains("interpolation")) return vfl::Interpolation::recovered;
+  if (!a["interpolation"].is_string())
+    refuse(operation, "`interpolation` is recovered (default: second order, the patch recovery of the vectors at the vertices, linear between them), cell (the vector of the "
+                      "tetrahedron) or vertex (linear between the vertices' volume-weighted means)");
   try {
     return vfl::interpolationOf(a["interpolation"].get<std::string>());
   } catch (const std::invalid_argument& e) {
@@ -414,8 +470,12 @@ Json streamlines_parameters(const Json& a) {
   if (!(p["step"].get<double>() > 0) || !(p["max_length"].get<double>() > 0)) refuse(kStreamlines, "`step` and `max_length` are above 0");
   if (a.contains("closing") && !a["closing"].is_boolean()) refuse(kStreamlines, "`closing` is true (default: a forward way that returns to its seed ends there, the line closed) or false");
   p["closing"] = a.value("closing", true);
-  if (kind == "current") p["interpolation"] = vfl::interpolationName(interpolation_of(a, kStreamlines));
-  else p.update(biot_savart_parameters(a));
+  if (kind == "current") {
+    p["interpolation"] = vfl::interpolationName(interpolation_of(a, kStreamlines));
+  } else {
+    p.update(biot_savart_parameters(a));
+    p.update(sum_parameters(a, kStreamlines, "grid"));   // a line's field read at every Runge-Kutta stage: the grid by default
+  }
   return p;
 }
 Json seeds_parameters(const Json& a) {
@@ -458,10 +518,12 @@ Made streamlines_make(const Object& object, const Json& a, const Json& ids) {
   vfl::Lines lines;
   try {
     if (kind == "current") {
-      const vfl::CellVectorField reader(mesh.positions, mesh.tetrahedra, std::move(values), vfl::interpolationOf(p["interpolation"].get<std::string>()));
+      const std::vector<double> regions = has(a, "conductivity") ? conductivity_of(object, a, kStreamlines, mesh) : std::vector<double>{};
+      const vfl::CellVectorField reader(mesh.positions, mesh.tetrahedra, std::move(values), vfl::interpolationOf(p["interpolation"].get<std::string>()), regions);
       lines = vfl::trace(reader.reader(), seeds, options);
     } else {
-      const Magnetic magnetic = magnetic_of(object, a, kStreamlines, mesh, values);
+      Magnetic magnetic = magnetic_of(object, a, kStreamlines, mesh, values);
+      if (p["field"] == "grid") magnetic.use_grid(p["grid_spacing"].get<double>(), p["grid_padding"].get<double>(), seeds);
       const vfl::Reader reader = [&magnetic](const std::vector<double>& points, std::vector<double>& vectors, std::vector<std::uint8_t>& defined) {
         vectors = magnetic.at(points);
         defined.assign(points.size() / 3, 1);
@@ -499,7 +561,8 @@ Made seeds_make(const Object& object, const Json& a, const Json& ids) {
       std::vector<double> values = doubles(*field->array("values"));
       if (rank_of(field) != 3 || values.size() != 3 * (mesh.tetrahedra.size() / 4)) refuse(kSeeds, "`field` is a vector on the mesh's tetrahedra ([m x 3])");
       coordinate_system = mesh.manifold->property("coordinate_system");
-      const vfl::CellVectorField reader(mesh.positions, mesh.tetrahedra, std::move(values), vfl::interpolationOf(p["interpolation"].get<std::string>()));
+      const std::vector<double> regions = has(a, "conductivity") ? conductivity_of(object, a, kSeeds, mesh) : std::vector<double>{};
+      const vfl::CellVectorField reader(mesh.positions, mesh.tetrahedra, std::move(values), vfl::interpolationOf(p["interpolation"].get<std::string>()), regions);
       seeds = vfl::sphereSeeds(reader.reader(), centre, p["radius"].get<double>(), static_cast<std::int64_t>(p["count"].get<double>()), static_cast<std::int64_t>(p["candidates"].get<double>()));
     } else {
       const auto moment = p["dipole_moment"].get<std::vector<double>>();
@@ -568,18 +631,23 @@ Json volume_ids(const std::string& name, const Json& a) {
     input("seeds");
     if (parameters["kind"] == "current") {
       input("field");
+      if (has(a, "conductivity")) input("conductivity");   // the regions the recovery keeps apart
     } else {
       input("current");
       if (has(a, "conductivity")) input("conductivity");
     }
   } else if (name == kSeeds) {
     parameters = seeds_parameters(a);
-    if (parameters["kind"] == "source_sphere") input("field");
+    if (parameters["kind"] == "source_sphere") {
+      input("field");
+      if (has(a, "conductivity")) input("conductivity");
+    }
   } else {
     input("current"); input("points");
     if (has(a, "conductivity")) input("conductivity");
     if (has(a, "normals")) input("normals");
     parameters = biot_savart_parameters(a);
+    parameters.update(sum_parameters(a, kBiotSavart, "direct"));
   }
   const std::string derivation = io::derivation_id(volume_library_row(name), inputs, parameters, name + " 1");
   Json made = Json::object();
