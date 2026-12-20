@@ -3,6 +3,12 @@
 ## Unreleased (0.5.26 to 0.5.39)
 
 ### Added
+- THE STORE OPTION FOR EVERY OBJECT: where a run writes an object (subject, session or run) is the caller's option by the object's name, in both runners
+  and every face (`--store`, `--store-default`, `--store-intermediates`; `run_pipeline(store=...)` in Python and the session; the web app's pipeline call);
+  the outputs are written and the intermediates held by default. A written object's unwritten inputs are kept as recipes (rows and derivation, no arrays).
+  `--missing recompute|refuse` (Python and the session: `missing=`): an input kept as a recipe is made again from its derivation, said with its recipe and
+  bytes, or the run is refused naming them. Tests: `test_store_option`, `test_object_store`, `test_rfft_store`, `test_pipeline_product`,
+  `test_source_flow_store`, `test_runner_execute`, Python `test_run_pipeline_store`.
 - THE DESCRIPTION'S BYTES BY DATA TYPE (#463): arrays, inputs, held, workspace and peak count each array by its dtype and each field by its data_type (8 bytes a
   float64 value, 4 a float32 or int32); a data type with no known width is refused. Test: `test_release` (a float64 run counts twice the float32 one).
 - THE GRID'S NEAR FIELD (#464): `volume_biot_savart` and the magnetic `volume_streamlines` with `field: grid` take `grid_exact_within` (lattice spacings, default 0:
@@ -247,6 +253,11 @@
   rows of `positions`. A region read of a component's rows is the parent's rows. The union reads back whole, and the stored layout is unchanged. Test: `test_component_arrays`.
 
 ### Changed
+- NODES NEVER DECIDE WRITING: `operators.apply_kernel` gives its fused operator as a second output, `operator`, which every definition using it names
+  (`fused_operator`) and the store option writes (the outputs' default: written, as before). `NodeSpec::stored_by_key` and `Bound::offer_operator` are
+  removed; which steps are found by their key is the runner's rule from the steps' types and the names the definition gives their outputs. The source
+  flow with `columns: sensor_coordinates` no longer writes its mode operator's parts by default (none is given back); `--store left_operator=subject`
+  writes them.
 - `repair_white_pial` (L-M29, `repairWhitePial`) REGROWS THE PIAL FROM THE WHITE under the non-crossing barrier: the white untangled (its smoothing fallback when averaging leaves
   crossings, and its creases folded past a half turn smoothed), the pial started just outside it (each vertex along a direction on the outer side of every face around it),
   and both flowed back toward the inputs, so no crossing appears and the white stays inside the pial. This fixes the white faces left

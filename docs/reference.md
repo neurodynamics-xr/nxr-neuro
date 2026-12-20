@@ -1274,6 +1274,28 @@ name such as `band power`) are stored as before. A `node:` use (grouped names su
 A statistic's `describe` may carry `producer`, what its readers ask of the provenance beside the run's own record (a spectrum's `frequency_resolution_hz` and `sfreq`, its segments, the share of samples left out, the scaling
 record). A native node that applies a stored dense Operator (`operators.linear_map`) is handed its matrix and the channels it lies over by the runner (`meta.channels`); it reads no store.
 
+## Where a run's objects go: the store option, recipes and `missing` (`io/include/nxr/io/store_option.h`; ARCHITECTURE.md, "storing is optional")
+
+- **The store option** is the caller's, for any object a run makes, by the name the definition gives it (an output's name or a step's `out`): `subject`,
+  `session` or `run` (`file:<path>` is parsed and refused by both runners for now). Defaults: the outputs `subject`, the intermediates `run`.
+  - Command line: `nxr-neuro run NAME ... --store NAME=VALUE` (repeatable), `--store-default VALUE`, `--store-intermediates VALUE`, `--missing recompute|refuse`.
+    `session` has no meaning for a command-line run and is refused there.
+  - Python: `nxr_neuro.operations.run_pipeline(subject, name, parameters, references=None, store={"default": V, "intermediates": V, NAME: V}, session=None,
+    missing="recompute")`; it returns the outputs as made objects whatever their option. The web app's `POST /api/pipeline` takes `store` and `missing`.
+  - A name the definition does not make is refused before anything is read, naming the names it makes. The option is never part of a cache key, a
+    derivation or an id. Each run reports what it wrote and what it held, with the option that decided each (`stored: false`, `why`).
+- **The parts a step composes once** are written by the same option: `operators.apply_kernel`'s second output `operator` (the fused operator, made once by
+  the step's preparation; each definition names it, e.g. `fused_operator`) is written under its key and found by a later run there; a step made once a run
+  that is a linear map of a found operator, whose outputs are all operators and one of which the definition gives back or the caller names (the source
+  flow's mode operator, kernel columns and serving operator), is keyed on what it reads and its parts are written together or held together (one part held
+  holds its key's other parts, said with the reason).
+- **Recipes** (the session's runner): an unwritten input of a written object is kept as its rows and derivation, no arrays (`StoredState::recipe`, the
+  store's `recipe` table). A recipe is never a hit. An input of a run that is a recipe is made again from its derivation under its id (`missing:
+  recompute`, the default: its inputs found the same way, recipes recursively; held for the run, its recipe kept; reported in `PipelineRun::recomputed`
+  with the recipe and the bytes it makes, read from its array rows) or the run is refused before any step is computed (`missing: refuse`, naming the
+  input, its recipe and its bytes); an absent input made by another pipeline (`made_by`) is refused the same way. `io::derivation_of` reads an object's
+  derivation (operator, inputs, parameters, code).
+
 ## The Hodge-Dirac eigensolve (`run eigensolve`, the step `geometry.hodge_dirac_eigensolve`; `run intrinsic`, the step `geometry.intrinsic`; spec `docs/specs/2026-11-17-eigenmodes-as-definition.md`)
 
 `run eigensolve --surface NAME [--modes K]` solves the Hodge-Dirac modes of a stored surface of one closed piece on its INTRINSIC TRIANGULATION (the split solve: the Laplace-Beltrami ladder gives the exact

@@ -100,6 +100,18 @@ blocks**, the chunk service, and the PR checklist. Design a new pipeline as its 
   every metadata-based step (the grid's structure, `filterbank_of`, type checks) works on both.
 - **Storing a made object** (the session's `store`) writes its memory sources under its id, a product's factors and a field's manifold first, then switches
   its sources to the store: the same instance, the same id.
+- **Where an object is written is the caller's choice, never a definition's or a node's** (the STORE OPTION, `nxr/io/store_option.h`): every run (the
+  command line's `--store NAME=VALUE`, `--store-default`, `--store-intermediates`; Python's and the session's `run_pipeline(store=...)`; the web app's
+  pipeline call) takes, for any object it makes, by the name the definition gives it, `subject` (written to the subject package), `session` (held in the
+  session's objects in play, written later by `store`) or `run` (held for the run only). The default: what the definition gives back (`outputs:`) is
+  written, the intermediates are held for the run. A definition's `outputs:` says what a pipeline gives back, not where it goes; a node computes and
+  never writes, offers to write or decides what is written: an operator a step composes once (a fused kernel, a mode operator's parts) is an ordinary
+  output, written under its key by the same option. The option is never part of a cache key, a derivation or an id: an object has the same id written,
+  held or not made yet.
+- **A written object's unwritten inputs are kept as RECIPES**: their rows and derivation, no arrays, so the store never names an input it has no row
+  for and every object answers its attributes from its rows. A recipe is never a cache hit; written later, it is filled in place under the same id; a
+  manifold a written object lies on is written with it. A session run that needs a recipe's values makes it again from its derivation or refuses, by the
+  caller's `missing` option (`recompute`, the default, or `refuse`), saying the recipe and the bytes it makes either way.
 - **Copies of a session are kept identical by messages over a transport** (`nxr/session/replica.h`; docs/specs/2026-12-12-replica-protocol.md): one copy
   orders (the sequencer, holding the write handle) and echoes every operation numbered; the others propose and apply the echoes; arrays travel once under
   their id or are read by region or grid cell. The protocol knows no host: a host is a binding plus a transport (`send`, `receive`, `closed`).
