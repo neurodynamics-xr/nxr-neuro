@@ -99,6 +99,9 @@ int slots(int threads) { return threads <= 1 ? 1 : threads + 1; }
 
 void orderedPieces(std::int64_t n, int threads, const std::function<void(std::int64_t, int)>& produce, const std::function<void(std::int64_t, int)>& consume) {
   if (n <= 0) return;
+#ifdef __EMSCRIPTEN__
+  threads = 1;   // as forRanges
+#endif
   if (threads <= 1 || n == 1) {
     for (std::int64_t i = 0; i < n; ++i) { produce(i, 0); consume(i, 0); }
     return;
@@ -145,6 +148,9 @@ void orderedPieces(std::int64_t n, int threads, const std::function<void(std::in
 
 void forRanges(std::int64_t n, int threads, const std::function<void(std::int64_t, std::int64_t)>& f) {
   if (n <= 0) return;
+#ifdef __EMSCRIPTEN__
+  threads = 1;   // a WebAssembly build has no threads (resolveThreads), whatever count a caller asks for (one a smoothing time, one a fold)
+#endif
   const int w = static_cast<int>(std::min<std::int64_t>(std::max(1, threads), n));
   if (w <= 1) { f(0, n); return; }
   std::vector<std::thread> pool;
