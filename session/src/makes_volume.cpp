@@ -454,8 +454,10 @@ std::string kind_of(const Json& a, const char* operation, const std::vector<std:
   return kind;
 }
 vfl::Interpolation interpolation_of(const Json& a, const char* operation) {
-  if (!a.contains("interpolation")) return vfl::Interpolation::cell;
-  if (!a["interpolation"].is_string()) refuse(operation, "`interpolation` is cell (default: the vector of the tetrahedron) or vertex (continuous: linear between the vertices' means)");
+  if (!a.contains("interpolation")) return vfl::Interpolation::recovered;
+  if (!a["interpolation"].is_string())
+    refuse(operation, "`interpolation` is recovered (default: second order, the patch recovery of the vectors at the vertices, linear between them), cell (the vector of the "
+                      "tetrahedron) or vertex (linear between the vertices' volume-weighted means)");
   try {
     return vfl::interpolationOf(a["interpolation"].get<std::string>());
   } catch (const std::invalid_argument& e) {
@@ -516,7 +518,8 @@ Made streamlines_make(const Object& object, const Json& a, const Json& ids) {
   vfl::Lines lines;
   try {
     if (kind == "current") {
-      const vfl::CellVectorField reader(mesh.positions, mesh.tetrahedra, std::move(values), vfl::interpolationOf(p["interpolation"].get<std::string>()));
+      const std::vector<double> regions = has(a, "conductivity") ? conductivity_of(object, a, kStreamlines, mesh) : std::vector<double>{};
+      const vfl::CellVectorField reader(mesh.positions, mesh.tetrahedra, std::move(values), vfl::interpolationOf(p["interpolation"].get<std::string>()), regions);
       lines = vfl::trace(reader.reader(), seeds, options);
     } else {
       Magnetic magnetic = magnetic_of(object, a, kStreamlines, mesh, values);
@@ -558,7 +561,8 @@ Made seeds_make(const Object& object, const Json& a, const Json& ids) {
       std::vector<double> values = doubles(*field->array("values"));
       if (rank_of(field) != 3 || values.size() != 3 * (mesh.tetrahedra.size() / 4)) refuse(kSeeds, "`field` is a vector on the mesh's tetrahedra ([m x 3])");
       coordinate_system = mesh.manifold->property("coordinate_system");
-      const vfl::CellVectorField reader(mesh.positions, mesh.tetrahedra, std::move(values), vfl::interpolationOf(p["interpolation"].get<std::string>()));
+      const std::vector<double> regions = has(a, "conductivity") ? conductivity_of(object, a, kSeeds, mesh) : std::vector<double>{};
+      const vfl::CellVectorField reader(mesh.positions, mesh.tetrahedra, std::move(values), vfl::interpolationOf(p["interpolation"].get<std::string>()), regions);
       seeds = vfl::sphereSeeds(reader.reader(), centre, p["radius"].get<double>(), static_cast<std::int64_t>(p["count"].get<double>()), static_cast<std::int64_t>(p["candidates"].get<double>()));
     } else {
       const auto moment = p["dipole_moment"].get<std::vector<double>>();
@@ -627,13 +631,17 @@ Json volume_ids(const std::string& name, const Json& a) {
     input("seeds");
     if (parameters["kind"] == "current") {
       input("field");
+      if (has(a, "conductivity")) input("conductivity");   // the regions the recovery keeps apart
     } else {
       input("current");
       if (has(a, "conductivity")) input("conductivity");
     }
   } else if (name == kSeeds) {
     parameters = seeds_parameters(a);
-    if (parameters["kind"] == "source_sphere") input("field");
+    if (parameters["kind"] == "source_sphere") {
+      input("field");
+      if (has(a, "conductivity")) input("conductivity");
+    }
   } else {
     input("current"); input("points");
     if (has(a, "conductivity")) input("conductivity");

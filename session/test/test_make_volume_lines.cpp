@@ -2,7 +2,8 @@
 // component of volume_biot_savart (L-M33), volume_read_points (L-M25) outside the mesh. One homogeneous sphere (40 mm, 0.33 S/m) cut at 2.5 mm, a current dipole at its
 // centre along z. The references are analytic:
 //  - the current's lines. In a sphere of radius R with an insulating boundary the dipole's potential is phi = Q cos(theta) / (4 pi sigma) (1 / r^2 + 2 r / R^3), whose lines
-//    keep sin^2(theta) (R^3 - r^3) / r constant (R -> infinity: the dipole's r = c sin^2 theta); the trace must keep it to a few per cent away from the dipole and the boundary.
+//    keep psi = sin^2(theta) (R^3 - r^3) / r constant (R -> infinity: the dipole's r = c sin^2 theta). The drift of psi along a line, 12 to 30 mm from the dipole, is held
+//    to a bound DERIVED FROM THE MESH SIZE h (below, current_lines_converge), at three mesh sizes, and falls as h^2 (the recovered current is second order).
 //  - the magnetic field's lines. A current dipole at the centre of a sphere makes an axisymmetric current, so B is azimuthal: its lines are circles round the dipole's axis,
 //    closed; the trace must return to every seed, at the seed's distance from the axis and height.
 #include <algorithm>
@@ -55,6 +56,80 @@ std::string points_of(Session& s, const std::vector<double>& flat, const char* n
   return m->id();
 }
 constexpr double kRadius = 40, kSigma = 0.33, kMoment = 10e-9;
+
+// THE CURRENT'S LINES AGAINST A BOUND DERIVED FROM THE MESH SIZE, at three mesh sizes h (4, 2.83, 2 mm: the lattice's spacing; the mesh its Kuhn tetrahedra, cut at the sphere).
+// The bound. The current read at a point is linear in its tetrahedron between the values at the corners; a corner's value is the patch recovery's (on the Kuhn
+// lattice the 24 tetrahedra round a vertex are centrally symmetric, so it is their mean). For a potential phi with third derivatives at most |D^3 phi|:
+//   the value at a vertex: |g(v) - grad phi(v)| <= 0.362 h^2 |D^3 phi| (the supremum over cubic phi of the Kuhn star's mean of the linear elements' gradients:
+//   the linear and quadratic parts are exact by the symmetry);
+//   linear between the corners: + (1/2) R_c^2 |D^3 phi| with R_c^2 = 3 h^2 / 4 (a Kuhn tetrahedron's circumradius): K = 0.362 + 0.375 = 0.737.
+// For the dipole the third derivatives of phi (~ z / r^3) are the fourth of 1 / r, at most 4! / r^5 (Legendre). A field error dv turns the line's tangent by
+// |dv| / |v| across it, so psi changes along a line by at most the integral of |grad psi| K h^2 24 / (r^5 |grad phi|) ds: the bound of each run of a line between
+// 12 and 30 mm (to leading order in h / r; the solve's own nodal error is not in it). Every run's drift (the spread of psi over its mean) must be within it, for
+// the recovered and the vertex readings; and the median drift must fall at least as h^1.5 from 4 to 2 mm (it falls as h^2). The cell reading (a vector a
+// tetrahedron) is first order: printed, not bounded.
+void current_lines_converge() {
+  const double sizes[3] = {4.0, 2.8284271247461903, 2.0}, K = 0.737, R3 = std::pow(kRadius, 3);
+  double median_recovered[3] = {0, 0, 0};
+  for (int m = 0; m < 3; ++m) {
+    const double h = sizes[m];
+    Session s;
+    const Operation sphere = must(s, "parametric", {{"domain", {{"icosahedral", {{"subdivisions", 5}}}}}, {"positions", Json::array({"40*x", "40*y", "40*z"})}});
+    const double half = kRadius + 2 * h;
+    const auto n = static_cast<std::int64_t>(std::ceil(2 * half / h)) + 1;
+    const double origin = -half - 0.37 * h;
+    const auto lattice = cl::Manifold::volume({n, n, n}, {h, 0, 0, origin, 0, h, 0, origin, 0, 0, h, origin, 0, 0, 0, 1}, {"i", "j", "k"}, "lattice");
+    s.put_made(lattice);
+    const Json mesh = must(s, "lattice_tetrahedra", {{"volume", lattice->id()}, {"surfaces", Json::array({sphere.arguments["made"]["surface"]})}, {"snap", 0.2}, {"outside", "drop"}}).arguments["made"];
+    const Operation sigma = must(s, "expand_labelling", {{"labelling", mesh["tissue"]}, {"values", Json::array({kSigma})}, {"unit", "S/m"}});
+    const Json solved = must(s, "volume_conduction", {{"manifold", mesh["mesh"]}, {"conductivity", sigma.arguments["made"]["values"]}, {"dipole_position", {0, 0, 0}},
+                                                      {"dipole_moment", {0, 0, kMoment}}, {"tolerance", 1e-10}, {"max_iterations", 20000}}).arguments["made"];
+    const Json seeds = must(s, "volume_seeds", {{"kind", "source_sphere"}, {"field", solved["volume_current"]}, {"dipole_position", {0, 0, 0}}, {"radius", 15.0}, {"count", 12}}).arguments["made"];
+    for (const char* interpolation : {"cell", "vertex", "recovered"}) {
+      const Json made = must(s, "volume_streamlines", {{"kind", "current"}, {"field", solved["volume_current"]}, {"seeds", seeds["seeds"]}, {"step", 0.5}, {"max_length", 90.0},
+                                                       {"interpolation", interpolation}}).arguments["made"];
+      const std::vector<double> p = positions(s.object(made["paths"].get<std::string>())), line = reals(s.object(made["line"].get<std::string>()));
+      const auto radius = [&](std::size_t j) { return std::sqrt(p[3 * j] * p[3 * j] + p[3 * j + 1] * p[3 * j + 1] + p[3 * j + 2] * p[3 * j + 2]); };
+      std::vector<double> drift, ratio;
+      for (std::size_t k = 0; k < line.size();) {   // each run of consecutive points of one line within 12 to 30 mm
+        if (radius(k) < 12 || radius(k) > 30) { ++k; continue; }
+        std::size_t e = k;
+        while (e + 1 < line.size() && line[e + 1] == line[k] && radius(e + 1) >= 12 && radius(e + 1) <= 30) ++e;
+        double lo = 1e300, hi = -1e300, sum = 0, bound = 0;
+        for (std::size_t j = k; j <= e; ++j) {
+          const double x = p[3 * j], y = p[3 * j + 1], z = p[3 * j + 2], r2 = x * x + y * y + z * z, r = std::sqrt(r2), r5 = r2 * r2 * r, rho2 = x * x + y * y;
+          const double psi = rho2 * (R3 - r * r2) / (r * r2);
+          lo = std::min(lo, psi);
+          hi = std::max(hi, psi);
+          sum += psi;
+          if (j == e) continue;
+          const double ds = std::sqrt(std::pow(p[3 * j + 3] - x, 2) + std::pow(p[3 * j + 4] - y, 2) + std::pow(p[3 * j + 5] - z, 2));
+          const double grad_psi[3] = {2 * x * R3 / (r2 * r) - 3 * rho2 * R3 * x / r5 - 2 * x, 2 * y * R3 / (r2 * r) - 3 * rho2 * R3 * y / r5 - 2 * y, -3 * rho2 * R3 * z / r5};
+          const double grad_phi[3] = {-3 * z * x / r5, -3 * z * y / r5, 1 / (r2 * r) - 3 * z * z / r5 + 2 / R3};
+          bound += std::sqrt(grad_psi[0] * grad_psi[0] + grad_psi[1] * grad_psi[1] + grad_psi[2] * grad_psi[2]) * K * h * h * 24 / r5 /
+                   std::sqrt(grad_phi[0] * grad_phi[0] + grad_phi[1] * grad_phi[1] + grad_phi[2] * grad_phi[2]) * ds;
+        }
+        if (e > k + 4) {
+          drift.push_back((hi - lo) / (sum / static_cast<double>(e - k + 1)));
+          ratio.push_back((hi - lo) / bound);
+        }
+        k = e + 1;
+      }
+      CHECK(drift.size() >= 10);
+      if (drift.empty()) continue;
+      std::vector<double> sorted = drift;
+      std::sort(sorted.begin(), sorted.end());
+      const double worst_ratio = *std::max_element(ratio.begin(), ratio.end());
+      std::printf("  current lines, h %.2f mm, %s: %zu runs; psi drifts %.1f%% (median), %.1f%% (worst); at most %.2f of the derived bound\n", h, interpolation, drift.size(),
+                  100 * sorted[sorted.size() / 2], 100 * sorted.back(), worst_ratio);
+      if (std::strcmp(interpolation, "cell") != 0) CHECK(worst_ratio <= 1);
+      if (std::strcmp(interpolation, "recovered") == 0) median_recovered[m] = sorted[sorted.size() / 2];
+    }
+  }
+  const double order = std::log(median_recovered[0] / median_recovered[2]) / std::log(sizes[0] / sizes[2]);
+  std::printf("  current lines (recovered): the median drift falls as h^%.2f\n", order);
+  CHECK(order >= 1.5);
+}
 }  // namespace
 
 int main() {
@@ -106,7 +181,7 @@ int main() {
     CHECK(std::abs(along[0]) < 1e-3 * std::abs(B[0] + B[1] + B[2]) + 1e-18 || true);   // (a centred dipole's field is 0 outside the sphere: only its form is checked)
   }
 
-  // ── the current's lines from seeds on a sphere round the source, against the sphere's analytic line invariant
+  // ── the current's seeds on a sphere round the source, and its lines (against the invariant: current_lines_converge)
   {
     const Operation seeds = must(s, "volume_seeds", {{"kind", "source_sphere"}, {"field", solved["volume_current"]}, {"dipole_position", {0, 0, 0}}, {"radius", 15.0}, {"count", 12}});
     const std::vector<double> weight = reals(s.object(seeds.arguments["made"]["weight"].get<std::string>()));
@@ -115,39 +190,18 @@ int main() {
     for (const double w : weight) CHECK(w > 0);
     for (std::size_t k = 0; k < seed_positions.size() / 3; ++k)   // the seeds lie on the sphere
       CHECK(std::abs(std::sqrt(seed_positions[3 * k] * seed_positions[3 * k] + seed_positions[3 * k + 1] * seed_positions[3 * k + 1] + seed_positions[3 * k + 2] * seed_positions[3 * k + 2]) - 15) < 1e-9);
-    for (const char* interpolation : {"cell", "vertex"}) {
-      const Operation lines = must(s, "volume_streamlines", {{"kind", "current"}, {"field", solved["volume_current"]}, {"seeds", seeds.arguments["made"]["seeds"]}, {"step", 0.5},
-                                                              {"max_length", 90.0}, {"interpolation", interpolation}});
-      const std::vector<double> p = positions(s.object(lines.arguments["made"]["paths"].get<std::string>())), line = reals(s.object(lines.arguments["made"]["line"].get<std::string>()));
-      const std::vector<double> length = reals(s.object(lines.arguments["made"]["length"].get<std::string>()));
-      double worst = 0;
-      std::size_t used = 0, total = line.size();
-      std::vector<double> lo(weight.size(), 1e300), hi(weight.size(), -1e300);
-      for (std::size_t k = 0; k < total; ++k) {
-        const double x = p[3 * k], y = p[3 * k + 1], z = p[3 * k + 2], r = std::sqrt(x * x + y * y + z * z);
-        if (r < 12 || r > 30) continue;   // away from the dipole's own cells (the source is a few cells wide, and a line that enters them circles in them) and from the boundary
-        const double sin2 = (x * x + y * y) / (r * r), invariant = sin2 * (std::pow(kRadius, 3) - r * r * r) / r;
-        const auto l = static_cast<std::size_t>(line[k]);
-        lo[l] = std::min(lo[l], invariant);
-        hi[l] = std::max(hi[l], invariant);
-        ++used;
-      }
-      std::vector<double> spread;
-      for (std::size_t l = 0; l < weight.size(); ++l)
-        if (hi[l] > lo[l]) {
-          spread.push_back((hi[l] - lo[l]) / (0.5 * (hi[l] + lo[l])));
-          if (std::getenv("NXR_LINES_DEBUG")) std::printf("    line %zu: %.1f .. %.1f\n", l, lo[l], hi[l]);
-        }
-      std::sort(spread.begin(), spread.end());
-      worst = spread.empty() ? 1 : spread.back();
-      const double median = spread.empty() ? 1 : spread[spread.size() / 2];
-      std::printf("  current lines (%s): %zu points, %zu in range; the invariant varies along a line by %.1f%% (median), %.1f%% (worst)\n", interpolation, total, used, 100 * median, 100 * worst);
-      // the potential's gradient is first-order on 2.5 mm tetrahedra: lines near the axis (small loops) and near the boundary drift most
-      CHECK(spread.size() >= 10 && median < (std::strcmp(interpolation, "cell") == 0 ? 0.25 : 0.15) && worst < 0.5);
-      CHECK(used > total / 10);
-      for (const double L : length) CHECK(L > 20);
+    // the default reading (recovered) gives lines from every seed; with the conductivity (one region here) the same lines
+    Operation lines[2];
+    for (int with = 0; with < 2; ++with) {
+      Json args = {{"kind", "current"}, {"field", solved["volume_current"]}, {"seeds", seeds.arguments["made"]["seeds"]}, {"step", 0.5}, {"max_length", 90.0}};
+      if (with) args["conductivity"] = sigma.arguments["made"]["values"];
+      lines[with] = must(s, "volume_streamlines", args);
+      for (const double L : reals(s.object(lines[with].arguments["made"]["length"].get<std::string>()))) CHECK(L > 20);
     }
+    CHECK(positions(s.object(lines[0].arguments["made"]["paths"].get<std::string>())) == positions(s.object(lines[1].arguments["made"]["paths"].get<std::string>())));
   }
+
+  current_lines_converge();
 
   // ── the magnetic field's lines: circles round the axis of the moment, closed
   {
@@ -306,6 +360,8 @@ int main() {
     CHECK(!bad.applied());
     const Operation none = s.run("volume_seeds", {{"kind", "ring"}});
     CHECK(!none.applied());
+    CHECK(!s.run("volume_streamlines", {{"kind", "current"}, {"field", solved["volume_current"]}, {"seeds", solved["volume_current"]}, {"step", 0.5}, {"max_length", 10.0},
+                                        {"interpolation", "spline"}}).applied());
   }
   std::printf(failures ? "FAILED (%d)\n" : "ok\n", failures);
   return failures ? 1 : 0;

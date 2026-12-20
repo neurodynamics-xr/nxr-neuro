@@ -6,6 +6,10 @@
 //   CellVectorField  a vector a tetrahedron (the current -sigma grad phi of volume_conduction, A/m^2, which is the Whitney interpolation of the conduction's 1-form on the
 //                    edges in 3-D: the potential's gradient is constant in a tetrahedron, L-R03), read at the tetrahedron holding a point (Locator, a uniform grid of boxes);
 //                    `vertex` makes it continuous: the volume-weighted mean of the vectors of the tetrahedra around each vertex, linear in the tetrahedron.
+//                    `recovered` is second order: at each vertex the vector fitted by least squares as a linear function of position to the vectors of the
+//                    tetrahedra round it at their centroids (superconvergent patch recovery, Zienkiewicz and Zhu 1992; the patch grown by one ring where it is
+//                    too small or flat; the vertex mean where even that fails), linear in the tetrahedron. Optional `regions` (a value a tetrahedron, e.g. the
+//                    conductivity): the tetrahedra of one value form a region, and a vertex on an interface takes one value a side (vertex and recovered).
 //   the magnetic field, B(r) = fieldOfElements(...) (volume_conduction.h), is a reader written by its caller (the dipole's own element and the subtraction's interface
 //   currents are added there): defined everywhere.
 // THE TRACE follows the unit tangent u = v / |v| by the classical fourth-order Runge-Kutta rule with steps of `step` mm along the line (arc length), both ways from a seed,
@@ -27,15 +31,16 @@ namespace nxr::geometry::volume_field_lines {
 /** a field's reader: `vectors` [P x 3] and `defined` [P] (1 where the field is defined) are resized and filled */
 using Reader = std::function<void(const std::vector<double>& points, std::vector<double>& vectors, std::vector<std::uint8_t>& defined)>;
 
-enum class Interpolation { cell, vertex };
-Interpolation interpolationOf(const std::string& name);   // std::invalid_argument for another than "cell" and "vertex"
+enum class Interpolation { cell, vertex, recovered };
+Interpolation interpolationOf(const std::string& name);   // std::invalid_argument for another than "cell", "vertex" and "recovered"
 const char* interpolationName(Interpolation interpolation);
 
 /** a vector a tetrahedron, read in the tetrahedron holding a point; defined where a tetrahedron holds the point (to 1e-9 mm) and the vector there is not 0. The mesh arrays
  *  must outlive it. */
 class CellVectorField {
  public:
-  CellVectorField(const std::vector<double>& positions, const std::vector<std::int32_t>& tetrahedra, std::vector<double> vectors, Interpolation interpolation);
+  CellVectorField(const std::vector<double>& positions, const std::vector<std::int32_t>& tetrahedra, std::vector<double> vectors, Interpolation interpolation,
+                  const std::vector<double>& regions = {});
   void read(const std::vector<double>& points, std::vector<double>& vectors, std::vector<std::uint8_t>& defined) const;
   Reader reader() const { return [this](const std::vector<double>& p, std::vector<double>& v, std::vector<std::uint8_t>& d) { read(p, v, d); }; }
 
@@ -43,7 +48,8 @@ class CellVectorField {
   const std::vector<std::int32_t>& tetrahedra_;
   Interpolation interpolation_;
   std::vector<double> cell_;     // [m x 3]
-  std::vector<double> vertex_;   // [n x 3], vertex interpolation only
+  std::vector<double> vertex_;          // [slots x 3], a value a vertex and region (vertex and recovered)
+  std::vector<std::int32_t> corner_;    // [m x 4] the slot each corner of a tetrahedron reads (-1: none)
   volume_conduction::Locator locator_;
 };
 
