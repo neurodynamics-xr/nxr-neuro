@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <set>
 #include "nxr/io/object_store.h"
+#include "nxr/io/types.h"
 #include "nxr/io/store/orm.h"
 
 #include "nxr/io/errors.h"
@@ -225,6 +226,40 @@ void record_node(Database& db, const ObjectRecord& r, const std::string& id) {
   db.execute("INSERT OR IGNORE INTO made_by_node (object_id, node) VALUES (?, ?)", {id, r.node});
 }
 }  // namespace
+
+std::int64_t kept_bytes(const KeptObject& kept) {
+  std::int64_t bytes = 0;
+  for (const auto& a : kept.arrays) {
+    const Json shape = a.contains("shape") ? (a["shape"].is_string() ? Json::parse(a["shape"].get<std::string>(), nullptr, false) : a["shape"]) : Json();
+    std::int64_t n = 1;
+    if (shape.is_array()) for (const auto& e : shape) n *= e.is_number_integer() ? e.get<std::int64_t>() : 1;
+    std::int64_t each = 1;
+    try { each = static_cast<std::int64_t>(dtype_size(dtype_from_string(a.value("dtype", std::string())))); } catch (const std::exception&) {}
+    bytes += n * each;
+  }
+  return bytes;
+}
+
+std::optional<std::string> recipe_named(const std::filesystem::path& store_file, const std::string& subject_id, const std::string& name_or_id, const std::string& cls) {
+  if (!std::filesystem::is_regular_file(store_file)) return std::nullopt;
+  ObjectStore store = ObjectStore::open(store_file, true);
+  std::optional<std::string> id = store.resolve(RefScope{subject_id, ""}, name_or_id);
+  if (!id && orm::object_key(store.database(), name_or_id)) id = name_or_id;
+  std::optional<KeptObject> kept;
+  if (id && store.stored_state(*id) == StoredState::recipe) kept = store.object(*id);
+  if (!kept || (!cls.empty() && kept->cls != cls)) { store.close(); return std::nullopt; }
+  const auto derivation = derivation_of(store.database(), *id);
+  store.close();
+  std::string text = kept->cls + " " + *id + ", " + std::to_string(kept_bytes(*kept)) + " bytes, made by " +
+                     (!kept->node.empty() ? kept->node : derivation ? "the operation " + derivation->operator_id : std::string("an unrecorded operation"));
+  if (derivation) {
+    std::string inputs;
+    for (const auto& [slot, ids] : derivation->inputs) inputs += (inputs.empty() ? "" : ", ") + slot + "=" + (ids.empty() ? std::string("?") : ids.front());
+    text += " of " + derivation->code_version + " on {" + inputs + "} with " + derivation->parameters.dump();
+  }
+  if (kept->output) text += ", its output '" + *kept->output + "'";
+  return text;
+}
 
 std::optional<StoredState> ObjectStore::stored_state(const std::string& id) const {
   if (!orm::object_key(db_, id)) return std::nullopt;

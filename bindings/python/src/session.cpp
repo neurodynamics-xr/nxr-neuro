@@ -92,6 +92,9 @@ void bind_session(nb::module_& m) {
       })
       .def("subject", &ss::Session::subject, "subject"_a)
       .def("object", [](const ss::Session& s, const std::string& id) { return s.object(id); }, "id"_a)
+      // what reading an object that was not written (kept as a recipe) does: "recompute" (the default) or "refuse"
+      .def_prop_rw("missing", [](const ss::Session& s) { return nxr::io::text(s.missing()); },
+                   [](ss::Session& s, const std::string& missing) { s.set_missing(nxr::io::missing_from(missing)); })
       .def("value", [](const ss::Session& s, const std::string& id) -> std::optional<Eigen::Matrix<std::int32_t, Eigen::Dynamic, 1>> {
         const auto v = s.value(id);
         if (!v) return std::nullopt;

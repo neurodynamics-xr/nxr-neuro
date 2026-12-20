@@ -574,16 +574,7 @@ std::shared_ptr<cl::Instance> remake_recipe(const std::shared_ptr<cl::Subject>& 
   st.close();
   if (!kept || !der || !kept->output) throw std::invalid_argument(what + " was not written and records no derivation to make it again from");
   // what it would make: its arrays' bytes, from its array rows (shape and data type), no array read
-  std::int64_t bytes = 0;
-  for (const auto& a : kept->arrays) {
-    const Json shape = a.contains("shape") ? (a["shape"].is_string() ? Json::parse(a["shape"].get<std::string>(), nullptr, false) : a["shape"]) : Json();
-    const std::string dtype = a.value("dtype", std::string());
-    std::int64_t n = 1;
-    if (shape.is_array()) for (const auto& e : shape) n *= e.is_number_integer() ? e.get<std::int64_t>() : 1;
-    const int each = dtype == "float64" || dtype == "int64" || dtype == "uint64" || dtype == "complex64" ? 8 : dtype == "complex128" ? 16 : dtype == "float32" || dtype == "int32" || dtype == "uint32" ? 4
-                     : dtype == "int16" || dtype == "uint16" ? 2 : 1;
-    bytes += n * each;
-  }
+  const std::int64_t bytes = io::kept_bytes(*kept);
   // THE NODE THAT MAKES IT AGAIN: the one recorded with it (the store's made_by_node), when the session realises it; the step of the pipeline its code names whose
   // node realises the derivation's operation (the recorded node, when there is one) and whose `out` names its output; else the recorded node, or the one node the
   // session realises for the operation taking those inputs, when it makes one output (so the output is it)
