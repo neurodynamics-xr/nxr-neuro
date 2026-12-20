@@ -40,7 +40,8 @@ parameters:
   channels: {default: null, meaning: "a stored cross-spectrum's name: the analytic signal is made on ITS channels only; null: every channel of the recording", unit: "-"}
   bands: {default: null, meaning: "the band SET by name (spans on the Frequency line, in Hz): the field has a member per band. Exactly one of band, bands", unit: "-"}
   band: {default: null, meaning: "ONE band as a quantity (\"8-16 Hz\"): the field has no band member. Exactly one of band, bands", unit: Hz, chart: linear}
-  shape: {default: morlet, meaning: "the band filter: morlet (a Gaussian centred on the band, FWHM its width) | power_partition (nxr's bank: band powers add to broadband)", unit: "-", choices: [morlet, power_partition]}
+  shape: {default: morlet, meaning: "the band filter: morlet (a Gaussian centred on the band, FWHM its width) | power_partition (nxr's bank: band powers add to broadband)", unit: "-", choices: [morlet, power_partition, meyer]}
+  half_width: {default: 0.3333333333333333, meaning: "a meyer band's transition half-width (read for shape meyer; the node has no default)", unit: octaves}
   overlap: {default: 8.0, meaning: "domain time: the context read on each side of a chunk for the filter (its circular edge effect lies inside it)", unit: s, chart: clock}
 
 steps:
@@ -49,11 +50,11 @@ steps:
   chunks:
     over: recording
     do:
-      - {node: spectral.analytic_stored, in: {x: recording, spectra: spectra, bands: bands, channels_of: channels_of, projector: projector}, with: {shape: $shape}, out: z, when: [{domain: frequency}, $bands]}
-      - {node: spectral.analytic_stored, in: {x: recording, spectra: spectra, channels_of: channels_of, projector: projector}, with: {band: $band, shape: $shape}, out: z, when: [{domain: frequency}, $band]}
+      - {node: spectral.analytic_stored, in: {x: recording, spectra: spectra, bands: bands, channels_of: channels_of, projector: projector}, with: {shape: $shape, half_width: $half_width}, out: z, when: [{domain: frequency}, $bands]}
+      - {node: spectral.analytic_stored, in: {x: recording, spectra: spectra, channels_of: channels_of, projector: projector}, with: {band: $band, shape: $shape, half_width: $half_width}, out: z, when: [{domain: frequency}, $band]}
       - {node: operators.project, in: {x: recording, projector: projector}, out: projected, when: {domain: time}}
-      - {node: spectral.analytic, in: {x: projected, bands: bands, channels_of: channels_of}, with: {shape: $shape, overlap_seconds: $overlap}, out: z, when: [{domain: time}, $bands]}
-      - {node: spectral.analytic, in: {x: projected, channels_of: channels_of}, with: {band: $band, shape: $shape, overlap_seconds: $overlap}, out: z, when: [{domain: time}, $band]}
+      - {node: spectral.analytic, in: {x: projected, bands: bands, channels_of: channels_of}, with: {shape: $shape, half_width: $half_width, overlap_seconds: $overlap}, out: z, when: [{domain: time}, $bands]}
+      - {node: spectral.analytic, in: {x: projected, channels_of: channels_of}, with: {band: $band, shape: $shape, half_width: $half_width, overlap_seconds: $overlap}, out: z, when: [{domain: time}, $band]}
 
 outputs:
   z: {kind: field, kind_name: analytic signal, name: "{recording}_analytic", on: recording.manifold.0, derived_from: recording}
