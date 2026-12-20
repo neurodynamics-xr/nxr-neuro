@@ -1,6 +1,7 @@
 // A unit that fails after replacing a node leaves the subject as it was: the replaced node's rows AND arrays, and every node it did not touch (issue 475).
 // A write whose rows the object store cannot keep (a complete row whose array is missing) is refused at its commit, naming the row; the store stays in
-// use, the other objects still read, and a unit refused at its commit puts back the arrays its replace moved aside (issue 476).
+// use, the other objects still read, and a unit refused at its commit puts back the arrays its replace moved aside (issue 476)
+// and removes the arrays of the nodes it made (issue 477).
 #include <unistd.h>
 
 #include <filesystem>
@@ -143,6 +144,23 @@ int main() {
     u.write_measurements(Json::array());
     u.commit();
   }
+  CHECK(!fs::exists(stale));
+  std::string made_path;
+  {   // a unit that makes a new field, then a second one whose array is lost before the commit: refused, and the new field's array goes too (issue 477)
+    Unit u = t.unit(by);
+    FieldOut made = rest;
+    made.name = "made"; made.output = "made";
+    u.field(made);
+    made_path = u.path_of(made);
+    FieldOut lost = rest;
+    lost.name = "lost"; lost.output = "lost";
+    u.field(lost);
+    sub.store().erase_prefix(u.path_of(lost));
+    CHECK(readable(made_path));
+    CHECK_EQ(code_of([&] { u.commit(); }), std::string(code::invalid_argument));
+  }
+  CHECK(!t.at_path(Cls::field, made_path).has_value());   // no row
+  CHECK(!sub.store().exists_prefix(made_path));            // and no array left behind
   CHECK(!fs::exists(stale));
   {   // the other objects still read through the store
     auto d = classes::Dataset::open(root / "S.nxr.zarr");

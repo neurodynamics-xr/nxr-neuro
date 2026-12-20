@@ -357,9 +357,10 @@ class SubjectWriter {
   void move_aside(const std::string& from, const std::string& to);
 
   // COMPLETE the composition: every node it made -> 'complete', then ONE drain. With `until_commit` (a composition inside a transaction still to commit,
-  // a task-level Unit), what it moved aside is remembered until `committed()`, so that an abort after a commit that fails puts the arrays back.
+  // a task-level Unit), what it moved aside and where the nodes it made put their arrays are remembered until `committed()`, so that an abort
+  // after a commit that fails puts the moved arrays back and removes the made ones.
   Drained complete(bool until_commit = false);
-  // The transaction around a composition completed `until_commit` has committed: what it moved aside stays aside.
+  // The transaction around a composition completed `until_commit` has committed: what it moved aside stays aside, what it made stays.
   void committed();
   // Remove everything this composition made — the subject, when it made it — and the dictionaries and acquisitions nothing reads any more.
   void abort();
@@ -446,6 +447,7 @@ class SubjectWriter {
   std::optional<std::string> created_by_;
   std::map<std::vector<std::string>, std::string> products_;
   std::vector<std::pair<std::string, std::string>> moved_keys_;   // (where the arrays were, where they were moved aside) in the order moved
+  std::vector<std::string> made_keys_;   // where the nodes made by a composition completed `until_commit` keep their arrays, until `committed()`
 };
 
 }  // namespace nxr::io
