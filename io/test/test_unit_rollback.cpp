@@ -1,0 +1,111 @@
+// A unit that fails after replacing a node leaves the subject as it was: the replaced node's rows AND arrays, and every node it did not touch (issue 475).
+#include <unistd.h>
+
+#include <filesystem>
+
+#include "check.h"
+#include "nxr/io/classes/classes.h"
+#include "nxr/io/subject_package.h"
+#include "nxr/io/task/task.h"
+
+using namespace nxr::io;
+using namespace nxr::io::task;
+namespace fs = std::filesystem;
+
+namespace {
+std::string code_of(const std::function<void()>& f) {
+  try { f(); } catch (const Error& e) { return e.code(); }
+  return "";
+}
+}  // namespace
+
+int main() {
+  const fs::path root = fs::temp_directory_path() / ("nxr_io_test_unit_rollback_" + std::to_string(::getpid()));
+  fs::remove_all(root);
+  fs::create_directories(root);
+  CreatePackageOptions opt;
+  opt.home_dataset = "demo";
+  std::string sensors;
+  {
+    DatasetWriter w = create_package(root / "S.nxr.zarr", "S", opt);
+    SubjectWriter sub = SubjectWriter::open(w, "S");
+    ManifoldSpec m;
+    m.name = "sensors";
+    m.path = "sensor/sensors";
+    m.type = "points";
+    m.n_vertices = 3;
+    m.topology = {"none", 0, 3, std::nullopt, {}};
+    sensors = sub.manifold(m);
+    sub.complete();
+  }
+  DatasetWriter w = open_package_writer(root / "S.nxr.zarr");
+  SubjectWriter sub = SubjectWriter::open(w, "S");
+  Subject t = Subject::of(sub);
+  const By by{"unit rollback test", Json::object()};
+  FieldOut rest, spectra;
+  std::string lags_id, rest_path, spectra_path, spectra_id;
+  {   // a recording on sensors x time, and a field on a product of its own (sensors x sensors x a parameter line)
+    Unit u = t.unit(by);
+    LineOut time;
+    time.name = "rest_time"; time.alt = "rest_time_alt"; time.n = 8; time.spacing = 0.01; time.unit = "s"; time.dimension = "time"; time.folder = "time"; time.cs_key = "clock";
+    const std::string time_id = u.line(time);
+    LineOut lags;
+    lags.name = "lags"; lags.alt = "lags_alt"; lags.n = 2; lags.unit = "1"; lags.dimension = "lag"; lags.folder = "line"; lags.cs_key = "lags";
+    lags_id = u.line(lags);
+    rest.name = "rest"; rest.output = "recording"; rest.kind = "recording"; rest.manifold_id = u.product(ProductOut{{sensors, time_id}, std::nullopt});
+    rest.data.shape = {3, 8}; rest.data.f32.assign(24, 1.5f);
+    u.field(rest);
+    rest_path = u.path_of(rest);
+    spectra.name = "spectra"; spectra.output = "spectra"; spectra.kind = "map"; spectra.manifold_id = u.product(ProductOut{{sensors, sensors, lags_id}, std::nullopt});
+    spectra.data.shape = {3, 3, 2}; spectra.data.f32.assign(18, 2.5f);
+    spectra_id = u.field(spectra);
+    spectra_path = u.path_of(spectra);
+    u.commit();
+  }
+  const auto readable = [&](const std::string& path) { return sub.store().exists(path + "/zarr.json"); };
+  CHECK(readable(rest_path));
+  CHECK(readable(spectra_path));
+  {   // replace the field (its product goes with it), then store it on the removed product's id (a stale id): refused, the unit rolls back
+    Unit u = t.unit(by);
+    u.replace(Cls::field, spectra_path, true, "the spectra");
+    FieldOut stale = spectra;
+    CHECK(code_of([&] { u.field(stale); }) != std::string());
+  }
+  CHECK(t.at_path(Cls::field, spectra_path).has_value());
+  CHECK(readable(spectra_path));
+  CHECK(readable(rest_path));
+  {
+    Unit u = t.unit(by);
+    u.write_measurements(Json::array());
+    u.commit();
+  }
+  CHECK(!fs::exists(root / "S.nxr.zarr" / "store.sqlite.stale"));
+  {
+    auto d = classes::Dataset::open(root / "S.nxr.zarr");
+    auto s = d->subject("S");
+    CHECK(s->field("rest")->array("values")->shape() == (std::vector<std::int64_t>{3, 8}));
+  }
+  {   // replace the field (its product goes with it), then a store that is refused: the unit rolls back
+    Unit u = t.unit(by);
+    u.replace(Cls::field, spectra_path, true, "the spectra");
+    FieldOut wrong = spectra;
+    wrong.manifold_id = u.product(ProductOut{{sensors, sensors, lags_id}, std::nullopt});
+    wrong.data.shape = {5};
+    CHECK_EQ(code_of([&] { u.field(wrong); }), std::string(code::invalid_argument));
+  }   // destroyed without commit: rolled back
+  const auto after = t.at_path(Cls::field, spectra_path);
+  CHECK(after.has_value() && after->id == spectra_id);   // the replaced field's row is back
+  CHECK(readable(spectra_path));                          // and its array
+  CHECK(readable(rest_path));                                   // the recording was not touched
+  {   // the next unit in the same process reads and replaces as usual
+    Unit u = t.unit(by);
+    u.replace(Cls::field, spectra_path, true, "the spectra");
+    spectra.manifold_id = u.product(ProductOut{{sensors, sensors, lags_id}, std::nullopt});
+    u.field(spectra);
+    u.commit();
+  }
+  CHECK(readable(spectra_path));
+  CHECK(readable(rest_path));
+  fs::remove_all(root);
+  return nxrtest::finish("unit_rollback");
+}

@@ -355,6 +355,7 @@ Drained SubjectWriter::complete() {
   });
   Drained out = drain(*db_, ds_->node_store());
   created_.clear();
+  moved_keys_.clear();   // the composition stands: what it moved aside stays aside (the unit's commit drops the superseded copies)
   if (owns_subject_ && !ds_->is_package()) write_catalog(root_);
   return out;
 }
@@ -370,7 +371,23 @@ void SubjectWriter::abort() {
   }
   drop_unused(dicts, acqs);
   created_.clear();
+  // the arrays a replace moved aside go back where they were, last moved first (the node's rows come back with the transaction's rollback): what was
+  // written at their place by this composition went with the nodes removed above; anything left there is of the failed write only
+  Store& store = ds_->node_store();
+  for (auto it = moved_keys_.rbegin(); it != moved_keys_.rend(); ++it) {
+    if (!store.exists_prefix(it->second)) continue;
+    if (store.exists_prefix(it->first)) store.erase_prefix(it->first);
+    store.rename_prefix(it->second, it->first);
+  }
+  moved_keys_.clear();
+  moved_aside.clear();
+  products_.clear();   // a product made or removed inside the failed composition is looked up again
   if (owns_subject_ && !ds_->is_package()) write_catalog(root_);
+}
+
+void SubjectWriter::move_aside(const std::string& from, const std::string& to) {
+  ds_->node_store().rename_prefix(from, to);
+  moved_keys_.emplace_back(from, to);
 }
 
 void SubjectWriter::compose(const std::function<void()>& body) {

@@ -352,6 +352,9 @@ class SubjectWriter {
   Database& db() { return *db_; }
   // The copies this composition's replacing writes moved aside (relative to the dataset's root): the unit's commit drops the superseded ones (replaced.h).
   std::vector<std::string> moved_aside;
+  // MOVE ASIDE a replaced node's arrays (store keys of datastore(): `from` -> `to`), remembered so that a composition that fails puts them back (abort):
+  // a failed unit leaves the node it was replacing as it was, its rows (the transaction) and its arrays (issue 475)
+  void move_aside(const std::string& from, const std::string& to);
 
   // COMPLETE the composition: every node it made -> 'complete', then ONE drain.
   Drained complete();
@@ -439,6 +442,7 @@ class SubjectWriter {
   std::vector<std::pair<std::string, std::string>> created_;
   std::optional<std::string> created_by_;
   std::map<std::vector<std::string>, std::string> products_;
+  std::vector<std::pair<std::string, std::string>> moved_keys_;   // (where the arrays were, where they were moved aside) in the order moved
 };
 
 }  // namespace nxr::io

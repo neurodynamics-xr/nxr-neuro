@@ -633,7 +633,6 @@ void Unit::commit() {
 
 void Unit::rollback() noexcept {
   if (!open_) return;
-  impl_->writer->moved_aside.clear();
   open_ = false;
   try { impl_->writer->abort(); } catch (...) {}
   impl_->db->tx_rollback();
@@ -774,7 +773,7 @@ std::string Unit::replace(Cls cls, const std::string& path, bool replace, const 
     int n = 1;
     auto a = aside(n);
     while (ds.node_store().exists_prefix(join_key(a.first, loc))) a = aside(++n);
-    sub.datastore().rename_prefix(join_key(sub.prefix(), loc), join_key(a.first, loc));
+    sub.move_aside(join_key(sub.prefix(), loc), join_key(a.first, loc));
     sub.moved_aside.push_back((std::filesystem::path(a.second) / loc).lexically_relative(ds.root()).generic_string());
     moved = a.second;
   };
