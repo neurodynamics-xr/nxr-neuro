@@ -405,7 +405,7 @@ std::string node_name(const Definition& d, const std::string& output, const Valu
 }
 // where a statistic output lives: beside the recording the chunk loop reads (`<recording>_statistics/<node>`)
 std::string statistic_out_path(const Plan& P, const std::string& o) {
-  return text(*P.found.at(*P.definition.over).row, "path") + "_statistics/" + node_name(P.definition, o, P.found);
+  return nxr::io::node_folder_name(text(*P.found.at(*P.definition.over).row, "path") + "_statistics") + "/" + node_name(P.definition, o, P.found);
 }
 // how a measurement output was made, as its rows say it (`computed_by`, the recipe policy of `measure compute`): the pipeline and its cache key's hash
 std::string made_by(const nxr::pipelines::CacheKey& key) {
@@ -515,7 +515,7 @@ std::vector<Json> store_measurements(nxr::io::SubjectWriter& sub, nxr::pipelines
   }
   for (std::int64_t r = 0; r < R; ++r)
     for (std::int64_t t = 0; t < T; ++t) arr[static_cast<std::size_t>((r * T + t) * (CC + 1) + CC)] = static_cast<float>(count[static_cast<std::size_t>(t)]);
-  const std::string path = text(rec, "path") + "_" + nxr::io::safe_name(d.name + "." + o0 + (group.size() > 1 ? "+" + std::to_string(group.size() - 1) : std::string()));
+  const std::string path = nxr::io::node_folder_name(text(rec, "path") + "_" + nxr::io::safe_name(d.name + "." + o0 + (group.size() > 1 ? "+" + std::to_string(group.size() - 1) : std::string())));
   // THE COUNT ROW is the samples per member, a property of the members within the run's span: one per (Selection, recording), the roll-up weight shared by every
   // measure of them. Rows already there from the same span are kept (no second row); from another span (the counts differ) they are refused; with --replace the count row is
   // rewritten only when no other measure shares it (those are never deleted here: the refusal names them); a replaced measure leaves the count row in place while another measure (or the same counts) needs it.
@@ -601,7 +601,7 @@ Json store_crossings(nxr::io::SubjectWriter& sub, nxr::pipelines::task::Unit& un
     for (const auto& n : names) unit.remove_measurements(sel, fid, n);
     replaced = true;
   }
-  const std::string path = text(rec, "path") + "_" + nxr::io::safe_name(d.name + "." + o);
+  const std::string path = nxr::io::node_folder_name(text(rec, "path") + "_" + nxr::io::safe_name(d.name + "." + o));
   std::vector<float> arr(a.data.begin(), a.data.end());
   sub.write_array(path, nxr::io::view(arr, {a.rows, a.cols, std::int64_t(4)}));
   // THE STAGES' NAMES ride in the rows' `computed_by` (no schema change): " \xc2\xb7 stages burst,onset,..." in the order of the rows' pairs (rows 2i, 2i+1 are stage i); `repeat compute --stage NAME` reads them

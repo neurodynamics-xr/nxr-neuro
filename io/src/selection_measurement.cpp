@@ -53,7 +53,7 @@ std::int64_t save_member_values(SubjectWriter& sub, const std::string& selection
     if (pairs && !v.within_code) throw Error(code::invalid_argument, "measurements: '" + measure + "' gives pairs and a value with no pair");
     laid[static_cast<std::size_t>((pairs ? *v.within_code : 0) * members + v.code)] = v.value;
   }
-  const std::string path = "measurements/" + safe_name(name) + "/" + safe_name(measure) + (pairs ? "_pairs" : "");
+  const std::string path = node_folder_name("measurements/" + safe_name(name) + "/" + safe_name(measure) + (pairs ? "_pairs" : ""));
   Cols c;
   c.set("measure", measure).set("component", std::int64_t(0)).set("computed_by", computed_by).set("computed_utc", now_utc());
   if (unit) c.set("unit", *unit);

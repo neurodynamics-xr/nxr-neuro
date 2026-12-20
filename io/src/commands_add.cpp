@@ -575,7 +575,7 @@ CommandResult add_measurements(const AddMeasurementsRequest& rq, const Progress&
         MeasurementOut mo;
         mo.selection_id = sel->id;
         if (field) mo.of_field_id = field->id;
-        mo.path = field ? field->path.value_or(safe_name(field->name)) + "_" + safe_name(sel->name) : "measurements/" + safe_name(sel->name);
+        mo.path = field ? node_folder_name(field->path.value_or(safe_name(field->name)) + "_" + safe_name(sel->name)) : "measurements/" + safe_name(sel->name);
         mo.measures.push_back(MeasurementOut::Measure{measure, rq.unit.value_or(""), std::move(laid), Json()});
         mo.producer = maker;
         array_rows += u.measurements(mo);
@@ -594,7 +594,7 @@ CommandResult add_measurements(const AddMeasurementsRequest& rq, const Progress&
         MeasurementOut mo;
         mo.selection_id = sel->id;
         mo.of_field_id = field->id;
-        mo.path = field->path.value_or(safe_name(field->name)) + "_" + safe_name(sel->name);   // beside the field's arrays, under the selection's name (as the runner lays them)
+        mo.path = node_folder_name(field->path.value_or(safe_name(field->name)) + "_" + safe_name(sel->name));   // beside the field's arrays, under the selection's name (as the runner lays them)
         mo.measures.push_back(MeasurementOut::Measure{measure, rq.unit.value_or(""), std::move(laid), Json()});
         mo.producer = maker;
         mo.rows_manifold_id = rows_on;

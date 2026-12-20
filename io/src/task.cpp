@@ -740,7 +740,7 @@ std::string Unit::path_of(const GraphOut& g) const { return g.path ? *g.path : "
 std::string Unit::path_of(const StatisticOut& s) const {
   if (s.path) return *s.path;
   if (s.of_field_id)
-    if (const auto r = impl_->db->one("SELECT path FROM field WHERE id = ?", {V(*s.of_field_id)})) return text(*r, "path") + "_statistics/" + safe_name(s.name);
+    if (const auto r = impl_->db->one("SELECT path FROM field WHERE id = ?", {V(*s.of_field_id)})) return node_folder_name(text(*r, "path") + "_statistics") + "/" + safe_name(s.name);
   return "statistics/" + safe_name(s.name);
 }
 
@@ -945,7 +945,7 @@ std::int64_t Unit::measurements(const MeasurementOut& m) {
   if (m.level) attrs["level"] = *m.level;
   if (m.held_members.is_object()) attrs["held_members"] = m.held_members;
   for (const auto& x : m.measures) {
-    const std::string path = m.path + rows_part + "/" + x.measure;
+    const std::string path = node_folder_name(m.path + rows_part + "/" + x.measure);
     ArrayView v = view_of(x.values, "measurement " + x.measure);
     // a measurement array is [rows x members x components] (the reader's layout, spec 6.1): a node's [members] or [rows x members] values are one component of it
     if (v.shape.size() == 1) v.shape = {1, v.shape[0], 1};
