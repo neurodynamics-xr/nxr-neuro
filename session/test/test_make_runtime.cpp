@@ -365,6 +365,12 @@ int main() {
         CHECK((grad - gradientCurrent).cwiseAbs().maxCoeff() < 1e-7 * scale && (rot - rotationalCurrent).cwiseAbs().maxCoeff() < 1e-7 * scale);
         CHECK(mag.size() == Vc && mag.minCoeff() >= 0 && mag.maxCoeff() > 0);
         CHECK(field_values(s, m.arguments["made"]["coefficients"]).size() == field_values(s, cs["eigenvalues"]).size());   // one coefficient a stored mode
+        // the energies of the parts: the whole is the gradient part's plus the rotational part's (orthogonal in star1); the part beyond the kept modes is at most the whole
+        const auto energies = field_values(s, m.arguments["made"]["energies"]);
+        CHECK(energies.size() == 4 && std::abs(energies[0] - energies[1] - energies[2]) < 1e-8 * energies[0] && energies[3] <= energies[0] * (1 + 1e-12) && energies[3] >= 0);
+        std::printf("flow_split energies: whole %.6g, gradient %.6g, rotational %.6g, beyond the 40 kept modes %.6g\n", energies[0], energies[1], energies[2], energies[3]);
+        const auto gradientEnergies = field_values(s, g.arguments["made"]["energies"]);
+        CHECK(gradientEnergies[2] < 1e-12 * gradientEnergies[0]);   // a gradient current: no rotational energy
       }
       // another triangulation is refused
       CHECK(refused(s, "flow_split", {{"current", g.arguments["made"]["gradient_part"]}, {"surface", surface->id()}, {"eigenvalues", cs["eigenvalues"]}, {"kinds", cs["kinds"]}, {"eigenvectors", cs["eigenvectors"]}}, "is not the triangulation"));

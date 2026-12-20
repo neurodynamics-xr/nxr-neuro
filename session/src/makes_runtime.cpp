@@ -1,6 +1,9 @@
 // nxr::session — the makes of a runtime field (makes_runtime.h).
 #include "makes_runtime.h"
 
+#include <list>
+#include <mutex>
+
 #include <algorithm>
 #include <cmath>
 #include <complex>
@@ -146,7 +149,26 @@ std::string name_of(const Json& a, const std::string& fallback) {
 
 // THE STORED MODES OF A SURFACE as a scalar field's coordinates (L-B05), read from a solve's `eigenvalues`, `kinds` and `eigenvectors` and the vertex `mass` (shared by
 // eigenmode_gain and mode_power): the exact modes normalised to unit mass norm and the constant added (spectral::modeAnalysis, exact_and_constant, unit_mass).
-SurfaceModes surface_modes(const std::function<std::shared_ptr<io::classes::Instance>(const std::string& id)>& object, const Json& a, const std::string& operation) {
+std::shared_ptr<const void> kept_binding(const std::string& key, const std::function<std::shared_ptr<const void>()>& make) {
+  static std::mutex lock;
+  static std::list<std::pair<std::string, std::shared_ptr<const void>>> kept;   // the most recent first
+  {
+    const std::lock_guard<std::mutex> hold(lock);
+    for (auto it = kept.begin(); it != kept.end(); ++it)
+      if (it->first == key) { kept.splice(kept.begin(), kept, it); return kept.front().second; }
+  }
+  std::shared_ptr<const void> made = make();   // outside the lock: a binding may take a while (a factorisation)
+  const std::lock_guard<std::mutex> hold(lock);
+  kept.emplace_front(key, made);
+  while (kept.size() > 8) kept.pop_back();
+  return made;
+}
+
+std::shared_ptr<const SurfaceModes> surface_modes(const std::function<std::shared_ptr<io::classes::Instance>(const std::string& id)>& object, const Json& a, const std::string& operation) {
+  for (const char* k : {"eigenvalues", "kinds", "eigenvectors", "mass"})
+    if (!a.contains(k) || !a[k].is_string()) refuse(operation, std::string("`") + k + "` is the id of an object");
+  const std::string key = "surface_modes " + a["eigenvalues"].get<std::string>() + " " + a["kinds"].get<std::string>() + " " + a["eigenvectors"].get<std::string>() + " " + a["mass"].get<std::string>();
+  return std::static_pointer_cast<const SurfaceModes>(kept_binding(key, [&]() -> std::shared_ptr<const void> {
   const auto eigenvalues = held<cl::Field>(object, a, "eigenvalues", operation, "the eigenvalues field of a solve");
   const auto kinds = held<cl::Field>(object, a, "kinds", operation, "the kinds labelling of a solve");
   const auto eigenvectors = held<cl::Operator>(object, a, "eigenvectors", operation, "the eigenvectors operator of a solve");
@@ -183,7 +205,8 @@ SurfaceModes surface_modes(const std::function<std::shared_ptr<io::classes::Inst
   } catch (const std::invalid_argument& e) { refuse(operation, e.what()); }
   out.vertices = V;
   out.eigenvalues_unit = eigenvalues->property("unit").is_string() ? eigenvalues->property("unit").get<std::string>() : std::string();
-  return out;
+  return std::make_shared<const SurfaceModes>(std::move(out));
+  }));
 }
 
 namespace {
@@ -212,7 +235,8 @@ Made gain_make(const Object& object, const Json& a) {
   // the sizes, from the attributes
   const auto values = field->array("values");
   if (!values) refuse(kGain, "`field` holds no values");
-  const SurfaceModes surface = surface_modes(object, a, kGain);
+  const auto surface_held = surface_modes(object, a, kGain);
+  const SurfaceModes& surface = *surface_held;
   const std::int64_t V = surface.vertices;
   const auto shape_of_field = values->shape();
   if (shape_of_field.empty() || shape_of_field.size() > 2 || shape_of_field[0] != V)

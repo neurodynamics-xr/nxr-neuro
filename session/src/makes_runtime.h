@@ -42,7 +42,11 @@ struct SurfaceModes {
   std::shared_ptr<io::classes::Manifold> line;        // the solve's eigenvalue line
   std::string eigenvalues_unit;                       // the eigenvalues' unit
 };
-/** std::invalid_argument "<operation>: <reason>" for arguments that do not fit */
-SurfaceModes surface_modes(const std::function<std::shared_ptr<io::classes::Instance>(const std::string& id)>& object, const Json& arguments, const std::string& operation);
+/** std::invalid_argument "<operation>: <reason>" for arguments that do not fit. Bound ONCE for the ids of the solve and the mass (kept_binding): a later call with the same
+ *  objects reads nothing again. */
+std::shared_ptr<const SurfaceModes> surface_modes(const std::function<std::shared_ptr<io::classes::Instance>(const std::string& id)>& object, const Json& arguments, const std::string& operation);
 
+/** WHAT A MAKE BINDS ONCE FROM OBJECTS IT READS (a solve's modes read as matrices, a complex rebuilt, factored systems), kept under `key` (the objects' ids and the options:
+ *  an object's id names its content, so the same key is the same binding) for the next call: made on the first ask, then shared, never copied. The last 8 bindings are kept. */
+std::shared_ptr<const void> kept_binding(const std::string& key, const std::function<std::shared_ptr<const void>()>& make);
 }  // namespace nxr::session::makes

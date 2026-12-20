@@ -292,7 +292,7 @@ std::vector<std::string> product_roles(const std::string& name, const Json&) {
   if (name == kComplex) return {"degrees", "cells", "betti", "residual"};
   if (name == kBand) return {"band"};
   if (name == kModePower) return {"modes", "eigenvalues", "power"};
-  if (name == kSplit) return {"potential", "stream", "gradient_part", "rotational_part", "vertex_current", "magnitude", "coefficients"};
+  if (name == kSplit) return {"potential", "stream", "gradient_part", "rotational_part", "vertex_current", "magnitude", "coefficients", "parts", "energies"};
   return {};
 }
 
@@ -758,7 +758,8 @@ Made mode_power_make(const Object& object, const Json& a) {
   if (!interpolation) refuse(kModePower, "`interpolation` is an operator from the spectrum's factor to the surface (interpolate_sensors makes one)");
   if (interpolation->row().value("from_manifold_id", std::string()) != factor->id())
     refuse(kModePower, "`interpolation` (" + interpolation->name() + ") maps from another manifold than the spectrum's factor '" + factor->name() + "'");
-  const SurfaceModes surface = surface_modes(object, a, kModePower);
+  const auto surface_held = surface_modes(object, a, kModePower);
+  const SurfaceModes& surface = *surface_held;
   const std::int64_t V = surface.vertices;
   const auto map_values = interpolation->array("values");
   const auto held = product_field_of(spectrum, factor, kModePower, "spectrum");
@@ -798,76 +799,106 @@ Made mode_power_make(const Object& object, const Json& a) {
   return made;
 }
 
+// what flow_split binds ONCE for a solve (kept_binding, keyed by the ids of the solve's objects, the surface, the triangulation and the options): the complex rebuilt, the
+// stored forms read as the modes' matrices, the two Poisson systems factored, the face-to-vertex operator and the sharp; every band after the first reads only products
+struct BoundSplit {
+  nxr::spectral::IntrinsicComplex complex;
+  nxr::spectral::Modes modes;
+  std::unique_ptr<nxr::spectral::OneFormRemainderSplit> remainder;   // points at `complex` (this object is never moved once made)
+  Eigen::SparseMatrix<double> sharp;                                  // [3V x E]
+};
+
+std::shared_ptr<const BoundSplit> bound_split(const Object& object, const Json& a, const Json& p, const std::shared_ptr<cl::Manifold>& on) {
+  const std::string key = std::string(kSplit) + " " + text_of(a, "surface", kSplit) + " " + text_of(a, "eigenvalues", kSplit) + " " + text_of(a, "kinds", kSplit) + " " +
+                          text_of(a, "eigenvectors", kSplit) + " " + on->id() + " " + p.dump();
+  return std::static_pointer_cast<const BoundSplit>(kept_binding(key, [&]() -> std::shared_ptr<const void> {
+    const auto surface = std::dynamic_pointer_cast<cl::Manifold>(object(text_of(a, "surface", kSplit)));
+    if (!surface || surface->kind() != std::optional<std::string>("surface")) refuse(kSplit, "`surface` is the surface the solve was made from");
+    const auto eigenvalues = field_of(object(text_of(a, "eigenvalues", kSplit)), kSplit, "eigenvalues");
+    const auto kinds = field_of(object(text_of(a, "kinds", kSplit)), kSplit, "kinds");
+    const auto eigenvectors = std::dynamic_pointer_cast<cl::Operator>(object(text_of(a, "eigenvectors", kSplit)));
+    if (!eigenvectors) refuse(kSplit, "`eigenvectors` is the eigenvectors operator of a solve");
+    auto b = std::make_shared<BoundSplit>();
+    // the complex, rebuilt with the solve's construction options; it must be the current's triangulation
+    const std::vector<double> P = doubles_of(*surface->array("positions"));
+    const std::vector<std::int32_t> F = ints_of(*surface->array("faces"));
+    geometry::DelaunayOptions delaunay;
+    delaunay.mollify = p["mollify"].get<double>();
+    delaunay.flipEps = p["flip_eps"].get<double>();
+    try {
+      const geometry::SurfaceArrays arrays = geometry::surfaceArrays(P.data(), static_cast<int>(P.size() / 3), F.data(), static_cast<int>(F.size() / 3), geometry::intrinsicOptions(true, delaunay));
+      b->complex = nxr::spectral::intrinsicComplex(arrays, p["star1_floor"].get<double>());
+    } catch (const std::exception& e) { refuse(kSplit, e.what()); }
+    if (edges_of(on, kSplit) != b->complex.edges)
+      refuse(kSplit, "the current's surface '" + on->name() + "' is not the triangulation the construction makes from '" + surface->name() + "' with these options (its edges differ)");
+    nxr::spectral::attachFaceToVertex(b->complex);   // ψ at the vertices: one sparse product a reading
+    const nxr::spectral::IntrinsicComplex& cx = b->complex;
+    const Eigen::Index V = cx.nV, E = cx.nE, Fn = cx.nF;
+    const auto stored = eigenvectors->array("values");
+    if (!stored || stored->shape().size() != 2 || stored->shape()[0] != V + E + Fn)
+      refuse(kSplit, "`eigenvectors` (" + eigenvectors->name() + ") is not [(V + E + F) x K] mixed forms of this complex (" + std::to_string(V + E + Fn) + " rows)");
+    const Eigen::Index K = stored->shape()[1];
+    const std::vector<double> lambda = doubles_of(*eigenvalues->array("values")), kind_values = doubles_of(*kinds->array("values"));
+    if (static_cast<Eigen::Index>(lambda.size()) != K || static_cast<Eigen::Index>(kind_values.size()) != K) refuse(kSplit, "the eigenvalues and the kinds are one value a mode (" + std::to_string(K) + " modes)");
+    {
+      const std::vector<double> stacked = doubles_of(*stored);   // read once for the solve
+      using RowMajor = Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
+      const Eigen::Map<const RowMajor> forms(stacked.data(), V + E + Fn, K);
+      b->modes.P = forms.topRows(V);
+      b->modes.X1 = forms.middleRows(V, E).cast<float>();   // the stored edge rows, read as they are
+      b->modes.X2 = forms.bottomRows(Fn);
+    }
+    b->modes.mu = Eigen::Map<const Eigen::VectorXd>(lambda.data(), K).cwiseMax(0.0).cwiseSqrt();
+    b->modes.kind.resize(static_cast<std::size_t>(K));
+    for (Eigen::Index k = 0; k < K; ++k) {
+      const int kind = static_cast<int>(kind_values[static_cast<std::size_t>(k)]);
+      if (kind != 0 && kind != 2) refuse(kSplit, "mode " + std::to_string(k) + " is harmonic: the split reads exact and coexact modes (a surface with harmonic forms is not split here)");
+      if (!(b->modes.mu(k) > 0)) refuse(kSplit, "mode " + std::to_string(k) + " has mu 0");
+      b->modes.kind[static_cast<std::size_t>(k)] = kind;
+    }
+    try {
+      b->remainder = std::make_unique<nxr::spectral::OneFormRemainderSplit>(b->complex);   // the two Poisson systems, factored once
+    } catch (const std::exception& e) { refuse(kSplit, e.what()); }
+    b->sharp = nxr::spectral::sharpOperator(b->complex);
+    return b;
+  }));
+}
+
 // ── flow_split ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
 // THE HODGE SPLIT OF AN EDGE CURRENT (L-E10) on a surface's STORED Hodge-Dirac modes: `current` a real field on the edges of the solve's triangulation (phase_current makes one);
 // `surface` the surface the solve was made from, `eigenvalues`, `kinds`, `eigenvectors` the solve's (the mixed forms [(V + E + F) x K]: rows 0-forms, 1-forms, 2-forms), and the
 // options its triangulation was built with (`mollify`, `flip_eps`, `star1_floor`; the eigensolve's defaults). The complex is rebuilt from the surface with those options and must name
-// the current's edges exactly (else refused: another triangulation). THE PARTS FROM THE STORED EDGE ROWS (L-B05): the coefficients c = 2 X1^T star1 j (one product [K x E][E]), the
+// the current's edges exactly (else refused: another triangulation). What depends only on the solve (the complex, the modes' matrices, the factored Poisson systems, the face-to-vertex
+// operator, the sharp) is bound once and kept (bound_split); a call then is products only. THE PARTS FROM THE STORED EDGE ROWS (L-B05): the coefficients c = 2 X1^T star1 j, the
 // gradient potential alpha = sum over the exact modes of (c_k / mu_k) P_k and the rotational stream function psi = the coexact modes' 2-form parts read the same way, at the vertices
-// (spectral::flowSplit); the part beyond the kept modes by the two Poisson solves factored once (L-E09: Neumann for alpha, Dirichlet for psi on an open surface; spectral::OneFormRemainderSplit),
-// added. Made: `potential` alpha and `stream` psi at the vertices; `gradient_part` = d0 alpha and `rotational_part` = j - d0 alpha on the edges (no harmonic part: the solve refuses a
-// surface that has one); `vertex_current` the current at the vertices (the sharp, L-R02, one sparse product [3V x E]) and its `magnitude` |P|; `coefficients` on the solve's line.
+// (spectral::flowSplit); the part beyond the kept modes by the two Poisson solves (L-E09: Neumann for alpha, Dirichlet for psi on an open surface), added. Made: `potential` alpha and
+// `stream` psi at the vertices; `gradient_part` = d0 alpha and `rotational_part` = j - d0 alpha on the edges (no harmonic part: the solve refuses a surface that has one);
+// `vertex_current` the current at the vertices (the sharp, L-R02) and its `magnitude` |P|; `coefficients` on the solve's line; `parts` (a line of four points) and `energies` on it,
+// the star1 energies of the current, its gradient part, its rotational part and its part beyond the kept modes (the first is the sum of the next two).
 Made split_make(const Object& object, const Json& a) {
   const Json ids = product_ids(kSplit, a), p = split_parameters(a);
   const auto current = field_of(object(text_of(a, "current", kSplit)), kSplit, "current");
   const auto on = manifold_under(current);
   if (!on || on->kind() != std::optional<std::string>("surface")) refuse(kSplit, "`current` (" + current->name() + ") lies on the edges of a surface");
-  const auto surface = std::dynamic_pointer_cast<cl::Manifold>(object(text_of(a, "surface", kSplit)));
-  if (!surface || surface->kind() != std::optional<std::string>("surface")) refuse(kSplit, "`surface` is the surface the solve was made from");
-  const auto eigenvalues = field_of(object(text_of(a, "eigenvalues", kSplit)), kSplit, "eigenvalues");
-  const auto kinds = field_of(object(text_of(a, "kinds", kSplit)), kSplit, "kinds");
-  const auto eigenvectors = std::dynamic_pointer_cast<cl::Operator>(object(text_of(a, "eigenvectors", kSplit)));
-  if (!eigenvectors) refuse(kSplit, "`eigenvectors` is the eigenvectors operator of a solve");
-  // the complex, rebuilt with the solve's construction options; it must be the current's triangulation
-  const std::vector<double> P = doubles_of(*surface->array("positions"));
-  const std::vector<std::int32_t> F = ints_of(*surface->array("faces"));
-  geometry::DelaunayOptions delaunay;
-  delaunay.mollify = p["mollify"].get<double>();
-  delaunay.flipEps = p["flip_eps"].get<double>();
-  nxr::spectral::IntrinsicComplex complex;
-  try {
-    const geometry::SurfaceArrays arrays = geometry::surfaceArrays(P.data(), static_cast<int>(P.size() / 3), F.data(), static_cast<int>(F.size() / 3), geometry::intrinsicOptions(true, delaunay));
-    complex = nxr::spectral::intrinsicComplex(arrays, p["star1_floor"].get<double>());
-  } catch (const std::exception& e) { refuse(kSplit, e.what()); }
-  if (edges_of(on, kSplit) != complex.edges)
-    refuse(kSplit, "the current's surface '" + on->name() + "' is not the triangulation the construction makes from '" + surface->name() + "' with these options (its edges differ)");
-  const Eigen::Index V = complex.nV, E = complex.nE, Fn = complex.nF;
-  const auto stored = eigenvectors->array("values");
-  if (!stored || stored->shape().size() != 2 || stored->shape()[0] != V + E + Fn)
-    refuse(kSplit, "`eigenvectors` (" + eigenvectors->name() + ") is not [(V + E + F) x K] mixed forms of this complex (" + std::to_string(V + E + Fn) + " rows)");
-  const Eigen::Index K = stored->shape()[1];
-  const std::vector<double> lambda = doubles_of(*eigenvalues->array("values")), kind_values = doubles_of(*kinds->array("values"));
-  if (static_cast<Eigen::Index>(lambda.size()) != K || static_cast<Eigen::Index>(kind_values.size()) != K) refuse(kSplit, "the eigenvalues and the kinds are one value a mode (" + std::to_string(K) + " modes)");
-  const std::vector<double> stacked = doubles_of(*stored);
-  using RowMajor = Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
-  const Eigen::Map<const RowMajor> forms(stacked.data(), V + E + Fn, K);
-  nxr::spectral::Modes modes;
-  modes.P = forms.topRows(V);
-  modes.X1 = forms.middleRows(V, E).cast<float>();   // the stored edge rows, read as they are
-  modes.X2 = forms.bottomRows(Fn);
-  modes.mu = Eigen::Map<const Eigen::VectorXd>(lambda.data(), K).cwiseMax(0.0).cwiseSqrt();
-  modes.kind.resize(static_cast<std::size_t>(K));
-  for (Eigen::Index k = 0; k < K; ++k) {
-    const int kind = static_cast<int>(kind_values[static_cast<std::size_t>(k)]);
-    if (kind != 0 && kind != 2) refuse(kSplit, "mode " + std::to_string(k) + " is harmonic: the split reads exact and coexact modes (a surface with harmonic forms is not split here)");
-    if (!(modes.mu(k) > 0)) refuse(kSplit, "mode " + std::to_string(k) + " has mu 0");
-    modes.kind[static_cast<std::size_t>(k)] = kind;
-  }
+  const auto bound = bound_split(object, a, p, on);
+  const nxr::spectral::IntrinsicComplex& complex = bound->complex;
+  const Eigen::Index V = complex.nV, E = complex.nE;
   const std::vector<double> values = doubles_of(*current->array("values"));
   if (static_cast<Eigen::Index>(values.size()) != E) refuse(kSplit, "`current` (" + current->name() + ") is one value an edge (" + std::to_string(E) + ")");
   const Eigen::Map<const Eigen::VectorXd> j(values.data(), E);
   nxr::spectral::FlowSplit split;
   try {
-    const nxr::spectral::OneFormRemainderSplit remainder(complex);
-    split = nxr::spectral::flowSplit(complex, modes, j, &remainder);
+    split = nxr::spectral::flowSplit(complex, bound->modes, j, bound->remainder.get());
   } catch (const std::exception& e) { refuse(kSplit, e.what()); }
   const Eigen::VectorXd alpha = split.potential.col(0) + split.remainderPotential.col(0), psi = split.stream.col(0) + split.remainderStream.col(0);
   const Eigen::VectorXd gradient = complex.d0 * alpha, rotational = j - gradient;
-  const Eigen::VectorXd vectors = nxr::spectral::sharpOperator(complex) * j;   // [3V] x y z a vertex
+  const Eigen::VectorXd vectors = bound->sharp * j;   // [3V] x y z a vertex
+  using RowMajor = Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
   const Eigen::VectorXd magnitude = Eigen::Map<const RowMajor>(vectors.data(), V, 3).rowwise().norm();
+  const std::vector<double> energies{split.flowEnergy(0), gradient.cwiseAbs2().dot(complex.star1), rotational.cwiseAbs2().dot(complex.star1), split.remainderEnergy(0)};
   const std::string unit = current->property("unit").is_string() ? current->property("unit").get<std::string>() : std::string();
   auto vec = [](const Eigen::VectorXd& x) { return std::vector<double>(x.data(), x.data() + x.size()); };
-  auto line = manifold_under(eigenvalues);
+  const auto line = manifold_under(field_of(object(text_of(a, "eigenvalues", kSplit)), kSplit, "eigenvalues"));
   const std::string stem = current->name();
   Made made;
   made.push_back(cl::Field::made(on, cl::memory_source(vec(alpha), {V}), stem + ": gradient potential", "scalar", unit, ids["potential"].get<std::string>()));
@@ -876,7 +907,13 @@ Made split_make(const Object& object, const Json& a) {
   made.push_back(cl::Field::made(on, cl::memory_source(vec(rotational), {E}), stem + ": rotational part", "scalar", unit, ids["rotational_part"].get<std::string>(), 1));
   made.push_back(cl::Field::made(on, cl::memory_source(vec(vectors), {V, 3}), stem + " at the vertices", "vector3", unit, ids["vertex_current"].get<std::string>()));
   made.push_back(cl::Field::made(on, cl::memory_source(vec(magnitude), {V}), stem + ": magnitude", "scalar", unit, ids["magnitude"].get<std::string>()));
-  made.push_back(cl::Field::made(line, cl::memory_source(vec(split.coefficients.col(0)), {K}), stem + ": coefficients on the modes", "scalar", unit, ids["coefficients"].get<std::string>()));
+  made.push_back(cl::Field::made(line, cl::memory_source(vec(split.coefficients.col(0)), {split.coefficients.rows()}), stem + ": coefficients on the modes", "scalar", unit, ids["coefficients"].get<std::string>()));
+  // the four parts: the whole current, the gradient part, the rotational part, the part beyond the kept modes
+  auto parts = cl::Manifold::points(cl::memory_source(std::vector<double>{0, 0, 0, 1, 0, 0, 2, 0, 0, 3, 0, 0}, {4, 3}), stem + ": parts (whole, gradient, rotational, beyond the kept modes)",
+                                    Json{{"name", "flow_split parts"}}, ids["parts"].get<std::string>());
+  made.push_back(parts);
+  made.push_back(cl::Field::made(parts, cl::memory_source(std::vector<double>(energies), {4}), stem + ": star1 energies of the parts", "scalar", unit.empty() ? std::string() : "(" + unit + ")^2",
+                                 ids["energies"].get<std::string>()));
   return made;
 }
 
