@@ -34,7 +34,7 @@ classdef ComputeAccessTest < SliceTestBase
             inner = squeeze(e(1, 1, 257:end-256));
             tc.verifyLessThan(std(inner) / mean(inner), 0.02);
             tc.verifyEqual(mean(inner), 1, 'RelTol', 0.1);
-            z = nxr.compute.spectral.bandAnalytic(x, fs, [8 12], shape="meyer");
+            z = nxr.compute.spectral.bandAnalytic(x, fs, [8 12], shape="meyer", half_width=1/3);
             tc.verifySize(z, [1 1 2048]);
             tc.verifyFalse(isreal(z));
             tc.verifyClass(nxr.compute.spectral.bandEnvelope(single(x), fs, [8 12]), 'single');
@@ -44,10 +44,10 @@ classdef ComputeAccessTest < SliceTestBase
             nt = 512; fs = 128; lam = linspace(0, 4, 8).';
             C = reshape(sin((1:8*nt) * 0.37), 8, nt);
             g = struct(family="itersine", lmax=4, num_filters=3);
-            tb = struct(family="meyer", sides="analytic");
+            tb = struct(family="meyer", sides="analytic", half_width=1/3);
             r = nxr.compute.spectral.jwt(C, fs, g, tb, eigenvalues=lam);
             ng = numel(nxr.compute.spectral.graphBank("itersine", lmax=4, num_filters=3).roles);
-            nT = numel(nxr.compute.spectral.timeBank(fs, nt, "meyer").centre_frequencies);
+            nT = numel(nxr.compute.spectral.timeBank(fs, nt, "meyer", half_width=1/3).centre_frequencies);
             tc.verifySize(r.coefficients, [ng*nT 8 nt]);
             tc.verifySize(r.index, [ng*nT 3]);
             tc.verifyEqual(r.index(1:2, :), [1 1 1; 2 1 1]);   % 1-based, g varies fastest
@@ -61,20 +61,21 @@ classdef ComputeAccessTest < SliceTestBase
 
         function wtRoundTripsAndGraphBanksDescribeThemselves(tc)
             x = reshape(cos((1:3*1024) * 0.21) + sin((1:3*1024) * 1.3), 3, 1024);
-            bank = struct(family="meyer");
+            bank = struct(family="meyer", half_width=1/3);
             w = nxr.compute.spectral.wt(x, 256, bank);
             tc.verifySize(w(:, :, :), [size(w, 1) 3 1024]);
             tc.verifyEqual(nxr.compute.spectral.iwt(w, 256, 1024, bank), x, 'AbsTol', 1e-9);
-            b = nxr.compute.spectral.graphBank("weyl", area=4*pi, levels=4);
+            b = nxr.compute.spectral.graphBank("weyl", area=4*pi, levels=4, half_width=1/3);
             tc.verifyEqual(numel(b.roles), 5);
             tc.verifyTrue(all(isnan(b.frame_bounds)));
-            tb = nxr.compute.spectral.timeBank(256, 1024, "meyer");
+            tb = nxr.compute.spectral.timeBank(256, 1024, "meyer", half_width=1/3);
             tc.verifySize(tb.gains, [numel(tb.centre_frequencies) 513]);
         end
 
         function namesTheLibraryRefusesAreErrors(tc)
             tc.verifyError(@() nxr.compute.spectral.graphBank("nonsense", lmax=1), 'nxr:invalidArgument');
             tc.verifyError(@() nxr.compute.spectral.timeBank(256, 256, "meyer", sides="sideways"), 'nxr:invalidArgument');
+            tc.verifyError(@() nxr.compute.spectral.graphBank("weyl", area=4*pi, levels=4), 'nxr:invalidArgument');   % meyer, weyl, rank state their half-width
             tc.verifyError(@() nxr.compute.spectral.wt(zeros(1, 256), 256, struct(family="meyer", colour=3)), 'nxr:invalidArgument');
             tc.verifyError(@() nxr.compute.selection.risefall((1:300).', 100, 1, 2, model="posterior"), 'nxr:invalidArgument');
         end

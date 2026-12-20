@@ -22,7 +22,7 @@ one_of: [band, bands]
 inputs:
   recording: {field: recording, each: true, where: {name: $recording}, project: true}
   kernel:    {operator: inverse kernel, from: recording.manifold.0, where: {name: $kernel, params.inverse.measure: $method}}
-  z:         {field: analytic signal, chain: band_analytic, chain_parameters: {recording: "{recording}", band: $band, bands: $bands, shape: $shape, overlap: $overlap, domain: $domain, overlap_samples: $overlap_samples, transform_samples: $transform_samples, frequency_span: $frequency_span}, hint: "composed in: the recording's analytic signal in the band set (one transform a block shared by all bands)"}
+  z:         {field: analytic signal, chain: band_analytic, chain_parameters: {recording: "{recording}", band: $band, bands: $bands, shape: $shape, half_width: $half_width, overlap: $overlap, domain: $domain, overlap_samples: $overlap_samples, transform_samples: $transform_samples, frequency_span: $frequency_span}, hint: "composed in: the recording's analytic signal in the band set (one transform a block shared by all bands)"}
   grid:      {selection: ladder, manifold: kernel.to, when: $spatial_scale, hint: "the surface's grid, whose level the spatial scale is (`nxr-neuro run select_dyadic_surface` first); absent when there is no spatial scale"}
   glued:     {manifold: surface, where: {name: $glued_surface}, required: false, hint: "the glued cortex made by `nxr-neuro run glue`, by name: the field is made on it and restored to the original hemispheres for storage"}
   canonical: {field: canonical frames, manifold: kernel.to, required: false, hint: "a free-orientation kernel's tensor is read in the canonical frames (`nxr-neuro run surface_frames` first)"}
@@ -38,7 +38,8 @@ parameters:
   bands: {default: null, meaning: "the temporal band SET, by name (a member per band). Exactly one of band, bands", unit: "-"}
   band: {default: null, meaning: "ONE temporal band as a quantity (\"8-16 Hz\"). Exactly one of band, bands", unit: Hz, chart: linear}
   glued_surface: {default: null, meaning: "the glued cortex (the derived manifold made by `glue`) by name; null: the surface of record, no bridge", unit: "-"}
-  shape: {default: morlet, meaning: "the temporal band's shape: morlet | power_partition (nxr's bank: the band powers add to broadband)", unit: "-", choices: [morlet, power_partition]}
+  shape: {default: morlet, meaning: "the temporal band's shape: morlet | power_partition (nxr's bank: the band powers add to broadband)", unit: "-", choices: [morlet, power_partition, meyer]}
+  half_width: {default: 0.3333333333333333, meaning: "a meyer band's transition half-width (read for shape meyer; the node has no default)", unit: octaves}
   spatial_shape: {default: mexhat, meaning: "the spatial band's gain: mexhat | meyer (the scale IS its Weyl band: compact edges)", unit: "-", choices: [mexhat, meyer]}
   spatial_scale: {default: null, meaning: "the spatial band as a quantity: a tile diameter (20 mm), a wavelength (wavelength 40 mm), an eigenvalue (eigenvalue 1/m2) or a named scale; resolved to the grid's level by space_level_of_band; null: no spatial band (the kernel as it is)", unit: mm, chart: wavelength}
   transform: {default: auto, meaning: "the spatial band's route: auto (eigenmodes first, made when absent, said; chebyshev the announced fallback) | eigen | chebyshev | exact", unit: "-", choices: [auto, eigen, chebyshev, exact]}

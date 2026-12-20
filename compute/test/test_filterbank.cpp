@@ -187,8 +187,8 @@ int main() {
         EXPECT(throws([] { design(Family::Heat, Range::fromLmax(0)); }), "lmax <= 0 throws");
         EXPECT(throws([&] { DesignOptions o; o.scaleLimits = {2.0, 1.0}; design(Family::MexHat, Range::fromLmax(10), o); }), "scaleLimits not increasing throws");
         EXPECT(throws([&] { ChebyshevOperator bad(L, M, 0.1 * lam.maxCoeff(), 20); }), "Chebyshev lmax below the spectrum throws (it would diverge)");
-        EXPECT(throws([] { dyadic({1.0, 1.2}); }), "dyadic: overlapping transitions throw");
-        EXPECT(throws([] { dyadic({2.0, 1.0}); }), "dyadic: edges must ascend");
+        EXPECT(throws([] { dyadic({1.0, 1.2}, 1.0 / 3.0); }), "dyadic: overlapping transitions throw");
+        EXPECT(throws([] { dyadic({2.0, 1.0}, 1.0 / 3.0); }), "dyadic: edges must ascend");
     }
 
     std::cout << "=== Meyer's dyadic frame vs the Studio (wavelets/dyadicFrame.ts) ===\n";
@@ -202,7 +202,7 @@ int main() {
                 tok(g); std::vector<double> edges(ne); for (auto& e : edges) e = num(g);
                 tok(g); VectorXd xs(nx); for (int i = 0; i < nx; ++i) xs(i) = num(g);
                 MatrixXd want(nx, nm); for (int m = 0; m < nm; ++m) { tok(g); for (int i = 0; i < nx; ++i) want(i, m) = num(g); }
-                GraphFilterbank b = name == "weyl" ? weyl(1.8, 6) : name == "rank" ? rank(4) : dyadic(edges, hw);
+                GraphFilterbank b = name == "weyl" ? weyl(1.8, 6, 1.0 / 3.0) : name == "rank" ? rank(4, 1.0 / 3.0) : dyadic(edges, hw);
                 const double e = rel(gains(b, xs), want); worst = std::max(worst, e); ++frames;
                 const Bounds bd = framebounds(b, xs.cwiseMax(0.0));
                 EXPECT(e < 1e-13 && b.size() == nm && std::abs(bd.A - 1) < 1e-12 && std::abs(bd.B - 1) < 1e-12,
@@ -222,7 +222,7 @@ int main() {
         EXPECT(frames == 3 && worst < 1e-13, "3 Meyer frames, worst rel " + sci(worst));
     }
     {   // ONE member's band (the spatial band of a level): the same matrix as that member of the full analysis, by modes and by the series; the series' error is measurable
-        const GraphFilterbank wb = weyl(4 * M_PI * 3, 4);      // an area of 12 pi: edges 1, 2, 4, 8
+        const GraphFilterbank wb = weyl(4 * M_PI * 3, 4, 1.0 / 3.0);      // an area of 12 pi: edges 1, 2, 4, 8
         const VectorXd lmx = VectorXd::LinSpaced(5, 0.0, 12.0);
         Eigen::SparseMatrix<double> Is(n, n); Is.setIdentity();
         EigenTransform Tw = T;

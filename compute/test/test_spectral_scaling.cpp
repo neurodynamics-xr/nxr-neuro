@@ -55,7 +55,7 @@ int main() {
     enbw = nxr::spectral::welch::enbwPerBin(ws);
   }
   Scaling ws; ws.stored = Stored::Spectrum; ws.binEnbwHz = enbw;
-  nxr::spectral::timefilterbank::Design dsg(nxr::spectral::timefilterbank::Family::Meyer, 2.0, nxr::spectral::timefilterbank::Sides::Analytic); dsg.bands = {{20.0, 30.0}};
+  nxr::spectral::timefilterbank::Design dsg(nxr::spectral::timefilterbank::Family::Meyer, 2.0, nxr::spectral::timefilterbank::Sides::Analytic); dsg.bands = {{20.0, 30.0}}; dsg.halfWidth = 1.0 / 3.0;
   const nxr::spectral::timefilterbank::TimeFilterbank bank = nxr::spectral::timefilterbank::timeBank(dsg, static_cast<std::size_t>(n), fs);
   const Eigen::MatrixXcd z = nxr::spectral::wt(bank, Eigen::MatrixXd(x.transpose()))[0];
   Scaling an; an.stored = Stored::BandPower; an.bandWidthHz = nxr::spectral::timefilterbank::noiseBandwidth(bank, 0);

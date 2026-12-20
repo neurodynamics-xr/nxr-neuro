@@ -176,7 +176,7 @@ int main() {
     CHECK((mf::filterbank_gains(g, {lambda}).array() - 1).abs().maxCoeff() < 1e-15);
     CHECK((mf::filterbank_gains(j, {lambda, f}).array() - 1).abs().maxCoeff() < 1e-15);
     CHECK(tightness(t) < 1e-12 && tightness(g) < 1e-12);
-    CHECK(fb::dyadic({}).size() == 1);   // the graph filterbank itself
+    CHECK(fb::dyadic({}, 1.0 / 3.0).size() == 1);   // the graph filterbank itself (no edges: the half-width is stated, unused)
     const mf::Filterbank joint = mf::filterbank_on({surface(4 * M_PI), line("dyadic", 4)});
     const Eigen::MatrixXd all = mf::filterbank_gains(joint, {lambda, f}), two = mf::filterbank_gains(joint, {lambda, f}, std::vector<std::int64_t>{5, 0});
     CHECK(two.cols() == 2 && (two.col(0) - all.col(5)).cwiseAbs().maxCoeff() == 0 && (two.col(1) - all.col(0)).cwiseAbs().maxCoeff() == 0);

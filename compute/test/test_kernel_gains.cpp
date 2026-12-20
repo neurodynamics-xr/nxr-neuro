@@ -151,6 +151,10 @@ int main() {
     EXPECT(refuses([&] { ns::kernelGains(kernelSet("meyer_band", "log2", {{8.0, 12.0}}, {}), frequency, zero); }, "half_width"), "refusals: meyer_band without half_width");
     EXPECT(refuses([&] { ns::kernelGains(kernelSet("gaussian", "linear", {{8.0, 12.0}}, {{"fwhm", 1.0}}), frequency, zero); }, "centre"),
            "refusals: a span anchor for a family anchored at its centre");
+    EXPECT(refuses([&] { ns::kernelGains(kernelSet("cos2_partition", "log2", at(centres), {{"fwhm", 1.0}}), frequency, zero); }, "does not take the parameter fwhm"),
+           "refusals: a parameter its family does not take (a fwhm on a cos2_partition member), named");
+    EXPECT(refuses([&] { ns::kernelGains(kernelSet("meyer_band", "log2", {{8.0, 12.0}}, {{"half_width", 0.3}, {"halfwidth", 0.3}}), frequency, zero); }, "halfwidth"),
+           "refusals: a misnamed parameter beside a family's own, named");
     EXPECT(refuses([&] { ns::kernelGains(kernelSet("heat", "linear", at({2.0}), {}), frequency, zero); }, "heat"), "refusals: an unknown family, named");
     EXPECT(refuses([&] { ns::kernelGains(sel::set({}), frequency, zero); }, "no member"), "refusals: a set with no member");
   }

@@ -124,7 +124,8 @@ BankChoice choose_bank(const Json& p, double sfreq, int channels, const char* wh
   if (fam == tb::Family::Morlet && d.centres.empty()) d.centres = {p["freq"].get<double>()};
   d.cycles = p["cycles"].get<double>(); d.voices = p["voices"].get<int>(); d.anchor = p["anchor"].get<double>();
   if (p.contains("limits") && p["limits"].is_array() && p["limits"].size() == 2) d.limits = std::make_pair(p["limits"][0].get<double>(), p["limits"][1].get<double>());
-  d.halfWidth = p["half_width"].get<double>(); d.gamma = p["gamma"].get<double>(); d.timeBandwidth = p["time_bandwidth"].get<double>();
+  if (p["half_width"].is_number()) d.halfWidth = p["half_width"].get<double>();   // Meyer: no default (the design refuses it missing)
+  d.gamma = p["gamma"].get<double>(); d.timeBandwidth = p["time_bandwidth"].get<double>();
   BankChoice c;
   const std::size_t nfft = nxr::spectral::next_fast_len(static_cast<std::size_t>(std::ceil(sfreq / resolution)), true);
   try { c.bank = tb::timeBank(d, nfft, sfreq); } catch (const std::invalid_argument& e) { ng::refuse(std::string(who) + ": the filter bank: " + e.what()); }
@@ -197,7 +198,7 @@ ng::NodeSpec member_analytic_stored() {
                   {"voices", Json(4), "Itersine: members per octave", "voices/octave", {}, false},
                   {"anchor", Json(1.0), "Itersine: the anchor frequency", "Hz", {}, false},
                   {"limits", Json(), "Itersine, Meyer: the bank's frequency limits [lo, hi]", "Hz", {}, true},
-                  {"half_width", Json(1.0 / 3.0), "Meyer: the transition half-width", "octaves", {}, false},
+                  {"half_width", Json(), "Meyer: the transition half-width (no default; Meyer refuses it missing)", "octaves", {}, true},
                   {"gamma", Json(3.0), "Morse: gamma", "-", {}, false},
                   {"time_bandwidth", Json(60.0), "Morse: the time-bandwidth product", "-", {}, false},
                   {"resolution", Json(0.5), "the frequency resolution of the grid the bank is designed on", "Hz", {}, false},

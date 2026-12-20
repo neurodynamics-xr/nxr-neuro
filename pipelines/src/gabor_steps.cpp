@@ -103,6 +103,7 @@ struct GaborWidth {
   tb::Design design{tb::Family::Gabor, 1.0, tb::Sides::Analytic};
   double sigma = 0;
   std::int64_t D = 1, atom0 = 0, atoms = 0;
+  std::shared_ptr<const tb::BanksOnGrids> banks;   // the width's bank, designed once per block grid (made when the design is complete) and reused by every block
 };
 struct GaborState {
   std::vector<GaborWidth> widths;
@@ -126,6 +127,7 @@ GaborState gabor_state(const GaborRequest& q, double fs, double origin) {
     st.widths.back().design.atoms.push_back(q.grid.atoms[a]);
     ++st.widths.back().atoms;
   }
+  for (GaborWidth& w : st.widths) w.banks = std::make_shared<const tb::BanksOnGrids>(w.design, fs);
   st.overlap = gabor_overlap(q, fs);
   return st;
 }
@@ -270,7 +272,7 @@ void add_gabor_steps(std::vector<StepSpec>& r) {
       Eigen::MatrixXcd X;
       for (std::size_t k = 0; k < st.widths.size(); ++k) {
         const GaborWidth& w = st.widths[k];
-        const tb::TimeFilterbank bank = tb::timeBank(w.design, nfft, st.fs);
+        const tb::TimeFilterbank& bank = w.banks->on(nfft);                       // designed once for this grid, reused by every block
         if (X.size() == 0) X = tb::spectrum(bank, xs);                            // one spectrum of the block, every width read from it
         // this block's own frames of the width: frame j at sample j·D, j·D in [first, first + n)
         const std::int64_t j0 = (at.first + w.D - 1) / w.D, j1 = (at.first + at.n + w.D - 1) / w.D;

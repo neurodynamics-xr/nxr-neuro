@@ -37,6 +37,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 | `kernel` | `--kernel` | `none` | - |  | the inverse kernel's name, or none: found by `method` (the named kernel must also be of that method: --method) |
 | `band` | `--band` | `8-12 Hz` | Hz |  | the temporal band as a quantity (the frames and the time grid are resolved from it) |
 | `shape` | `--shape` | `morlet` | - |  | the temporal band's shape: morlet \| meyer |
+| `half_width` | `--half-width` | `0.3333333333333333` | octaves |  | a meyer band's transition half-width (read for shape meyer; the node has no default) |
 | `spatial_shape` | `--spatial-shape` | `mexhat` | - |  | the spatial level's gain: mexhat \| meyer |
 | `spatial_scales` | `--spatial-scales` | `["parts 4", "parts 8", "parts 16", "parts 32", "parts 64", "parts 128", "parts 256"]` | mm |  | the scale space: one hat each, as quantities (parts per hemisphere, a tile diameter in mm, a wavelength in mm or a named scale); must be the baseline's |
 | `reference_scale` | `--reference-scale` | `parts 64` | mm |  | the scale whose relative power the patches are cut from (one of spatial_scales) |
@@ -63,7 +64,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | phase | node | in | with | out |
 |---|---|---|---|---|
-| chunks over `recording` | [`spectral.analytic_frames`](../nodes.md) | x=recording, tiling=grid | band=$band, shape=$shape, frames_per_cycle=$frames_per_cycle, frames_per_tile=$frames_per_tile, origin=$origin | z_frames |
+| chunks over `recording` | [`spectral.analytic_frames`](../nodes.md) | x=recording, tiling=grid | band=$band, shape=$shape, half_width=$half_width, frames_per_cycle=$frames_per_cycle, frames_per_tile=$frames_per_tile, origin=$origin | z_frames |
 | chunks over `recording` | [`operators.apply_kernel`](../nodes.md) | x=z_frames, kernel=kernel, tiles=tiles, glued=glued | spatial_scales=$spatial_scales, transform=$transform, modes=$modes, order=$order, tolerance=$tolerance, spatial_shape=$spatial_shape | j, fused_operator |
 | chunks over `recording` | [`spectral.field_form`](../nodes.md) | x=j | form=power | p |
 | chunks over `recording` | [`selection.relative`](../nodes.md) | x=p, baseline=baseline |  | r |

@@ -110,8 +110,9 @@ int main() {
 
   // a time filterbank (Meyer, analytic) on a 64-sample grid, read from its bins
   const double fs = 100.0;
-  auto bank = std::make_shared<const sig::timefilterbank::TimeFilterbank>(
-      sig::timefilterbank::timeBank(sig::timefilterbank::Design(sig::timefilterbank::Family::Meyer, 1.0, sig::timefilterbank::Sides::Analytic), 64, fs));
+  sig::timefilterbank::Design meyerDesign(sig::timefilterbank::Family::Meyer, 1.0, sig::timefilterbank::Sides::Analytic);
+  meyerDesign.halfWidth = 1.0 / 3.0;
+  auto bank = std::make_shared<const sig::timefilterbank::TimeFilterbank>(sig::timefilterbank::timeBank(meyerDesign, 64, fs));
   const LinearOperator rfft64 = sig::fourier(space("time", 64), "frequency");
 
   // a Chebyshev polynomial of a mass pencil

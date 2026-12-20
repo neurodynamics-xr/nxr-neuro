@@ -37,7 +37,8 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 | `channels` | `--channels` | none | - |  | a stored cross-spectrum's name: the analytic signal is made on ITS channels only; null: every channel of the recording |
 | `bands` | `--bands` | none | - |  | the band SET by name (spans on the Frequency line, in Hz): the field has a member per band. Exactly one of band, bands |
 | `band` | `--band` | none | Hz |  | ONE band as a quantity ("8-16 Hz"): the field has no band member. Exactly one of band, bands |
-| `shape` | `--shape` | `morlet` | - | morlet, power_partition | the band filter: morlet (a Gaussian centred on the band, FWHM its width) \| power_partition (nxr's bank: band powers add to broadband) |
+| `shape` | `--shape` | `morlet` | - | morlet, power_partition, meyer | the band filter: morlet (a Gaussian centred on the band, FWHM its width) \| power_partition (nxr's bank: band powers add to broadband) |
+| `half_width` | `--half-width` | `0.3333333333333333` | octaves |  | a meyer band's transition half-width (read for shape meyer; the node has no default) |
 | `overlap` | `--overlap` | `8.0` | s |  | domain time: the context read on each side of a chunk for the filter (its circular edge effect lies inside it) |
 
 ## The chain of nodes
@@ -45,11 +46,11 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 | phase | node | in | with | out |
 |---|---|---|---|---|
 | before | [`operators.projector`](../nodes.md) | channels=recording_channels |  | projector |
-| chunks over `recording` | [`spectral.analytic_stored`](../nodes.md) | x=recording, spectra=spectra, bands=bands, channels_of=channels_of, projector=projector | shape=$shape | z |
-| chunks over `recording` | [`spectral.analytic_stored`](../nodes.md) | x=recording, spectra=spectra, channels_of=channels_of, projector=projector | band=$band, shape=$shape | z |
+| chunks over `recording` | [`spectral.analytic_stored`](../nodes.md) | x=recording, spectra=spectra, bands=bands, channels_of=channels_of, projector=projector | shape=$shape, half_width=$half_width | z |
+| chunks over `recording` | [`spectral.analytic_stored`](../nodes.md) | x=recording, spectra=spectra, channels_of=channels_of, projector=projector | band=$band, shape=$shape, half_width=$half_width | z |
 | chunks over `recording` | [`operators.project`](../nodes.md) | x=recording, projector=projector |  | projected |
-| chunks over `recording` | [`spectral.analytic`](../nodes.md) | x=projected, bands=bands, channels_of=channels_of | shape=$shape, overlap_seconds=$overlap | z |
-| chunks over `recording` | [`spectral.analytic`](../nodes.md) | x=projected, channels_of=channels_of | band=$band, shape=$shape, overlap_seconds=$overlap | z |
+| chunks over `recording` | [`spectral.analytic`](../nodes.md) | x=projected, bands=bands, channels_of=channels_of | shape=$shape, half_width=$half_width, overlap_seconds=$overlap | z |
+| chunks over `recording` | [`spectral.analytic`](../nodes.md) | x=projected, channels_of=channels_of | band=$band, shape=$shape, half_width=$half_width, overlap_seconds=$overlap | z |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
 

@@ -177,6 +177,18 @@ std::vector<double> windowEdges(std::size_t nfft, double fs, const std::optional
     return edges;
 }
 
+const TimeFilterbank& BanksOnGrids::on(std::size_t nfft) const {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    auto it = banks_.find(nfft);
+    if (it == banks_.end()) it = banks_.emplace(nfft, std::make_unique<const TimeFilterbank>(timeBank(design_, nfft, fs_))).first;
+    return *it->second;
+}
+
+std::size_t BanksOnGrids::designed() const {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    return banks_.size();
+}
+
 TimeFilterbank timeBank(const Design& d, std::size_t nfft, double fs) {
     if (nfft < 2 || !(fs > 0)) throw std::invalid_argument("timebank::design: nfft >= 2 and fs > 0");
     if (!(d.gain > 0) || !std::isfinite(d.gain)) throw std::invalid_argument("timebank::design: the gain is the peak in-band response, a positive number");
@@ -236,17 +248,18 @@ TimeFilterbank timeBank(const Design& d, std::size_t nfft, double fs) {
         break;
     }
     case Family::Meyer: {
+        if (!d.halfWidth || !(*d.halfWidth > 0)) throw std::invalid_argument("timebank::design: a Meyer design states its transition half-width (octaves, a positive number)");
         if (!d.bands.empty()) {   // the Signal chain's single bands (the Studio's meyerBand), not the frame: one member a band, not tight
             for (const auto& [lo, hi] : d.bands) {
                 if (!(lo >= 0 && hi > lo)) throw std::invalid_argument("timebank::design: a Meyer band is [lo, hi] Hz, 0 <= lo < hi");
-                const double hw = d.halfWidth;
+                const double hw = *d.halfWidth;
                 add(Role::Band, std::sqrt(std::max(lo, 1e-12) * hi), lo, hi, [sc, lo, hi, hw](double af) { return sc * shapes::meyerBand(af, lo, hi, hw); });
             }
             b.total = kNaN;
             break;
         }
         const std::vector<double> edges = d.oneFilter ? std::vector<double>{} : d.edges.empty() ? windowEdges(nfft, fs, d.limits) : d.edges;
-        const fb::GraphFilterbank dy = fb::dyadic(edges, d.halfWidth);
+        const fb::GraphFilterbank dy = fb::dyadic(edges, *d.halfWidth);
         for (const auto& m : dy.members) {
             const gt::Gain g = m.gain;
             auto onAbs = [g, sc](double af) { return sc * g(af); };

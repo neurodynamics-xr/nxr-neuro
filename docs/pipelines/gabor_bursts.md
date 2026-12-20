@@ -40,6 +40,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 | `min_cycles` | `--min-cycles` | `2.0` | cycles |  | a burst holds at least this many cycles at half maximum (the reference detector's mincyc 2) |
 | `min_r2` | `--min-r2` | `0.7` | - |  | a burst is an atom whose R² against the band's signal in its half-maximum window is at least this (the reference detector's 0.7) |
 | `r2_shape` | `--r2-shape` | `morlet_ladder` | - | morlet_ladder, meyer, morlet | the band's signal R² is measured against: morlet_ladder (the reference detector's: the squared gains of a Morlet ladder's members in the band) \| meyer (flat in the band, compact edges) \| morlet |
+| `half_width` | `--half-width` | `0.3333333333333333` | octaves |  | a meyer band's transition half-width (read for r2_shape meyer; the node has no default) |
 | `ladder_min` | `--ladder-min` | `1.0` | Hz |  | r2_shape morlet_ladder: the ladder's lowest centre (the reference detector's 1 Hz) |
 | `ladder_max` | `--ladder-max` | `64.0` | Hz |  | r2_shape morlet_ladder: the ladder's highest centre (the reference detector's 64 Hz) |
 | `ladder_voices` | `--ladder-voices` | `8` | voices/octave |  | r2_shape morlet_ladder: the ladder's members an octave (the reference detector's 8) |
@@ -55,7 +56,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 |---|---|---|---|---|
 | chunks over `recording` | [`spectral.gabor`](../nodes.md) | x=recording, exclude=bad | band=$band, sigma_min=$sigma_min, sigma_max=$sigma_max, per_octave=$per_octave, min_f_sigma=$min_f_sigma, tolerance=$tolerance, decimation=$decimation, bad_segments=$bad_segments | magnitude |
 | chunks over `recording` | [`selection.collect`](../nodes.md) | x=recording |  | series |
-| chunks over `recording` | [`spectral.band_filter`](../nodes.md) | x=recording | band=$band, shape=$r2_shape, ladder_min=$ladder_min, ladder_max=$ladder_max, voices=$ladder_voices | band_signal |
+| chunks over `recording` | [`spectral.band_filter`](../nodes.md) | x=recording | band=$band, shape=$r2_shape, half_width=$half_width, ladder_min=$ladder_min, ladder_max=$ladder_max, voices=$ladder_voices | band_signal |
 | chunks over `recording` | [`selection.collect`](../nodes.md) | x=band_signal |  | band_series |
 | after | [`statistics.summarize`](../nodes.md) | x=magnitude | summaries=["median", "mad"], combine=each | baseline |
 | after | [`selection.events.peaks`](../nodes.md) | x=magnitude, baseline=baseline | k=$k, edge=$edge | candidates |

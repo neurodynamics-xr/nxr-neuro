@@ -13,7 +13,7 @@ function r = graphBank(family, opts)
 %     lp_factor      lmin = lmax / lp_factor when lmin is unknown (default 20).
 %     fine_limit     "basis" (default; the finest scale tiles the whole spectrum) or "usable" (every member responds fully).
 %     scale_limits   [t_min t_max] overrides the policy above.      edges   meyer: ascending edges in lambda.
-%     area, levels   weyl (area in the units of 1/lambda) and rank.  half_width   the transition half-width in octaves (default 1/3).
+%     area, levels   weyl (area in the units of 1/lambda) and rank.  half_width   the transition half-width in octaves (no default: meyer, weyl and rank state it).
 %
 %   Output r (struct): gains [members x K] at eigenvalues ([] without them), roles (cell: "member", "scaling", "wavelet", "top"), scales (NaN where the family has none),
 %   centre_wavenumbers (NaN for a bank with no range: meyer, weyl, rank), frame_bounds [A B] (of sum g^2 on the eigenvalues, else on the bank's own range; NaN for a bank with neither: meyer, weyl, rank).
@@ -30,7 +30,7 @@ function r = graphBank(family, opts)
         opts.edges = []
         opts.area = []
         opts.levels = []
-        opts.half_width (1,1) double = 1/3
+        opts.half_width = []
     end
     bank = nxr.impl.given('family', family, 'lmax', opts.lmax, 'lmin', opts.lmin, 'num_filters', opts.num_filters, 'voices', opts.voices, 'lp_factor', opts.lp_factor, ...
                           'fine_limit', opts.fine_limit, 'scale_limits', opts.scale_limits, 'edges', opts.edges, 'area', opts.area, 'levels', opts.levels, 'half_width', opts.half_width);

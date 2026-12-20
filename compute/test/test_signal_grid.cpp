@@ -106,6 +106,7 @@ int main() {
         for (std::size_t i = 1; ok && i + 1 < k.size(); ++i) ok = k[i] == "band";
         EXPECT(ok, "kinds (itersine, analytic): lowpass, then bands, then highpass: " + std::to_string(k.size()) + " members");
         Design m(Family::Meyer, 1.0, Sides::Analytic);
+        m.halfWidth = 1.0 / 3.0;
         const auto km = kinds(timeBank(m, 1024, 128.0));
         EXPECT(km.front() == "lowpass" && km.back() == "highpass", "kinds (Meyer): the scaling member is a low-pass, the top member a high-pass");
         Design two(Family::Itersine, 1.0, Sides::TwoSided); two.voices = 2;

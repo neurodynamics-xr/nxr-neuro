@@ -64,7 +64,7 @@ int main() {
     X(v, 2) = std::polar(1.0, 60 * x);
   }
   const Eigen::MatrixXcd c = gt::gft(t, X);
-  const fb::GraphFilterbank meyer = fb::weyl(total_area, 6);
+  const fb::GraphFilterbank meyer = fb::weyl(total_area, 6, 1.0 / 3.0);
   fb::Range rg; rg.lmax = t.lambda.maxCoeff(); rg.lmin = t.lambda(1);
   fb::DesignOptions o; o.numFilters = 5;
   const fb::GraphFilterbank mexhat = fb::design(fb::Family::MexHat, rg, o);

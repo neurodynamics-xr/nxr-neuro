@@ -61,18 +61,17 @@ int main() {
   for (Eigen::Index c = 0; c < channels; ++c)
     for (Eigen::Index s = 0; s < n; ++s) x(c, s) = std::sin(2 * M_PI * 10.0 * s / fs + c) + 0.5 * nd(rng);
   nxr::spectral::timefilterbank::Design meyer(nxr::spectral::timefilterbank::Family::Meyer, 2.0, nxr::spectral::timefilterbank::Sides::Analytic);
-  meyer.bands = {{8.0, 12.0}};                                   // the Signal chain's alpha band (the Studio's meyerBand), one member
+  meyer.bands = {{8.0, 12.0}};
+  meyer.halfWidth = 1.0 / 3.0;                                   // the Signal chain's alpha band (the Studio's meyerBand), one member
   auto bandOf = [](const nxr::spectral::timefilterbank::TimeFilterbank& b) {
     for (int m = 0; m < b.size(); ++m) if (std::abs(b.members[static_cast<std::size_t>(m)].lo - 8.0) < 1e-9 && std::abs(b.members[static_cast<std::size_t>(m)].hi - 12.0) < 1e-9) return m;
     return -1;
   };
   namespace tb = nxr::spectral::timefilterbank;
-  std::map<std::size_t, tb::TimeFilterbank> banks;                 // one bank per block width, designed once
+  const tb::BanksOnGrids meyerBanks(meyer, fs);                    // the shared bank design: one bank per block grid, designed once
   auto bankFor = [&](const tb::Design& design, Eigen::Index width) -> const tb::TimeFilterbank& {
-    const std::size_t grid = tb::gridLength(static_cast<std::size_t>(width), tb::Padding::FastLen);
-    auto it = banks.find(grid);
-    if (it == banks.end()) it = banks.emplace(grid, tb::timeBank(design, grid, fs)).first;
-    return it->second;
+    if (design.family != meyer.family) throw std::logic_error("the test reads the Meyer design's banks only");
+    return meyerBanks.on(tb::gridLength(static_cast<std::size_t>(width), tb::Padding::FastLen));
   };
   const tb::TimeFilterbank& wholeBank = bankFor(meyer, n);
   const auto whole = nxr::spectral::wtBlock(wholeBank, x, 0, static_cast<std::size_t>(n));
@@ -115,6 +114,18 @@ int main() {
   }
   EXPECT([&] { try { nxr::spectral::wtBlock(bankFor(meyer, 100), x.leftCols(100), 50, 60); } catch (const std::invalid_argument&) { return true; } return false; }(), "own columns outside the block refused");
 
+  {  // the shared bank design: a grid's bank is designed once and reused (the same object), and transforms exactly as the bank designed afresh
+    const std::size_t before = meyerBanks.designed();
+    const tb::TimeFilterbank& first = bankFor(meyer, n);
+    EXPECT(&first == &wholeBank && meyerBanks.designed() == before, "a grid asked for again: the bank designed once is reused, not designed again (" << meyerBanks.designed() << " grids designed)");
+    const tb::BanksOnGrids bandBanks(nxr::spectral::bandAnalyticDesign({{8.0, 12.0}, {13.0, 30.0}}, tb::Family::Morlet, std::nullopt), fs);
+    const Eigen::MatrixXd block = x.leftCols(4096).transpose();      // [samples x channels]
+    const tb::Coefficients once = nxr::spectral::wt(bandBanks.on(4096), block), again = nxr::spectral::wt(bandBanks.on(4096), block);
+    const tb::Coefficients afresh = nxr::spectral::bandAnalytic(block, fs, {{8.0, 12.0}, {13.0, 30.0}}, tb::Family::Morlet, std::nullopt);
+    bool same = once.size() == afresh.size() && again.size() == afresh.size();
+    for (std::size_t b = 0; same && b < afresh.size(); ++b) same = (once[b].array() == afresh[b].array()).all() && (again[b].array() == afresh[b].array()).all();
+    EXPECT(same && bandBanks.designed() == 1, "the band analytic signal through the bank designed once == the bank designed for each block, bit for bit");
+  }
   {  // a bank designed for another block width is refused, the message naming both lengths
     std::string message;
     try { nxr::spectral::wtBlock(wholeBank, x.leftCols(4096), 0, 4096); } catch (const std::invalid_argument& e) { message = e.what(); }
