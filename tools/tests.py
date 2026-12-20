@@ -121,6 +121,24 @@ def untargeted(ts: list[dict]) -> list[str]:
     return [t["name"] for t in ts if not (t.get("command") or []) and t["name"] not in ninja_targets()]
 
 
+def failure_report(lines: list[str], context: int = 3, tail: int = 20) -> str:
+    """what a failed build shows: every `FAILED:` and `error:` line with `context` lines after it (the compiler's source excerpt and notes), then the last `tail` lines;
+    the first error is never cut off by the warnings that follow it"""
+    keep: set[int] = set()
+    for i, line in enumerate(lines):
+        if line.startswith("FAILED:") or re.search(r"\berror\b[:\s]", line):
+            keep.update(range(i, min(i + 1 + context, len(lines))))
+    keep.update(range(max(0, len(lines) - tail), len(lines)))
+    out: list[str] = []
+    prev = -2
+    for i in sorted(keep):
+        if i != prev + 1:
+            out.append("...")
+        out.append(lines[i])
+        prev = i
+    return "\n".join(out)
+
+
 def targets_for(ts: list[dict]) -> list[str]:
     """the build targets of the given ctest tests: each test's executable, and the command line for a test that calls it; a test with no command
     (its executable not built, and not in the registration) by the build target of its name, when the build declares one"""
@@ -180,7 +198,7 @@ def build(regex: str | None, suite: bool) -> list[str]:
             cmd = ["cmake", "--build", str(BUILD), "--target", *tg]
         r = sh(cmd)
         if r.returncode != 0:
-            sys.exit("the build failed:\n" + "\n".join(r.stdout.splitlines()[-20:] + r.stderr.splitlines()[-20:]))
+            sys.exit("the build failed:\n" + failure_report(r.stdout.splitlines() + r.stderr.splitlines()))
         forget_plan()
         left = out_of_date(regex, suite)
         if not left:
