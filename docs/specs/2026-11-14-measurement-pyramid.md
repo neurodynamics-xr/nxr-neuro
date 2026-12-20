@@ -55,7 +55,7 @@ and the Studio read.
    cycle: level −25 ≈ 2.57 ms for alpha), so every frame has a dyadic parent; `frametiling compute` takes `--frame-level` (or derives it from the band
    and `--frames-per-cycle`, snapped), and the cores and spatial-events steps run on it. This replaces PR #144's per-band tiling.
 4. **The band filter.** nxr filters per band by one FFT over the whole record; nxr-neuro streams one chunk at a time (method rule 6). The port uses
-   nxr-neuro's chunked analytic step (halo, Morlet default) with a stated tolerance against nxr's whole-record filter in the parity test, and nxr's
+   nxr-neuro's chunked analytic step (overlap, Morlet default) with a stated tolerance against nxr's whole-record filter in the parity test, and nxr's
    power-partition bank as the named option `shape: power_partition` so the band powers still add to broadband when that is wanted.
 5. **Variants in the key.** The measurement key has no method or level beyond `within`. Band and spatial band go in `within` (above); a method
    variant is a different measure name or recipe (`computed_by`), as nxr does. Recommended: no schema change.

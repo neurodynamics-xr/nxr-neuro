@@ -295,8 +295,8 @@ Checked check(const Expression& g, const Types& inputs, const Json& params, cons
       c.values[name] = ot;
       made_by[name] = where;
     }
-    if (spec.kind != Kind::chunk && spec.kind != Kind::accumulate && n.planned.halo != 0) fail("only a chunk node or an accumulate node has a halo");   // an accumulate node's is to the right only (a segment family's n - 1)
-    if (n.planned.halo < 0) fail("a negative halo");
+    if (spec.kind != Kind::chunk && spec.kind != Kind::accumulate && n.planned.overlap != 0) fail("only a chunk node or an accumulate node has an overlap");   // an accumulate node's is to the right only (a segment family's n - 1)
+    if (n.planned.overlap < 0) fail("a negative overlap");
     if (n.planned.align < 0) fail("a negative span grid");
     c.align = std::max(c.align, n.planned.align);
     c.nodes.push_back(std::move(n));
@@ -324,25 +324,25 @@ Checked check(const Expression& g, const Types& inputs, const Json& params, cons
     }
   }
 
-  // 6. THE HALO, composed backwards over the chunk nodes
+  // 6. THE OVERLAP, composed backwards over the chunk nodes
   std::map<std::string, std::vector<std::size_t>> readers;   // value -> the loop positions of the chunk nodes reading it
   for (std::size_t li = 0; li < c.loop.size(); ++li)
-    for (const auto& [_, name] : c.nodes[c.loop[li]].in) if (c.nodes[c.loop[li]].spec->kind == Kind::chunk || c.nodes[c.loop[li]].planned.halo > 0) readers[name].push_back(li);
+    for (const auto& [_, name] : c.nodes[c.loop[li]].in) if (c.nodes[c.loop[li]].spec->kind == Kind::chunk || c.nodes[c.loop[li]].planned.overlap > 0) readers[name].push_back(li);
   for (std::size_t li = c.loop.size(); li-- > 0;) {
     CheckedNode& n = c.nodes[c.loop[li]];
     std::int64_t keep = 0;
     for (const auto& [_, name] : n.out)
-      for (const std::size_t r : readers[name]) keep = std::max(keep, c.nodes[c.loop[r]].planned.halo + c.nodes[c.loop[r]].keep);
+      for (const std::size_t r : readers[name]) keep = std::max(keep, c.nodes[c.loop[r]].planned.overlap + c.nodes[c.loop[r]].keep);
     n.keep = keep;
   }
   for (const std::size_t i : c.loop) {
     const CheckedNode& n = c.nodes[i];
     bool reads_input = false;
     for (const auto& [_, name] : n.in) reads_input = reads_input || (std::find(g.inputs.begin(), g.inputs.end(), name) != g.inputs.end() && c.values.at(name).streamed());
-    if (reads_input) c.halo = std::max(c.halo, n.planned.halo + n.keep);
+    if (reads_input) c.overlap = std::max(c.overlap, n.planned.overlap + n.keep);
   }
-  // where the pointwise tail starts: after the last chunk node that needs a halo
-  for (std::size_t li = 0; li < c.loop.size(); ++li) if (c.nodes[c.loop[li]].planned.halo > 0) c.tail = li + 1;   // a chunk node's, or an accumulate node's right halo: they read the block with its halo
+  // where the pointwise tail starts: after the last chunk node that needs an overlap
+  for (std::size_t li = 0; li < c.loop.size(); ++li) if (c.nodes[c.loop[li]].planned.overlap > 0) c.tail = li + 1;   // a chunk node's, or an accumulate node's right overlap: they read the block with its overlap
   // and after the last node that reads or makes a value of the block (a change of basis): those run on the whole block, never on sub-blocks of samples
   for (std::size_t li = 0; li < c.loop.size(); ++li) {
     const CheckedNode& n = c.nodes[c.loop[li]];
@@ -357,7 +357,7 @@ Checked check(const Expression& g, const Types& inputs, const Json& params, cons
     for (std::size_t li = *c.retime + 1; li < c.loop.size(); ++li)
       for (const auto& [_, name] : c.nodes[c.loop[li]].out)
         if (c.values.at(name).per_block()) refuse(c.nodes[c.loop[li]].label + ": makes a value once per block after the retiming node; the nodes after it are pointwise on its frames");
-    if (c.tail > *c.retime + 1) refuse(c.nodes[c.loop[c.tail - 1]].label + ": a node after the retiming node (" + c.nodes[c.loop[*c.retime]].label + ") needs a halo; the nodes after it are pointwise on its frames");
+    if (c.tail > *c.retime + 1) refuse(c.nodes[c.loop[c.tail - 1]].label + ": a node after the retiming node (" + c.nodes[c.loop[*c.retime]].label + ") needs an overlap; the nodes after it are pointwise on its frames");
     for (std::size_t li = *c.retime + 1; li < c.loop.size(); ++li)
       for (const auto& [port, name] : c.nodes[c.loop[li]].in)
         if (c.values.at(name).axis == Axis::samples) refuse(c.nodes[c.loop[li]].label + ": port '" + port + "' reads the stream of samples '" + name + "' after the retiming node; it runs on frames");
@@ -382,10 +382,10 @@ std::string Checked::text() const {
     o << "  out";
     for (const auto& [p, v] : n.out) o << " " << p << "=" << v << "(" << to_string(values.at(v).value) << "," << to_string(values.at(v).axis) << ")";
     if (!n.params.empty()) o << "  with " << n.params.dump();
-    if (n.section == Section::chunks) o << "  halo " << n.planned.halo << " keep " << n.keep;
+    if (n.section == Section::chunks) o << "  overlap " << n.planned.overlap << " keep " << n.keep;
     o << "\n";
   }
-  o << "  loop halo " << halo << " samples each side\n  outputs";
+  o << "  loop overlap " << overlap << " samples each side\n  outputs";
   for (const auto& v : outputs) o << " " << v;
   o << "\n";
   return o.str();

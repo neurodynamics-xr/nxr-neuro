@@ -174,7 +174,7 @@ The data's chain uses the same node and the same fusion (kernel · form · spati
 The recording input of a draw is declared `read: shape` in the definition (`recording: {field: recording, each: true, where: …, read: shape}`).
 The runner then asks the chunk service for the recording's SHAPE only (`nxr::io::ChunkSource` in `Reading::shape`): its channels, rate, span
 and chunk grid, and each chunk's good-sample mask; no sample is read (the array's header gives the shape). The blocks handed to the graph have
-zero rows and the chunk's width and halo. Only a node that declares it reads no sample of its streamed input (`StepSpec::reads_shape_only`:
+zero rows and the chunk's width and overlap. Only a node that declares it reads no sample of its streamed input (`StepSpec::reads_shape_only`:
 `synthesis.lagfree`) may take such a value; any other is refused at plan with the reason. The draw's values are a function of the sample index
 (the counter-based generator), so the result is the same as before.
 

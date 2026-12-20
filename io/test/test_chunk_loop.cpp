@@ -1,6 +1,6 @@
 // The chunk service (chunk_loop.h) on a synthetic recording [3 x 75000] float32 stored in 2^15-sample chunks (and the same samples in 700-sample chunks):
 // the span rules (chunk 0 by default; "k", "a-b", "all"; [start, stop) s; the refusals), each chunk read WHOLE and only once, the rows asked for in their order,
-// the values exact, the bad-sample mask, the loop's result the same whatever the chunk width; the HALO (read from the neighbouring chunks, clipped at the
+// the values exact, the bad-sample mask, the loop's result the same whatever the chunk width; the OVERLAP (read from the neighbouring chunks, clipped at the
 // recording's ends); the JOB: progress after each chunk, a cancel stops it (code::cancelled), two jobs on one queue never overlap; the producer record.
 #include <unistd.h>
 
@@ -89,17 +89,17 @@ int main() {
   CHECK(sum_big == sum_small && r7.bad_samples == 500 && r7.samples == 30000 && r7.visited.size() == 44);
   // WHOLE chunks: two chunks touched, two read (each once), the span's part handed over
   CHECK_EQ(src.reads(), std::int64_t(4));                                          // two loops above, two chunks each
-  // THE HALO: 500 samples each side of [10 s, 40 s), read from the same chunks; at the recording's start it is clipped
-  const Span h = with_halo(sec, 500, 500, T, W);
+  // THE OVERLAP: 500 samples each side of [10 s, 40 s), read from the same chunks; at the recording's start it is clipped
+  const Span h = with_overlap(sec, 500, 500, T, W);
   std::int64_t hfirst = -1, hlast = -1;
   chunk_loop(src, h, [&](const Chunk& c) { if (hfirst < 0) hfirst = c.first; hlast = c.first + c.n; });
   CHECK(hfirst == 9500 && hlast == 40500 && h.before == 500 && h.after == 500);
-  const Span h0 = with_halo(d, 1000, 1000, T, W);
-  CHECK(h0.before == 0 && h0.after == 1000 && h0.first_chunk == 0 && h0.last_chunk == 1);  // chunk 0's halo reaches into chunk 1
-  const Span hend = with_halo(k2, 0, 5000, T, W);
+  const Span h0 = with_overlap(d, 1000, 1000, T, W);
+  CHECK(h0.before == 0 && h0.after == 1000 && h0.first_chunk == 0 && h0.last_chunk == 1);  // chunk 0's overlap reaches into chunk 1
+  const Span hend = with_overlap(k2, 0, 5000, T, W);
   CHECK(hend.after == 0);                                                          // the recording ends
   const Json rec = span_record(h, sfreq, t0);
-  CHECK(rec["chunks"] == "[10, 40) s" && rec["chunks_read"][0] == 0 && rec["chunks_read"][1] == 1 && rec["halo_samples"][0] == 500);
+  CHECK(rec["chunks"] == "[10, 40) s" && rec["chunks_read"][0] == 0 && rec["chunks_read"][1] == 1 && rec["overlap_samples"][0] == 500);
   // THE JOB: progress after each chunk, the last "done"
   std::vector<ChunkJob> seen;
   ChunkLoopOptions po;
@@ -133,13 +133,13 @@ int main() {
   const bool apart = spans[0].second <= spans[1].first || spans[1].second <= spans[0].first;
   std::printf("  queue: job A [%.3f, %.3f] s, job B [%.3f, %.3f] s\n", spans[0].first, spans[0].second, spans[1].first, spans[1].second);
   CHECK(apart);
-  // THE HALOED WALK: each chunk of the span with its halo from the neighbouring chunks, clipped at the recording's ends; a halo wider than a chunk; a span
+  // THE OVERLAPPED WALK: each chunk of the span with its overlap from the neighbouring chunks, clipped at the recording's ends; an overlap wider than a chunk; a span
   // cut mid-chunk; every chunk still read once
-  for (const auto& [sp, H, w, what] : {std::tuple<Span, std::int64_t, std::int64_t, const char*>{all, 300, 700, "all, halo 300, 700-sample chunks"},
-                                       {sec, 1500, 700, "[10, 40) s, halo 1500 (> a chunk)"}, {sec, 0, 700, "[10, 40) s, no halo"}, {all, 2000, W, "all, halo 2000, 2^15 chunks"}}) {
+  for (const auto& [sp, H, w, what] : {std::tuple<Span, std::int64_t, std::int64_t, const char*>{all, 300, 700, "all, overlap 300, 700-sample chunks"},
+                                       {sec, 1500, 700, "[10, 40) s, overlap 1500 (> a chunk)"}, {sec, 0, 700, "[10, 40) s, no overlap"}, {all, 2000, W, "all, overlap 2000, 2^15 chunks"}}) {
     const ChunkSource hsrc(rootstore, w == W ? "big" : "small", w, sfreq, t0, {2, 0});
     std::int64_t bad = 0, next_own = sp.s0, blocks = 0;
-    const ChunkRun hr = haloed_loop(hsrc, sp, H, [&](const HaloedChunk& h) {
+    const ChunkRun hr = overlapped_loop(hsrc, sp, H, [&](const OverlappedChunk& h) {
       ++blocks;
       if (h.first != next_own) ++bad;
       next_own = h.first + h.n;
@@ -151,7 +151,7 @@ int main() {
       }
     });
     std::set<std::int64_t> seen(hr.visited.begin(), hr.visited.end());
-    std::printf("  haloed: %s: %lld blocks, %lld chunks read\n", what, static_cast<long long>(blocks), static_cast<long long>(hr.visited.size()));
+    std::printf("  overlapped: %s: %lld blocks, %lld chunks read\n", what, static_cast<long long>(blocks), static_cast<long long>(hr.visited.size()));
     CHECK(bad == 0 && next_own == sp.s1 && seen.size() == hr.visited.size() && hsrc.reads() == static_cast<std::int64_t>(hr.visited.size()));
   }
   fs::remove_all(root);

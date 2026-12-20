@@ -6,7 +6,7 @@
 // subject, no database, never `io` (the layering guard). The runner (pipelines/) finds and stores; the executor here computes.
 //
 //   PortType  what a port carries, known BEFORE any data: the arrows are checked on these (`check`, expression.h).
-//   Block     a value INSIDE the loop: a block's columns with the halo still round them; float32, row-major.
+//   Block     a value INSIDE the loop: a block's columns with the overlap still round them; float32, row-major.
 //   Array     a value OUTSIDE the loop: float64 [rows x cols x comps].
 //   Place     where a block's own columns lie on the time axis, and which of them are good.
 //
@@ -40,7 +40,7 @@ enum class PortClass {
 /** what a field's columns are: samples (streamed, inside the loop), frames (a retimed stream), or none (an array outside the loop) */
 /** where a value lies in a run: none, an array (outside the loop); samples, a stream of the recording's samples; frames, a stream of frames (after a retiming
  *  node); members. A value a chunk node makes ONCE PER BLOCK (a chunk's spectrum) has axis none and a domain whose last factor is a line the node MADE
- *  (`PortType::per_block()`): no halo, never cut into sub-blocks; a node after it reads it whole, and an accumulate node reduces it across blocks. */
+ *  (`PortType::per_block()`): no overlap, never cut into sub-blocks; a node after it reads it whole, and an accumulate node reduces it across blocks. */
 enum class Axis { none, samples, frames, members };
 
 const char* to_string(ValueType v);
@@ -249,7 +249,7 @@ bool unify(const Domain& pattern, const Domain& actual, Bindings& b, std::string
 ManifoldRef instantiate(const ManifoldRef& pattern, const Bindings& b, const std::map<std::string, std::string>& ports = {});
 Domain instantiate(const Domain& pattern, const Bindings& b, const std::map<std::string, std::string>& ports = {});
 
-/** A VALUE INSIDE THE LOOP: a block's columns, the halo still round them. Row-major [rows x width], float32; a complex value carries its imaginary part.
+/** A VALUE INSIDE THE LOOP: a block's columns, the overlap still round them. Row-major [rows x width], float32; a complex value carries its imaginary part.
  *  The own columns are [left, width - right). Rows are the value's elements, a vector's components consecutive. */
 struct Block {
   std::int64_t rows = 0, width = 0, left = 0, right = 0;
@@ -290,8 +290,8 @@ struct Array {
 using Blocks = std::map<std::string, Block>;
 using Arrays = std::map<std::string, Array>;
 /** where a block's own columns lie: the first sample (or frame), the count, and which are good (outside the bad samples; null: every one).
- *  For an ACCUMULATE node that declared a halo (a segment family's n - 1 samples to the right), the rest of the caller's span: `origin` the span's first sample (the segment grid is anchored there),
- *  `end` its end (exclusive; a segment never reaches past it: the halo columns beyond are not the node's to read), `good_after` the flags of the right halo's columns (null or empty: every one). */
+ *  For an ACCUMULATE node that declared an overlap (a segment family's n - 1 samples to the right), the rest of the caller's span: `origin` the span's first sample (the segment grid is anchored there),
+ *  `end` its end (exclusive; a segment never reaches past it: the overlap columns beyond are not the node's to read), `good_after` the flags of the right overlap's columns (null or empty: every one). */
 struct Place {
   std::int64_t first = 0, n = 0;
   const std::vector<std::uint8_t>* good = nullptr;

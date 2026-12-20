@@ -446,12 +446,12 @@ Json compiled_json(const Checked& c) {
     r.in = n.in; r.out = n.out;
     Json row{{"label", n.label}, {"section", to_string(n.section)}, {"node", n.spec->name}, {"kind", to_string(n.spec->kind)}, {"time", to_string(n.spec->traits.time)},
              {"parameters", n.params}, {"in", n.in}, {"out", n.out}};
-    if (n.section == Section::chunks) { row["halo"] = n.planned.halo; row["keep"] = n.keep; }
+    if (n.section == Section::chunks) { row["overlap"] = n.planned.overlap; row["keep"] = n.keep; }
     r.row = std::move(row);
     rows.push_back(std::move(r));
   }
   Json j = assemble(c.name, c.parameters, c.inputs, c.outputs, c.values, rows);
-  j["halo"] = c.halo;
+  j["overlap"] = c.overlap;
   j["align"] = c.align;
   j["retime"] = c.retime ? Json(c.nodes[c.loop[*c.retime]].label) : Json();
   return j;
@@ -488,7 +488,7 @@ Json compiled_json(const Expression& g, const TypedExpression& typed, const Json
   add(g.chunks, Section::chunks);
   add(g.after, Section::after);
   Json j = assemble(g.name, resolved, g.inputs, g.outputs, typed.values, rows);
-  j["halo"] = nullptr;
+  j["overlap"] = nullptr;
   j["align"] = nullptr;
   j["retime"] = nullptr;
   return j;

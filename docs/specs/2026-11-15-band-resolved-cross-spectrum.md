@@ -15,7 +15,7 @@ Size: alpha 8–12 Hz at the default 4 s segment (0.25 Hz bins) is 17 bins; 268 
 
 ## The graph (the same as today; one stage changes its partition)
 
-    sensors block (chunk + halo: io's chunk service, the segment tiles)
+    sensors block (chunk + overlap: io's chunk service, the segment tiles)
       → window + FFT per segment                       (pointwise: per channel, per bin)
       → X Xᴴ per bin per segment                       (pointwise: per channel pair, per bin, per segment)
       → reduce over the SEGMENT partition (sum, count) (the Welch mean over time: as today)

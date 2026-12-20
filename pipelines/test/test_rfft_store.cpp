@@ -9,7 +9,7 @@
 //      (`rest_lowpass_gain`, on the FFT's own frequency line), writes no recording, and the stored bins times the gain, inverted (bandSignal), equal the time-domain filter
 //      away from the recording's ends; a design that reaches past the FFT's overlap is refused;
 //   5. THE BAND ANALYTIC SIGNAL FROM THE STORED FFT (band_analytic's default, `domain: frequency`): no sample read, no transform computed; equal to the time domain's (each block
-//      transformed with its halo) away from the recording's ends, the run's active projector applied the same way.
+//      transformed with its overlap) away from the recording's ends, the run's active projector applied the same way.
 #include <unistd.h>
 
 #include <cmath>
@@ -257,7 +257,7 @@ int main() {
       return v;
     };
     auto run_domain = [&](const char* domain, bool replace) {
-      const Json cp = Json{{"recording", "rest"}, {"band", "8-12 Hz"}, {"domain", domain}, {"overlap_samples", overlap}, {"transform_samples", transform}, {"frequency_span", Json::array({0.0, 128.0})}, {"halo", 2.0}};
+      const Json cp = Json{{"recording", "rest"}, {"band", "8-12 Hz"}, {"domain", domain}, {"overlap_samples", overlap}, {"transform_samples", transform}, {"frequency_span", Json::array({0.0, 128.0})}, {"overlap", 2.0}};
       std::string why;
       try { nxrtest::run_preset(ds, sub, "measure", "sensor_band_amplitude", Json{{"recording", "rest"}, {"band", "8-12 Hz"}, {"chain_parameters", cp}}, replace); } catch (const std::exception& e) { why = e.what(); }
       std::printf("  sensor_band_amplitude, domain %s: %s\n", domain, why.empty() ? "measured" : why.substr(0, 400).c_str());

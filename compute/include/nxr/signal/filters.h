@@ -21,11 +21,11 @@
 //     IIR ends = MATLAB's filtfilt: the signal extended by an odd reflection of 3 x (the filter length - 1) samples, the filter started from its steady state.
 // (MNE-Python's filter_data option set: not done.)
 //
-// WINDOWS ARE THE CALLER'S. `filter` takes one window of a record with its halo and returns the window's own samples: a caller that streams a recording (the chunk service, the
+// WINDOWS ARE THE CALLER'S. `filter` takes one window of a record with its overlap and returns the window's own samples: a caller that streams a recording (the chunk service, the
 // `spectral.filter` node) hands it each chunk with design.lookBehind samples before and design.lookAhead after (or the record's end), and the output is the whole record's there, for any
 // chunk size; a whole array in memory is one window (`lowpass` ... `notch`). Stateless: windows in any order.
 //   FIR  look-behind = look-ahead = order/2: the whole-record filter to rounding (~1e-12).
-//   IIR  forward-backward filters have an infinite impulse response, so the halo is the sum over the stages of the length after which the impulse response has decayed to
+//   IIR  forward-backward filters have an infinite impulse response, so the overlap is the sum over the stages of the length after which the impulse response has decayed to
 //        `tolerance` (relative to its L1 norm; default 1e-15); each stage starts from its steady state at the window's start. The whole-record filter to ~`tolerance` x the
 //        signal's variation; at the record's ends it is exact.
 // Brainstorm's mean removal needs the RECORD's channel means: the caller passes them (a measurement over the record's span; the whole-array verbs take the array's own means).
@@ -91,8 +91,8 @@ Design design(const FilterOptions& options);
 
 /** THE PURE FILTER (zero-phase: forward-backward IIR, centred FIR; Brainstorm's process_bandpass / process_notch): one window of a record, `w` [channels x width], whose OWN columns
  *  are [left, left + own); returns those own columns filtered. `atStart` / `atEnd`: the window reaches the record's first / last sample (its ends are padded as the option set says).
- *  With a halo of design.lookBehind on the left and design.lookAhead on the right (or an end of the record) the own columns are what the whole record gives there (FIR: to rounding of the
- *  FFT; IIR: to the `tolerance` of the design); the halo is what the calling node declares. STATELESS: windows in any order. `mean`: the record's channel means (read only when
+ *  With an overlap of design.lookBehind on the left and design.lookAhead on the right (or an end of the record) the own columns are what the whole record gives there (FIR: to rounding of the
+ *  FFT; IIR: to the `tolerance` of the design); the overlap is what the calling node declares. STATELESS: windows in any order. `mean`: the record's channel means (read only when
  *  options.removeMean on a FIR design: removed first, restored unless the filter has a high-pass part); empty otherwise.
  *  A whole record in one call is `lowpass` ... `notch` below. */
 Eigen::MatrixXd filter(const Eigen::MatrixXd& w, const FilterOptions& options, const Design& design, const Eigen::VectorXd& mean, std::size_t left, std::size_t own, bool atStart, bool atEnd);

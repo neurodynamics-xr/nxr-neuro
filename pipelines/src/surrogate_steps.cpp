@@ -139,7 +139,7 @@ void add_surrogate_steps(std::vector<StepSpec>& r) {
     StepSpec s;
     s.name = "statistics.lagfree"; s.kind = "chunk";
     s.reads_shape_only = true;
-    s.traits = node_traits(TimeBehaviour::windowed, Precision::float64, OutputPrecision::follows_input, "the noise is a function of the sample index (a counter-based generator) and reads no sample of the input; each output sample is that noise filtered by the shaping taps, made from the sample index on each side, so it asks no halo of the input; computed in double, stored as float32", "none from the input: the taps' reach (`taps_half` samples each side) is made from the sample index");
+    s.traits = node_traits(TimeBehaviour::windowed, Precision::float64, OutputPrecision::follows_input, "the noise is a function of the sample index (a counter-based generator) and reads no sample of the input; each output sample is that noise filtered by the shaping taps, made from the sample index on each side, so it asks no overlap of the input; computed in double, stored as float32", "none from the input: the taps' reach (`taps_half` samples each side) is made from the sample index");
     s.inputs = {"x", "psd", "psd_channel_mean", "cross_spectrum", "power_series"}; s.outputs = {"y"};
     s.parameters = Json{{"band", nullptr}, {"shape", "morlet"}, {"half_width", 1.0 / 3.0}, {"taps_half", 0}, {"seed", 0}};
     s.matches = "Rheome +rheome/+cores lagfreenull and envelopenull (Gaussian noise with the data's mean spectrum, rescaled to the data's one-cycle envelope; the mixing is applied later, composed into the spatial operator); compute nxr::synthesis (shapedNoiseBlock, spectrumShapingTaps, analyticGainPower, envelopeScale, interpolateTileSeries); the scale is pointwise (expected, not realised)";
@@ -219,11 +219,11 @@ void add_surrogate_steps(std::vector<StepSpec>& r) {
       return std::any(std::make_shared<SurState>(std::move(st)));
     };
     s.record = [](const std::any& st) { return std::any_cast<const std::shared_ptr<SurState>&>(st)->record; };
-    s.halo = [](const std::any&) { return std::int64_t(0); };
-    s.halo_at_plan = [](const Values&, const Json&) { return std::int64_t(0); };   // the draw is made on the halo the later steps ask, from the sample index: it needs none of the recording's
+    s.overlap = [](const std::any&) { return std::int64_t(0); };
+    s.overlap_at_plan = [](const Values&, const Json&) { return std::int64_t(0); };   // the draw is made on the overlap the later steps ask, from the sample index: it needs none of the recording's
     s.chunk_at = [](const std::any& st_, const Blocks& ins, std::int64_t keep, const Place& at) {
       const SurState& st = *std::any_cast<const std::shared_ptr<SurState>&>(st_);
-      const Block& b = ins.at("x");                                           // the SHAPE: its width and halo (no rows, no samples)
+      const Block& b = ins.at("x");                                           // the SHAPE: its width and overlap (no rows, no samples)
       const std::int64_t kl = std::min(keep, b.left), kr = std::min(keep, b.right), w = b.own() + kl + kr, first = at.first - kl;
       const Eigen::VectorXd pw = nxr::statistics::interpolateTileSeries(st.power, st.stride, first - st.stride / 2, w);   // the tiles' value k sits at the tile's centre
       const Eigen::MatrixXd Y = nxr::statistics::shapedNoiseBlock(st.taps, st.seed, static_cast<int>(st.channels.size()), first, w, nxr::statistics::envelopeScale(pw, st.expected));

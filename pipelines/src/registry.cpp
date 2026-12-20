@@ -256,12 +256,12 @@ Json where_range(const Json& range, const std::string& m) {
   need(range[0].is_null() || range[1].is_null() || range[0].get<double>() <= range[1].get<double>(), "keep_where: where." + m + ": lo is at most hi");
   return range;
 }
-struct BandAnalytic { std::vector<std::int32_t> channels; double sfreq = 0; nxr::spectral::timefilterbank::Family shape = nxr::spectral::timefilterbank::Family::Morlet; std::vector<std::pair<double, double>> bank; std::int64_t halo = 0; };
+struct BandAnalytic { std::vector<std::int32_t> channels; double sfreq = 0; nxr::spectral::timefilterbank::Family shape = nxr::spectral::timefilterbank::Family::Morlet; std::vector<std::pair<double, double>> bank; std::int64_t overlap = 0; };
 std::vector<StepSpec> build() {
   std::vector<StepSpec> r;
   r.push_back({"spectral.band_filter", "chunk", {"x"}, {}, {"y"}, Json{{"band", nullptr}, {"shape", "morlet"}, {"half_width", 1.0 / 3.0}, {"ladder_min", 1.0}, {"ladder_max", 64.0}, {"voices", 8}},
                "Studio engine/gpu/deviceChain.ts gainTaps · convolveRows (a wavelet band of the Signal chain: toolbox/wavelets/dyadicFrame.ts meyerBand; `shape` morlet, the default: kernels.ts morlet, nxr vortex.morlet_gain); nxr.filters.taps; compute nxr::signal",
-               "a field on … × time filtered to a band, zero phase: the band's gain taken to taps once, each chunk convolved with them over its halo",
+               "a field on … × time filtered to a band, zero phase: the band's gain taken to taps once, each chunk convolved with them over its overlap",
                [](const Values& ins, const Json& p, const PlanContext&) {
                  const Value& x = ins.at("x");
                  in_loop(x, "band_filter");
@@ -271,7 +271,7 @@ std::vector<StepSpec> build() {
                  y.facts["band"] = p["band"];
                  return Values{{"y", y}};
                }});
-  r.push_back({"spectral.analytic", "chunk", {"x", "bands", "channels_of"}, {"bands", "channels_of"}, {"y"}, Json{{"band", nullptr}, {"shape", "morlet"}, {"half_width", 1.0 / 3.0}, {"halo_seconds", 8.0}},
+  r.push_back({"spectral.analytic", "chunk", {"x", "bands", "channels_of"}, {"bands", "channels_of"}, {"y"}, Json{{"band", nullptr}, {"shape", "morlet"}, {"half_width", 1.0 / 3.0}, {"overlap_seconds", 8.0}},
                "Studio engine/gpu/deviceChain.ts THE ANALYTIC SIGNAL (the band's even taps and its odd taps, hilbertImag, on the same raw rows); compute nxr::signal (gainTaps, convolveRows)",
                "the analytic signal of a band of a real field on … × time (the Signal chain's filter with the transform 'complex'): the band's even taps give the real part, "
                "its odd (Hilbert) taps the imaginary, on the same raw rows; band null: the plain Hilbert, cut at 1024 taps (its lowest frequencies lose their quadrature)",
@@ -284,7 +284,7 @@ std::vector<StepSpec> build() {
                    need(p["band"].is_null(), "analytic: `band` (one band) or `bands` (a band set), not both");
                    const std::vector<std::pair<double, double>> bank = band_set_of(ins.at("bands"), c.bound, "analytic");
                    need(p["shape"] == "morlet" || p["shape"] == "power_partition", "analytic: bands: shape " + p["shape"].dump() + ": morlet (a Gaussian a band, neighbours overlap) or power_partition (nxr's bank: the band powers add to broadband)");
-                   need(p["halo_seconds"].is_number() && p["halo_seconds"].get<double>() >= 0, "analytic: halo_seconds is 0 or more (the filter is circular over the block read: its edge effect lies inside the halo)");
+                   need(p["overlap_seconds"].is_number() && p["overlap_seconds"].get<double>() >= 0, "analytic: overlap_seconds is 0 or more (the filter is circular over the block read: its edge effect lies inside the overlap)");
                    for (const auto& b : bank) need(b.second < x.rate / 2, "analytic: band [" + std::to_string(b.first) + ", " + std::to_string(b.second) + ") Hz reaches past Nyquist (" + std::to_string(x.rate / 2) + " Hz)");
                    try { nxr::spectral::timefilterbank::bandGains(Eigen::VectorXd::Ones(1), bank, nxr::spectral::timefilterbank::bandFamilyOf(p["shape"].get<std::string>())); } catch (const std::invalid_argument& e) { refuse(std::string("analytic: ") + e.what()); }
                    Value y = made(x);
@@ -319,7 +319,7 @@ std::vector<StepSpec> build() {
                "nxr vortex.band_at_frames (the band's analytic signal at the frames); here the band's wavelet `wt(bank, member, window, instants)` (nxr::signal, Morlet or Meyer, the Studio's gains) evaluated at the START of each frame, exactly (no interpolation)",
                "the analytic signal of a band of a real field read at the FRAME TILING (a closed-form spans Selection of frames, `grid.time_grid` rule frames: a frame's time is its tile's start): ONE step, the band's wavelet transform "
                "of the chunk's block evaluated at each frame's (non-integer) sample position, a sum over the band's bins, never a signal on every sample interpolated. The band is `band` [lo, hi] Hz with its `shape` (morlet | meyer, "
-               "`half_width` octaves for meyer's edges), the analytic signal of gain 2 as `analytic`. The block is the chunk with the halo the band's response needs (its impulse response down to `tolerance` of its L1 norm, default 1e-6: timefilterbank::haloOf), so the result does not depend on the chunk size; a frame "
+               "`half_width` octaves for meyer's edges), the analytic signal of gain 2 as `analytic`. The block is the chunk with the overlap the band's response needs (its impulse response down to `tolerance` of its L1 norm, default 1e-6: timefilterbank::overlapOf), so the result does not depend on the chunk size; a frame "
                "belongs to the chunk holding the sample at or before it. The output's columns are FRAMES (axis `frames`): the steps after it are pointwise in time (a linear map, a form, |x|², a series kept) and fold frames; a step that reads the "
                "samples' own time refuses it. With `within` (a spans Selection of the recording's time line: the bursts, a stage) only the frames inside a span are GOOD (the steps after it leave the others out); without it every frame is. "
                "Beyond the recording the signal reads 0",
@@ -734,7 +734,7 @@ std::vector<StepSpec> build() {
 
 // ─────────────────────────────────────────── execution: each step's state and its kind's methods ───────────────────────────────────────────
 
-// the block cut to its own columns and `keep` of its halo on each side
+// the block cut to its own columns and `keep` of its overlap on each side
 Block crop(const Block& b, std::int64_t keep) {
   const std::int64_t kl = std::min(keep, b.left), kr = std::min(keep, b.right), w = b.own() + kl + kr, c0 = b.left - kl;
   Block o{b.rows, w, kl, kr, std::vector<float>(static_cast<std::size_t>(b.rows * w)), {}};
@@ -745,7 +745,7 @@ Block crop(const Block& b, std::int64_t keep) {
   }
   return o;
 }
-// rows convolved with taps (compute nxr::spectral::convolveRows) over the own columns and `keep` of the halo
+// rows convolved with taps (compute nxr::spectral::convolveRows) over the own columns and `keep` of the overlap
 std::vector<float> convolve(const Block& b, const std::vector<float>& taps, std::int64_t keep, bool odd, std::int64_t& kl, std::int64_t& kr) {
   kl = std::min(keep, b.left);
   kr = std::min(keep, b.right);
@@ -865,7 +865,7 @@ void bind_traits(std::vector<StepSpec>& r) {
   declare("spectral.band_filter", node_traits(TimeBehaviour::windowed, Precision::float64, OutputPrecision::follows_input, "a zero-phase FIR band filter; float32 taps, each output sample a float64 sum over the window, stored as float32", "the taps' reach: taps.size() - 1 samples each side (set by the band's width; a recording's end is reflected)"));
   declare("spectral.analytic", node_traits(TimeBehaviour::windowed, Precision::float64, OutputPrecision::follows_input, "the band's even and odd FIR passes (the analytic signal); float64 sums, float32 result", "the longer of the even and odd taps' reach: taps.size() - 1 samples each side"));
   declare("spectral.envelope", node_traits(TimeBehaviour::windowed, Precision::float64, OutputPrecision::follows_input, "the analytic signal's modulus: the same FIR passes, then |z| in double, stored as float32", "the longer of the even and odd taps' reach: taps.size() - 1 samples each side"));
-  declare("spectral.analytic_frames", node_traits(TimeBehaviour::windowed, Precision::float64, OutputPrecision::follows_input, "the band's analytic signal at the frame tiling by wt at the frames' instants (a sum over the band's bins of the block's spectrum); float64 throughout, float32 result", "the band's impulse response down to `tolerance` (default 1e-6) of its L1 norm (timefilterbank::haloOf), samples each side of the chunk"));
+  declare("spectral.analytic_frames", node_traits(TimeBehaviour::windowed, Precision::float64, OutputPrecision::follows_input, "the band's analytic signal at the frame tiling by wt at the frames' instants (a sum over the band's bins of the block's spectrum); float64 throughout, float32 result", "the band's impulse response down to `tolerance` (default 1e-6) of its L1 norm (timefilterbank::overlapOf), samples each side of the chunk"));
   declare("operators.apply_kernel", node_traits(TimeBehaviour::pointwise, Precision::float64, OutputPrecision::follows_input, "a linear map of the rows (kernel, spatial band) applied to each column independently; the product is formed in double and stored as float32", {}));
   declare("magnitude", node_traits(TimeBehaviour::pointwise, Precision::float64, OutputPrecision::follows_input, "the norm over an element's components, per sample; sums in double, float32 result", {}));
   declare("selection.collect", node_traits(TimeBehaviour::stateful, Precision::float64, OutputPrecision::float64, "appends each block's own columns in time order: the order of the blocks fixes the result", {}));
@@ -882,11 +882,11 @@ void bind_traits(std::vector<StepSpec>& r) {
 
 void bind_execution(std::vector<StepSpec>& r) {
   auto at = [&](const char* n) -> StepSpec& { for (auto& s : r) if (s.name == n) return s; refuse(std::string("no step ") + n); };
-  auto taps_halo = [](const std::any& st) { return static_cast<std::int64_t>(std::any_cast<const std::vector<float>&>(st).size()) - 1; };
+  auto taps_overlap = [](const std::any& st) { return static_cast<std::int64_t>(std::any_cast<const std::vector<float>&>(st).size()) - 1; };
 
   StepSpec& bf = at("spectral.band_filter");
   bf.prepare = [](const Values& ins, const Json& p, ExecContext&) { return std::any(nxr::spectral::gainTaps(band_gain(p), ins.at("x").rate)); };  // time-domain: debt: band filter by taps of a gain, convolved over samples; use the stored-spectrum gain route
-  bf.halo = taps_halo;
+  bf.overlap = taps_overlap;
   bf.chunk = [](const std::any& st, const Blocks& ins, std::int64_t keep) {
     const Block& b = ins.at("x");
     std::int64_t kl, kr;
@@ -902,14 +902,14 @@ void bind_execution(std::vector<StepSpec>& r) {
       a.bank = band_set_of(ins.at("bands"), c.bound, "analytic");
       a.shape = nxr::spectral::timefilterbank::bandFamilyOf(p["shape"].get<std::string>());
       a.channels = channels_for(ins, c);
-      a.halo = static_cast<std::int64_t>(std::ceil(p["halo_seconds"].get<double>() * a.sfreq));
+      a.overlap = static_cast<std::int64_t>(std::ceil(p["overlap_seconds"].get<double>() * a.sfreq));
       return std::any(std::move(a));
     }
     const auto g = band_gain(p);
     return std::any(AnalyticTaps{nxr::spectral::gainTaps(g, ins.at("x").rate, false), nxr::spectral::gainTaps(g, ins.at("x").rate, true)});  // time-domain: debt: analytic signal by taps; use analytic_stored
   };
-  auto analytic_halo = [](const std::any& st) -> std::int64_t {
-    if (st.type() == typeid(BandAnalytic)) return std::any_cast<const BandAnalytic&>(st).halo;
+  auto analytic_overlap = [](const std::any& st) -> std::int64_t {
+    if (st.type() == typeid(BandAnalytic)) return std::any_cast<const BandAnalytic&>(st).overlap;
     const auto& t = std::any_cast<const AnalyticTaps&>(st);
     return static_cast<std::int64_t>(std::max(t.even.size(), t.odd.size())) - 1;
   };
@@ -917,11 +917,11 @@ void bind_execution(std::vector<StepSpec>& r) {
     StepSpec& s = at(n);
     const bool env = std::string(n) == "spectral.envelope";
     s.prepare = analytic_prepare;
-    s.halo = analytic_halo;
+    s.overlap = analytic_overlap;
     s.chunk = [env](const std::any& st, const Blocks& ins, std::int64_t keep) {
       const Block& b = ins.at("x");
       if (st.type() == typeid(BandAnalytic)) {
-        // ONE transform of the block (the chunk with its halo; circular, the halo holds the edge effect) shared by every band: each band's gain on its spectrum, positive frequencies doubled, back
+        // ONE transform of the block (the chunk with its overlap; circular, the overlap holds the edge effect) shared by every band: each band's gain on its spectrum, positive frequencies doubled, back
         const BandAnalytic& a = std::any_cast<const BandAnalytic&>(st);
         const std::int64_t M = static_cast<std::int64_t>(a.channels.size()), NB = static_cast<std::int64_t>(a.bank.size());
         Eigen::MatrixXd block(b.width, M);                                   // [samples x channels]
@@ -959,11 +959,11 @@ void bind_execution(std::vector<StepSpec>& r) {
     };
   }
 
-  // the analytic signal's halo from its request alone (a band set reads stored channels in preparation: the plan must not prepare it): the closed form of the circular block's context, or the taps' reach
-  at("spectral.analytic").halo_at_plan = [](const Values& ins, const Json& p) -> std::int64_t {
-    if (ins.count("bands")) return static_cast<std::int64_t>(std::ceil(p["halo_seconds"].get<double>() * ins.at("x").rate));
+  // the analytic signal's overlap from its request alone (a band set reads stored channels in preparation: the plan must not prepare it): the closed form of the circular block's context, or the taps' reach
+  at("spectral.analytic").overlap_at_plan = [](const Values& ins, const Json& p) -> std::int64_t {
+    if (ins.count("bands")) return static_cast<std::int64_t>(std::ceil(p["overlap_seconds"].get<double>() * ins.at("x").rate));
     const auto g = band_gain(p);
-    return static_cast<std::int64_t>(std::max(nxr::spectral::gainTaps(g, ins.at("x").rate, false).size(), nxr::spectral::gainTaps(g, ins.at("x").rate, true).size())) - 1;  // time-domain: debt: the halo of the taps route; the spectral route needs none
+    return static_cast<std::int64_t>(std::max(nxr::spectral::gainTaps(g, ins.at("x").rate, false).size(), nxr::spectral::gainTaps(g, ins.at("x").rate, true).size())) - 1;  // time-domain: debt: the overlap of the taps route; the spectral route needs none
   };
   // the frame tiling: the band's analytic signal of the chunk's block read (wt) at the frames inside its own samples
   // THE FRAME GRID is the time grid the maker `grid.time_grid` (rule frames) made: frame j starts at sample origin + j hop (a closed-form Rule on the line, no tower, no day anchor); its time is the frame's START
@@ -990,8 +990,8 @@ void bind_execution(std::vector<StepSpec>& r) {
       design.halfWidth = p["half_width"].get<double>();
       design.edgeBins = tb::EdgeBins::Drop;
       s.bank = tb::timeBank(design, std::size_t(1) << 16, x.rate);
-      // THE HALO is the member's impulse response down to `tolerance` of its L1 norm (timefilterbank::haloOf): the frames of a chunk are the whole record's to the tail the taps leave out, whatever the chunk size
-      s.H = static_cast<std::int64_t>(tb::haloOf(s.bank, 0, p.value("tolerance", 1e-6)));
+      // THE OVERLAP is the member's impulse response down to `tolerance` of its L1 norm (timefilterbank::overlapOf): the frames of a chunk are the whole record's to the tail the taps leave out, whatever the chunk size
+      s.H = static_cast<std::int64_t>(tb::overlapOf(s.bank, 0, p.value("tolerance", 1e-6)));
     }
     if (ins.count("within")) {
       s.has_within = true;
@@ -999,10 +999,10 @@ void bind_execution(std::vector<StepSpec>& r) {
     }
     return std::any(std::make_shared<FramesState>(std::move(s)));
   };
-  fr.halo = [](const std::any& st) { return std::any_cast<const std::shared_ptr<FramesState>&>(st)->H; };
+  fr.overlap = [](const std::any& st) { return std::any_cast<const std::shared_ptr<FramesState>&>(st)->H; };
   fr.chunk_at = [](const std::any& st_, const Blocks& ins, std::int64_t keep, const Place& at) {
     const FramesState& st = *std::any_cast<const std::shared_ptr<FramesState>&>(st_);
-    if (keep != 0) refuse("analytic_frames: a step after it needs a halo; the steps after the frame grid are pointwise in time");
+    if (keep != 0) refuse("analytic_frames: a step after it needs an overlap; the steps after the frame grid are pointwise in time");
     const Block& b = ins.at("x");
     const auto [j0, j1] = st.span(at.first, at.n);
     // the block read as the recording is: zero outside. Where the block has less than the band's reach of context (a recording's end) it is padded with zeros to that reach, so the block's circular wrap (wt takes the window periodic)

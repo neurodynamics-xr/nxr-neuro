@@ -435,16 +435,9 @@ std::pair<VectorXd, std::vector<std::size_t>> rates(const TimeFilterbank& b, dou
 }
 
 
-std::size_t haloOfTaps(const TimeFilterbank& bank, int member) {
-  if (member < 0 || member >= bank.size()) throw std::invalid_argument("haloOf: no member " + std::to_string(member));
-  const Gain1 g = bank.members[static_cast<std::size_t>(member)].gain;
-  const auto onAbs = [g](double f) { return g(std::abs(f)); };
-  return std::max(nxr::spectral::gainTaps(onAbs, bank.fs, false).size(), nxr::spectral::gainTaps(onAbs, bank.fs, true).size()) - 1;  // time-domain: debt: the halo of a bank member read from its taps; the halo has a spectral form (the member's gain width)
-}
-
-std::size_t haloOf(const TimeFilterbank& bank, int member, double tolerance) {
-  if (member < 0 || member >= bank.size()) throw std::invalid_argument("haloOf: no member " + std::to_string(member));
-  if (!(tolerance > 0) || !(tolerance < 1)) throw std::invalid_argument("haloOf: the tolerance is in (0, 1)");
+std::size_t overlapOf(const TimeFilterbank& bank, int member, double tolerance) {
+  if (member < 0 || member >= bank.size()) throw std::invalid_argument("overlapOf: no member " + std::to_string(member));
+  if (!(tolerance > 0) || !(tolerance < 1)) throw std::invalid_argument("overlapOf: the tolerance is in (0, 1)");
   using i64 = std::int64_t;
   constexpr i64 kMaxReach = i64(1) << 16;
   const std::size_t m = static_cast<std::size_t>(member);

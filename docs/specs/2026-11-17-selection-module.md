@@ -54,7 +54,7 @@ a named part of a manifold. Its type says how it is described:
    - levels are chosen per axis, or COUPLED: a frequency band sets the time level as the Studio's `fitLevelOf` does (the dyadic tile that holds 4 cycles of the band's
      CENTRE, `time_level_of_band(lo, hi, sfreq)`), an eigenvalue band sets the dyadic spatial level (Weyl: the level whose band 4π·2^(l−1)/A to 4π·2^l/A holds its centre).
    A single band SELECTS: it is not a frequency axis. Resolving frequency within a band is a transform (item 6), whose made line is then a factor.
-8. **Halos are planner facts**: the margin a node reads round a block (a filter's tail, an interpolation's half-width) is declared by the node to the planner.
+8. **Overlaps are planner facts**: the margin a node reads round a block (a filter's tail, an interpolation's half-width) is declared by the node to the planner.
    It is never a selection.
 9. **Rounding** of caller-stated selections (seconds, Hz) onto samples or bins: the sample nearest the centre is always held, the extent rounds outward
    (start down, stop up), never empty by rounding; a radius or extent 0 holds the centre sample. A grid's own cells assign each sample to the one cell its
@@ -264,8 +264,8 @@ vocabulary.
 
 | how the neighbourhood is given today | functions |
 |---|---|
-| derived from a design, never stated (the halo of the windowed filter handles chunk edges) | FIR filters (length from ripple and transition width); IIR notch and bandstop (unbounded, forward and back); `Filter::window`, `RunningMean` |
-| an explicit margin or halo, computed and reported | `wt` margin (the longest member's response tail); `timebank::haloOf`; `frame_tiling::sincInterpolate` (`half_width`); `taps` (half-width); `surrogate::shapingTaps`, `filterValid` |
+| derived from a design, never stated (the overlap of the windowed filter handles chunk edges) | FIR filters (length from ripple and transition width); IIR notch and bandstop (unbounded, forward and back); `Filter::window`, `RunningMean` |
+| an explicit margin or overlap, computed and reported | `wt` margin (the longest member's response tail); `timebank::overlapOf`; `frame_tiling::sincInterpolate` (`half_width`); `taps` (half-width); `surrogate::shapingTaps`, `filterValid` |
 | the mesh's one-ring, implicit in the operator (k-rings for a Chebyshev series of order k) | the Laplacians, DEC, Hodge–Dirac and connection operators; curvatures, normals, face frames; `phase::vertexGradient`, `phaseGradient`, `phaseVelocity`, `travellingIndex`; `hodge_weights`, `intrinsic_forms`, `magnetic`, `transport`, `lag::holonomy`; the graph filterbank's Chebyshev route |
 | a radius or a distance | `ChartKit::disc`; `quadrature::weightedPhaseGradient` (a disc); `tracks::link` (`linkDistance`); `lag::pairsAtDistance` |
 | the whole connected piece, or the whole block passed in | eigensolvers, Poisson, heat distance, vector heat, Hodge decomposition, the filterbank's exact route, `jointbank`, `spacetime_kernels::scatter`, `monogenic`, optical flow; the FFT Hilbert transforms of `opticalflow::hilbertRows`, `activation` and `pyramid::spectrumOf`, `analyticBand` |
@@ -340,7 +340,7 @@ What each disguised parameter of section 7 becomes (the later waves rewrite thes
 | an event-label matrix (`Labels`), events of cells on tiles × time tiles | `extent::areaByFrame`, `windowRegions` | `MemberOfElement` on the product manifold's cells, or `Elements` when events overlap (section 9): irregular, not a product |
 | the `good` sample mask | Welch, the pyramid, several reductions | `Intervals`, one member: the good samples (the complement of the bad segments, `subtract`) |
 | a baseline per member as numbers | `extent::standardize` | stays numbers: a measurement over a selection, handed in (not a form) |
-| a neighbourhood: a half-width, a margin, a halo (section 7.3) | `timebank::haloOf`, `frame_tiling::sincInterpolate`, `taps`, `surrogate::shapingTaps`, `filterValid`, `wt`'s margin | NOT a selection: a planner fact the node declares (the margin it reads round a block); the function keeps its half-width parameter |
+| a neighbourhood: a half-width, a margin, an overlap (section 7.3) | `timebank::overlapOf`, `frame_tiling::sincInterpolate`, `taps`, `surrogate::shapingTaps`, `filterValid`, `wt`'s margin | NOT a selection: a planner fact the node declares (the margin it reads round a block); the function keeps its half-width parameter |
 | a radius or a distance | `ChartKit::disc`, `quadrature::weightedPhaseGradient`, `tracks::link`, `lag::pairsAtDistance` | a `distance` selection, resolved by `resolve_distance` to `Elements` |
 | selections made in compute (section 7.5) | `tower::makeFrameTiling`, `frameSpan`, `parent`; `regions::detectRegions`, `cores::corePatches`; `intervals` detection; `lag::pairsAtDistance` | a frame tiling is a grid (`tiled`, `time_grid`; `parent` is the closed form `>> 1`); detections return irregular sets (spans by centre + extent, sets of indices); the pair list is a set of pairs, not a product |
 

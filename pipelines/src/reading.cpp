@@ -41,7 +41,7 @@ nxr::io::Span sample_span(const nxr::io::ChunkSource& src, std::int64_t start, s
   if (start < 0 || stop < start || stop > n)
     throw nxr::io::Error(nxr::io::code::invalid_argument, "the samples [" + std::to_string(start) + ", " + std::to_string(stop) + ") are not within the field's " + std::to_string(n) + " samples");
   nxr::io::Span s{start, stop, "samples [" + std::to_string(start) + ", " + std::to_string(stop) + ")"};
-  return nxr::io::with_halo(s, 0, 0, n, src.width());   // no halo: the chunks the samples lie in
+  return nxr::io::with_overlap(s, 0, 0, n, src.width());   // no overlap: the chunks the samples lie in
 }
 
 nxr::io::ChunkSource source_of(nxr::io::SubjectWriter& sub, const nxr::io::Row& field, double sfreq, double t0, std::vector<std::int32_t> rows,

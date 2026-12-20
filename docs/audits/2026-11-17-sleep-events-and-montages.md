@@ -220,7 +220,7 @@ outputs: spindles (spans, type `spindle`), the baseline (statistic), per-event m
 | the downward → upward half-wave, its length, its trough | `nxr::intervals::halfWaves(x, minLength, maxLength)`: start = the first negative sample (`dn + 1`), stop = the first non-negative one (`up + 1`), so length = `up − dn`, as Rheome's; 0 counted as non-negative, as Rheome's `sign` rule; it breaks when the record ends inside a half-wave, as Rheome does | exists. Converting the bounds from seconds to samples (Rheome compares seconds) is checked by the golden |
 | trough ≤ −80 µV, the positive peak to the next down-crossing (or +1 s), peak-to-peak ≥ 140 µV | none | **new** pure function (`slowWaveCandidates`, built on `halfWaves`) |
 | the anchored cluster window, minimum distinct channels, median time, min / max / seed | none | **new** pure function (`clusterInstants`) |
-| Butterworth order 2, [0.1 4] Hz, zero phase | the same new IIR option of `band_filter` as for spindles. A 0.1 Hz edge needs a halo of tens of seconds, more than one chunk at high rates: the chunk service carries it | new option |
+| Butterworth order 2, [0.1 4] Hz, zero phase | the same new IIR option of `band_filter` as for spindles. A 0.1 Hz edge needs an overlap of tens of seconds, more than one chunk at high rates: the chunk service carries it | new option |
 | the average reference | the reference operator is the caller's preparation (a re-reference step, or a recording already referenced) | check that a re-reference node exists, or add one |
 | per-segment filtering | segments and bad spans are already the chunk service's | exists |
 

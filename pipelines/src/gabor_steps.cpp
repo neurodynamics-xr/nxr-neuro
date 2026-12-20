@@ -62,7 +62,7 @@ GaborRequest gabor_request(const Json& p, const std::string& who) {
   need(p["per_octave"].is_number_integer() && p["per_octave"].get<int>() >= 1, who + ": per_octave is a whole number of widths an octave, at least 1");
   r.sigma_min = p["sigma_min"].get<double>(); r.sigma_max = p["sigma_max"].get<double>(); r.min_f_sigma = p["min_f_sigma"].get<double>(); r.per_octave = p["per_octave"].get<int>();
   r.tolerance = p["tolerance"].get<double>();
-  need(r.tolerance > 0 && r.tolerance < 1, who + ": tolerance is in (0, 1) (the share of an atom's response left outside the halo)");
+  need(r.tolerance > 0 && r.tolerance < 1, who + ": tolerance is in (0, 1) (the share of an atom's response left outside the overlap)");
   need(p["decimation"] == "own" || p["decimation"] == "none", who + ": decimation " + p["decimation"].dump() + ": own (each width at its own rate, the default) or none (every width at the recording's rate: for checks)");
   r.decimation = p["decimation"].get<std::string>();
   try { r.grid = tb::gaborGrid(r.sigma_min, r.sigma_max, r.per_octave, r.fmin, r.fmax, r.min_f_sigma); } catch (const std::invalid_argument& e) { refuse(who + ": " + e.what()); }
@@ -82,15 +82,15 @@ tb::GaborGrid grid_of_facts(const Json& g) {
   out.widthOf = g["width_of"].get<std::vector<int>>();
   return out;
 }
-// THE HALO: the reach of the widest atom's response down to `tolerance` of its L1 norm (compute's timefilterbank::haloOf on a one-member bank of the widest atom), samples on each side
-std::int64_t gabor_halo(const GaborRequest& r, double fs) {
+// THE OVERLAP: the reach of the widest atom's response down to `tolerance` of its L1 norm (compute's timefilterbank::overlapOf on a one-member bank of the widest atom), samples on each side
+std::int64_t gabor_overlap(const GaborRequest& r, double fs) {
   std::size_t widest = 0;
   for (std::size_t a = 0; a < r.grid.atoms.size(); ++a) if (r.grid.atoms[a].first > r.grid.atoms[widest].first) widest = a;
   tb::Design d(tb::Family::Gabor, 1.0, tb::Sides::Analytic);
   d.atoms = {r.grid.atoms[widest]};
   d.edgeBins = tb::EdgeBins::Drop;
   const std::size_t n = static_cast<std::size_t>(std::ceil(12 * r.grid.atoms[widest].first * fs)) + 16;
-  return static_cast<std::int64_t>(tb::haloOf(tb::timeBank(d, tb::gridLength(n, tb::Padding::FastLen), fs), 0, r.tolerance));
+  return static_cast<std::int64_t>(tb::overlapOf(tb::timeBank(d, tb::gridLength(n, tb::Padding::FastLen), fs), 0, r.tolerance));
 }
 // EACH WIDTH'S OWN RATE: the coarsest decimation (a power of two, so every width's frames lie on the finest's) that keeps at least 3 samples a σ; 1 with decimation none
 std::int64_t decimation_of(double sigma, double fs, const std::string& mode) {
@@ -106,7 +106,7 @@ struct GaborWidth {
 };
 struct GaborState {
   std::vector<GaborWidth> widths;
-  std::int64_t atoms = 0, halo = 0, Dmax = 1;
+  std::int64_t atoms = 0, overlap = 0, Dmax = 1;
   double fs = 0, origin = 0;
 };
 GaborState gabor_state(const GaborRequest& q, double fs, double origin) {
@@ -126,7 +126,7 @@ GaborState gabor_state(const GaborRequest& q, double fs, double origin) {
     st.widths.back().design.atoms.push_back(q.grid.atoms[a]);
     ++st.widths.back().atoms;
   }
-  st.halo = gabor_halo(q, fs);
+  st.overlap = gabor_overlap(q, fs);
   return st;
 }
 // THE GRID A BLOCK IS TRANSFORMED ON: `width` samples, aligned on the coarsest decimation and zero-padded to twice (no wrap), a multiple of every width's decimation
@@ -215,11 +215,11 @@ void add_gabor_steps(std::vector<StepSpec>& r) {
                     "frequencies of `band` widened by one σ_f = 1/(2πσ), in steps of σ_f/2, f·σ at least min_f_sigma), EACH WIDTH AT ITS OWN RATE (decimation own: every D-th sample, D the largest power of two keeping at least 3 samples a σ; "
                     "none: every sample, for checks): computed one width at a time from one spectrum of the block, on the width's own bins (exactly the full-rate values at its frames), and kept as a series on the width's frames "
                     "(a line tiled from the recording's samples). Rows atom-major (row = atom x channels + channel), one group of rows a width over its own frames. A frame belongs to the chunk holding its sample; the block "
-                    "carries the halo the widest atom needs (its response down to `tolerance` of its L1 norm), so the series does not depend on the chunk size. Frames on a bad sample are NaN. The magnitude is taken here, as the "
+                    "carries the overlap the widest atom needs (its response down to `tolerance` of its L1 norm), so the series does not depend on the chunk size. Frames on a bad sample are NaN. The magnitude is taken here, as the "
                     "series leaves the loop (holding it complex would double it; nothing after reads its phase: the fit reads the samples). MEMORY of one block: channels x (the padded block x 8 + its spectrum x 16) + the largest width's atoms x channels x the block's frames x 4. THE RUN holds each width's |W| over the span: "
                     "Σ over widths of atoms x channels x (rate / decimation) x 4 bytes a second, times the span asked, plus the block (no limit: the run holds what it needs).";
     s.traits = node_traits(TimeBehaviour::windowed, Precision::float64, OutputPrecision::follows_input, "the block is transformed in double; |W| is kept in float32 (follows the float32 blocks)",
-                           "the widest atom's reach: timefilterbank::haloOf of the Gabor member of sigma_max down to `tolerance`, samples on each side");
+                           "the widest atom's reach: timefilterbank::overlapOf of the Gabor member of sigma_max down to `tolerance`, samples on each side");
     s.plan = [](const Values& ins, const Json& p, const PlanContext&) {
       const Value& x = ins.at("x");
       need(x.cls == "field" && x.time && x.chunked && x.facts.value("axis", std::string("samples")) == "samples", "spectral.gabor: x must be a field on … × time, inside the chunk loop, on the recording's own samples");
@@ -240,13 +240,13 @@ void add_gabor_steps(std::vector<StepSpec>& r) {
       return Values{{"y", y}};
     };
     s.prepare = [](const Values& ins, const Json& p, ExecContext&) { return std::any(gabor_state(gabor_request(p, "spectral.gabor"), ins.at("x").rate, ins.at("x").origin)); };
-    s.halo = [](const std::any& st) { return std::any_cast<const GaborState&>(st).halo; };
-    s.halo_at_plan = [](const Values& ins, const Json& p) { return gabor_halo(gabor_request(p, "spectral.gabor"), ins.at("x").rate); };
+    s.overlap = [](const std::any& st) { return std::any_cast<const GaborState&>(st).overlap; };
+    s.overlap_at_plan = [](const Values& ins, const Json& p) { return gabor_overlap(gabor_request(p, "spectral.gabor"), ins.at("x").rate); };
     s.record = [](const std::any& st_) {
       const GaborState& st = std::any_cast<const GaborState&>(st_);
       Json w = Json::array();
       for (const auto& g : st.widths) w.push_back(Json{{"sigma", g.sigma}, {"decimation", g.D}, {"atoms", g.atoms}});
-      return Json{{"halo_samples", st.halo}, {"atoms", st.atoms}, {"widths", w}};
+      return Json{{"overlap_samples", st.overlap}, {"atoms", st.atoms}, {"widths", w}};
     };
     s.start = [](const std::any& st_) {
       const GaborState& st = std::any_cast<const GaborState&>(st_);

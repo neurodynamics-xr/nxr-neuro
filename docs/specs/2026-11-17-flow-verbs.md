@@ -31,7 +31,7 @@ recording [channels x samples, streamed]
 
 ```
 recording [channels x samples, streamed]
-  --signal.member_analytic (chunk, windowed; RETIMING to the frame grid's frames; halo = the member's taps, declared)--> z [channels x frames, complex]
+  --signal.member_analytic (chunk, windowed; RETIMING to the frame grid's frames; overlap = the member's taps, declared)--> z [channels x frames, complex]
   --meeg.apply_kernel (chunk, pointwise; linear map BEFORE the non-linear step, D106)--> J [3N x frames, complex]
   --signal.optical_flow_activation (chunk, pointwise: amplitude |J|, the sum of squares over a source's orientations)--> A [N x frames, real >= 0]
   --flow.horn_schunck (chunk, stateful: the previous frame is its carried state; the amplitude scale is a window constant)--> velocity [3N x frames - 1]
@@ -39,10 +39,10 @@ recording [channels x samples, streamed]
   --measure over (leaf grid x frame grid): sums per leaf and per frame, weighted by the vertex's area--> the pyramid's leaf x frame sums (measurements)
   --hodge flow weights (chunk, pointwise: the glued carry, then the modes)--> flow_modes [K x frames - 1] (a field on the eigen axis x the made line)
 ```
-- (a) The neighbourhood is explicit. The flow's activation is the amplitude of an ANALYTIC signal made by a band node with its own declared halo (the wavelet's margin; `timebank::haloOf`
+- (a) The neighbourhood is explicit. The flow's activation is the amplitude of an ANALYTIC signal made by a band node with its own declared overlap (the wavelet's margin; `timebank::overlapOf`
   for a Meyer band), never an FFT Hilbert over "the block passed in". Where a Hilbert of a real block is wanted, `signal::hilbertOwn(block, left, own)` returns the own columns of a block that
-  carries a halo, and `flow::hilbertHalo(sfreq, lowestHz, cycles = 4)` is the halo a node declares (the Studio's `supportOf` / `fitLevelOf`: 4 cycles of the band's low edge). The result does not
-  depend on the chunk size beyond the band's own response tail, which the halo bounds, and the planner reads the halo from the node instead of finding it in a chunk edge.
+  carries an overlap, and `flow::hilbertOverlap(sfreq, lowestHz, cycles = 4)` is the overlap a node declares (the Studio's `supportOf` / `fitLevelOf`: 4 cycles of the band's low edge). The result does not
+  depend on the chunk size beyond the band's own response tail, which the overlap bounds, and the planner reads the overlap from the node instead of finding it in a chunk edge.
 - (c) Every reduction is a measurement over a selection: the leaf sums are `measure` over the product (leaves, frames), a JOINT grid (the Studio's D129: first factor = frames, radix rounded to
   2^bits, code = (leaf << bits) | frame); the time means are derived at read from the stored sums and counts; there is no per-vertex time mean.
 - (d) The band node's output carries its made line as a domain factor (types.md of this round): z lies on channels x frames, the frames being the frame grid's line (origin, rate, unit).
@@ -65,7 +65,7 @@ analytic cross-spectrum series (a statistic over the time tiles, stored by cross
 ## 4. Optical flow, built (2026-11-17): the nodes and the two definitions
 
 The nodes are in `pipelines/src/flow_steps.cpp`, registered by `register_flow_nodes()`:
-`signal.member_analytic` (retiming, windowed: one filter-bank member's full-rate analytic signal evaluated at the frames of a frame grid, input `tiling` made by `select.time_grid` rule frames; the halo declared = the member's taps; frame j starts at sample origin + j hop, so frames do not depend on the chunk), `signal.optical_flow_activation` (J = K z, then |J|), `signal.optical_flow_max_amplitude` (accumulate), `signal.optical_flow_velocity` (stateful: the previous map; the unit amplitude is the stored
+`signal.member_analytic` (retiming, windowed: one filter-bank member's full-rate analytic signal evaluated at the frames of a frame grid, input `tiling` made by `select.time_grid` rule frames; the overlap declared = the member's taps; frame j starts at sample origin + j hop, so frames do not depend on the chunk), `signal.optical_flow_activation` (J = K z, then |J|), `signal.optical_flow_max_amplitude` (accumulate), `signal.optical_flow_velocity` (stateful: the previous map; the unit amplitude is the stored
 maximum), `signal.optical_flow_modes` (pointwise), `signal.optical_flow_series` (accumulate: the weights [K x steps] and their line).
 
 - `run flow_amplitude` stores the window's maximum amplitude as a statistic; `run optical_flow_modes` reads it by name (input `scale`) and stores the flow weights as a field on (eigen axis x the made time line).

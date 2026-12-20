@@ -260,8 +260,8 @@ Eigen::MatrixXcd hilbert(const MatrixXd& X, HilbertMethod method, std::size_t ha
     return method == HilbertMethod::Spectral ? hilbertSpectral(X) : hilbertFir(X, halfLength, beta);
 }
 
-std::int64_t hilbertHalo(double sfreq, double lowestHz, double cycles) {
-    if (!(sfreq > 0) || !(lowestHz > 0) || !(cycles > 0)) throw nxr::core::Error(nxr::core::ErrorCode::InvalidInput, "hilbertHalo: the rate, the band's lowest frequency and the cycles are positive");
+std::int64_t hilbertOverlap(double sfreq, double lowestHz, double cycles) {
+    if (!(sfreq > 0) || !(lowestHz > 0) || !(cycles > 0)) throw nxr::core::Error(nxr::core::ErrorCode::InvalidInput, "hilbertOverlap: the rate, the band's lowest frequency and the cycles are positive");
     return static_cast<std::int64_t>(std::ceil(cycles * sfreq / lowestHz));
 }
 

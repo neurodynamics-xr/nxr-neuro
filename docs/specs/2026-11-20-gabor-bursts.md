@@ -84,4 +84,4 @@ Output: the bursts per channel, a spans selection on the time line, with per-bur
 - **Each compute is a function of arrays:** the bank, the atom fit on a window.
 - **Reductions over time are measurements over partitions.** The atom's level is a summary over the time partition; it is never computed inside a node.
 - **Detection and suppression are selection makers.** Per-burst values are measurements over the events.
-- **The recording is read by the chunk service.** The largest width sets the halo (3σ_max ≈ 2 s).
+- **The recording is read by the chunk service.** The largest width sets the overlap (3σ_max ≈ 2 s).

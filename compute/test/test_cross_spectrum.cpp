@@ -1,7 +1,7 @@
 // crossSpectrumTiles and nxr::spectral::wtBlock, on synthetic signals only:
 //   the outer form      per tile Σ z zᴴ against a direct sum; Hermitian, its diagonal Σ|z|²; a partial last tile and a tile past the data; ADDITIVE (a
 //                      window cut in two parts, summed, is the window); a known lag read back from the phase of an off-diagonal entry;
-//   wtBlock    chunks with the band's halo (haloOf: its taps' length) transformed one by one give, on their own columns, what the whole record transformed at once
+//   wtBlock    chunks with the band's overlap (overlapOf) transformed one by one give, on their own columns, what the whole record transformed at once
 //                      gives (a Meyer band [8, 12] Hz); the FFT route equals the taps route (the same Meyer gain: even and odd taps) away from the
 //                      record's ends; a Morlet member returns a tone's amplitude (gain 2: |c| = A); the own columns' shape.
 #include "nxr/signal/wavelet.h"
@@ -54,7 +54,7 @@ int main() {
     EXPECT(std::abs(std::arg(l.sum[0](0, 1)) - 0.7) < 1e-12 && std::abs(std::abs(l.sum[0](0, 1)) / 2000 - 0.5) < 1e-12, "a 0.7 rad lag read back from arg C_01");
   }
 
-  // ── wtBlock: a record of 3 channels, 20000 samples at 1000 Hz (10 Hz in noise), in chunks of 4096 with a halo ──
+  // ── wtBlock: a record of 3 channels, 20000 samples at 1000 Hz (10 Hz in noise), in chunks of 4096 with an overlap ──
   const double fs = 1000.0;
   const Eigen::Index channels = 3, n = 20000, chunk = 4096;
   Eigen::MatrixXd x(channels, n);
@@ -79,7 +79,7 @@ int main() {
   const int band = bandOf(wholeBank);
   EXPECT(band >= 0 && whole.own[static_cast<std::size_t>(band)].rows() == channels && whole.own[static_cast<std::size_t>(band)].cols() == n, "the Meyer band [8, 12] Hz: one member");
   if (band < 0) return 1;
-  const std::size_t H = nxr::spectral::timefilterbank::haloOfTaps(wholeBank, band);
+  const std::size_t H = nxr::spectral::timefilterbank::overlapOf(wholeBank, band, 1e-6);
   double worst = 0, scale = whole.own[static_cast<std::size_t>(band)].cwiseAbs().maxCoeff();
   for (Eigen::Index first = 0; first < n; first += chunk) {
     const Eigen::Index own = std::min(chunk, n - first), left = std::min<Eigen::Index>(static_cast<Eigen::Index>(H), first), right = std::min<Eigen::Index>(static_cast<Eigen::Index>(H), n - first - own);
@@ -87,7 +87,7 @@ int main() {
     const auto t = nxr::spectral::wtBlock(bankFor(meyer, left + own + right), x.middleCols(first - left, left + own + right), static_cast<std::size_t>(left), static_cast<std::size_t>(own));
     worst = std::max(worst, (t.own[static_cast<std::size_t>(band)] - whole.own[static_cast<std::size_t>(band)].middleCols(first, own)).cwiseAbs().maxCoeff() / scale);
   }
-  EXPECT(worst < 1e-3, "chunks of 4096 with the band's halo, haloOf = " << H << " samples == the whole record transformed at once (worst relative " << worst << ")");
+  EXPECT(worst < 1e-3, "chunks of 4096 with the band's overlap, overlapOf = " << H << " samples == the whole record transformed at once (worst relative " << worst << ")");
   // the FFT route and the taps route: the same Meyer gain
   {
     const auto gain = [](double f) { return nxr::spectral::shapes::meyerBand(f, 8.0, 12.0, 1.0 / 3.0); };

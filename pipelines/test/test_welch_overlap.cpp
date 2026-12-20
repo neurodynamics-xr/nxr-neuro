@@ -1,6 +1,6 @@
-// test_welch_halo: Welch's accumulating node (spectral.psd), run through the executor block by block the way the runner feeds it (each block owns its columns and carries the right halo of n - 1
+// test_welch_overlap: Welch's accumulating node (spectral.psd), run through the executor block by block the way the runner feeds it (each block owns its columns and carries the right overlap of n - 1
 // samples, read past the span's end the node is not to read), gives the result of the whole record BIT FOR BIT, whatever the cut: chunks smaller than, equal to and larger than a segment (a segment
-// over three chunks, a chunk holding no whole segment), a bad span inside a halo, a span that begins off the chunk grid and one that ends mid-segment. The reference is the compute function `psd` on
+// over three chunks, a chunk holding no whole segment), a bad span inside an overlap, a span that begins off the chunk grid and one that ends mid-segment. The reference is the compute function `psd` on
 // the span's samples. A real recording and one complex series. Synthetic data only.
 #include <cmath>
 #include <cstdio>
@@ -46,10 +46,10 @@ g::PortType stream_type(std::int64_t rows, bool complex) {
   g::PortType t; t.value = complex ? g::ValueType::complex : g::ValueType::real; t.rows = rows; t.axis = g::Axis::samples; t.sfreq = kFs; t.unit = "T"; return t;
 }
 
-// the runner's loop (io's haloed_loop): chunks of `W` on the recording's grid, the span's part of each, the halo read from the recording on each side (not clipped at the span), the flags with it
+// the runner's loop (io's overlapped_loop): chunks of `W` on the recording's grid, the span's part of each, the overlap read from the recording on each side (not clipped at the span), the flags with it
 g::Array run(const g::Checked& c, const Eigen::MatrixXd& re, const Eigen::MatrixXd* im, std::int64_t s0, std::int64_t s1, std::int64_t W, const std::vector<std::uint8_t>& bad_flags) {
   g::Execution ex(c, {}, {}, {});
-  const std::int64_t H = ex.halo();
+  const std::int64_t H = ex.overlap();
   for (std::int64_t k = s0 / W; k * W < s1; ++k) {
     const std::int64_t own0 = std::max(s0, k * W), own1 = std::min(s1, (k + 1) * W), n = own1 - own0;
     const std::int64_t left = std::min(H, own0), right = std::min(H, N - own1);
@@ -72,8 +72,8 @@ void one(bool complex) {
   g::Types types{{"x", stream_type(complex ? 1 : C, complex)}};
   nxr::pipelines::expression::register_welch_nodes();
   const g::Checked c = g::check(psd_graph(), types);
-  CHECK(c.halo == kSeg - 1);
-  CHECK(c.nodes[c.loop[0]].planned.halo == kSeg - 1);
+  CHECK(c.overlap == kSeg - 1);
+  CHECK(c.nodes[c.loop[0]].planned.overlap == kSeg - 1);
   Eigen::MatrixXd re = recording(), imm;
   Eigen::MatrixXcd z;
   if (complex) {   // one complex series
@@ -83,7 +83,7 @@ void one(bool complex) {
   std::vector<std::uint8_t> good(N, 1);
   for (int i = 700; i < 760; ++i) good[i] = 0;
   for (int i = 1500; i < 1503; ++i) good[i] = 0;
-  for (int i = 2490; i < 2510; ++i) good[i] = 0;            // inside the right halo of the chunks before it, and near a span's end
+  for (int i = 2490; i < 2510; ++i) good[i] = 0;            // inside the right overlap of the chunks before it, and near a span's end
   const std::vector<std::uint8_t> clean(N, 1);
   struct Span { std::int64_t s0, s1; };
   for (const Span sp_ : {Span{0, N}, Span{0, 2500}, Span{333, N}, Span{700, 1900}}) {

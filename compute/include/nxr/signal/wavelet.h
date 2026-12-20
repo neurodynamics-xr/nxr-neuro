@@ -1,17 +1,17 @@
 #pragma once
 // nxr::spectral — the wavelet transform `wt` of a time filterbank and its inverse `iwt` (Rheome's names; a bank only DESIGNS, as MATLAB's cwtfilterbank holds the wavelets and cwt transforms).
 //
-// PURE MATHS (arrays in, arrays out). No state: a window (a chunk with its halo, as io's chunk service hands it) in, the window's coefficients out. Every transform returns its
+// PURE MATHS (arrays in, arrays out). No state: a window (a chunk with its overlap, as io's chunk service hands it) in, the window's coefficients out. Every transform returns its
 // coefficients at the INPUT's rate: a transform never decimates, resamples or windows its input.
 //   wt(bank, x)             every member on the bank's grid, [nfft x C] a member: one FFT of the array given, each member's gain, an inverse FFT at the full length; a real signal for an
 //                           Analytic bank, a complex one for a TwoSided bank.
 //   wt(bank, member, x, at) the full-rate analytic signal of ONE member, evaluated at instants the CALLER gives (a frame selection's); exact, a sum over the member's bins, no resampling.
-//   wtBlock(bank, block, left, own): the full-rate transform of a haloed block, the own columns kept (the bank designed once, on the block's grid, by the caller).
+//   wtBlock(bank, block, left, own): the full-rate transform of an overlapped block, the own columns kept (the bank designed once, on the block's grid, by the caller).
 // iwt(bank, W, n, mode) / iwtComplex: synthesis from full-rate coefficients.
 //
 // The bank is a nxr::spectral::timefilterbank::TimeFilterbank, ANALYTIC (a real recording). Its family, gain and sides are REQUIRED by timebank::Design (no default). The bank is
 // designed ONCE on a reference grid `bank.nfft` (its frequency resolution: the lowest member spans >= minBins bins of fs/nfft); the record's length plays no part.
-// A chunked run gives the transform a block with the halo timefilterbank::haloOf(bank, member, tolerance) on each side; which instants are kept is the caller's selection, never the transform's.
+// A chunked run gives the transform a block with the overlap timefilterbank::overlapOf(bank, member, tolerance) on each side; which instants are kept is the caller's selection, never the transform's.
 #include "nxr/signal/graphfilterbank.h"
 #include "nxr/signal/timefilterbank.h"
 #include <cstdint>
@@ -50,24 +50,24 @@ Eigen::MatrixXcd iwtComplex(const timefilterbank::TimeFilterbank& bank, const ti
 
 /** THE ANALYTIC SIGNAL OF BANDS (the transform of the spectral.analytic and spectral.envelope nodes, the Studio's band of the Signal chain): one member per band [lo, hi] Hz of `shape`
  *  (Morlet: a Gaussian of full width at half maximum hi − lo; Meyer: Meyer edges, `halfWidth` octaves; PowerPartition: squared gains adding to 1), gain 2 (the one-sided analytic signal), DC and Nyquist
- *  dropped, designed on x's OWN length: x is the window the caller hands in (periodic on it; the caller's halo holds the edge effect). x [n × C] real → one [n × C] complex block per band. */
+ *  dropped, designed on x's OWN length: x is the window the caller hands in (periodic on it; the caller's overlap holds the edge effect). x [n × C] real → one [n × C] complex block per band. */
 timefilterbank::Coefficients bandAnalytic(const Eigen::MatrixXd& x, double fs, const std::vector<std::pair<double, double>>& bands, timefilterbank::Family shape, double halfWidth = 1.0 / 3.0);
 /** The bands' ENVELOPES: |bandAnalytic(x, ...)|, one [n × C] real block per band. */
 std::vector<Eigen::MatrixXd> bandEnvelope(const Eigen::MatrixXd& x, double fs, const std::vector<std::pair<double, double>>& bands, timefilterbank::Family shape, double halfWidth = 1.0 / 3.0);
 
-/** The transform of a haloed block: a block [channels x width] whose own columns are [left, left + own). The bank is the caller's, DESIGNED ONCE on the block's grid
+/** The transform of an overlapped block: a block [channels x width] whose own columns are [left, left + own). The bank is the caller's, DESIGNED ONCE on the block's grid
  *  (timefilterbank::timeBank(design, gridLength(width, FastLen), fs): zero-padded, no wrap) and reused for every block of that width; a bank on another grid is
  *  refused, naming both lengths. Only the own columns are kept: one [channels x own] complex block per member. With an overlap of at least
- *  timefilterbank::haloOf(bank, member) on each side the own columns are what the whole record's transform gives there; where a recording ENDS the block has no
+ *  timefilterbank::overlapOf(bank, member) on each side the own columns are what the whole record's transform gives there; where a recording ENDS the block has no
  *  context and the transform zero-pads (the taps route reflects there). */
 struct BlockTransform {
   timefilterbank::Coefficients own;                 // per member: [channels x own] complex, the block's own columns
 };
 BlockTransform wtBlock(const timefilterbank::TimeFilterbank& bank, const Eigen::MatrixXd& block, std::size_t left, std::size_t own);
 
-/** wt of ONE member of an Analytic bank EVALUATED AT GIVEN INSTANTS (a frame Selection's: samples from column 0 of the window, not whole numbers): x [channels x width] a window (a chunk with its halo, zero outside),
+/** wt of ONE member of an Analytic bank EVALUATED AT GIVEN INSTANTS (a frame Selection's: samples from column 0 of the window, not whole numbers): x [channels x width] a window (a chunk with its overlap, zero outside),
  *  `at` [J] the instants; returns the member's analytic signal a(t_j) = (1/N) sum_b X_b g(f_b) e^{2 pi i b t_j / N} exactly (a sum over the member's bins, no interpolation), [channels x J], on the window's own grid N =
- *  next_fast_len(width) (the gain at f_b = b fs / N: the continuous design, masked to the member's support). The window is taken periodic on N: the caller's halo keeps the ends out of the instants. */
+ *  next_fast_len(width) (the gain at f_b = b fs / N: the continuous design, masked to the member's support). The window is taken periodic on N: the caller's overlap keeps the ends out of the instants. */
 Eigen::MatrixXcd wt(const timefilterbank::TimeFilterbank& bank, int member, const Eigen::MatrixXd& x, const Eigen::VectorXd& at);
 
 /** The bins [first, last] (inclusive) of a one-sided `transform`-sample grid at the bank's rate where ONE member of an Analytic bank has a gain: the continuous design masked to the member's support,
@@ -77,7 +77,7 @@ std::pair<std::int64_t, std::int64_t> memberBins(const timefilterbank::TimeFilte
 /** wt of ONE member of an Analytic bank EVALUATED AT GIVEN INSTANTS FROM A STORED CHUNK'S BINS (the frequency-domain filter applied on read: the recording's stored chunk FFT, the pipeline rfft):
  *  X [bins x rows] the bins of a one-sided, unscaled `transform`-sample transform, bin `firstBin` first; `at` [J] instants in samples from the transform's first sample (not whole numbers). Returns
  *  [rows x J], a(t_j) = (1/transform) sum_b X_b g(f_b) e^{2 pi i b t_j / transform} over the member's bins (memberBins), f_b = b fs / transform: the same sum as wt, on the stored transform's grid instead of
- *  a window's, so on a chunk whose transform holds the member's reach (timefilterbank::haloOf) on each side of the instants the two agree to that reach's tolerance. Cost: J x rows x the member's bins.
+ *  a window's, so on a chunk whose transform holds the member's reach (timefilterbank::overlapOf) on each side of the instants the two agree to that reach's tolerance. Cost: J x rows x the member's bins.
  *  Throws std::invalid_argument when the member's bins are not all among the bins given (the gain would be cut), or the bins are not of the transform. */
 Eigen::MatrixXcd wtFromBins(const timefilterbank::TimeFilterbank& bank, int member, const Eigen::MatrixXcd& X, std::int64_t firstBin, std::int64_t transform, const Eigen::VectorXd& at);
 

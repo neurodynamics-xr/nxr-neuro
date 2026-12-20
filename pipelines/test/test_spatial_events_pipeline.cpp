@@ -178,7 +178,7 @@ int main() {
   double e = 0, top = 0;
   for (std::int64_t i = 0; i < Vg * L; ++i) { top = std::max(top, base_direct(i)); e = std::max(e, std::abs(B.values[static_cast<std::size_t>(i)] - base_direct(i))); }
   std::printf("  the stored baseline vs the direct one (taps, sinc, dense exact hats): max difference %.2e of the largest value\n", e / top);
-  // the frames are read in blocks with the band's halo (its impulse response down to 1e-12 of its L1 norm), the direct one on the whole record: the two agree to the float32 storage
+  // the frames are read in blocks with the band's overlap (its impulse response down to 1e-12 of its L1 norm), the direct one on the whole record: the two agree to the float32 storage
   CHECK(e < 5e-4 * top && top > 0);
   { double lvl = 0;                                                            // the levels are distinct (not one operator repeated)
     for (std::int64_t v = 0; v < Vg; ++v) lvl = std::max(lvl, std::abs(B.values[static_cast<std::size_t>(v * L)] - B.values[static_cast<std::size_t>(v * L + 1)]));

@@ -139,7 +139,7 @@ int main() {
         const Eigen::MatrixXcd piece = hilbert(MatrixXd(x.middleCols(500, 300)), HilbertMethod::Fir, 100);
         double d = 0;
         for (int t = 100; t < 200; ++t) d = std::max(d, std::abs(piece(0, t) - fir(0, 500 + t)));
-        EXPECT(d == 0, "the FIR Hilbert of a sample depends on its halo alone: any cut of the record gives it bit for bit");
+        EXPECT(d == 0, "the FIR Hilbert of a sample depends on its overlap alone: any cut of the record gives it bit for bit");
         EXPECT(piece(0, 50) == std::complex<double>(x(0, 550), 0.0), "inside the first halfLength samples the quadrature part is not computed (0)");
     }
     std::cout << (g_failures ? "FAILED\n" : "ok\n");

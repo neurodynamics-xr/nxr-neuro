@@ -1,6 +1,6 @@
 // nxr_expression — the executor alone, on synthetic arrays and toy nodes (spec docs/specs/2026-11-17-compute-and-run.md, section 9). No io, no file, no subject.
 //   1. check refuses each bad arrow naming the use, the port and the reason;
-//   2. the halo is composed from the nodes' traits (the sum rule of the chain, the max rule of a branch);
+//   2. the overlap is composed from the nodes' traits (the sum rule of the chain, the max rule of a branch);
 //   3. the result does not depend on the block size: `apply` on the whole array, the same graph over blocks of several widths and sub-block widths, and an
 //      independent reference computed on the whole array all agree;
 //   4. state is carried across blocks (a running sum, an accumulate node), blocks out of time order are refused, and a stateful node is refused where blocks may be parallel;
@@ -36,7 +36,7 @@ g::PortType stream_of(std::int64_t rows, g::ValueType v = g::ValueType::real) {
 }
 g::PortType array_of(std::int64_t rows) { g::PortType t; t.cls = g::PortClass::constant; t.rows = rows; t.unit = "T"; return t; }
 
-// the block a node returns: its own columns and min(keep, what the input held) of halo on each side (the contract of g::Planned / NodeSpec::chunk)
+// the block a node returns: its own columns and min(keep, what the input held) of overlap on each side (the contract of g::Planned / NodeSpec::chunk)
 g::Block shaped(const g::Block& in, std::int64_t keep) {
   g::Block o;
   o.rows = in.rows; o.left = std::min(keep, in.left); o.right = std::min(keep, in.right);
@@ -47,7 +47,7 @@ g::Block shaped(const g::Block& in, std::int64_t keep) {
 float& at(g::Block& b, std::int64_t r, std::int64_t j) { return b.re[static_cast<std::size_t>(r * b.width + j)]; }
 float at(const g::Block& b, std::int64_t r, std::int64_t j) { return b.re[static_cast<std::size_t>(r * b.width + j)]; }
 
-// a centred mean of 2r + 1 columns, an edge repeated: the one function the node and the reference both use (the blocks' halo bookkeeping is what the tests exercise)
+// a centred mean of 2r + 1 columns, an edge repeated: the one function the node and the reference both use (the blocks' overlap bookkeeping is what the tests exercise)
 float smooth_at(const float* row, std::int64_t n, std::int64_t p, std::int64_t r) {
   double s = 0;
   for (std::int64_t d = -r; d <= r; ++d) s += row[std::clamp<std::int64_t>(p + d, 0, n - 1)];
@@ -129,7 +129,7 @@ g::NodeSpec square_node() {   // non-linear
   return s;
 }
 g::NodeSpec linear_node() { g::NodeSpec s = scale_node(); s.name = "toy.linear"; s.linear_map = true; return s; }
-g::NodeSpec cumsum_node() {   // STATEFUL: a running sum over time, per row; no halo of its own to give (its output is its own columns)
+g::NodeSpec cumsum_node() {   // STATEFUL: a running sum over time, per row; no overlap of its own to give (its output is its own columns)
   g::NodeSpec s;
   s.name = "toy.cumsum"; s.kind = g::Kind::chunk;
   s.traits = g::node_traits(g::TimeBehaviour::stateful, g::Precision::float64, g::OutputPrecision::follows_input, "a running sum carries the sum forward");
@@ -173,8 +173,8 @@ g::NodeSpec power_sum_node() {   // ACCUMULATE: the sum of squares and the count
   };
   return s;
 }
-// ACCUMULATE WITH A RIGHT HALO: per row, the sum over the windows of kAhead samples that START in the block's own columns and lie inside the span (the segment rule of a Welch family: a window
-// belongs to the block that holds its start, reads into the halo, and never reaches past the span's end). Nothing is carried but the sum and the count.
+// ACCUMULATE WITH A RIGHT OVERLAP: per row, the sum over the windows of kAhead samples that START in the block's own columns and lie inside the span (the segment rule of a Welch family: a window
+// belongs to the block that holds its start, reads into the overlap, and never reaches past the span's end). Nothing is carried but the sum and the count.
 constexpr std::int64_t kAhead = 4;
 g::NodeSpec ahead_sum_node() {
   g::NodeSpec s;
@@ -187,7 +187,7 @@ g::NodeSpec ahead_sum_node() {
     auto a = std::any_cast<Sums>(std::move(state));
     const g::Block& x = in.at("x");
     a.sum.resize(static_cast<std::size_t>(x.rows), 0.0);
-    const std::int64_t after = std::max<std::int64_t>(0, std::min<std::int64_t>(x.right, p.end - (p.first + p.n)));   // the halo columns inside the span
+    const std::int64_t after = std::max<std::int64_t>(0, std::min<std::int64_t>(x.right, p.end - (p.first + p.n)));   // the overlap columns inside the span
     for (std::int64_t j = 0; j < x.own(); ++j) {
       if (j + kAhead > x.own() + after) break;                                                                        // it would reach past the span's end: not formed
       for (std::int64_t r = 0; r < x.rows; ++r) { double w = 0; for (std::int64_t k = 0; k < kAhead; ++k) w += at(x, r, x.left + j + k); a.sum[static_cast<std::size_t>(r)] += w; }
@@ -263,12 +263,12 @@ g::Array array_of_rows(const std::vector<float>& x, std::int64_t rows, std::int6
   g::Array a; a.rows = rows; a.cols = n; a.data.assign(x.begin(), x.end()); return a;
 }
 
-// the caller's loop over a recording (the executor never loops): blocks of `width` own columns, each with the halo the expression asks for, clamped at the recording's ends
+// the caller's loop over a recording (the executor never loops): blocks of `width` own columns, each with the overlap the expression asks for, clamped at the recording's ends
 struct Result { std::vector<std::vector<float>> stream; g::Arrays arrays; std::string record; };
 Result run_blocks(const g::Checked& c, const std::vector<float>& x, std::int64_t rows, std::int64_t n, std::int64_t width, const g::Arrays& constants = {}, const g::Blocking& blocking = {},
                   std::vector<std::int64_t> order = {}) {
   g::Execution ex(c, constants, {}, blocking);
-  const std::int64_t H = ex.halo();
+  const std::int64_t H = ex.overlap();
   std::map<std::string, std::vector<float>> acc;
   std::vector<std::int64_t> firsts = order;
   if (firsts.empty()) for (std::int64_t f = 0; f < n; f += width) firsts.push_back(f);
@@ -363,7 +363,7 @@ void test_check_refusals() {
     CHECK(refused([&] { chk(gr, {{"x", stream_of(R)}, {"bias", array_of(R + 1)}}); }, "bias has 4 rows, x has 3")); }
   { g::Expression gr = base(); gr.parameters = Json{{"gain", nullptr}}; gr.chunks = {use("toy.scale", {{"x", "x"}}, {"y"})}; CHECK(refused([&] { chk(gr); }, "has no default and was not set")); }
   { g::Expression gr = base(); gr.parameters = Json{{"gain", 1.0}}; gr.chunks = {use("toy.scale", {{"x", "x"}}, {"y"})}; CHECK(refused([&] { chk(gr, in, Json{{"other", 1}}); }, "unknown parameter 'other'")); CHECK(refused([&] { chk(gr, in, Json{{"gain", "x"}}); }, "parameter 'gain' is a string")); }
-  // a retiming node: no node after it may need a halo, and none reads the stream of samples
+  // a retiming node: no node after it may need an overlap, and none reads the stream of samples
   { g::Expression gr = base(); gr.chunks = {use("toy.frames", {{"x", "x"}}, {"f"}), use("toy.smooth", {{"x", "f"}}, {"y"})}; CHECK(refused([&] { chk(gr); }, "after the retiming node")); }
   { g::Expression gr = base(); gr.chunks = {use("toy.frames", {{"x", "x"}}, {"f"}), use("toy.scale", {{"x", "x"}}, {"y"})}; CHECK(refused([&] { chk(gr); }, "reads the stream of samples")); }
   // the JSON form
@@ -372,27 +372,27 @@ void test_check_refusals() {
     doc["chunks"][0]["bogus"] = 1; CHECK(refused([&] { g::expression_from_json(doc); }, "unknown key 'bogus'")); }
 }
 
-void test_halo() {
+void test_overlap() {
   const g::Registry reg = toys();
   const g::Checked c = g::check(chain_graph(), {{"x", stream_of(R)}}, Json::object(), reg);
   // smooth(2) -> scale -> smooth(1) -> cumsum; power_sum reads smooth(1): keep(smooth_2) = 0 + keep(scale) ... the sum rule of the chain
   CHECK(c.loop.size() == 5);
-  CHECK(c.nodes[c.loop[0]].planned.halo == 2 && c.nodes[c.loop[0]].keep == 1);   // smooth r=2 must leave smooth r=1's halo
+  CHECK(c.nodes[c.loop[0]].planned.overlap == 2 && c.nodes[c.loop[0]].keep == 1);   // smooth r=2 must leave smooth r=1's overlap
   CHECK(c.nodes[c.loop[1]].keep == 1);                                            // scale passes it on
-  CHECK(c.nodes[c.loop[2]].planned.halo == 1 && c.nodes[c.loop[2]].keep == 0);   // read only by a stateful chunk node (halo 0) and an accumulate node
-  CHECK(c.halo == 3);
-  CHECK(c.tail == 3);                                                             // the pointwise tail starts after the last node needing a halo
+  CHECK(c.nodes[c.loop[2]].planned.overlap == 1 && c.nodes[c.loop[2]].keep == 0);   // read only by a stateful chunk node (overlap 0) and an accumulate node
+  CHECK(c.overlap == 3);
+  CHECK(c.tail == 3);                                                             // the pointwise tail starts after the last node needing an overlap
   CHECK(c.has_state);
-  CHECK(c.text().find("loop halo 3") != std::string::npos);
-  // a branch: the loop's halo is the max over the readers of the input (h + keep)
+  CHECK(c.text().find("loop overlap 3") != std::string::npos);
+  // a branch: the loop's overlap is the max over the readers of the input (h + keep)
   g::Expression b; b.inputs = {"x"}; b.outputs = {"c", "d"};
   b.chunks = {use("toy.smooth", {{"x", "x"}}, {"a"}, Json{{"radius", 3}}), use("toy.smooth", {{"x", "x"}}, {"d"}, Json{{"radius", 1}}), use("toy.smooth", {{"x", "a"}}, {"c"}, Json{{"radius", 2}})};
   const g::Checked cb = g::check(b, {{"x", stream_of(R)}}, Json::object(), reg);
   CHECK(cb.nodes[cb.loop[0]].keep == 2 && cb.nodes[cb.loop[1]].keep == 0 && cb.nodes[cb.loop[2]].keep == 0);
-  CHECK(cb.halo == 5);
+  CHECK(cb.overlap == 5);
   // a node that only maps (pointwise) adds none
   g::Expression p; p.inputs = {"x"}; p.outputs = {"y"}; p.chunks = {use("toy.scale", {{"x", "x"}}, {"y"})};
-  CHECK(g::check(p, {{"x", stream_of(R)}}, Json::object(), reg).halo == 0);
+  CHECK(g::check(p, {{"x", stream_of(R)}}, Json::object(), reg).overlap == 0);
 }
 
 void test_block_independence() {
@@ -425,22 +425,22 @@ void test_block_independence() {
   // parameters reach the nodes: another gain, another window
   const g::Checked c2 = g::check(chain_graph(), {{"x", stream_of(R)}}, Json{{"gain", 2.0}, {"wide", 4}}, reg);
   reference_chain(x, 2.0f, 4, d, total, count);
-  CHECK(c2.halo == 5);
+  CHECK(c2.overlap == 5);
   CHECK(run_blocks(c2, x, R, N, 13).stream.at(0) == d);
 }
 
-// an accumulate node may declare a right halo (a window family): the planner adds it to the loop's halo, the upstream nodes keep it, the node reads it past its block and the span's end
+// an accumulate node may declare a right overlap (a window family): the planner adds it to the loop's overlap, the upstream nodes keep it, the node reads it past its block and the span's end
 // limits the windows; whatever the blocks, the sums are those of the whole record, exactly.
-void test_accumulate_halo() {
+void test_accumulate_overlap() {
   const g::Registry reg = toys();
   g::Expression gr; gr.name = "ahead"; gr.inputs = {"x"};
   gr.chunks = {use("toy.smooth", {{"x", "x"}}, {"a"}, Json{{"radius", 1}}), use("toy.ahead_sum", {{"x", "a"}}, {"total", "count"})};
   gr.outputs = {"total", "count"};
   const g::Checked c = g::check(gr, {{"x", stream_of(R)}}, Json::object(), reg);
-  CHECK(c.nodes[c.loop[1]].planned.halo == kAhead - 1);
-  CHECK(c.nodes[c.loop[0]].keep == kAhead - 1);                       // the node before it leaves the halo the accumulate node reads
-  CHECK(c.halo == 1 + kAhead - 1);                                    // smooth's own halo plus what it must keep
-  CHECK(c.tail == 2);                                                 // the accumulate node reads the block with its halo: it is not in the pointwise tail
+  CHECK(c.nodes[c.loop[1]].planned.overlap == kAhead - 1);
+  CHECK(c.nodes[c.loop[0]].keep == kAhead - 1);                       // the node before it leaves the overlap the accumulate node reads
+  CHECK(c.overlap == 1 + kAhead - 1);                                    // smooth's own overlap plus what it must keep
+  CHECK(c.tail == 2);                                                 // the accumulate node reads the block with its overlap: it is not in the pointwise tail
   const std::vector<float> x = signal(R, N);
   // the reference: smooth, then the windows that fit inside [0, N)
   std::vector<double> want(R, 0.0);
@@ -457,11 +457,11 @@ void test_accumulate_halo() {
     CHECK(res.arrays.at("count").data[0] == static_cast<double>(N - kAhead + 1));
     for (std::int64_t r = 0; r < R; ++r) CHECK(res.arrays.at("total").data[static_cast<std::size_t>(r)] == want[static_cast<std::size_t>(r)]);
   }
-  // the span ends before the recording: the halo samples beyond the span end are present in the block but are not the node's to read
+  // the span ends before the recording: the overlap samples beyond the span end are present in the block but are not the node's to read
   {
     const std::int64_t span_end = 150;
     g::Execution ex(c, {}, {}, {});
-    const std::int64_t H = ex.halo();
+    const std::int64_t H = ex.overlap();
     for (std::int64_t first = 0; first < span_end; first += 40) {
       const std::int64_t own = std::min<std::int64_t>(40, span_end - first), left = std::min(H, first), right = std::min(H, N - first - own);
       g::Block b; b.rows = R; b.width = left + own + right; b.left = left; b.right = right; b.re.resize(static_cast<std::size_t>(R * b.width));
@@ -474,13 +474,13 @@ void test_accumulate_halo() {
     const g::Arrays part = ex.finish();
     CHECK(part.at("count").data[0] == static_cast<double>(span_end - kAhead + 1));
   }
-  // a halo is for a chunk node and an accumulate node; an array node in `after` has none
-  g::NodeSpec bad = mean_node(); bad.name = "toy.mean_halo";
+  // an overlap is for a chunk node and an accumulate node; an array node in `after` has none
+  g::NodeSpec bad = mean_node(); bad.name = "toy.mean_overlap";
   bad.plan = [](const g::Types& in, const Json&) { return g::Planned{{{"mean", in.at("total")}}, 2}; };
   g::Registry r2 = toys(); r2.add(bad);
   g::Expression g2 = chain_graph();
-  g2.after = {use("toy.mean_halo", {{"total", "total"}, {"count", "count"}}, {"mean"})};
-  CHECK(refused([&] { g::check(g2, {{"x", stream_of(R)}}, Json::object(), r2); }, "only a chunk node or an accumulate node has a halo"));
+  g2.after = {use("toy.mean_overlap", {{"total", "total"}, {"count", "count"}}, {"mean"})};
+  CHECK(refused([&] { g::check(g2, {{"x", stream_of(R)}}, Json::object(), r2); }, "only a chunk node or an accumulate node has an overlap"));
 }
 
 void test_constants_and_before() {
@@ -496,6 +496,12 @@ void test_constants_and_before() {
   for (std::int64_t r = 0; ok && r < R; ++r) for (std::int64_t t = 0; t < N; ++t) ok = ok && res.stream.at(0)[static_cast<std::size_t>(r * N + t)] == x[static_cast<std::size_t>(r * N + t)] + static_cast<float>(2 * (r + 1));
   CHECK(ok);
   CHECK(res.arrays.at("k2").data == (std::vector<double>{2.0, 4.0, 6.0}));
+  {
+    // the array node's input is handed, not copied: the run made no copy of it, and the value is still the constant after the node ran
+    g::Execution ex(c, {{"k", k}});
+    CHECK(ex.copied_inputs() == 0);
+    CHECK(ex.finish().at("k2").data == (std::vector<double>{2.0, 4.0, 6.0}));
+  }
   CHECK(res.record.find("bias_rows") != std::string::npos);                  // what preparation resolved is recorded
   CHECK(refused([&] { g::Execution e(c, {}); }, "the constants must hold it"));
   CHECK(refused([&] { g::Execution e(c, {{"k", k}, {"x", k}}); }, "is streamed"));
@@ -531,7 +537,7 @@ void test_retime() {
   g::Expression gr; gr.inputs = {"x"}; gr.outputs = {"g", "total"};
   gr.chunks = {use("toy.frames", {{"x", "x"}}, {"f"}), use("toy.scale", {{"x", "f"}}, {"g"}, Json{{"a", 2.0}}), use("toy.power_sum", {{"x", "g"}}, {"total", "count"})};
   const g::Checked c = g::check(gr, {{"x", stream_of(R)}}, Json::object(), reg);
-  CHECK(c.retime && *c.retime == 0 && c.halo == 0);
+  CHECK(c.retime && *c.retime == 0 && c.overlap == 0);
   CHECK(c.values.at("g").axis == g::Axis::frames && std::fabs(*c.values.at("g").sfreq - 100.0 / kF) < 1e-12);
   // reference: frames of 8 samples, scaled, the sum of squares
   std::vector<float> ref(static_cast<std::size_t>(R * n / kF));
@@ -566,9 +572,9 @@ void test_apply_conversions() {
 
 int main() {
   test_check_refusals();
-  test_halo();
+  test_overlap();
   test_block_independence();
-  test_accumulate_halo();
+  test_accumulate_overlap();
   test_constants_and_before();
   test_state();
   test_retime();

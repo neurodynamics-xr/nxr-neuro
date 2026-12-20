@@ -44,7 +44,7 @@ struct NodeCall {
   const Json* parameters = nullptr;           // prepare: the node's parameters
   ExecContext* exec = nullptr;                // prepare, run
   const Blocks* blocks = nullptr;             // chunk, fold: the inputs inside the loop
-  std::int64_t keep = 0;                      // chunk: the halo to leave on each side
+  std::int64_t keep = 0;                      // chunk: the overlap to leave on each side
   const Place* place = nullptr;               // chunk (a node with `chunk_at`), fold: where the own columns lie
   const Arrays* arrays = nullptr;             // run: the inputs outside the loop
   std::any* accumulator = nullptr;            // fold, finish

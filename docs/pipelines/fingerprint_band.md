@@ -55,7 +55,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 | chunks over `recording` | [`spectral.hilbert`](../nodes.md) | x=banded | lowest=$lower, beta=$beta, transform=envelope | envelope |
 | chunks over `recording` | [`spectral.hilbert`](../nodes.md) | x=regions | lowest=$lower, beta=$beta, transform=envelope | envelope |
 | chunks over `recording` | [`statistics.cov`](../nodes.md) | x=envelope | axis=region | covariance |
-| after | [`statistics.correlation`](../nodes.md) | covariance=covariance | measure=amplitude_envelope_correlation, warnings=["the band-pass and the Hilbert transform stream (chunks with halos): the envelopes differ from the 2018 release's whole-half filtering within about one filter length of each half's ends; measured on the synthetic goldens (compute/test/golden/gen_fingerprint_features_golden.m) the correlation differs by \|dr\| 6.6e-3 (delta, 1-4 Hz), 4.1e-4 (alpha, 8-13 Hz), 1.6e-5 (gamma, 30-50 Hz)"] | aec |
+| after | [`statistics.correlation`](../nodes.md) | covariance=covariance | measure=amplitude_envelope_correlation, warnings=["the band-pass and the Hilbert transform stream (chunks with overlaps): the envelopes differ from the 2018 release's whole-half filtering within about one filter length of each half's ends; measured on the synthetic goldens (compute/test/golden/gen_fingerprint_features_golden.m) the correlation differs by \|dr\| 6.6e-3 (delta, 1-4 Hz), 4.1e-4 (alpha, 8-13 Hz), 1.6e-5 (gamma, 30-50 Hz)"] | aec |
 
 `before` steps run once, `chunks` steps run on every chunk of the recording, `after` steps run once on what the chunks accumulated.
 

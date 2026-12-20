@@ -418,7 +418,7 @@ MatrixXd filter(const MatrixXd& w, const FilterOptions& options, const VectorXd&
 
 // ── whole-record verbs ──────────────────────────────────────────────────────────────────────────────────────────
 
-// A whole array is one window: no halo, both ends the record's.
+// A whole array is one window: no overlap, both ends the record's.
 static MatrixXd runWhole(const MatrixXd& x, const FilterOptions& o) {
     if (x.rows() < 1) bad("at least one channel");
     VectorXd mean;
