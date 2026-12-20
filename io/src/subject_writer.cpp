@@ -360,6 +360,8 @@ Drained SubjectWriter::complete(bool until_commit) {
     for (const auto& [table, id] : created_)
       if (in_status_tables(table))
         if (auto at = location_of(*db_, table, id)) made_keys_.push_back(std::move(*at));
+  if (until_commit) for (auto& k : noted_keys_) made_keys_.push_back(std::move(k));
+  noted_keys_.clear();
   created_.clear();
   if (!until_commit) moved_keys_.clear();   // the composition stands: what it moved aside stays aside (the unit's commit drops the superseded copies)
   if (owns_subject_ && !ds_->is_package()) write_catalog(root_);
@@ -368,6 +370,7 @@ Drained SubjectWriter::complete(bool until_commit) {
 
 void SubjectWriter::committed() {
   moved_keys_.clear();
+  noted_keys_.clear();
   made_keys_.clear();
 }
 
@@ -385,6 +388,8 @@ void SubjectWriter::abort() {
   // the arrays a replace moved aside go back where they were, last moved first (the node's rows come back with the transaction's rollback): what was
   // written at their place by this composition went with the nodes removed above; anything left there is of the failed write only
   Store& store = ds_->node_store();
+  for (auto& k : noted_keys_) made_keys_.push_back(std::move(k));
+  noted_keys_.clear();
   // the arrays of the nodes made by a composition completed `until_commit` whose commit failed: their rows went with the rollback, the arrays go here
   for (auto it = made_keys_.rbegin(); it != made_keys_.rend(); ++it)
     if (store.exists_prefix(*it)) store.erase_prefix(*it);
@@ -479,6 +484,9 @@ void SubjectWriter::remove(const std::string& table, const std::string& id) {
 ArrayMeta SubjectWriter::write_array(const std::string& path, const ArrayView& data, const ArrayOptions& opt, const std::optional<ArrayMeta>& meta_in,
                                      const std::string& table, const std::string& id) {
   const ArrayMeta meta = meta_in ? *meta_in : array_meta(data.dtype, data.shape, opt);
+  // an array this unit writes where none was is recorded as it is written, whether a node or only a measurement row's array_path names it: a unit that is
+  // refused removes it (issue 478). One that replaces what was there is the replace's moved-aside arrays' business.
+  if (!immediate_ && !kv_->exists_prefix(path)) noted_keys_.push_back(store_path_of(*db_, id_) + "/" + path);
   ensure_groups(*kv_, path, false);
   const auto text_ = !table.empty() && !id.empty() ? attributes_text(*db_, table, id) : std::nullopt;
   layout_array(*kv_, path, meta, text_);

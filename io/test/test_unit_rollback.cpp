@@ -1,7 +1,7 @@
 // A unit that fails after replacing a node leaves the subject as it was: the replaced node's rows AND arrays, and every node it did not touch (issue 475).
 // A write whose rows the object store cannot keep (a complete row whose array is missing) is refused at its commit, naming the row; the store stays in
 // use, the other objects still read, and a unit refused at its commit puts back the arrays its replace moved aside (issue 476)
-// and removes the arrays of the nodes it made (issue 477).
+// and removes the arrays of the nodes it made (issue 477), and those named only by a measurement row's array_path (issue 478).
 #include <unistd.h>
 
 #include <filesystem>
@@ -162,6 +162,33 @@ int main() {
   CHECK(!t.at_path(Cls::field, made_path).has_value());   // no row
   CHECK(!sub.store().exists_prefix(made_path));            // and no array left behind
   CHECK(!fs::exists(stale));
+  {   // a unit that stores a measurement with an array (a node of no path of its own: only the row names it), then is refused at its commit: no array is left (issue 478)
+    std::string measured_prefix;
+    {
+      Unit u = t.unit(by);
+      SelectionOut part;
+      part.name = "halves"; part.output = "halves"; part.type = "partition"; part.manifold_id = sensors;
+      part.member_of = {0, 1, 1};
+      const std::string part_id = u.selection(part);
+      u.commit();
+      MeasurementOut mo;
+      mo.output = "measured"; mo.selection_id = part_id; mo.of_field_id = ""; mo.path = "measurements/rollback_halves";
+      MeasurementOut::Measure x;
+      x.measure = "size"; x.unit = "1"; x.values.shape = {2}; x.values.f64 = {1.0, 2.0};
+      mo.measures.push_back(x);
+      Unit v = t.unit(by);
+      CHECK_EQ(v.measurements(mo), std::int64_t(1));
+      measured_prefix = "measurements/rollback_halves/size";
+      CHECK(sub.store().exists_prefix(measured_prefix));   // written
+      FieldOut lost = rest;
+      lost.name = "lost_again"; lost.output = "lost_again";
+      v.field(lost);
+      sub.store().erase_prefix(v.path_of(lost));
+      CHECK_EQ(code_of([&] { v.commit(); }), std::string(code::invalid_argument));
+    }
+    CHECK(!sub.store().exists_prefix(measured_prefix));                  // no array left behind
+    CHECK(!w.db().one("SELECT 1 FROM selection_measurement WHERE array_path LIKE ?", {Value(measured_prefix + "%")}).has_value());   // and no row names it
+  }
   {   // the other objects still read through the store
     auto d = classes::Dataset::open(root / "S.nxr.zarr");
     auto s = d->subject("S");

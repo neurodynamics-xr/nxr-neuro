@@ -447,6 +447,7 @@ class SubjectWriter {
   std::optional<std::string> created_by_;
   std::map<std::vector<std::string>, std::string> products_;
   std::vector<std::pair<std::string, std::string>> moved_keys_;   // (where the arrays were, where they were moved aside) in the order moved
+  std::vector<std::string> noted_keys_;   // where this unit wrote an array that was not there before (those a measurement row names only by its array_path too), until its composition completes (issue 478)
   std::vector<std::string> made_keys_;   // where the nodes made by a composition completed `until_commit` keep their arrays, until `committed()`
 };
 
