@@ -935,16 +935,18 @@ std::vector<std::string> Operator::stored_array_names() const {
 }
 std::shared_ptr<const ArraySource> Field::array(const std::string& name) const {
   if (const auto it = sources_.find(name); it != sources_.end()) return it->second;
-  if (stored() && row().value("layout", std::string()) == "factored") {
-    // A FACTORED LAYOUT read back: its complex parts as complex values, its `values` the read of a region that sums the draws for that region alone (the
-    // layout's decoding, as a sparse layout's: no dense array is stored or opened)
+  if (row().value("layout", std::string()) == "factored") {
+    // A FACTORED LAYOUT read back (from a store, an object file or a remote copy): its complex parts as complex values, its `values` the read of a region
+    // that sums the draws for that region alone (the layout's decoding, as a sparse layout's: no dense array is stored, carried or opened)
     if (name == "values") {
+      const auto names = stored() ? stored_array_names() : std::vector<std::string>{};
+      const auto has = [&](const char* part) { return sources_.count(part) || std::find(names.begin(), names.end(), part) != names.end(); };
       std::shared_ptr<const ArraySource> right, weights;
-      const auto names = stored_array_names();
-      if (std::find(names.begin(), names.end(), "right_draws") != names.end()) right = array("right_draws");
-      if (std::find(names.begin(), names.end(), "weights") != names.end()) weights = array("weights");
+      if (has("right_draws")) right = array("right_draws");
+      if (has("weights")) weights = array("weights");
       return sources_[name] = factored_values(array("draws"), std::move(right), std::move(weights));
     }
+    if (!stored()) return Node::array(name);
     auto src = Node::array(name);
     if (name != "weights") src = std::make_shared<const ComplexView>(src);
     return sources_[name] = src;
@@ -3086,6 +3088,8 @@ Json Subject::describe(const Instance& o) {
   if (!n) throw Error(code::invalid_argument, std::string("describe: a ") + schema::table_of(o.class_of()) + " is described by its subject");
   Json made = Json::object();
   std::vector<std::string> names = n->array_names();
+  if (dynamic_cast<const Field*>(&o) && o.row().value("layout", std::string()) == "factored")   // a factored layout is carried as its parts, never as its dense values
+    names.erase(std::remove(names.begin(), names.end(), "values"), names.end());
   if (const auto* m = dynamic_cast<const Manifold*>(&o)) {
     d["own"] = m->own_;
     d["names"] = m->property("names");

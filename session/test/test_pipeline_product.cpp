@@ -18,6 +18,7 @@
 #include "nxr/io/classes/classes.h"
 #include "nxr/io/task/commands.h"
 #include "nxr/io/task/handle.h"
+#include "nxr/io/classes/object_file.h"
 #include "nxr/session/pipeline.h"
 #include "nxr/session/session.h"
 
@@ -31,6 +32,39 @@ static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("  CHECK failed: %s @ %s:%d\n", #c, __FILE__, __LINE__); ++failures; } } while (0)
 
 namespace {
+// A FACTORED SOURCE WITH WEIGHTS made here (no make produces weights yet): C(x, y) = sum_s w_s z_s(x) conj(z_s(y)), parts `draws` [D x n] and `weights` [D]
+class WeightedDraws final : public cl::ArraySource {
+ public:
+  WeightedDraws(std::vector<std::complex<double>> draws, std::vector<double> weights, std::int64_t n) : z_(std::move(draws)), w_(std::move(weights)), n_(n) {}
+  std::vector<std::int64_t> shape() const override { return {n_ * n_}; }
+  std::string dtype() const override { return "complex128"; }
+  std::vector<std::uint8_t> read(const std::vector<std::int64_t>& start, const std::vector<std::int64_t>& stop) const override {
+    std::vector<std::uint8_t> out(static_cast<std::size_t>(16 * (stop[0] - start[0])));
+    for (std::int64_t k = start[0]; k < stop[0]; ++k) {
+      const std::complex<double> v = value(k % n_, k / n_);
+      std::memcpy(out.data() + 16 * static_cast<std::size_t>(k - start[0]), &v, 16);
+    }
+    return out;
+  }
+  bool in_memory() const override { return false; }
+  std::vector<std::pair<std::string, std::shared_ptr<const cl::ArraySource>>> parts() const override {
+    auto held = std::make_shared<std::vector<std::complex<double>>>(z_);
+    const void* data = held->data();
+    return {{"draws", cl::memory_source(std::shared_ptr<const void>(held, data), data, "complex128", {static_cast<std::int64_t>(w_.size()), n_})},
+            {"weights", cl::memory_source(std::vector<double>(w_), {static_cast<std::int64_t>(w_.size())})}};
+  }
+  std::complex<double> value(std::int64_t x, std::int64_t y) const {
+    std::complex<double> v = 0;
+    for (std::size_t s = 0; s < w_.size(); ++s) v += w_[s] * z_[s * static_cast<std::size_t>(n_) + static_cast<std::size_t>(x)] * std::conj(z_[s * static_cast<std::size_t>(n_) + static_cast<std::size_t>(y)]);
+    return v;
+  }
+
+ private:
+  std::vector<std::complex<double>> z_;
+  std::vector<double> w_;
+  std::int64_t n_;
+};
+
 const std::int64_t NX = 5, NY = 4, D = 1;   // one draw: a stored complex field has one value a vertex
 
 template <class T>
@@ -237,6 +271,60 @@ outputs:
         for (std::int64_t y = 0; y < n; ++y) worst = std::max(worst, std::abs(values[static_cast<std::size_t>(x + n * y)] - draws[static_cast<std::size_t>(x)] * std::conj(draws[static_cast<std::size_t>(y)])));
       std::printf("  Session::store, factored: worst difference %.2e\n", worst);
       CHECK(values.size() == static_cast<std::size_t>(n * n) && worst < 1e-12);
+    }
+  }
+  // WEIGHTS, AND AN OBJECT FILE: a factored field with weights round-trips through an object file (its parts carried, no dense values) and the store
+  // (Session::store), and a later operation (the diagonal pullback) reads the weighted draws back: the power sum_s w_s |z_s(x)|^2
+  {
+    const std::int64_t draws_count = 3;
+    std::vector<cd> z(static_cast<std::size_t>(draws_count * n));
+    for (std::int64_t s = 0; s < draws_count; ++s)
+      for (std::int64_t x = 0; x < n; ++x) z[static_cast<std::size_t>(s * n + x)] = (1.0 + 0.5 * double(s)) * std::exp(cd(0, 0.3 * double(x) + 0.7 * double(s)));
+    const std::vector<double> w{0.5, 2.0, 0.25};
+    const auto source = std::make_shared<const WeightedDraws>(z, w, n);
+    const auto patch = cl::Dataset::open(folder)->subject("S1")->manifold("patch");
+    const auto product = cl::product({patch, patch});
+    const auto made = cl::Field::made(product, source, "weighted spectrum", "complex", "a.u.^2");
+    CHECK(made->row().value("layout", std::string()) == "factored");
+    const auto worst_of = [&](const std::shared_ptr<cl::Field>& f) {
+      const auto values = values_of<cd>(f);
+      if (values.size() != static_cast<std::size_t>(n * n)) return 1e300;
+      double worst = 0;
+      for (std::int64_t x = 0; x < n; ++x)
+        for (std::int64_t y = 0; y < n; ++y) worst = std::max(worst, std::abs(values[static_cast<std::size_t>(x + n * y)] - source->value(x, y)));
+      return worst;
+    };
+    // the object file: its arrays are the parts, never the n x n values
+    const fs::path file = root / "weighted.field.zarr";
+    const Json saved = cl::save_object(*made, file);
+    CHECK(!fs::exists(file / "values") && fs::exists(file / "draws") && fs::exists(file / "weights"));
+    const auto opened = std::dynamic_pointer_cast<cl::Field>(cl::open_object(file));
+    const double from_file = opened ? worst_of(opened) : 1e300;
+    std::printf("  object file with weights: worst difference %.2e\n", from_file);
+    CHECK(opened && opened->array("values")->parts().size() == 2 && from_file < 1e-12);
+    // the store, then a later operation on the stored field
+    nxr::session::Session session;
+    CHECK(session.run("open_subject", {{"dataset", folder}, {"subject", "S1"}}).applied());
+    session.put_made(made);
+    const auto stored = session.run("store", {{"id", made->id()}, {"name", "weighted spectrum"}});
+    CHECK(stored.applied());
+    if (!stored.applied()) std::printf("  %s\n", stored.result.c_str());
+    const auto kept = std::dynamic_pointer_cast<cl::Field>(cl::Dataset::open(folder)->subject("S1")->field("weighted spectrum"));
+    const auto parts = kept->array("values")->parts();
+    const double from_store = worst_of(kept);
+    std::printf("  stored with weights: worst difference %.2e\n", from_store);
+    CHECK(parts.size() == 2 && parts[1].first == "weights" && from_store < 1e-12);
+    nxr::session::Session later;
+    CHECK(later.run("open_subject", {{"dataset", folder}, {"subject", "S1"}}).applied());
+    const auto power = later.run("diagonal_pullback", {{"spectrum", kept->id()}});
+    CHECK(power.applied());
+    if (!power.applied()) std::printf("  %s\n", power.result.c_str());
+    else {
+      const auto p = values_of<double>(later.object(power.arguments["made"]["power"].get<std::string>()));
+      double worst = 0;
+      for (std::int64_t x = 0; x < n; ++x) worst = std::max(worst, std::abs(p[static_cast<std::size_t>(x)] - source->value(x, x).real()));
+      std::printf("  power of the stored weighted draws: worst difference %.2e\n", worst);
+      CHECK(p.size() == static_cast<std::size_t>(n) && worst < 1e-12);
     }
   }
   // THE LIST PORT (geometry.product_complex): `factors` takes any number of manifolds, wired `factors.0`, `factors.1`, ... in the list's order. A disk (the patch) times itself: five degrees,
