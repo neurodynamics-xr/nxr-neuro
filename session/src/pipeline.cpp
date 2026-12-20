@@ -471,9 +471,9 @@ int class_rank(const std::shared_ptr<cl::Instance>& o) {
 }  // namespace
 
 // THE DERIVATIONS OF THE OBJECTS A SESSION'S PIPELINES MADE, by the made object's id (owned by the session, released with it)
-void Derivations::remember(const std::string& id, const io::Derivation& derivation, const std::string& output) {
+void Derivations::remember(const std::string& id, const io::Derivation& derivation, const std::string& output, const std::string& node) {
   std::lock_guard<std::mutex> l(lock_);
-  by_id_[id] = Made{derivation, output};
+  by_id_[id] = Made{derivation, output, node};
 }
 
 std::optional<Derivations::Made> Derivations::made(const std::string& id) const {
@@ -497,6 +497,7 @@ void keep_made_with_derivation(const std::shared_ptr<cl::Subject>& subject, cons
       rec.source.reset();
       rec.derivation = dv->derivation;
       rec.output = dv->output;
+      rec.node = dv->node;
     }
   io::task::KeepObjectRequest rq;
   rq.dataset = folder;
@@ -529,6 +530,7 @@ void keep_made_with_derivation(const std::shared_ptr<cl::Subject>& subject, cons
             rec.source.reset();
             rec.derivation = dv->derivation;
             rec.output = dv->output;
+            rec.node = dv->node;
           }
       io::task::KeepObjectRequest pq;
       pq.dataset = folder;
@@ -878,7 +880,7 @@ PipelineRun run_pipeline(const std::shared_ptr<cl::Subject>& subject, const std:
         if (!o || o->id() != io::made_id(did, port)) continue;   // an object the step makes beside its outputs keeps the id it was made with
         derivation_of[o->id()] = der;
         output_of[o->id()] = port;
-        derivations.remember(o->id(), der, port);
+        derivations.remember(o->id(), der, port, u.step);
         made_here[o->id()] = o;
         thing_of[o->id()] = port;
         step_of[o->id()] = step_index;

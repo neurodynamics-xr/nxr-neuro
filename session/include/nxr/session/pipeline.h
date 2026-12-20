@@ -47,8 +47,8 @@ class Session;
  *  so that a later run finds it. Owned by a Session and released with it; a run given no session keeps its own for the run's length. */
 class Derivations {
  public:
-  struct Made { io::Derivation derivation; std::string output; };
-  void remember(const std::string& id, const io::Derivation& derivation, const std::string& output);
+  struct Made { io::Derivation derivation; std::string output; std::string node; };   // node: the registered node that ran it (kept with it, outside its id)
+  void remember(const std::string& id, const io::Derivation& derivation, const std::string& output, const std::string& node = "");
   std::optional<Made> made(const std::string& id) const;
   std::size_t size() const;
  private:

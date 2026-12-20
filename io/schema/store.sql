@@ -198,6 +198,15 @@ CREATE TABLE IF NOT EXISTS recipe (
   object_id TEXT PRIMARY KEY REFERENCES object (id) ON DELETE CASCADE
 ) STRICT, WITHOUT ROWID;
 
+-- THE NODE THAT MADE AN OBJECT: the registered node that ran the object's operation when a pipeline made it (one operation may have several nodes). It is
+-- outside the object's id (the id is the hash of the derivation alone, so recording it changes no id) and is what making the object again runs first (a
+-- recipe read, `missing: recompute`). A made object with no row here was made before the table or not by a pipeline; an imported object has none.
+-- IF NOT EXISTS: a store made before this table opens for writing and gains it (ObjectStore::open).
+CREATE TABLE IF NOT EXISTS made_by_node (
+  object_id TEXT PRIMARY KEY REFERENCES object (id) ON DELETE CASCADE,
+  node      TEXT NOT NULL
+) STRICT, WITHOUT ROWID;
+
 -- a field: a cochain with values in a coefficient structure, or a map into a manifold (values_in)
 CREATE TABLE field (
   object_id       TEXT PRIMARY KEY REFERENCES object (id),
