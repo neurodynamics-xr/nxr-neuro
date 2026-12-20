@@ -35,7 +35,7 @@ Json import_cifti(nxr::io::DatasetWriter& w, nxr::io::SubjectWriter& sub, const 
   std::string name = fs::path(path).filename().string();
   for (const char* suf : {".dscalar.nii", ".dlabel.nii", ".nii"}) { const std::string s = suf; if (name.size() > s.size() && name.compare(name.size() - s.size(), s.size(), s) == 0) { name.resize(name.size() - s.size()); break; } }
   if (!opt.name.empty()) name = opt.name;
-  name = nxr::io::sanitize_node_name(name);
+  name = nxr::io::safe_name(name);
   const std::uint64_t n_maps = rows.named_maps.size(), n_cols = r->cols();
   std::vector<float> all(static_cast<std::size_t>(r->rows() * n_cols));
   r->read(0, r->rows(), 0, n_cols, all.data());

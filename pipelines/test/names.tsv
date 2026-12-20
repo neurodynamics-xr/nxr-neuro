@@ -111,7 +111,6 @@ node	selection.kernels	-	composite
 node	optimisation.optical_flow_max_amplitude	-	composite
 node	optimisation.optical_flow_series	-	composite
 node	optimisation.optical_flow_velocity	-	composite
-node	spectral.member_analytic	-	composite
 node	spectral.member_analytic_stored	-	composite
 node	spectral.mode_cross_spectra	-	composite
 node	operators.linear_map	-	composite
@@ -419,7 +418,7 @@ retired	surrogate.lagfree	node	statistics.lagfree
 retired	signal.frames	node	spectral.analytic_frames
 retired	surrogate.lagfree_mixing	node	statistics.lagfree_mixing
 retired	surrogate.lagfree_pairs	node	statistics.lagfree_pairs
-retired	timebank.member_analytic	node	spectral.member_analytic
+retired	timebank.member_analytic	node	spectral.member_analytic_stored
 retired	welch.complex_psd	node	spectral.psd
 retired	welch.cross_spectrum	node	spectral.xpsd
 retired	welch.mode_cross_spectra	node	spectral.mode_cross_spectra

@@ -114,13 +114,14 @@ std::string safe_name(const std::string& s) {
   std::string out;
   bool run = false;
   for (unsigned char c : s) {
-    const bool ok = std::isalnum(c) && c < 128 ? true : (c == '_' || c == '.' || c == '-');
+    const bool ok = (std::isalnum(c) && c < 128) || c == '_' || c == '.' || c == '-';
     if (ok) { out += static_cast<char>(c); run = false; }
     else if (!run) { out += '_'; run = true; }
   }
-  const auto a = out.find_first_not_of('_');
-  if (a == std::string::npos) return "";
-  return node_folder_name(out.substr(a, out.find_last_not_of('_') - a + 1));
+  // the ends lose `_ . -` (a folder never starts with a dot or a dash); a name with nothing left is refused, never an empty folder
+  const auto a = out.find_first_not_of("_.-");
+  if (a == std::string::npos) throw Error(code::invalid_argument, "the name '" + s + "' has no letter or digit to make a node name of");
+  return node_folder_name(out.substr(a, out.find_last_not_of("_.-") - a + 1));   // a long name shortened to a folder name (#315)
 }
 
 std::string atlas_node(const Database& db, const std::string& manifold_id, const std::string& name) {

@@ -504,7 +504,7 @@ std::string name_of(const std::string& path) {
 std::string surface_node_name(const fs::path& surface_file) {
   std::string stem = fs::path(name_of(surface_file.string())).stem().string();
   if (starts(stem, "tess_")) stem = stem.substr(5);
-  return nxr::io::sanitize_node_name(stem);
+  return nxr::io::safe_name(stem);
 }
 
 std::vector<std::string> glob_names(const fs::path& dir, const std::string& prefix, const std::string& suffix, const std::string& middle) {

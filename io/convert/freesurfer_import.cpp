@@ -117,7 +117,7 @@ Json import_freesurfer_subject(nxr::io::DatasetWriter& w, nxr::io::SubjectWriter
   const fs::path root = folder, surf = root / "surf", label = root / "label";
   if (!fs::is_directory(surf)) throw nxr::io::Error(code::not_found, folder + ": not a FreeSurfer subject folder (no surf/)");
   if (opt.surfaces.empty()) refuse("name at least one surface (--surfaces white,pial)");
-  const std::string prefix = nxr::io::sanitize_node_name(opt.name);
+  const std::string prefix = nxr::io::safe_name(opt.name);
   for (const auto& s : opt.surfaces)
     if (sub.by_name("manifold", prefix + "_" + s)) refuse(prefix + "_" + s + " is already in the package; give another --name");
 

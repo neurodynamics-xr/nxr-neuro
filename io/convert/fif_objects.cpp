@@ -45,7 +45,7 @@ std::string stem_of(const std::string& path) {
     const std::string s = suf;
     if (n.size() > s.size() && n.compare(n.size() - s.size(), s.size(), s) == 0) { n.resize(n.size() - s.size()); break; }
   }
-  return nxr::io::sanitize_node_name(n.empty() ? "fif" : n);
+  return nxr::io::safe_name(n.empty() ? "fif" : n);
 }
 
 fif::File open_fif(const std::string& path) {

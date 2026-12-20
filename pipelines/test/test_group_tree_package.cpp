@@ -6,7 +6,7 @@
 //   - S1: its own grid first, then the transfer; a rerun of the transfer is a cache hit
 //   - S2: the transfer first, then its own grid
 //   - S3, S4: a cortex named otherwise than the template's (`cortex_low`, the template's `cortex`): the transfer refused without `template_surface` (naming it), carried with
-//     `template_surface: cortex` (recorded on the grid and its levels), and `roll_up` of the two finds the template's group tree on `cortex` through that record
+//     `template_surface: cortex` (recorded on the grid and its levels), and `roll_up` of the two finds the template's group tree on `cortex` through that record; its rerun is a cache hit
 #include <unistd.h>
 
 #include <cstdlib>
@@ -130,6 +130,12 @@ int main() {
     if (!why.empty()) std::cout << "  roll_up refused: " << why << "\n";
     CHECK(why.empty() && report.contains("stored") && report["stored"].is_array() && !report["stored"].empty());
     if (why.empty()) std::cout << "  roll_up stored: " << report["stored"].dump().substr(0, 300) << "\n";
+    // the same run again (issue #333): its measurement over the found group tree level is found by the selection and the run's key, a hit that stores nothing
+    if (why.empty()) {
+      const Json again = face::run_group(root / "demo", rq);
+      CHECK(again.value("cache", std::string()) == "hit");
+      if (again.value("cache", std::string()) != "hit") std::cout << "  roll_up again: CHECK " << again.dump().substr(0, 1200) << "\n";
+    }
   }
   return nxrtest::finish("test_group_tree_package");
 }

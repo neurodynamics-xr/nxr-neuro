@@ -215,7 +215,7 @@ std::vector<MapSlice> map_slices(const Database& db, const std::string& subject_
       m.statistic = r;
       m.index = static_cast<std::int64_t>(k);
       m.n = axes[0].value("size", std::int64_t(0));
-      m.name = sanitize_node_name(text(r, "name") + "_" + entries[k]["name"].get<std::string>());
+      m.name = safe_name(text(r, "name") + "_" + entries[k]["name"].get<std::string>());
       m.manifold_id = manifold_id;
       m.unit = opt_text(r, "unit");
       m.value_type = opt_text(r, "value_type").value_or("scalar");

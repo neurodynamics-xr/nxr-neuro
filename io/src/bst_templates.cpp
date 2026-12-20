@@ -213,7 +213,7 @@ Json build_templates(const fs::path& source, const fs::path& dataset, const Temp
         }
     }
     for (const auto& mf : map_files(src / "maps")) {
-      const std::string node_name = nxr::io::sanitize_node_name(mf.name);
+      const std::string node_name = nxr::io::safe_name(mf.name);
       const std::string path = "source/" + node_name;
       if (sub.find("field", path)) { skipped.push_back(mf.name); continue; }
       std::vector<float> v = read_gifti(mf.L);

@@ -32,7 +32,8 @@ std::string folder_for(const std::string& type, const std::string& name = "", co
 inline constexpr std::size_t kNodeFolderNameLimit = 255;
 inline constexpr std::size_t kNodeFolderNameShortened = 200;
 std::string node_folder_name(const std::string& name_or_path);
-// a Selection's name as a node name: runs of anything but letters, digits, `_ . -` become `_`; a long one shortened as node_folder_name does
+// a name as a node name (the one rule for every node): runs of anything but letters, digits, `_ . -` become `_`; the ends lose `_ . -`; a name with nothing left is
+// refused; a long one shortened as node_folder_name does
 std::string safe_name(const std::string& s);
 // the node of an atlas's arrays: in the folder of the Selection's manifold, named `<name>_atlas`
 std::string atlas_node(const Database& db, const std::string& manifold_id, const std::string& name);

@@ -32,7 +32,7 @@ std::string base_name(const std::string& path) {
     const std::string s = suf;
     if (n.size() > s.size() && n.compare(n.size() - s.size(), s.size(), s) == 0) { n.resize(n.size() - s.size()); break; }
   }
-  return nxr::io::sanitize_node_name(n.empty() ? "volume" : n);
+  return nxr::io::safe_name(n.empty() ? "volume" : n);
 }
 
 std::map<std::int64_t, std::string> read_label_names(const std::string& file) {
@@ -64,7 +64,7 @@ Json import_nifti(nxr::io::DatasetWriter& w, nxr::io::SubjectWriter& sub, const 
   while (shape.size() > 3 && shape.back() == 1) shape.pop_back();
   if (shape.size() != 3) refuse(path + ": a volume of " + std::to_string(shape.size()) + " dimensions is not imported (a series of volumes has no importer yet)");
   const std::int64_t ni = shape[0], nj = shape[1], nk = shape[2];
-  const std::string name = opt.name.empty() ? base_name(path) : nxr::io::sanitize_node_name(opt.name);
+  const std::string name = opt.name.empty() ? base_name(path) : nxr::io::safe_name(opt.name);
   const bool labels = opt.kind.empty() ? !opt.parcellation.empty() : opt.kind == "labels";
   if (!opt.kind.empty() && opt.kind != "volume" && opt.kind != "labels") refuse("--kind " + opt.kind + ": choose from volume, labels");
   if (labels && opt.parcellation.empty()) refuse("a label volume is imported only when its parcellation is named: give --parcellation NAME");

@@ -117,7 +117,7 @@ std::vector<AtlasMember> atlas_members(const std::vector<Rec>& entries, std::int
   if (idx.empty()) return out;
   for (std::size_t i : idx) {
     AtlasMember m;
-    m.family = nxr::io::sanitize_node_name(names_all[i]);
+    m.family = nxr::io::safe_name(names_all[i]);
     m.codes.assign(static_cast<std::size_t>(n_v), 0);
     m.levels = {"unassigned"};
     m.colors = {{0, 0, 0}};   // `unassigned` is a real label (0), drawn transparent

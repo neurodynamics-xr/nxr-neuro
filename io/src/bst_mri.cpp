@@ -217,8 +217,8 @@ std::string mri_name(const fs::path& file, const std::string& comment) {
   stem = std::regex_replace(stem, std::regex("^subjectimage_"), "");
   stem = std::regex_replace(stem, std::regex("_?volatlas$"), "");
   stem = std::regex_replace(stem, std::regex("^MRI_"), "");
-  if (std::regex_match(stem, std::regex("\\d{6}_\\d{4}(_\\d+)?")) && !trim(comment).empty()) return nxr::io::sanitize_node_name(comment);
-  return !stem.empty() ? nxr::io::sanitize_node_name(stem) : "MRI";
+  if (std::regex_match(stem, std::regex("\\d{6}_\\d{4}(_\\d+)?")) && !trim(comment).empty()) return nxr::io::safe_name(comment);
+  return !stem.empty() ? nxr::io::safe_name(stem) : "MRI";
 }
 
 // Brainstorm's SCS.NAS / LPA / RPA / Origin are MRI coordinates in millimetres (voxel x voxsize already), as SCS.R / T take them:

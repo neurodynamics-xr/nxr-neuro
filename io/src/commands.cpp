@@ -404,7 +404,7 @@ CommandResult add_surface(const AddSurfaceRequest& rq, const Progress& progress)
   } else {
     mesh = read_mesh(rq.file);
   }
-  const std::string name = sanitize_node_name(rq.name.value_or(mesh_name(rq.file)));
+  const std::string name = safe_name(rq.name.value_or(mesh_name(rq.file)));
   DatasetWriter ds = open_dataset(rq.dataset, rq.subject, OpenOptions{}, progress);
   OpenSubjectOptions oo;
   oo.created_by = rq.by && !rq.by->empty() ? *rq.by : rq.created_by;   // the author (`--by`), else the program

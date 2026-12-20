@@ -126,7 +126,7 @@ Json export_fibers(SubjectWriter& sub, const fs::path& fibers_file, const std::s
   if (sq.size() != 3 || sq[2] != 3) value_error(pname + ": Points is " + shape_repr(sq) + ", expected [nFibers, nPoints, 3]");
   const std::int64_t n_f = static_cast<std::int64_t>(sq[0]), n_p = static_cast<std::int64_t>(sq[1]);
   const std::vector<double> pts = c_order(*pv);   // [nF, nP, 3], C order
-  const std::string name = nxr::io::sanitize_node_name(surface_node_name(pname));
+  const std::string name = nxr::io::safe_name(surface_node_name(pname));
   const std::string node = nxr::io::folder_for("curve") + "/" + name;
   const auto cortex = sub.find("manifold", cortex_path);
   if (!cortex) value_error(pname + ": the cortex " + cortex_path + " is not in the subject \xe2\x80\x94 export it first");
@@ -261,7 +261,7 @@ Json export_fibers(SubjectWriter& sub, const fs::path& fibers_file, const std::s
       // pymatreader squeezes: a [1, 2] assignment is 1-D and is skipped
       if (!av || !av->is_numeric() || av->numel() == 0 || av->dims.size() != 2 || av->dims[1] != 2 || static_cast<std::int64_t>(av->dims[0]) != n_f || n_f == 1) continue;
       const std::string atlas = label.rfind(subject + "_", 0) == 0 ? label.substr(subject.size() + 1) : label;
-      const std::string fam = nxr::io::sanitize_node_name(atlas);
+      const std::string fam = nxr::io::safe_name(atlas);
       // Brainstorm's assignment is a region INDEX (the scout's row, 1-based; 0 = none); the atlas's CODES are its dictionary's
       const auto regions = atlas_regions(sub, cortex_path, cortex_file, atlas);
       if (!regions) {
