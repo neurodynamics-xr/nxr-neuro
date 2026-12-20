@@ -95,11 +95,14 @@ export function frameOrthoCube(
   orbit: Orbit,
   aspect: number,
   up: UpAxis = 'y',
+  rightReserve = 0,
 ): void {
   const { cx, cy, cz, radius } = center
   const halfH = radius / orbit.zoom
   const halfW = halfH * aspect
-  cam.left = -halfW; cam.right = halfW; cam.bottom = -halfH; cam.top = halfH
+  // `aspect` is the scene's box (width over height); `rightReserve` is a band to its right (in heights) where the frustum goes on but the scene is not centred
+  // (a colour bar's): the centre sits in the middle of the box, not of the whole viewport
+  cam.left = -halfW; cam.right = halfW + 2 * halfH * rightReserve; cam.bottom = -halfH; cam.top = halfH
 
   // The orbit POLE is the up axis: elevation is the angle above the plane normal to it.
   // Data is never rotated — only the camera — matching the app's SCS convention.
