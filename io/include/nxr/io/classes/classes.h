@@ -199,6 +199,9 @@ class Subject : public Instance, public std::enable_shared_from_this<Subject> {
   ~Subject() override;
   // The dataset it was opened through.
   std::shared_ptr<Dataset> dataset_instance() const;
+  // ITS PACKAGE'S DESCRIPTION (the record's `description`: what the package states of itself, e.g. its `vertex_blocks`), read from the package's own rows; null for a
+  // subject with no package (a remote copy's, a one-database dataset's) or a package that states none.
+  Json package_description() const;
   // One stored thing of this subject by name or id: the same instance every time (while held). Error(not_found) when there is none; Error(ambiguous) when a name
   // matches several.
   std::shared_ptr<Manifold> manifold(const std::string& name_or_id) const;

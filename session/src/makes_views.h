@@ -3,6 +3,7 @@
 // proposal gave them (`arguments.made`, {role: id}), as makes.h's do.
 //   restrict_to_path  L-DR01 (the geodesic path between two vertices) then L-M14 read at the path's points: a field on M x T restricted to the path, a field on (path points) x T
 //   seed_row          L-P04 on one row of a cross-spectrum: coherence and lag of every vertex with a seed, and the power
+//   restrict_to_mesh  L-M14 as a restriction to a block of rows: a surface placed from a positions field's rows (the block the package states for a mesh) on that mesh's faces
 #pragma once
 #include <functional>
 #include <memory>

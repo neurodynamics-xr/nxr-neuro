@@ -1872,6 +1872,7 @@
             "seed_row",
             "edge_vectors",
             "log_map",
+            "restrict_to_mesh",
             "volume_calculus",
             "expand_labelling",
             "volume_conduction",

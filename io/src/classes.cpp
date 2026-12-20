@@ -859,6 +859,11 @@ Subject::Subject(Json row, std::unique_ptr<Impl> impl) : Instance(Class::subject
 Subject::~Subject() = default;
 
 std::shared_ptr<Dataset> Subject::dataset_instance() const { return impl_->dataset; }
+Json Subject::package_description() const {
+  const Impl& i = *impl_;
+  if (i.remote || i.package.empty() || !i.db) return Json();   // a remote copy's or a one-database dataset's subject: no package record
+  return read_package_record(*i.db).description;
+}
 
 namespace {
 

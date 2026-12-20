@@ -15,6 +15,7 @@
 #include "nxr/geometry/surface_arrays.h"
 #include "nxr/io/classes/made_objects.h"
 #include "nxr/io/identity.h"
+#include "nxr/io/templates.h"
 #include "nxr/spectral_geometry/intrinsic_forms.h"
 
 namespace nxr::session::makes {
@@ -29,6 +30,7 @@ const char* kPath = "restrict_to_path";
 const char* kSeed = "seed_row";
 const char* kSharp = "edge_vectors";
 const char* kChart = "log_map";
+const char* kMesh = "restrict_to_mesh";
 
 [[noreturn]] void refuse(const std::string& operation, const std::string& why) { throw std::invalid_argument(operation + ": " + why); }
 
@@ -111,15 +113,16 @@ std::string unit_of(const std::shared_ptr<cl::Node>& n) { const Json u = n->prop
 
 }  // namespace
 
-bool is_view_make(const std::string& name) { return name == kPath || name == kSeed || name == kSharp || name == kChart; }
+bool is_view_make(const std::string& name) { return name == kPath || name == kSeed || name == kSharp || name == kChart || name == kMesh; }
 
-std::vector<std::string> views_make_names() { return {kPath, kSeed, kSharp, kChart}; }
+std::vector<std::string> views_make_names() { return {kPath, kSeed, kSharp, kChart, kMesh}; }
 
 std::string view_library_row(const std::string& name) {
   if (name == kPath) return "L-DR01";   // the path; the read at its points is L-M14's (a restriction), named in the derivation's parameters
   if (name == kSeed) return "L-P04";
   if (name == kSharp) return "L-R02";
   if (name == kChart) return "L-M21";
+  if (name == kMesh) return "L-M14";
   throw std::invalid_argument(name + " is no view make");
 }
 
@@ -128,6 +131,7 @@ std::vector<std::string> view_roles(const std::string& name, const Json&) {
   if (name == kSeed) return {"coherence", "lag", "power"};
   if (name == kSharp) return {"vectors"};
   if (name == kChart) return {"chart"};
+  if (name == kMesh) return {"surface"};
   return {};
 }
 
@@ -144,6 +148,8 @@ Json view_ids(const std::string& name, const Json& a) {
   } else if (name == kChart) {
     if (!a.contains("mesh") || !a["mesh"].is_string() || (a["mesh"] != "intrinsic" && a["mesh"] != "embedded")) refuse(name, "`mesh` is intrinsic or embedded (it has no default)");
     from_inputs = derived(name, a, {"surface"}, Json{{"centre", whole_of(a, "centre", name)}, {"mesh", a["mesh"]}});
+  } else if (name == kMesh) {
+    from_inputs = derived(name, a, {"positions", "mesh"}, Json::object());
   } else {
     throw std::invalid_argument(name + " is no view make");
   }
@@ -416,6 +422,53 @@ Made chart_make(const Object& object, const Json& a) {
   return made;
 }
 
+// ── restrict_to_mesh (L-M14, a restriction to a block of rows): A SURFACE PLACED FROM A POSITIONS FIELD. `positions` a field [N x 3] on a manifold that holds the
+// vertices of several meshes one block after another (a model's), `mesh` one of those meshes (a surface of the same package). The block is the one the package's
+// description states for the positions' manifold under the mesh's name (`vertex_blocks`, io/templates.h); the made surface's positions are the field's rows of that block,
+// its faces the mesh's own (the same array, not copied), its frame the positions' manifold's coordinate system and its unit the field's. Refused, with the reason, when the
+// package states no block for the mesh, the block does not fit the mesh or the field, the manifold has no coordinate system, or the field has no unit.
+Made mesh_make(const Object& object, const Json& a) {
+  const Json ids = view_ids(kMesh, a);
+  const auto positions = field_of(object(text_of(a, "positions", kMesh)), kMesh, "positions");
+  const auto mesh = std::dynamic_pointer_cast<cl::Manifold>(object(text_of(a, "mesh", kMesh)));
+  if (!mesh || mesh->kind() != std::optional<std::string>("surface") || !mesh->array("faces")) refuse(kMesh, "`mesh` is a surface manifold with faces");
+  const auto on = manifold_under(positions);
+  if (!on) refuse(kMesh, "`positions` (" + positions->name() + ") lies on no manifold");
+  const Json frame = on->property("coordinate_system");
+  if (!frame.is_object() || !frame.contains("name") || !frame["name"].is_string() || frame["name"].get<std::string>().empty())
+    refuse(kMesh, "the manifold of `positions` ('" + on->name() + "') states no coordinate system: the frame of the placed surface is not known");
+  const std::string unit = unit_of(positions);
+  if (unit.empty()) refuse(kMesh, "`positions` (" + positions->name() + ") states no unit");
+  if (unit != "m" && unit != "mm") refuse(kMesh, "`positions` (" + positions->name() + ") is in '" + unit + "' where a surface's positions are in m or mm");
+  const auto values = positions->array("values");
+  const auto shape = values ? values->shape() : std::vector<std::int64_t>{};
+  if (shape.size() != 2 || shape[1] != 3) refuse(kMesh, "`positions` holds [vertices x 3] values");
+  const auto subject = on->holder() ? on->holder() : positions->holder();
+  if (!subject) refuse(kMesh, "`positions` lies in no subject's package: no package states its vertex blocks");
+  io::PackageRecord record;
+  record.description = subject->package_description();
+  const auto blocks = io::vertex_blocks_of(record, on->name());
+  if (blocks.empty()) refuse(kMesh, "the package states no vertex blocks for '" + on->name() + "'");
+  const auto block = std::find_if(blocks.begin(), blocks.end(), [&](const io::VertexBlock& b) { return b.mesh == mesh->name(); });
+  if (block == blocks.end()) refuse(kMesh, "the package states no block of '" + on->name() + "' for the mesh '" + mesh->name() + "'");
+  const std::int64_t mesh_vertices = mesh->property("n_vertices").get<std::int64_t>();
+  if (block->count != mesh_vertices) refuse(kMesh, "the block of '" + mesh->name() + "' counts " + std::to_string(block->count) + " rows, the mesh has " + std::to_string(mesh_vertices) + " vertices");
+  if (block->first < 0 || block->first + block->count > shape[0])
+    refuse(kMesh, "the block of '" + mesh->name() + "' (rows " + std::to_string(block->first) + " to " + std::to_string(block->first + block->count - 1) + ") lies outside `positions`' " + std::to_string(shape[0]) + " rows");
+  // the block's rows, one region of the array (its rows are contiguous), kept in the field's precision
+  const std::string dtype = values->dtype();
+  if (dtype != "float64" && dtype != "float32") refuse(kMesh, "`positions` holds values of dtype " + dtype + " where float32 or float64 are read");
+  std::vector<std::uint8_t> rows = values->read({block->first, 0}, {block->first + block->count, 3});
+  auto buffer = std::make_shared<std::vector<std::uint8_t>>(std::move(rows));
+  const void* data = buffer->data();
+  Json cs = frame;
+  cs["unit"] = unit;
+  Made made;
+  made.push_back(cl::Manifold::surface(cl::memory_source(std::shared_ptr<const void>(buffer, data), data, dtype, {block->count, 3}), mesh->array("faces"),
+                                       mesh->name() + " placed from " + positions->name(), nullptr, Json(), cs, ids["surface"].get<std::string>()));
+  return made;
+}
+
 }  // namespace
 
 Made view_make(const std::string& name, const Object& object, const Json& a) {
@@ -423,6 +476,7 @@ Made view_make(const std::string& name, const Object& object, const Json& a) {
   if (name == kSeed) return seed_make(object, a);
   if (name == kSharp) return sharp_make(object, a);
   if (name == kChart) return chart_make(object, a);
+  if (name == kMesh) return mesh_make(object, a);
   throw std::invalid_argument(name + " is no view make");
 }
 

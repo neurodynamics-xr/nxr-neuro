@@ -439,6 +439,14 @@ class Session:
         `pair_k_within_gap`, `pair_k_vertex_gap` (the least signed distance of a vertex to the other shell, negative on the wrong side) and `pair_k_least_gap` (exact)"""
         return self.do("check_shells", shells=[_id(s) for s in shells], gap=gap)
 
+    def restrict_to_mesh(self, positions, mesh) -> dict:
+        """A SURFACE PLACED FROM A POSITIONS FIELD (L-M14, a restriction to a block of rows), made in the session: `positions` a field [vertices x 3] on a manifold that
+        holds the vertices of several meshes one block after another, `mesh` one of those meshes (a surface of the same package). The block is the one the package's
+        description states for the positions' manifold under the mesh's name (its `vertex_blocks`). The made surface (`result["arguments"]["made"]["surface"]`) has
+        the field's rows of that block as its positions, the mesh's faces, the positions' manifold's coordinate system as its frame and the field's unit. Refused, with
+        the reason, when the package states no block for the mesh, the manifold has no coordinate system or the field has no unit"""
+        return self.do("restrict_to_mesh", positions=_id(positions), mesh=_id(mesh))
+
     def filterbank_design(self, manifold, lines, members=None, **options) -> dict:
         """THE FILTERBANK DESIGN of a manifold (its graph, time or joint filterbank, Manifold.filterbank()) made in the session: each member's gains a
         diagonal operator on the spectral points. `lines`: one a factor, an eigenvalue factor's eigenvalues Field (lambda), a frequency factor's frequency
