@@ -85,7 +85,7 @@ export const NATIVE_DEFAULTS: NativeOptions = {
   registrationBrain: 'v2c MNI152 brain',
   movingInput: 't1',
   gap: 0.5,
-  repairEngine: 'native',
+  repairEngine: 'page',   // on a real hemisphere the page engine matches the native repair (vertices back on their inputs within 0.1%, no crossings) in about a tenth of the time
   gapWithinSurface: false,   // the 0.5 mm gap is near the meshes' edge length: held within a surface it pins every vertex to its neighbours (about 6x slower, far fewer vertices back on their inputs)
   thicknessCap: 8,
   iterationsWhite: 80,
