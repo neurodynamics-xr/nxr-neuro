@@ -1877,6 +1877,8 @@
             "volume_conduction",
             "volume_read_points",
             "volume_biot_savart",
+            "volume_streamlines",
+            "volume_seeds",
             "run_stored_composition",
             "surface_fit",
             "surface_regrow",

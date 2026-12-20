@@ -3,6 +3,15 @@
 ## Unreleased (0.5.26 to 0.5.39)
 
 ### Added
+- THE LINES OF A FIELD ON A TETRAHEDRAL MESH (L-DR04): the makes `volume_streamlines` and `volume_seeds` (`nxr::geometry::volume_field_lines`). `volume_streamlines` traces the lines of the volume current (`kind` current: a vector a tetrahedron,
+  `interpolation` cell or vertex) or of the magnetic field (`kind` magnetic: B evaluated along the line from the current elements, with the primary dipole and the subtraction's interface currents as in `volume_biot_savart`), both ways from given
+  seeds, by the fourth-order Runge-Kutta rule with steps of `step` mm of arc, each way cut at `max_length` or on leaving the mesh; a forward way that returns to its seed ends there, the line closed (`closing`). All lines advance together: four batched
+  reads of the field a step. It makes the paths (points), their line labelling and magnitude, and per seed whether the line closed and its length. `volume_seeds` makes the seeds of the field view: `source_sphere` (points of a sphere round the
+  source, each carrying the same outflow of the current) and `moment_circles` (circles round the moment's axis, for the magnetic field). Tests: `test_make_volume_lines` (the current's lines against the invariant of the dipole in a sphere with an insulating boundary; the magnetic field's lines close round the axis).
+- `volume_biot_savart` takes `normals` (a vector field on `points`: a coil's normal at each sensor) and then also makes `normal_component`, B . n / |n| at each point.
+- `volume_read_points` reads NaN outside the mesh (before: a value clamped to the nearest tetrahedron near the mesh, NaN farther) and makes `inside` (1 where a value was read). `outside_distance` (mm, default 0) keeps the clamped read within that distance, for
+  a sensor on a faceted scalp.
+- charts: `Surface.colorKey` (the clim while the surface is painted by the colormap) and `Axes.colorbarLabel` (the colorbar's unit label); `Volume` reads a voxel that is not a number as `voidValue` (default the range's floor); `Traces` strides a sample-major buffer by the buffer's channel count.
 - THE MAKE `interpolate_sensors` (L-M23, topography interpolation) and `nxr::meeg::sphericalSplineMatrix`: the spherical spline of Perrin et al. (1989) of the values at a points manifold (the sensors) onto a surface or
   points manifold in the same coordinate system, as one dense operator [target cells x sensors] that composes with a chain; options `stiffness` (4), `legendre_terms` (50), `regularization` (1e-5), `centre` (none: the sphere
   fitted to the sensors). Equal to MNE-Python's interpolation matrix to 1e-11 (golden on synthetic sensors). Python `Session.interpolate_sensors`, web `session.interpolate_sensors`. Tests: `test_spherical_spline`, `test_make_interpolate_sensors`.

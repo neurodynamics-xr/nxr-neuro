@@ -1,6 +1,8 @@
 // nxr::session — the makes of a volume cell complex (makes_volume.h).
 #include "makes_volume.h"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -9,6 +11,7 @@
 
 #include "nxr/exterior_calculus/volume_complex.h"
 #include "nxr/exterior_calculus/volume_conduction.h"
+#include "nxr/exterior_calculus/volume_field_lines.h"
 #include "nxr/io/classes/made_objects.h"
 #include "nxr/io/identity.h"
 
@@ -61,6 +64,9 @@ const char* kConduction = "volume_conduction";
 const char* kReadPoints = "volume_read_points";
 const char* kBiotSavart = "volume_biot_savart";
 namespace vcd = geometry::volume_conduction;
+namespace vfl = geometry::volume_field_lines;
+const char* kStreamlines = "volume_streamlines";
+const char* kSeeds = "volume_seeds";
 
 std::vector<double> numbers_of(const Json& a, const char* key, const std::string& operation, std::size_t count, const char* meaning) {
   if (!a.contains(key) || !a[key].is_array() || a[key].empty() || (count > 0 && a[key].size() != count)) refuse(operation, std::string("`") + key + "` is a list of numbers (no default): " + meaning);
@@ -156,6 +162,13 @@ Json conduction_parameters(const Json& a) {
   }
   return p;
 }
+// volume_read_points' option: how far outside the mesh a point is still read (at the nearest point of the nearest tetrahedron), mm; 0 (the default): NaN outside
+double outside_distance_of(const Json& a) {
+  if (!a.contains("outside_distance")) return 0;
+  if (!a["outside_distance"].is_number() || a["outside_distance"].get<double>() < 0) refuse(kReadPoints, "`outside_distance` is a distance in mm, 0 or more (default 0: NaN outside the mesh)");
+  return a["outside_distance"].get<double>();
+}
+Json read_points_parameters(const Json& a) { return Json{{"outside_distance", outside_distance_of(a)}}; }
 Json biot_savart_parameters(const Json& a) {
   Json p{{"permeability", number_of(a, "permeability", kBiotSavart, "mu_0, T.m/A")}};
   if (a.contains("dipole_position") || a.contains("dipole_moment") || a.contains("conductivity")) {   // the primary current's own element, added
@@ -271,56 +284,242 @@ Made read_points_make(const Object& object, const Json& a, const Json& ids) {
   const auto target = std::dynamic_pointer_cast<cl::Manifold>(object(text_of(a, "points", kReadPoints)));
   const std::vector<double> at = positions_of(target, kReadPoints, "points");
   const vcd::Locator locator(mesh.positions, mesh.tetrahedra);
-  std::vector<double> read = vcd::readAtPoints(locator, mesh.tetrahedra, values, at);
+  std::vector<std::uint8_t> held;
+  std::vector<double> read = vcd::readAtPoints(locator, mesh.tetrahedra, values, at, outside_distance_of(a), &held);
   const std::string unit = field->property("unit").is_string() ? field->property("unit").get<std::string>() : std::string();
   const auto n = static_cast<std::int64_t>(at.size() / 3);
-  return {cl::Field::made(target, cl::memory_source(std::move(read), {n}), field->name() + " at points", "scalar", unit, ids["values"].get<std::string>())};
+  std::vector<double> mask(held.begin(), held.end());
+  Made made;
+  made.push_back(cl::Field::made(target, cl::memory_source(std::move(read), {n}), field->name() + " at points", "scalar", unit, ids["values"].get<std::string>()));
+  made.push_back(cl::Field::made(target, cl::memory_source(std::move(mask), {n}), "inside the mesh", "scalar", "", ids["inside"].get<std::string>()));
+  return made;
+}
+
+// the magnetic field of a current on the mesh, read at any points: the tetrahedra's current elements (made once), the primary dipole's own element when it is given, and for the
+// subtraction (a `conductivity` is given) the unbounded dipole's currents through the interfaces
+struct Magnetic {
+  const Tetrahedra* mesh = nullptr;
+  vcd::CurrentElements elements;
+  double permeability = 0;
+  bool dipole = false, subtraction = false;
+  std::vector<double> sigma;
+  vcd::VertexStar star;
+  double sigma_infinity = 0;
+  vcd::Triple position{}, moment{};
+  int quadrature = 4;
+  std::vector<double> at(const std::vector<double>& points) const {
+    std::vector<double> B = vcd::fieldOfElements(elements, points, permeability);
+    if (subtraction) {   // + the currents -sigma grad u_inf of every tetrahedron, as surface integrals on the interfaces
+      try {
+        const std::vector<double> unbounded = vcd::unboundedCurrentField(mesh->positions, mesh->tetrahedra, sigma, star, position, moment, sigma_infinity, points, permeability, quadrature);
+        for (std::size_t k = 0; k < B.size(); ++k) B[k] += unbounded[k];
+      } catch (const std::invalid_argument& e) {
+        refuse(kBiotSavart, e.what());
+      }
+    }
+    if (dipole) {   // the primary dipole: a current element Q at its position (L-M30's free-space field)
+      const double scale = permeability / (4 * 3.14159265358979323846);
+      for (std::size_t q = 0; q < points.size() / 3; ++q) {
+        const double d[3] = {(points[3 * q] - position[0]) * 1e-3, (points[3 * q + 1] - position[1]) * 1e-3, (points[3 * q + 2] - position[2]) * 1e-3};
+        const double n2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2], inv3 = scale / (n2 * std::sqrt(n2));
+        B[3 * q] += (moment[1] * d[2] - moment[2] * d[1]) * inv3;
+        B[3 * q + 1] += (moment[2] * d[0] - moment[0] * d[2]) * inv3;
+        B[3 * q + 2] += (moment[0] * d[1] - moment[1] * d[0]) * inv3;
+      }
+    }
+    return B;
+  }
+};
+// the reader of the magnetic field from the arguments of volume_biot_savart (`current`, `permeability`, the dipole and `conductivity` when given); `operation` names the make
+Magnetic magnetic_of(const Object& object, const Json& a, const std::string& operation, const Tetrahedra& mesh, const std::vector<double>& current) {
+  const Json p = biot_savart_parameters(a);
+  Magnetic m;
+  m.mesh = &mesh;
+  m.permeability = p["permeability"].get<double>();
+  try {
+    m.elements = vcd::currentElements(mesh.positions, mesh.tetrahedra, current);
+  } catch (const std::invalid_argument& e) {
+    refuse(operation, e.what());
+  }
+  if (p.contains("dipole_position")) {
+    const auto r0 = p["dipole_position"].get<std::vector<double>>(), Q = p["dipole_moment"].get<std::vector<double>>();
+    m.dipole = true;
+    m.position = {r0[0], r0[1], r0[2]};
+    m.moment = {Q[0], Q[1], Q[2]};
+  }
+  if (a.contains("conductivity")) {
+    m.subtraction = true;
+    m.sigma = conductivity_of(object, a, operation, mesh);
+    m.quadrature = p["boundary_quadrature"].get<int>();
+    const vcd::Locator locator(mesh.positions, mesh.tetrahedra);
+    const vcd::Locator::Found f = locator.locate(m.position);
+    if (f.tetrahedron < 0 || f.least < -1e-9) refuse(operation, "no tetrahedron holds the dipole's position");
+    m.star = vcd::vertexStar(mesh.tetrahedra, static_cast<std::int64_t>(mesh.positions.size() / 3));
+    m.sigma_infinity = m.sigma[static_cast<std::size_t>(f.tetrahedron)];
+  }
+  return m;
 }
 
 Made biot_savart_make(const Object& object, const Json& a, const Json& ids) {
-  const Json p = biot_savart_parameters(a);
   const auto current = field_of(object, a, "current", kBiotSavart);
   const Tetrahedra mesh = tetrahedra_of(manifold_under(current), kBiotSavart, "current's manifold");
   const std::vector<double> values = doubles(*current->array("values"));
   if (rank_of(current) != 3 || values.size() != 3 * (mesh.tetrahedra.size() / 4)) refuse(kBiotSavart, "`current` is a current density on the mesh's tetrahedra ([m x 3], A/m^2)");
   const auto target = std::dynamic_pointer_cast<cl::Manifold>(object(text_of(a, "points", kBiotSavart)));
   const std::vector<double> at = positions_of(target, kBiotSavart, "points");
-  std::vector<double> B = vcd::cellCurrentField(mesh.positions, mesh.tetrahedra, values, at, p["permeability"].get<double>());
-  if (a.contains("conductivity")) {   // the subtraction: + the currents -sigma grad u_inf of every tetrahedron, as surface integrals on the interfaces
-    const std::vector<double> sigma = conductivity_of(object, a, kBiotSavart, mesh);
-    const auto r0 = p["dipole_position"].get<std::vector<double>>(), Q = p["dipole_moment"].get<std::vector<double>>();
-    try {
-      const vcd::Locator locator(mesh.positions, mesh.tetrahedra);
-      const vcd::Locator::Found f = locator.locate({r0[0], r0[1], r0[2]});
-      if (f.tetrahedron < 0 || f.least < -1e-9) refuse(kBiotSavart, "no tetrahedron holds the dipole's position");
-      const vcd::VertexStar star = vcd::vertexStar(mesh.tetrahedra, static_cast<std::int64_t>(mesh.positions.size() / 3));
-      const std::vector<double> unbounded =
-          vcd::unboundedCurrentField(mesh.positions, mesh.tetrahedra, sigma, star, {r0[0], r0[1], r0[2]}, {Q[0], Q[1], Q[2]}, sigma[static_cast<std::size_t>(f.tetrahedron)], at,
-                                     p["permeability"].get<double>(), p["boundary_quadrature"].get<int>());
-      for (std::size_t k = 0; k < B.size(); ++k) B[k] += unbounded[k];
-    } catch (const std::invalid_argument& e) {
-      refuse(kBiotSavart, e.what());
-    }
-  }
-  if (p.contains("dipole_position")) {   // the primary dipole: a current element Q at its position (L-M30's free-space field)
-    const auto r0 = p["dipole_position"].get<std::vector<double>>(), Q = p["dipole_moment"].get<std::vector<double>>();
-    const double scale = p["permeability"].get<double>() / (4 * 3.14159265358979323846);
-    for (std::size_t q = 0; q < at.size() / 3; ++q) {
-      const double d[3] = {(at[3 * q] - r0[0]) * 1e-3, (at[3 * q + 1] - r0[1]) * 1e-3, (at[3 * q + 2] - r0[2]) * 1e-3};
-      const double n2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2], inv3 = scale / (n2 * std::sqrt(n2));
-      B[3 * q] += (Q[1] * d[2] - Q[2] * d[1]) * inv3;
-      B[3 * q + 1] += (Q[2] * d[0] - Q[0] * d[2]) * inv3;
-      B[3 * q + 2] += (Q[0] * d[1] - Q[1] * d[0]) * inv3;
-    }
-  }
+  std::vector<double> B = magnetic_of(object, a, kBiotSavart, mesh, values).at(at);
   const auto n = static_cast<std::int64_t>(at.size() / 3);
-  return {cl::Field::made(target, cl::memory_source(std::move(B), {n, 3}), "magnetic field", "vector3", "T", ids["magnetic"].get<std::string>())};
+  std::vector<double> along;   // the component of B along each point's direction (a coil's normal): B . n / |n|
+  if (a.contains("normals")) {
+    const auto normals = field_of(object, a, "normals", kBiotSavart);
+    const auto on = manifold_under(normals);
+    if (!on || on->id() != target->id()) refuse(kBiotSavart, "`normals` (" + normals->name() + ") lies on another manifold than `points`");
+    const std::vector<double> d = doubles(*normals->array("values"));
+    if (d.size() != 3 * static_cast<std::size_t>(n)) refuse(kBiotSavart, "`normals` is a vector [P x 3], one a point");
+    along.resize(static_cast<std::size_t>(n));
+    for (std::size_t q = 0; q < along.size(); ++q) {
+      const double length = std::sqrt(d[3 * q] * d[3 * q] + d[3 * q + 1] * d[3 * q + 1] + d[3 * q + 2] * d[3 * q + 2]);
+      if (!(length > 0)) refuse(kBiotSavart, "`normals` holds a direction of length 0 at point " + std::to_string(q));
+      along[q] = (B[3 * q] * d[3 * q] + B[3 * q + 1] * d[3 * q + 1] + B[3 * q + 2] * d[3 * q + 2]) / length;
+    }
+  }
+  Made made;
+  made.push_back(cl::Field::made(target, cl::memory_source(std::move(B), {n, 3}), "magnetic field", "vector3", "T", ids["magnetic"].get<std::string>()));
+  if (a.contains("normals"))
+    made.push_back(cl::Field::made(target, cl::memory_source(std::move(along), {n}), "magnetic field along the normals", "scalar", "T", ids["normal_component"].get<std::string>()));
+  return made;
+}
+
+// ── the lines of a field on the mesh (L-DR04 on a tetrahedral mesh; volume_field_lines.h)
+std::string kind_of(const Json& a, const char* operation, const std::vector<std::string>& allowed) {
+  std::string list;
+  for (const auto& k : allowed) list += (list.empty() ? "" : ", ") + k;
+  if (!a.contains("kind") || !a["kind"].is_string()) refuse(operation, "`kind` is one of " + list + " (no default)");
+  const std::string kind = a["kind"].get<std::string>();
+  if (std::find(allowed.begin(), allowed.end(), kind) == allowed.end()) refuse(operation, "`kind` is one of " + list + ", not " + kind);
+  return kind;
+}
+vfl::Interpolation interpolation_of(const Json& a, const char* operation) {
+  if (!a.contains("interpolation")) return vfl::Interpolation::cell;
+  if (!a["interpolation"].is_string()) refuse(operation, "`interpolation` is cell (default: the vector of the tetrahedron) or vertex (continuous: linear between the vertices' means)");
+  try {
+    return vfl::interpolationOf(a["interpolation"].get<std::string>());
+  } catch (const std::invalid_argument& e) {
+    refuse(operation, e.what());
+  }
+}
+Json streamlines_parameters(const Json& a) {
+  const std::string kind = kind_of(a, kStreamlines, {"current", "magnetic"});
+  Json p{{"kind", kind}, {"step", number_of(a, "step", kStreamlines, "mm of arc a Runge-Kutta step")}, {"max_length", number_of(a, "max_length", kStreamlines, "mm of arc a way from the seed, at most")}};
+  if (!(p["step"].get<double>() > 0) || !(p["max_length"].get<double>() > 0)) refuse(kStreamlines, "`step` and `max_length` are above 0");
+  if (a.contains("closing") && !a["closing"].is_boolean()) refuse(kStreamlines, "`closing` is true (default: a forward way that returns to its seed ends there, the line closed) or false");
+  p["closing"] = a.value("closing", true);
+  if (kind == "current") p["interpolation"] = vfl::interpolationName(interpolation_of(a, kStreamlines));
+  else p.update(biot_savart_parameters(a));
+  return p;
+}
+Json seeds_parameters(const Json& a) {
+  const std::string kind = kind_of(a, kSeeds, {"source_sphere", "moment_circles"});
+  Json p{{"kind", kind}, {"dipole_position", numbers_of(a, "dipole_position", kSeeds, 3, "the source's position, mm")}};
+  if (kind == "source_sphere") {
+    p["radius"] = number_of(a, "radius", kSeeds, "the sphere's radius, mm");
+    p["count"] = number_of(a, "count", kSeeds, "the seeds to take, a whole number of at least 1");
+    p["candidates"] = a.value("candidates", 4096.0);
+    p["interpolation"] = vfl::interpolationName(interpolation_of(a, kSeeds));
+    if (!(p["radius"].get<double>() > 0) || p["count"].get<double>() < 1 || p["candidates"].get<double>() < p["count"].get<double>()) refuse(kSeeds, "`radius` is above 0, `count` at least 1, `candidates` (default 4096) at least `count`");
+  } else {
+    p["dipole_moment"] = numbers_of(a, "dipole_moment", kSeeds, 3, "the moment, A.m: the circles' axis");
+    p["radii"] = numbers_of(a, "radii", kSeeds, 0, "the circles' radii from the axis, mm");
+    p["heights"] = numbers_of(a, "heights", kSeeds, 0, "the circles' heights along the axis from the source, mm");
+    p["around"] = a.value("around", 1.0);
+    if (!(p["around"].get<double>() >= 1)) refuse(kSeeds, "`around` (points round each circle, default 1) is at least 1");
+  }
+  return p;
+}
+std::shared_ptr<cl::Manifold> seeds_manifold(const std::shared_ptr<cl::Instance>& object, const std::string& operation) {
+  const auto m = std::dynamic_pointer_cast<cl::Manifold>(object);
+  if (!m || !m->array("positions")) refuse(operation, "`seeds` is a manifold with positions");
+  return m;
+}
+
+Made streamlines_make(const Object& object, const Json& a, const Json& ids) {
+  const Json p = streamlines_parameters(a);
+  const std::string kind = p["kind"].get<std::string>();
+  const auto field = field_of(object, a, kind == "current" ? "field" : "current", kStreamlines);
+  const Tetrahedra mesh = tetrahedra_of(manifold_under(field), kStreamlines, kind == "current" ? "field's manifold" : "current's manifold");
+  std::vector<double> values = doubles(*field->array("values"));
+  if (rank_of(field) != 3 || values.size() != 3 * (mesh.tetrahedra.size() / 4)) refuse(kStreamlines, "the field is a vector on the mesh's tetrahedra ([m x 3])");
+  const auto seed_manifold = seeds_manifold(object(text_of(a, "seeds", kStreamlines)), kStreamlines);
+  const std::vector<double> seeds = positions_of(seed_manifold, kStreamlines, "seeds");
+  vfl::TraceOptions options;
+  options.step = p["step"].get<double>();
+  options.maxLength = p["max_length"].get<double>();
+  options.closing = p["closing"].get<bool>();
+  vfl::Lines lines;
+  try {
+    if (kind == "current") {
+      const vfl::CellVectorField reader(mesh.positions, mesh.tetrahedra, std::move(values), vfl::interpolationOf(p["interpolation"].get<std::string>()));
+      lines = vfl::trace(reader.reader(), seeds, options);
+    } else {
+      const Magnetic magnetic = magnetic_of(object, a, kStreamlines, mesh, values);
+      const vfl::Reader reader = [&magnetic](const std::vector<double>& points, std::vector<double>& vectors, std::vector<std::uint8_t>& defined) {
+        vectors = magnetic.at(points);
+        defined.assign(points.size() / 3, 1);
+      };
+      lines = vfl::trace(reader, seeds, options);
+    }
+  } catch (const std::invalid_argument& e) {
+    refuse(kStreamlines, e.what());
+  }
+  const auto n = static_cast<std::int64_t>(lines.line.size()), S = static_cast<std::int64_t>(lines.length.size());
+  bool any = false;
+  for (const double length : lines.length) any = any || length > 0;
+  if (!any) refuse(kStreamlines, "no line starts at the seeds (the field is 0 or undefined there: outside the mesh or the conductor)");
+  const auto paths = cl::Manifold::points(cl::memory_source(std::move(lines.positions), {n, 3}), field->name() + " lines", mesh.manifold->property("coordinate_system"), ids["paths"].get<std::string>());
+  std::vector<double> closed(lines.closed.begin(), lines.closed.end());
+  Made made;
+  made.push_back(paths);
+  made.push_back(cl::Field::labelling(paths, cl::memory_source(std::move(lines.line), {n}), {}, 0, "line of each point", ids["line"].get<std::string>()));
+  made.push_back(cl::Field::made(paths, cl::memory_source(std::move(lines.magnitude), {n}), "magnitude along the lines", "scalar", kind == "current" ? "A/m^2" : "T", ids["magnitude"].get<std::string>()));
+  made.push_back(cl::Field::made(seed_manifold, cl::memory_source(std::move(closed), {S}), "line returned to its seed", "scalar", "", ids["closed"].get<std::string>()));
+  made.push_back(cl::Field::made(seed_manifold, cl::memory_source(std::move(lines.length), {S}), "line length", "scalar", "mm", ids["length"].get<std::string>()));
+  return made;
+}
+
+Made seeds_make(const Object& object, const Json& a, const Json& ids) {
+  const Json p = seeds_parameters(a);
+  const auto position = p["dipole_position"].get<std::vector<double>>();
+  const std::array<double, 3> centre{position[0], position[1], position[2]};
+  vfl::Seeds seeds;
+  Json coordinate_system;
+  try {
+    if (p["kind"] == "source_sphere") {
+      const auto field = field_of(object, a, "field", kSeeds);
+      const Tetrahedra mesh = tetrahedra_of(manifold_under(field), kSeeds, "field's manifold");
+      std::vector<double> values = doubles(*field->array("values"));
+      if (rank_of(field) != 3 || values.size() != 3 * (mesh.tetrahedra.size() / 4)) refuse(kSeeds, "`field` is a vector on the mesh's tetrahedra ([m x 3])");
+      coordinate_system = mesh.manifold->property("coordinate_system");
+      const vfl::CellVectorField reader(mesh.positions, mesh.tetrahedra, std::move(values), vfl::interpolationOf(p["interpolation"].get<std::string>()));
+      seeds = vfl::sphereSeeds(reader.reader(), centre, p["radius"].get<double>(), static_cast<std::int64_t>(p["count"].get<double>()), static_cast<std::int64_t>(p["candidates"].get<double>()));
+    } else {
+      const auto moment = p["dipole_moment"].get<std::vector<double>>();
+      seeds = vfl::circleSeeds(centre, {moment[0], moment[1], moment[2]}, p["radii"].get<std::vector<double>>(), p["heights"].get<std::vector<double>>(), static_cast<std::int64_t>(p["around"].get<double>()));
+    }
+  } catch (const std::invalid_argument& e) {
+    refuse(kSeeds, e.what());
+  }
+  const auto n = static_cast<std::int64_t>(seeds.weight.size());
+  const auto points = cl::Manifold::points(cl::memory_source(std::move(seeds.positions), {n, 3}), "seeds", coordinate_system, ids["seeds"].get<std::string>());
+  Made made;
+  made.push_back(points);
+  made.push_back(cl::Field::made(points, cl::memory_source(std::move(seeds.weight), {n}), "outflow at the seeds", "scalar", p["kind"] == "source_sphere" ? "A/m^2" : "", ids["weight"].get<std::string>()));
+  return made;
 }
 }  // namespace
 
-bool is_volume_make(const std::string& name) { return name == kCalculus || name == kExpand || name == kConduction || name == kReadPoints || name == kBiotSavart; }
+bool is_volume_make(const std::string& name) { return name == kCalculus || name == kExpand || name == kConduction || name == kReadPoints || name == kBiotSavart || name == kStreamlines || name == kSeeds; }
 
-std::vector<std::string> volume_make_names() { return {kCalculus, kExpand, kConduction, kReadPoints, kBiotSavart}; }
+std::vector<std::string> volume_make_names() { return {kCalculus, kExpand, kConduction, kReadPoints, kBiotSavart, kStreamlines, kSeeds}; }
 
 std::string volume_library_row(const std::string& name) {
   if (name == kCalculus) return "L-H04";
@@ -328,17 +527,21 @@ std::string volume_library_row(const std::string& name) {
   if (name == kConduction) return "L-E09";
   if (name == kReadPoints) return "L-M25";
   if (name == kBiotSavart) return "L-M33";
+  if (name == kStreamlines || name == kSeeds) return "L-DR04";
   throw std::invalid_argument(name + " is no volume make");
 }
 
 std::vector<std::string> volume_roles(const std::string& name, const Json& a) {
   if (name == kCalculus) return {"d0", "d1", "d2", "metric0", "metric1", "metric2", "metric3"};
-  if (name == kExpand || name == kReadPoints) return {"values"};
+  if (name == kExpand) return {"values"};
+  if (name == kReadPoints) return {"values", "inside"};
   if (name == kConduction) {
     if (a.contains("source") && a["source"] == "subtraction") return {"source_density", "potential", "volume_current", "correction_current"};
     return {"source_density", "potential", "volume_current"};
   }
-  if (name == kBiotSavart) return {"magnetic"};
+  if (name == kStreamlines) return {"paths", "line", "magnitude", "closed", "length"};
+  if (name == kSeeds) return {"seeds", "weight"};
+  if (name == kBiotSavart) return a.contains("normals") ? std::vector<std::string>{"magnetic", "normal_component"} : std::vector<std::string>{"magnetic"};
   return {};
 }
 
@@ -359,9 +562,23 @@ Json volume_ids(const std::string& name, const Json& a) {
     parameters = conduction_parameters(a);
   } else if (name == kReadPoints) {
     input("field"); input("points");
+    parameters = read_points_parameters(a);
+  } else if (name == kStreamlines) {
+    parameters = streamlines_parameters(a);
+    input("seeds");
+    if (parameters["kind"] == "current") {
+      input("field");
+    } else {
+      input("current");
+      if (has(a, "conductivity")) input("conductivity");
+    }
+  } else if (name == kSeeds) {
+    parameters = seeds_parameters(a);
+    if (parameters["kind"] == "source_sphere") input("field");
   } else {
     input("current"); input("points");
     if (has(a, "conductivity")) input("conductivity");
+    if (has(a, "normals")) input("normals");
     parameters = biot_savart_parameters(a);
   }
   const std::string derivation = io::derivation_id(volume_library_row(name), inputs, parameters, name + " 1");
@@ -381,6 +598,8 @@ Made volume_make(const std::string& name, const Object& object, const Json& a) {
   if (name == kConduction) return conduction_make(object, a, ids);
   if (name == kReadPoints) return read_points_make(object, a, ids);
   if (name == kBiotSavart) return biot_savart_make(object, a, ids);
+  if (name == kStreamlines) return streamlines_make(object, a, ids);
+  if (name == kSeeds) return seeds_make(object, a, ids);
   const std::string metric = metric_of(a);
   const auto mesh = std::dynamic_pointer_cast<cl::Manifold>(object(text_of(a, "manifold", name)));
   if (!mesh || mesh->kind() != std::optional<std::string>("volume") || mesh->property("topology_kind") != Json("simplicial"))

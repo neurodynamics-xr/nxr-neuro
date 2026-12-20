@@ -139,6 +139,12 @@ Locator::Found Locator::locate(const Triple& p, const std::vector<std::uint8_t>&
         }
       }
   if (best.tetrahedron >= 0 && best.least < 0) {   // just outside: the nearest point of the tetrahedron, approximately (clamped and renormalised)
+    std::array<double, 4> lambda{};
+    std::array<double, 12> gradients{};
+    barycentric(best.tetrahedron, p, lambda, &gradients);
+    const auto face = static_cast<std::size_t>(std::min_element(lambda.begin(), lambda.end()) - lambda.begin());
+    const double norm = std::sqrt(gradients[3 * face] * gradients[3 * face] + gradients[3 * face + 1] * gradients[3 * face + 1] + gradients[3 * face + 2] * gradients[3 * face + 2]);
+    best.distance = norm > 0 ? -best.least / norm : 0;
     double sum = 0;
     for (auto& l : best.barycentric) { l = std::max(l, 0.0); sum += l; }
     for (auto& l : best.barycentric) l /= sum;
@@ -245,7 +251,8 @@ ConductionSolution solveStiffness(const Eigen::SparseMatrix<double>& K, const st
   return out;
 }
 
-std::vector<double> readAtPoints(const Locator& locator, const std::vector<std::int32_t>& tetrahedra, const std::vector<double>& values, const std::vector<double>& points) {
+std::vector<double> readAtPoints(const Locator& locator, const std::vector<std::int32_t>& tetrahedra, const std::vector<double>& values, const std::vector<double>& points,
+                                 double outsideDistance, std::vector<std::uint8_t>* inside) {
   const std::size_t M = tetrahedra.size() / 4, P = points.size() / 3;
   std::vector<std::uint8_t> usable(M, 1);
   bool any_missing = false;
@@ -254,11 +261,13 @@ std::vector<double> readAtPoints(const Locator& locator, const std::vector<std::
       if (std::isnan(values[static_cast<std::size_t>(tetrahedra[4 * t + static_cast<std::size_t>(r)])])) { usable[t] = 0; any_missing = true; }
   if (!any_missing) usable.clear();
   std::vector<double> out(P, std::numeric_limits<double>::quiet_NaN());
+  if (inside) inside->assign(P, 0);
   core::forRanges(static_cast<std::int64_t>(P), core::processThreads(), [&](std::int64_t begin, std::int64_t end) {
     for (std::int64_t q = begin; q < end; ++q) {
       const Triple p{points[3 * static_cast<std::size_t>(q)], points[3 * static_cast<std::size_t>(q) + 1], points[3 * static_cast<std::size_t>(q) + 2]};
       const Locator::Found f = locator.locate(p, usable);
-      if (f.tetrahedron < 0) continue;
+      if (f.tetrahedron < 0 || f.distance > outsideDistance + 1e-9) continue;   // outside: NaN (the rounding of a point on a face is below 1e-9 mm)
+      if (inside) (*inside)[static_cast<std::size_t>(q)] = 1;
       double v = 0;
       for (int r = 0; r < 4; ++r) v += f.barycentric[static_cast<std::size_t>(r)] * values[static_cast<std::size_t>(tetrahedra[4 * static_cast<std::size_t>(f.tetrahedron) + static_cast<std::size_t>(r)])];
       out[static_cast<std::size_t>(q)] = v;
@@ -565,10 +574,9 @@ SubtractionSource subtractionSource(const Locator& locator, const std::vector<do
   return out;
 }
 
-std::vector<double> cellCurrentField(const std::vector<double>& positions, const std::vector<std::int32_t>& tetrahedra, const std::vector<double>& current,
-                                     const std::vector<double>& points, double permeability) {
-  const std::size_t M = tetrahedra.size() / 4, P = points.size() / 3;
-  if (current.size() != 3 * M) throw std::invalid_argument("cellCurrentField: a current [m x 3], one a tetrahedron");
+CurrentElements currentElements(const std::vector<double>& positions, const std::vector<std::int32_t>& tetrahedra, const std::vector<double>& current) {
+  const std::size_t M = tetrahedra.size() / 4;
+  if (current.size() != 3 * M) throw std::invalid_argument("currentElements: a current [m x 3], one a tetrahedron");
   // each tetrahedron's current element vol J (A.m) and centroid (m), once; the ones without current left out
   std::vector<double> element, centre;
   element.reserve(3 * M);
@@ -584,6 +592,13 @@ std::vector<double> cellCurrentField(const std::vector<double>& positions, const
       centre.push_back(c / 4 * 1e-3);
     }
   }
+  return {std::move(element), std::move(centre)};
+}
+
+std::vector<double> fieldOfElements(const CurrentElements& elements, const std::vector<double>& points, double permeability) {
+  const std::vector<double>& element = elements.element;
+  const std::vector<double>& centre = elements.centre;
+  const std::size_t P = points.size() / 3;
   const std::size_t E = element.size() / 3;
   // blocks of elements, each read once for every point (a block stays in cache); each block's sums added in block order (the same result on any number of threads)
   std::vector<double> B(3 * P, 0.0);
@@ -618,6 +633,12 @@ std::vector<double> cellCurrentField(const std::vector<double>& positions, const
         for (std::size_t k = 0; k < 3 * P; ++k) B[k] += scale * in[k];
       });
   return B;
+}
+
+std::vector<double> cellCurrentField(const std::vector<double>& positions, const std::vector<std::int32_t>& tetrahedra, const std::vector<double>& current,
+                                     const std::vector<double>& points, double permeability) {
+  if (current.size() != 3 * (tetrahedra.size() / 4)) throw std::invalid_argument("cellCurrentField: a current [m x 3], one a tetrahedron");
+  return fieldOfElements(currentElements(positions, tetrahedra, current), points, permeability);
 }
 
 std::vector<double> unboundedCurrentField(const std::vector<double>& positions, const std::vector<std::int32_t>& tetrahedra, const std::vector<double>& conductivity,

@@ -35,11 +35,14 @@ Json volume_ids(const std::string& name, const Json& arguments);
  *  subtraction the correction plus the unbounded dipole's potential), volume_current ([m x 3] on the tetrahedra, A/m^2), and for the subtraction
  *  correction_current (-sigma grad w, for volume_biot_savart with `conductivity`). The stiffness is d0^T M1 d0 with the
  *  Whitney mass weighted by the conductivity, composed on each tetrahedron.
- *  volume_read_points (L-M25 on a tetrahedral mesh): `field` a 0-form on the mesh, `points` a manifold with positions -> values (on the points).
+ *  volume_read_points (L-M25 on a tetrahedral mesh): `field` a 0-form on the mesh, `points` a manifold with positions, `outside_distance` (mm, default 0) -> values (on the
+ *  points), NaN at a point outside the mesh (farther than `outside_distance` from every tetrahedron holding values; within it the value is read at the nearest point of the
+ *  nearest tetrahedron, as for a sensor on a faceted scalp), and inside (1 where a value was read, 0 where NaN).
  *  volume_biot_savart (L-M33 on a tetrahedral mesh): `current` the volume current on the tetrahedra, `points`, `permeability`, optionally the primary dipole
  *  (`dipole_position`, `dipole_moment`, added as a current element) -> magnetic ([P x 3] on the points, T). With `conductivity` (the field on the tetrahedra) the
  *  current is a subtraction's correction_current, the dipole is required, and the unbounded dipole's currents -sigma grad u_inf are added as surface integrals
- *  over the faces where the conductivity jumps (`boundary_quadrature` Gauss points an axis, default 4). */
+ *  over the faces where the conductivity jumps (`boundary_quadrature` Gauss points an axis, default 4). With `normals` (a vector field [P x 3] on `points`: a coil's normal at each sensor, any length) it also makes
+ *  normal_component (B . n / |n| at each point, T): the reading of a magnetometer. */
 Made volume_make(const std::string& name, const std::function<std::shared_ptr<io::classes::Instance>(const std::string& id)>& object, const Json& arguments);
 /** the library row a volume make is */
 std::string volume_library_row(const std::string& name);
