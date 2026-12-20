@@ -356,8 +356,11 @@ class SubjectWriter {
   // a failed unit leaves the node it was replacing as it was, its rows (the transaction) and its arrays (issue 475)
   void move_aside(const std::string& from, const std::string& to);
 
-  // COMPLETE the composition: every node it made -> 'complete', then ONE drain.
-  Drained complete();
+  // COMPLETE the composition: every node it made -> 'complete', then ONE drain. With `until_commit` (a composition inside a transaction still to commit,
+  // a task-level Unit), what it moved aside is remembered until `committed()`, so that an abort after a commit that fails puts the arrays back.
+  Drained complete(bool until_commit = false);
+  // The transaction around a composition completed `until_commit` has committed: what it moved aside stays aside.
+  void committed();
   // Remove everything this composition made — the subject, when it made it — and the dictionaries and acquisitions nothing reads any more.
   void abort();
   // `body` as a composition: complete on return, abort on any exception (which propagates).

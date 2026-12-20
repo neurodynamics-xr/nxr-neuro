@@ -1,4 +1,6 @@
 // A unit that fails after replacing a node leaves the subject as it was: the replaced node's rows AND arrays, and every node it did not touch (issue 475).
+// A write whose rows the object store cannot keep (a complete row whose array is missing) is refused at its commit, naming the row; the store stays in
+// use, the other objects still read, and a unit refused at its commit puts back the arrays its replace moved aside (issue 476).
 #include <unistd.h>
 
 #include <filesystem>
@@ -13,8 +15,8 @@ using namespace nxr::io::task;
 namespace fs = std::filesystem;
 
 namespace {
-std::string code_of(const std::function<void()>& f) {
-  try { f(); } catch (const Error& e) { return e.code(); }
+std::string code_of(const std::function<void()>& f, std::string* what = nullptr) {
+  try { f(); } catch (const Error& e) { if (what) *what = e.what(); return e.code(); }
   return "";
 }
 }  // namespace
@@ -106,6 +108,48 @@ int main() {
   }
   CHECK(readable(spectra_path));
   CHECK(readable(rest_path));
+  const fs::path stale = root / "S.nxr.zarr" / "store.sqlite.stale";
+  {   // a unit whose commit is refused after its composition completed: replace the spectra, then lose the new array before the commit
+    Unit u = t.unit(by);
+    u.replace(Cls::field, spectra_path, true, "the spectra");
+    FieldOut again = spectra;
+    again.manifold_id = u.product(ProductOut{{sensors, sensors, lags_id}, std::nullopt});
+    u.field(again);
+    sub.store().erase_prefix(u.path_of(again));
+    std::string what;
+    CHECK_EQ(code_of([&] { u.commit(); }, &what), std::string(code::invalid_argument));
+    CHECK(what.find("refused") != std::string::npos);
+  }
+  CHECK(readable(spectra_path));                          // the moved-aside arrays are back
+  CHECK(t.at_path(Cls::field, spectra_path).has_value());
+  CHECK(!fs::exists(stale));
+  std::string extra_id, extra_path;
+  {   // one bad row outside a unit: a field whose array is gone, written again
+    Unit u = t.unit(by);
+    FieldOut extra = rest;
+    extra.name = "extra"; extra.output = "extra";
+    extra_id = u.field(extra);
+    extra_path = u.path_of(extra);
+    u.commit();
+  }
+  sub.store().erase_prefix(extra_path);
+  std::string what;
+  CHECK_EQ(code_of([&] { w.db().tx([&] { w.db().execute("UPDATE field SET modified_utc = modified_utc WHERE id = ?", {extra_id}); }); }, &what), std::string(code::invalid_argument));
+  CHECK(what.find(extra_id) != std::string::npos);        // the failing row is named
+  CHECK(!fs::exists(stale));                              // the store is not set aside
+  CHECK(fs::exists(root / "S.nxr.zarr" / "store.sqlite"));
+  {   // and the next write is kept as usual
+    Unit u = t.unit(by);
+    u.write_measurements(Json::array());
+    u.commit();
+  }
+  CHECK(!fs::exists(stale));
+  {   // the other objects still read through the store
+    auto d = classes::Dataset::open(root / "S.nxr.zarr");
+    auto s = d->subject("S");
+    CHECK(s->field("rest")->array("values")->shape() == (std::vector<std::int64_t>{3, 8}));
+    CHECK(s->field("spectra")->array("values")->shape() == (std::vector<std::int64_t>{3, 3, 2}));
+  }
   fs::remove_all(root);
   return nxrtest::finish("unit_rollback");
 }

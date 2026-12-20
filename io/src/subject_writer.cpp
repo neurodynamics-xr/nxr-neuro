@@ -349,16 +349,18 @@ SubjectWriter SubjectWriter::open(DatasetWriter& ds, const std::string& name, co
   return SubjectWriter(ds, *row, opt.immediate, false, opt.created_by);
 }
 
-Drained SubjectWriter::complete() {
+Drained SubjectWriter::complete(bool until_commit) {
   db_->tx([&] {
     for (const auto& [table, id] : created_) if (in_status_tables(table)) set_status(*db_, table, id, "complete");
   });
   Drained out = drain(*db_, ds_->node_store());
   created_.clear();
-  moved_keys_.clear();   // the composition stands: what it moved aside stays aside (the unit's commit drops the superseded copies)
+  if (!until_commit) moved_keys_.clear();   // the composition stands: what it moved aside stays aside (the unit's commit drops the superseded copies)
   if (owns_subject_ && !ds_->is_package()) write_catalog(root_);
   return out;
 }
+
+void SubjectWriter::committed() { moved_keys_.clear(); }
 
 void SubjectWriter::abort() {
   std::vector<std::string> dicts, acqs;
