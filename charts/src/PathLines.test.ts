@@ -28,4 +28,18 @@ describe('PathLines options', () => {
   it('gives each segment its two ends colours', () => {
     expect([...segmentColors([[0, 0, 0, 1, 0, 0, 2, 0, 0]], [[1, 0, 0, 0, 1, 0, 0, 0, 1]])]).toEqual([1, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 1])
   })
+  it('states the range its colours were taken from to the colorbar, while it draws them', () => {
+    const d = new PathLines(axes, { colorKey: [2, 9] })
+    expect(d.colorKey()).toBeNull()                                     // nothing drawn yet
+    d.set([[0, 0, 0, 1, 0, 0]], [[1, 0, 0, 0, 1, 0]])
+    expect(d.colorKey()).toEqual([2, 9])
+    d.set([[0, 0, 0, 1, 0, 0]], [[1, 0, 0, 0, 1, 0]], [-1, 3])
+    expect(d.colorKey()).toEqual([-1, 3])
+    d.set([[0, 0, 0, 1, 0, 0]])                                         // one colour of its own: no key
+    expect(d.colorKey()).toBeNull()
+    const keyless = new PathLines(axes)
+    keyless.set([[0, 0, 0, 1, 0, 0]], [[1, 0, 0, 0, 1, 0]])
+    expect(keyless.colorKey()).toBeNull()
+    keyless.setColorKey([0, 1]); expect(keyless.colorKey()).toEqual([0, 1])
+  })
 })

@@ -6,7 +6,7 @@ import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js
 
 import { Drawable } from './Drawable'
 import type { Axes } from './Axes'
-import type { Bounds } from './limits'
+import type { Bounds, Limits } from './limits'
 
 /** a polyline's consecutive points as segment pairs (x0 y0 z0 x1 y1 z1 …): n points make n − 1 segments. Pure, so it is testable without a GPU. */
 export function segmentPairs(paths: readonly ArrayLike<number>[]): Float32Array {
@@ -42,6 +42,9 @@ export interface PathLinesOptions {
   /** how far the stroke is pulled toward the camera, in polygon-offset units (default -40: a path's outline shows on its own stroke, not inside
    *  it); 0 draws it at its true depth, so a mark in front of the line (a ball, a glyph) hides it */
   depthBias?: number
+  /** the value range the per-vertex colours were taken from through the axes colormap (a magnitude along the lines): the colorbar then states it. Default none:
+   *  the colours are the lines' own. Live through `setColorKey`. */
+  colorKey?: Limits | null
 }
 
 /* three wires `dashOffset` into the shader only when it is truthy at build time, so a dashed line is built with a tiny non-zero one and stays live */
@@ -60,6 +63,7 @@ export class PathLines extends Drawable {
   private _width = 1.5
   private _px = 1
   private _worldUnits = false
+  private _key: Limits | null = null
 
   constructor(axes: Axes, opts: PathLinesOptions = {}) {
     const material = new Line2NodeMaterial({ color: opts.color ?? '#4d9cff' } as any)
@@ -81,11 +85,14 @@ export class PathLines extends Drawable {
     lines.visible = false
     super(axes, lines)
     this._lines = lines; this._material = material; this._width = opts.width ?? 1.5; this._worldUnits = !!opts.worldUnits
+    this._key = opts.colorKey ?? null
     this.invalidate()
   }
 
-  /** replace the paths (each a polyline x y z …); `colors` (optional) is r g b (0…1) per point of each path, parallel to `paths` */
-  set(paths: readonly ArrayLike<number>[], colors?: readonly ArrayLike<number>[]): void {
+  /** replace the paths (each a polyline x y z …); `colors` (optional) is r g b (0…1) per point of each path, parallel to `paths`; `colorKey` (optional) the value
+   *  range those colours were taken from through the axes colormap (kept when not given) */
+  set(paths: readonly ArrayLike<number>[], colors?: readonly ArrayLike<number>[], colorKey?: Limits | null): void {
+    if (colorKey !== undefined) this._key = colorKey
     const pairs = segmentPairs(paths)
     this._lines.visible = pairs.length > 0
     if (!pairs.length) return
@@ -98,6 +105,10 @@ export class PathLines extends Drawable {
     if (m.dashed) this._lines.computeLineDistances()
     this.invalidate()
   }
+  /** the value range the lines' colours were taken from through the axes colormap (the colorbar then states it); null: their colours are their own */
+  setColorKey(clim: Limits | null): void { this._key = clim; this.invalidate() }
+  /** the colorbar's range: the key, while the lines are drawn with per-vertex colours */
+  override colorKey(): Limits | null { return this._key && this._lines.visible && (this._material as any).vertexColors ? this._key : null }
   /** the width is in device pixels: a k× capture draws it k× (a world-unit width scales with the picture on its own) */
   override setPixelScale(k: number): void { this._px = Math.max(0.01, k); this.applyWidth() }
   private applyWidth(): void { (this._material as any).linewidth = this._width * (this._worldUnits ? 1 : this._px); this.invalidate() }

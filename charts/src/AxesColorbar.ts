@@ -32,12 +32,13 @@ export class AxesColorbar {
     // 34 px was off the 2 px ladder; the nearest rung that still fits an
     // exponent-formatted tick is 36.
     this.axisEl.style.cssText = 'position:relative;width:36px;'
-    // the label stands just above the bar (outside the box that aligns with the data box)
+    // the label runs up the side of the ticks, centred on the bar (read bottom to top): it takes the bar's height, so a long label ('log10 |J| (A/m²)') is never
+    // clipped by the axes' top margin, as one standing above the bar was
     this.labelEl = document.createElement('div')
-    this.labelEl.style.cssText = 'position:absolute;left:0;bottom:calc(100% + 4px);white-space:nowrap;'
-    this.root.appendChild(this.labelEl)
+    this.labelEl.style.cssText = 'flex:0 0 auto;writing-mode:vertical-rl;transform:rotate(180deg);text-align:center;white-space:nowrap;'
     this.root.appendChild(this.bar)
     this.root.appendChild(this.axisEl)
+    this.root.appendChild(this.labelEl)
     container.appendChild(this.root)
   }
 
@@ -57,6 +58,8 @@ export class AxesColorbar {
     if (this.labelEl.textContent !== axes.colorbarLabel) this.labelEl.textContent = axes.colorbarLabel
     this.bar.style.height = `${box.h}px`
     this.axisEl.style.height = `${box.h}px`
+    this.labelEl.style.height = `${box.h}px`
+    this.labelEl.style.display = axes.colorbarLabel ? '' : 'none'
 
     if (axes.colormap !== this._lastCmap) {
       this._lastCmap = axes.colormap
