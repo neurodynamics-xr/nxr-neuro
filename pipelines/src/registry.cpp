@@ -772,7 +772,7 @@ std::function<double(double)> band_gain(const Json& p) {
 struct AnalyticTaps { std::vector<float> even, odd; };
 // `made`: what the fused operator is, when this preparation BUILT it (its key, provenance, ends, name): the step's `operator` output carries it, and the runner writes it under its key by the
 // caller's store option. Empty when it was found stored (or composed from a found one): nothing to write.
-struct KernelState { std::shared_ptr<const Eigen::MatrixXd> K; Json resolved; Json made = Json(); };
+struct KernelState { std::shared_ptr<const Eigen::MatrixXd> K; Json resolved; Json made = Json(); bool float64 = false; };   // float64: the precision the operator is handed in (its inputs')
 // the spatial band's choice for apply_kernel's request (eigenmodes stored or computable, else the series): null without `tiles`; one choice a level with `levels`
 Json spatial_band_choice(const Values& ins, const Json& p, const Bound& bound) {
   if (!ins.count("tiles")) return nullptr;
@@ -815,7 +815,7 @@ std::any compose_pre_operator(const KernelState& base, const nxr::expression::Ar
   Json resolved = base.resolved;
   resolved["pre_operator"] = Json{{"provenance", provenance}, {"channels", static_cast<std::int64_t>(m)},
                                   {"fused", "M . P: the pre-operator composed into the kernel, form and spatial band, one linear operator (spec docs/specs/2026-11-17-surrogates.md, section 4)"}};
-  return std::any(KernelState{std::shared_ptr<const Eigen::MatrixXd>(out), resolved});
+  return std::any(KernelState{std::shared_ptr<const Eigen::MatrixXd>(out), resolved, Json(), true});   // P's values are double (`data`): the composition follows them
 }
 // the Studio's field type and the number of rows a vertex holds
 int per_vertex(const Value& v) { return v.value_type == "scalar" ? 1 : v.value_type == "quaternion" ? 4 : v.value_type == "monogenic" ? 4 * v.facts["monogenic"]["components"].get<int>() : 3; }
@@ -1081,7 +1081,8 @@ void bind_execution(std::vector<StepSpec>& r) {
       for (std::int64_t i = 0; i < C; ++i) chans.push_back(static_cast<std::int32_t>(i));
     }
     std::vector<std::int64_t> shape;
-    const auto kf = c.bound.array_float(nxr::io::text(k, "path"), &shape);
+    const auto kf = c.bound.array_double(nxr::io::text(k, "path"), &shape);   // read in double (exact from either precision); the fused operator is handed in the kernel's own
+    const bool kernel_float64 = c.bound.array_is_float64(nxr::io::text(k, "path"));
     if (shape.size() != 2 || shape[1] != static_cast<std::int64_t>(chans.size())) refuse("apply_kernel: " + kname + ": its array is not [rows x " + std::to_string(chans.size()) + " channels]");
     auto K = std::make_shared<Eigen::MatrixXd>(Eigen::MatrixXd::Zero(shape[0], C));
     for (std::int64_t i = 0; i < shape[0]; ++i)
@@ -1163,7 +1164,7 @@ void bind_execution(std::vector<StepSpec>& r) {
       if (NL > 1) resolved["levels"] = lvs;
       resolved["envelope"] = p["envelope"];
     }
-    std::any bound = KernelState{std::shared_ptr<const Eigen::MatrixXd>(K), resolved};
+    std::any bound = KernelState{std::shared_ptr<const Eigen::MatrixXd>(K), resolved, Json(), kernel_float64};
     std::any_cast<KernelState&>(bound).resolved["operator_key"] = base_key + "|" + band_choice;
     if (pre) {
       bound = compose_pre_operator(std::any_cast<const KernelState&>(bound), *pre, *pre_provenance);
@@ -1185,10 +1186,21 @@ void bind_execution(std::vector<StepSpec>& r) {
   // provenance and ends when this run built it; absent when it was found stored). Where it is written is the caller's store option (the outputs' default: subject).
   ak.made_at_prepare = [](const std::any& st) {
     const KernelState& ks = std::any_cast<const KernelState&>(st);
+    // COPIED ONLY WHEN READ (written by the store option, or read by a node): the operator the preparation holds is shared, never copied for a run that holds it; its copy is in
+    // the precision of its inputs (a float32 kernel: float32; a float64 kernel, or a pre-operator composed in: float64)
     nxr::expression::Array a;
     a.rows = ks.K->rows(); a.cols = ks.K->cols();
-    a.data.resize(static_cast<std::size_t>(ks.K->size()));
-    for (Eigen::Index r = 0; r < ks.K->rows(); ++r) for (Eigen::Index c = 0; c < ks.K->cols(); ++c) a.data[static_cast<std::size_t>(r * a.cols + c)] = (*ks.K)(r, c);
+    const std::shared_ptr<const Eigen::MatrixXd> K = ks.K;
+    const bool float64 = ks.float64;
+    a.fill_values = std::make_shared<const std::function<void(nxr::expression::Array&)>>([K, float64](nxr::expression::Array& out) {
+      const std::size_t n = static_cast<std::size_t>(K->size());
+      if (float64) out.data.resize(n); else out.single.resize(n);
+      for (Eigen::Index r = 0; r < K->rows(); ++r)
+        for (Eigen::Index c = 0; c < K->cols(); ++c) {
+          const std::size_t i = static_cast<std::size_t>(r * K->cols() + c);
+          if (float64) out.data[i] = (*K)(r, c); else out.single[i] = static_cast<float>((*K)(r, c));
+        }
+    });
     a.meta = Json{{"operator_key", ks.resolved.value("operator_key", Json())}};
     if (!ks.made.is_null()) a.meta["made"] = ks.made;
     return Arrays{{"operator", std::move(a)}};

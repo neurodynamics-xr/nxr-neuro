@@ -113,7 +113,7 @@ Execution::Execution(const Checked& checked, const Arrays& constants, const Disp
     for (const auto& [port, name] : n.in) {
       if (n.in_types.at(port).streamed() || n.in_types.at(port).per_block()) continue;   // a per-block value comes with each block
       const auto d = data_.find(name);
-      if (d != data_.end()) consts[port] = d->second;
+      if (d != data_.end()) consts[port] = d->second, consts[port].fill();   // a value copied only when read (a fused operator) is copied here, for the node reading it
       // a value no node has made yet (a set a selection node makes while the blocks flow, from its parameters alone) is read from its TYPE: an edge of the expression that carries the type's facts
       else if (n.in_types.at(port).cls != PortClass::constant) refuse(n.label + ": port '" + port + "' reads '" + name + "', which holds no array");
     }
@@ -139,6 +139,7 @@ void Execution::run_arrays(std::size_t i) {
     const auto a = data_.find(name);
     if (a == data_.end()) refuse(n.label + ": port '" + port + "' reads '" + name + "', which no node made");
     in[port] = a->second;
+    in[port].fill();                                                       // a value copied only when read (a fused operator): copied for the node reading it
   }
   NodeCall p = NodeCall::prepare(n.in_types, in, n.params, shared_);
   dispatch(*n.spec, p, ctx_);

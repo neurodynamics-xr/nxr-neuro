@@ -172,6 +172,7 @@ io::MeasurementValues Bound::measurement_values_of_statistic(const std::string& 
 std::vector<std::int32_t> Bound::array_int32(const std::string& path) const { return read_array<std::int32_t>(writer().store(), path); }
 std::vector<float> Bound::array_float(const std::string& path, std::vector<std::int64_t>* shape) const { return read_array<float>(writer().store(), path, shape); }
 std::vector<double> Bound::array_double(const std::string& path, std::vector<std::int64_t>* shape) const { return read_array<double>(writer().store(), path, shape); }
+bool Bound::array_is_float64(const std::string& path) const { return io::ArrayReader::open(writer().store(), path).dtype() == io::DType::Float64; }
 nxr::pipelines::ScaleInputs Bound::scale_inputs(const std::string& recording_id, const std::string& recording_name, const std::vector<int>& space_levels, const std::vector<int>& time_levels,
                                                 const std::string& source, const std::optional<std::string>& surface) const {
   return read_scale_inputs(writer(), recording_id, recording_name, space_levels, time_levels, source, surface);
