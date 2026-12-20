@@ -12,6 +12,7 @@
 #include <cctype>
 #include <array>
 #include <cmath>
+#include <complex>
 #include <cstring>
 #include <map>
 
@@ -566,6 +567,85 @@ class ComplexView final : public ArraySource {
   mutable bool fits_ = false;
 };
 
+// A FACTORED LAYOUT'S VALUES (a cross-spectrum kept as its draws): C(x, y) = sum over the draws s of w_s l_s(x) conj(r_s(y)), the product's cells in the first
+// factor's fastest order (C(x, y) at x + n y), [n m] complex128. `draws` [D x n] complex (n fastest), `right` the same [D x m] or null (Hermitian: right =
+// draws), `weights` [D] float64 or null (1 each). A read of a region sums the draws for that region's cells alone; no dense array is held.
+class FactoredValues final : public ArraySource {
+ public:
+  FactoredValues(std::shared_ptr<const ArraySource> draws, std::shared_ptr<const ArraySource> right, std::shared_ptr<const ArraySource> weights)
+      : draws_(std::move(draws)), right_(std::move(right)), weights_(std::move(weights)) {
+    const auto ls = draws_->shape();
+    if (ls.size() != 2 && !(ls.size() == 3 && ls[2] == 2)) throw Error(code::invalid_argument, "a factored layout's draws are [draws x cells] (complex, or its two parts)");
+    d_ = ls[0];
+    n_ = ls[1];
+    m_ = n_;
+    if (right_) {
+      const auto rs = right_->shape();
+      if (rs.size() < 2 || rs[0] != d_) throw Error(code::invalid_argument, "a factored layout's right draws are [draws x cells], as many draws as the draws");
+      m_ = rs[1];
+    }
+    if (weights_ && (weights_->shape() != std::vector<std::int64_t>{d_} || weights_->dtype() != "float64"))
+      throw Error(code::invalid_argument, "a factored layout's weights are float64, one a draw");
+  }
+  std::vector<std::int64_t> shape() const override { return {n_ * m_}; }
+  std::string dtype() const override { return "complex128"; }
+  std::vector<std::uint8_t> read(const std::vector<std::int64_t>& start, const std::vector<std::int64_t>& stop) const override {
+    if (start.size() != 1 || stop.size() != 1 || start[0] < 0 || stop[0] > n_ * m_ || stop[0] < start[0])
+      throw Error(code::invalid_argument, "a region of a factored layout's values is a range of the product's cells");
+    const std::vector<std::complex<double>> l = complex_of(*draws_), r = right_ ? complex_of(*right_) : std::vector<std::complex<double>>();
+    const std::vector<std::complex<double>>& rr = right_ ? r : l;
+    std::vector<double> w(static_cast<std::size_t>(d_), 1.0);
+    if (weights_) {
+      const auto bytes = weights_->read();
+      std::memcpy(w.data(), bytes.data(), bytes.size());
+    }
+    std::vector<std::uint8_t> out(static_cast<std::size_t>(16 * (stop[0] - start[0])));
+    for (std::int64_t k = start[0]; k < stop[0]; ++k) {
+      const std::int64_t x = k % n_, y = k / n_;
+      std::complex<double> v = 0;
+      for (std::int64_t s = 0; s < d_; ++s) v += w[static_cast<std::size_t>(s)] * l[static_cast<std::size_t>(s * n_ + x)] * std::conj(rr[static_cast<std::size_t>(s * m_ + y)]);
+      std::memcpy(out.data() + 16 * static_cast<std::size_t>(k - start[0]), &v, 16);
+    }
+    return out;
+  }
+  bool in_memory() const override { return false; }
+  std::vector<std::pair<std::string, std::shared_ptr<const ArraySource>>> parts() const override {
+    std::vector<std::pair<std::string, std::shared_ptr<const ArraySource>>> out{{"draws", draws_}};
+    if (right_) out.emplace_back("right_draws", right_);
+    if (weights_) out.emplace_back("weights", weights_);
+    return out;
+  }
+
+ private:
+  static std::vector<std::complex<double>> complex_of(const ArraySource& a) {
+    const auto bytes = a.read();
+    const std::string dt = a.dtype();
+    std::vector<std::complex<double>> out;
+    if (dt == "complex128") {
+      out.resize(bytes.size() / 16);
+      std::memcpy(out.data(), bytes.data(), bytes.size());
+    } else if (dt == "complex64") {
+      out.resize(bytes.size() / 8);
+      for (std::size_t k = 0; k < out.size(); ++k) { std::complex<float> c; std::memcpy(&c, bytes.data() + 8 * k, 8); out[k] = std::complex<double>(c); }
+    } else if (dt == "float64") {   // a complex value's two parts, as io may store it: the same bytes
+      out.resize(bytes.size() / 16);
+      std::memcpy(out.data(), bytes.data(), bytes.size());
+    } else if (dt == "float32") {
+      out.resize(bytes.size() / 8);
+      for (std::size_t k = 0; k < out.size(); ++k) { std::complex<float> c; std::memcpy(&c, bytes.data() + 8 * k, 8); out[k] = std::complex<double>(c); }
+    } else {
+      throw Error(code::invalid_argument, "a factored layout's draws are complex, not " + dt);
+    }
+    return out;
+  }
+  std::shared_ptr<const ArraySource> draws_, right_, weights_;
+  std::int64_t d_ = 0, n_ = 0, m_ = 0;
+};
+
+std::shared_ptr<const ArraySource> factored_values(std::shared_ptr<const ArraySource> draws, std::shared_ptr<const ArraySource> right, std::shared_ptr<const ArraySource> weights) {
+  return std::make_shared<const FactoredValues>(std::move(draws), std::move(right), std::move(weights));
+}
+
 
 }  // namespace
 
@@ -813,9 +893,21 @@ std::vector<std::string> Manifold::stored_array_names() const {
   return out;
 }
 std::string Field::array_key(const std::string& name) const {
+  if (row().value("layout", std::string()) == "factored") {   // a factored layout: each part at its own path
+    const Json paths = row().value("paths", Json::object());
+    return paths.is_object() && paths.contains(name) && paths[name].is_string() ? paths[name].get<std::string>() : std::string();
+  }
   return name == "values" && row().value("layout", std::string()) == "dense" && row().contains("path") && row()["path"].is_string() ? row()["path"].get<std::string>() : std::string();
 }
-std::vector<std::string> Field::stored_array_names() const { return array_key("values").empty() ? std::vector<std::string>{} : std::vector<std::string>{"values"}; }
+std::vector<std::string> Field::stored_array_names() const {
+  if (row().value("layout", std::string()) == "factored") {
+    std::vector<std::string> out;
+    if (const Json paths = row().value("paths", Json::object()); paths.is_object())
+      for (auto it = paths.begin(); it != paths.end(); ++it) out.push_back(it.key());
+    return out;
+  }
+  return array_key("values").empty() ? std::vector<std::string>{} : std::vector<std::string>{"values"};
+}
 std::string Operator::array_key(const std::string& name) const {
   const std::string layout = row().value("layout", std::string());
   if (layout == "function") {   // a stored operator of a declared form: each array by its role at its own path
@@ -843,6 +935,20 @@ std::vector<std::string> Operator::stored_array_names() const {
 }
 std::shared_ptr<const ArraySource> Field::array(const std::string& name) const {
   if (const auto it = sources_.find(name); it != sources_.end()) return it->second;
+  if (stored() && row().value("layout", std::string()) == "factored") {
+    // A FACTORED LAYOUT read back: its complex parts as complex values, its `values` the read of a region that sums the draws for that region alone (the
+    // layout's decoding, as a sparse layout's: no dense array is stored or opened)
+    if (name == "values") {
+      std::shared_ptr<const ArraySource> right, weights;
+      const auto names = stored_array_names();
+      if (std::find(names.begin(), names.end(), "right_draws") != names.end()) right = array("right_draws");
+      if (std::find(names.begin(), names.end(), "weights") != names.end()) weights = array("weights");
+      return sources_[name] = factored_values(array("draws"), std::move(right), std::move(weights));
+    }
+    auto src = Node::array(name);
+    if (name != "weights") src = std::make_shared<const ComplexView>(src);
+    return sources_[name] = src;
+  }
   auto src = Node::array(name);
   if (stored() && name == "values" && row().value("value_type", std::string()) == "complex") src = sources_[name] = std::make_shared<const ComplexView>(src);
   return src;
@@ -1043,6 +1149,11 @@ std::shared_ptr<T> from_store(const Subject::Impl& i, const std::string& id, con
     if (const auto v = paths.find("values"); v != paths.end()) {
       row["layout"] = "dense";
       row["path"] = v->second;
+    } else if (paths.count("draws")) {   // a factored layout (a cross-spectrum kept as its draws): each part at its own path; its values a read that sums them
+      row["layout"] = "factored";
+      Json parts = Json::object();
+      for (const auto& [part, path] : paths) parts[part] = path;
+      row["paths"] = parts;
     }
     return std::make_shared<Field>(std::move(row), s);
   } else if constexpr (std::is_same_v<T, Selection>) {
@@ -1983,7 +2094,17 @@ std::shared_ptr<Field> Field::made(std::shared_ptr<Manifold> on, std::shared_ptr
       if (rows.size() != 1) throw Error(code::invalid_argument, "a field on cells of rank " + std::to_string(rank) + " lies on one manifold, not a product");
       rows.front()["degree"] = rank;
     }
-    keep_field(f->id(), rows, complex_values ? std::string("complex") : value_type, unit, made_array("values", *values));
+    std::vector<MadeArray> parts;   // a factored layout: kept as its parts (a cross-spectrum's draws), never as its values
+    for (const auto& [part, source] : values->parts()) {
+      MadeArray a = made_array(part, *source);
+      a.layout = "factored";
+      parts.push_back(std::move(a));
+    }
+    keep_field(f->id(), rows, complex_values ? std::string("complex") : value_type, unit, made_array("values", *values), parts);
+  }
+  if (const auto parts = values->parts(); !parts.empty()) {
+    f->row_["layout"] = "factored";
+    for (const auto& [part, source] : parts) f->sources_[part] = source;
   }
   f->on_ = std::move(on);
   f->sources_["values"] = std::move(values);

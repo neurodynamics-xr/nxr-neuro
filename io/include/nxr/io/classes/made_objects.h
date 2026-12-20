@@ -51,7 +51,10 @@ std::string keep_product(const std::vector<std::string>& factor_ids);
 // with the volume, the axis and the index as its parameters), so the same slice has the same id; `count` its points; returns it
 std::string keep_slice(const std::vector<std::string>& line_ids, const std::string& volume_id, const std::string& axis, std::int64_t index, std::int64_t count);
 // a field from values on a manifold's cells: `factors` [{manifold_id, degree, dual}] (a product's factors, in order)
-void keep_field(const std::string& id, const std::vector<Json>& factors, const std::string& value_type, const std::string& unit, const MadeArray& values);
+void keep_field(const std::string& id, const std::vector<Json>& factors, const std::string& value_type, const std::string& unit, const MadeArray& values,
+                const std::vector<MadeArray>& parts = {});
+// `parts` (a factored layout: a cross-spectrum's draws, right draws, weights): kept in place of `values`, each its own array row of layout `factored`;
+// `values` still gives the field's type (its number type and components)
 // A LOOKUP TABLE: a points manifold whose point k is code k, named `names[k]` (its point labels); shared by content (the same names, the same table,
 // the converter's identity too). Returns its id.
 std::string keep_lookup(const std::vector<std::string>& names);

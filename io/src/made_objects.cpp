@@ -238,7 +238,8 @@ std::string keep_slice(const std::vector<std::string>& line_ids, const std::stri
   return m.id();
 }
 
-void keep_field(const std::string& id, const std::vector<Json>& factors, const std::string& value_type, const std::string& unit, const MadeArray& values) {
+void keep_field(const std::string& id, const std::vector<Json>& factors, const std::string& value_type, const std::string& unit, const MadeArray& values,
+                const std::vector<MadeArray>& parts) {
   ObjectRecord f;
   f.cls = "field";
   f.source = made_source(id);
@@ -254,7 +255,9 @@ void keep_field(const std::string& id, const std::vector<Json>& factors, const s
     if (!x.contains("degree")) x["degree"] = 0;
     f.factors.push_back(x);
   }
-  f.arrays = {array_row(id, values)};
+  if (parts.empty()) f.arrays = {array_row(id, values)};
+  else
+    for (const auto& part : parts) f.arrays.push_back(array_row(id, part));
   keep(f);
 }
 
