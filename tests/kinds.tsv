@@ -358,7 +358,7 @@ test_vocabulary_codes	unit
 test_vortex_cores_pipeline	integration
 test_wave	unit
 test_welch	golden
-test_welch_halo	integration
+test_welch_overlap	integration
 test_wishart_null	integration
 test_writer	unit
 test_wt_at	unit

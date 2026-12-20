@@ -39,7 +39,7 @@ int main() {
     {
         tb::Design dm(tb::Family::Morlet, 2.0, tb::Sides::Analytic); dm.centres = {10.0}; dm.cycles = 6.0;
         const tb::TimeFilterbank morlet = tb::timeBank(dm, next_fast_len(static_cast<std::size_t>(std::ceil(fs / 0.5)), true), fs);
-        const std::int64_t reach = static_cast<std::int64_t>(tb::haloOf(morlet, 0, 1e-6)), own = 1024, s = 4096, overlap = reach + 8, T = own + 2 * overlap, L = 8192;
+        const std::int64_t reach = static_cast<std::int64_t>(tb::overlapOf(morlet, 0, 1e-6)), own = 1024, s = 4096, overlap = reach + 8, T = own + 2 * overlap, L = 8192;
         std::mt19937 g(11); std::normal_distribution<double> N;
         MatrixXd rec(2, L); for (int c = 0; c < 2; ++c) for (int i = 0; i < L; ++i) rec(c, i) = N(g) + std::cos(2 * kPi * (9.7 + c) * i / fs);
         const MatrixXcd spectrum = nxr::spectral::rfft(MatrixXd(rec.middleCols(s - overlap, T).transpose()));     // [T/2 + 1 x 2]

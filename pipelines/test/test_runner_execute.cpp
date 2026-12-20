@@ -1,6 +1,6 @@
 // The runner's execution on a small synthetic subject (no real data): the band_power_test fixture definition (pipelines/test/definitions/, not shipped) run through io's chunk service, its band power
 // equal to a direct computation on the whole recording (the band's taps over every sample, the kernel, |x|², the mean over the span, the bad span left out);
-// the same result from a recording stored in another chunk width (the halo makes each chunk exact); chunk 0 by default; the field stored on the kernel's
+// the same result from a recording stored in another chunk width (the overlap makes each chunk exact); chunk 0 by default; the field stored on the kernel's
 // target with its provenance; a rerun a cache hit; another key refused, then replaced with --replace (moved aside); the analytic chain's power equal to
 // re² + im² of the band's even and odd taps; the phase current stored as a vector3 field; and the command.
 #include <cstdlib>
@@ -254,7 +254,7 @@ outputs:
   }
   // the phase current's DISCRETISATION is a named option of the form (default the vertex gradient): `intrinsic_edges` binds, in preparation, the intrinsic Delaunay complex of the
   // field's stored surface, and per block gives Im(z̄_tail z_tip) on its edges back at the vertices by sharp (= the direct computation); a scalar field and a free current's three
-  // components (summed) alike; the halo kept is the caller's
+  // components (summed) alike; the overlap kept is the caller's
   {
     const g::StepSpec& ff = g::step("spectral.field_form");
     g::Bound bound(sub, &ds);

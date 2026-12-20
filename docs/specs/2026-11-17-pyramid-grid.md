@@ -36,10 +36,10 @@ them. The frame level is also derivable from a band by `run frametiling --band` 
 before
   joint.cells        (space = leaves, time = frames)               -> joint_space (cortex x time), cells        the grid, closed form (compute: selection::joint)
   pyramid.estimate   (kernel, frames, leaves)                      -> estimate                                  a Field with no bytes, its provenance
-chunks over recording (io's chunk service: one chunk and its halos)
+chunks over recording (io's chunk service: one chunk and its overlaps)
   pyramid.frame_samples (recording, frames, bad)                   -> count                                     measurement over the frame grid
   for each band b of the bank
-    pyramid.band_analytic (recording, kernel's channels)           -> z_b        pointwise, windowed: block spectrum x band gain, zero phase (halo)
+    pyramid.band_analytic (recording, kernel's channels)           -> z_b        pointwise, windowed: block spectrum x band gain, zero phase (overlap)
     pyramid.band_sums     (z_b, kernel, leaves, frames, surface,   -> sums_b     accumulate: J = K z_b blocked over samples; measurements over the cells
                            canonical, bad)
 outputs   joint_space (product manifold), cells (selection), estimate (field), count (measurement over the frame grid),
@@ -86,7 +86,7 @@ eigenvalue line a ladder level, its Weyl band).
 ## 5. What it cannot resolve (also in the estimate's `producer.warnings`)
 
 The minimum-norm current is smooth: its resolution is the kernel's point spread, not the leaves'. A band's analytic amplitude means something only for a
-band narrow against its centre. The filter is circular over the block read, so the first and last `halo_seconds` of a recording carry its edge effect. A
+band narrow against its centre. The filter is circular over the block read, so the first and last `overlap_seconds` of a recording carry its edge effect. A
 Morlet band overlaps its neighbours (power_partition's add to broadband). A free kernel's principal axis is partly the kernel's own prior.
 
 ## 6. Open design questions

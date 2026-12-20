@@ -505,7 +505,7 @@ outputs:
 
 Each registered node additionally states, for the Studio: its place in the device chain where it has one (`members` · `filter` · `transform` · `forms` ·
 `measure`, the order of `studio/src/engine/toolbox/signal/chain.ts`), whether it is LINEAR (a linear map may not follow a non-linear node, D106), its
-halo, and its output shape on a streamed input (the Studio's `xt`, `xft`, `xf`). Most of a definition's types are INFERRED from its inputs and the nodes'
+overlap, and its output shape on a streamed input (the Studio's `xt`, `xft`, `xf`). Most of a definition's types are INFERRED from its inputs and the nodes'
 signatures; `--dry-run` prints them, and a generated JSON schema of definitions is published with the release for the Studio to read. Where the Studio
 has no pass for a node, the node runs on the CPU (nxr-neuro) and its output enters the GPU chain as a Field.
 
@@ -576,7 +576,7 @@ change to the dependency table.
    become the declarations of 3.1; the three enums become one.
 3. **The checker.** `types.h` re-based in place (4.4); node signatures rewritten in the new words; the gates of 3.6 and `pairs.ts`'s rules as checker
    rules; the checker facts kept and derived from provenance.
-4. **Definitions.** Typed ports in every definition (most inferred; 4.2); each node's chain place, linearity, halo and output shape registered; the
+4. **Definitions.** Typed ports in every definition (most inferred; 4.2); each node's chain place, linearity, overlap and output shape registered; the
    JSON schema of definitions generated and published; `--dry-run` prints the types in the classes' terms.
 5. **Registries retired.** `field_registry.h` and `operator_registry.h` deleted once their content is in the ports, the checker and `docs/reference.md`.
 6. **Stored data.** No change to the schema beyond the one migration already planned (schema 53 and `migrate_measurement_storage`,

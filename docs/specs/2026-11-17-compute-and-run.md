@@ -30,23 +30,23 @@ one of three kinds:
 | kind | runs | its inputs → outputs |
 |---|---|---|
 | `array` | once, on whole arrays | arrays → arrays (today's `setup` and `after`, which differ only in where a definition puts them) |
-| `chunk` | on every block (a chunk and its halo, or a whole array handed as one block) | blocks → blocks; pointwise or windowed; a `stateful` chunk node carries state |
+| `chunk` | on every block (a chunk and its overlap, or a whole array handed as one block) | blocks → blocks; pointwise or windowed; a `stateful` chunk node carries state |
 | `accumulate` | `start · step · finish` over the blocks in time order | blocks → arrays; a reduction over a time partition (the cardinal rule: a measurement over a partition, or a statistic of the partition's members) |
 
 **Graph.** Nodes wired port to port: named inputs, parameters, uses of nodes in three sections (`before` · `chunks` · `after`), named outputs. It is
 the `steps:` part of today's definition, without the inputs' finding and the outputs' storing.
 
 **Graph as node (a composite).** A graph wrapped with its own ports and parameters becomes a NEW NODE: registered under a grouped name, listed, callable by
-`compute`, usable in any other graph. Its kind, traits and halo are derived from its inner nodes (section 4). This is TSL's `Fn` (section 5).
+`compute`, usable in any other graph. Its kind, traits and overlap are derived from its inner nodes (section 4). This is TSL's `Fn` (section 5).
 
-**Executor (pure level).** Checks a graph (arrows, ports, kinds, traits, halo) before any data, then runs it: `before` once, each block through the chunk
+**Executor (pure level).** Checks a graph (arrows, ports, kinds, traits, overlap) before any data, then runs it: `before` once, each block through the chunk
 and accumulate nodes with the state carried across blocks ((block, state) → (output, state)), `after` once. It knows nothing of files, chunks' origin,
 subjects or storage. It is handed blocks one at a time; it never loops over a recording.
 
 **Runner (orchestration).** `run <pipeline>` and nothing else:
 1. **find** the inputs (io's task API: `task::Subject::find`, `members`, `spans`);
 2. **bind** what was found as typed arrays (stored constants read by name; the recording's port type: rows, rate, unit, value type);
-3. **stream** the caller's time range through io's chunk service (`haloed_loop`) with the halo the checked graph declares, handing each chunk to the executor;
+3. **stream** the caller's time range through io's chunk service (`overlapped_loop`) with the overlap the checked graph declares, handing each chunk to the executor;
 4. **store** the outputs with provenance and cache key (one unit, `Subject::commit`).
 
 The runner keeps no step logic. **Built-in pipelines** are of two forms, both run by `run`:
@@ -93,7 +93,7 @@ struct PortType {
 };
 using Types = std::map<std::string, PortType>;
 
-// Values: today's Block (inside the loop: float32, row-major, its halo round it) and Array (outside: double), moved here unchanged.
+// Values: today's Block (inside the loop: float32, row-major, its overlap round it) and Array (outside: double), moved here unchanged.
 struct Block { std::int64_t rows = 0, width = 0, left = 0, right = 0; std::vector<float> re, im; /* own(), complex() */ };
 struct Array { std::int64_t rows = 0, cols = 1, comps = 1; std::vector<double> data; Json meta = Json::object(); };
 using Blocks = std::map<std::string, Block>;
@@ -118,7 +118,7 @@ struct NodeSpec {
   NodeTraits traits;
   std::string matches, description;       // the reference it is held equal to; one sentence
 
-  // PLAN: the arrows, on types only (no database: every fact a node needs is in its inputs' PortType). Returns the outputs' types and the halo
+  // PLAN: the arrows, on types only (no database: every fact a node needs is in its inputs' PortType). Returns the outputs' types and the overlap
   // it needs on each side (a chunk node; 0 otherwise), or refuses (refuse("...") naming the port and the reason).
   std::function<Planned(const Types& in, const Json& params)> plan;
 
@@ -126,7 +126,7 @@ struct NodeSpec {
   // inputs that are constants. Its result is immutable for the run (the Studio's "uploaded once").
   std::function<std::any(const Types& in, const Arrays& constants, const Json& params, Shared& shared)> prepare;
 
-  // chunk, pointwise or windowed: a block in, a block out, `keep` samples of halo left on each side for the nodes after it
+  // chunk, pointwise or windowed: a block in, a block out, `keep` samples of overlap left on each side for the nodes after it
   std::function<Blocks(const std::any& prepared, const Blocks& in, std::int64_t keep, const Place& at)> chunk;
 
   // stateful chunk and accumulate: (block, state) -> (output, state). State is a value, moved in and moved out; the executor owns it.
@@ -152,7 +152,7 @@ Differences from today's `StepSpec`:
 - `resolve` (a request resolved on what is stored, part of the cache key) leaves the node: it is the runner's binding step, whose result is part of the
   bound input's type (`facts`) and so of the key.
 - `fold(state&, …)` becomes `step(prepared, state) -> (output, state)`: the same work, the state explicit and owned by the executor.
-- `halo` is part of `plan` (known before any data), not of the prepared state.
+- `overlap` is part of `plan` (known before any data), not of the prepared state.
 
 ### 3.3 Checking a graph
 
@@ -164,7 +164,7 @@ struct Graph {                                       // the steps of a definitio
   std::vector<Use> before, chunks, after;            // Use: {node, in: port -> value name, with: param -> value | $name, out: names}
 };
 
-struct Checked;                                      // immutable: the flat node list, each node's types, keep and prepared-state slot; the loop's halo; the outputs' types
+struct Checked;                                      // immutable: the flat node list, each node's types, keep and prepared-state slot; the loop's overlap; the outputs' types
 
 /** every arrow checked before any data: refuses (invalid_argument) with the use, the port and the reason */
 Checked check(const Graph& g, const Types& inputs, const Json& params, const Registry& registry = registry());
@@ -179,8 +179,8 @@ Checked check(const Graph& g, const Types& inputs, const Json& params, const Reg
 5. **Arrows:** each node's `plan` on its inputs' types, in order: the outputs' types, or a refusal. The checks today's plan makes stay, now on types:
    value types (ℝ/ℂ/vector3/ℍ/hermitian3), rows against an operator's columns, `on`/`to` manifolds, units, `absq` refused as a phase input, D106
    (`nonlinear` carried forward, a linear map after it refused).
-6. **Halo:** composed backwards over the chunk nodes. With h(n) the halo node n needs and keep(n) the halo it must leave for its consumers,
-   keep(n) = max over the chunk nodes c reading n of (h(c) + keep(c)), 0 for a node read only by accumulate nodes or outputs; the loop's halo is
+6. **Overlap:** composed backwards over the chunk nodes. With h(n) the overlap node n needs and keep(n) the overlap it must leave for its consumers,
+   keep(n) = max over the chunk nodes c reading n of (h(c) + keep(c)), 0 for a node read only by accumulate nodes or outputs; the loop's overlap is
    max over the nodes reading a streamed input of (h(n) + keep(n)). (Today's runner computes the same; it moves here.)
 7. **Retiming:** the nodes after a retiming node (the frame tiling) run on frames; their `Place` is the frame's.
 8. **Outputs:** every output is a value; its type known. Streamed outputs (axis samples or frames) and array outputs are both allowed.
@@ -193,8 +193,8 @@ Checked check(const Graph& g, const Types& inputs, const Json& params, const Reg
 class Execution {
  public:
   Execution(const Checked& c, const Arrays& constants, const DispatchContext& ctx = {});   // prepare every node; run `before`
-  std::int64_t halo() const;                       // what each block handed must carry on each side
-  // ONE BLOCK: the streamed inputs on [first − halo, first + n + halo), its place and good mask. Runs the chunk nodes (in sub-blocks of
+  std::int64_t overlap() const;                       // what each block handed must carry on each side
+  // ONE BLOCK: the streamed inputs on [first − overlap, first + n + overlap), its place and good mask. Runs the chunk nodes (in sub-blocks of
   // `block_samples` after the last windowed node; frames in blocks of `block_frames` after a retiming node) and steps the stateful and accumulate
   // nodes in time order. Returns the streamed outputs' own columns.
   Blocks block(const Blocks& in, const Place& at);
@@ -202,7 +202,7 @@ class Execution {
   Json record() const;                             // every node's resolved options (record), for the provenance
 };
 
-/** convenience: whole arrays handed as ONE block (halo reflected at both ends, as at a recording's ends): the streamed outputs and the array outputs,
+/** convenience: whole arrays handed as ONE block (overlap reflected at both ends, as at a recording's ends): the streamed outputs and the array outputs,
  *  as arrays; the same as `block` + `finish` */
 Arrays apply(const Checked& c, const Arrays& inputs, const Arrays& constants, const DispatchContext& ctx = {});
 ```
@@ -214,7 +214,7 @@ Arrays apply(const Checked& c, const Arrays& inputs, const Arrays& constants, co
   a memory bound on the pointwise tail, as inside any compute function.
 - **One dispatch point.** Every node call goes through `dispatch(node, NodeCall, context)` (`dispatch.h` moves to `nxr/graph/dispatch.h`, unchanged in
   role); the guard `dispatch_is_the_only_call_path` follows it.
-- **The node traits describe streaming.** `pointwise` and `windowed` nodes may be given blocks of any width and order (a windowed one with its halo);
+- **The node traits describe streaming.** `pointwise` and `windowed` nodes may be given blocks of any width and order (a windowed one with its overlap);
   `stateful` and `accumulate` nodes are given blocks in time order. A future block-parallel backend reads this, nothing else.
 
 ## 4. Composite nodes: a graph wrapped as a node
@@ -261,16 +261,16 @@ A pipeline definition uses a composite as any node (`{node: phase.current_of_ban
 - **name, ports, parameters** from the YAML; port and parameter names are distinct (refused otherwise, so the command line can name both);
 - **kind**, derived: no streamed input → `array`; streamed inputs and only streamed outputs → `chunk`; streamed inputs and an array output → `accumulate`
   (mixed outputs are allowed: section 10, question 4);
-- **traits**, derived: time behaviour the strongest of its inner nodes (stateful > windowed > pointwise), `window_rule` the composed halo in words;
+- **traits**, derived: time behaviour the strongest of its inner nodes (stateful > windowed > pointwise), `window_rule` the composed overlap in words;
   precision `float64` if any inner node computes in it, output `float64` if any output port is made by a `float64` node; `uncertain` if any inner node is;
 - **plan**: `check` of the body on the caller's types and parameters (so the arrows inside are checked with the real types at every use);
-- **halo**: the body's loop halo;
+- **overlap**: the body's loop overlap;
 - the execution functions are never called: the composite is expanded before execution (4.3).
 
 ### 4.3 Expansion (TSL inlines; so does the executor)
 
 `check` expands every composite use in place before the arrows are checked: each inner use is renamed `<use>/<inner name>`, its ports wired to the
-caller's values, `$parameters` replaced by the values the caller gave (or the composite's defaults). The executor sees ONE flat graph: the halo is composed
+caller's values, `$parameters` replaced by the values the caller gave (or the composite's defaults). The executor sees ONE flat graph: the overlap is composed
 once over all nodes, every node goes through the one dispatch point, and a later GPU backend can fuse across the boundary. The provenance keeps the
 structure: `record()` lists the composite (name, version, the sha256 of its text) and the expanded graph's text, so a result names what the user wrote.
 
@@ -320,7 +320,7 @@ nxr-neuro list nodes [GROUP]
   geometry as an input). Arrays are `[elements x samples]` (channels or vertices by samples) in every format; a recording's units are SI.
 - **Metadata** a node needs that the array does not carry: `--sfreq` for a streamed input read from `.npy` or `.mat` (a recording file carries its own), and
   `--unit`. Value type: real or complex from the data type; a vector3 or ℍ field is declared with `--value PORT=vector3`.
-- **Recordings are streamed.** An input from a recording format is read chunk by chunk through io's chunk service over the format's reader, with the halo the
+- **Recordings are streamed.** An input from a recording format is read chunk by chunk through io's chunk service over the format's reader, with the overlap the
   checked graph declares; **the time range is required** (`--from/--to` or `--all`), as for every computation over a recording. A streamed output is written
   as it comes (the `.npy` header is sized from the checked output type). An `.npy`, `.mat`, GIFTI or NIfTI input is an array handed whole (`apply`).
 - **Provenance.** Every output gets a sidecar `<output>.json`: nxr-neuro's version, the node or graph (name, version, sha256 of its text; for a composite the
@@ -473,7 +473,7 @@ waits for the migration step that touches it, and builds on the task API it leav
 | C2 | the bindings' rename | Python `nn.ops` → `nn.compute` (hand-written functions kept for now), MATLAB `nxr.ops` → `nxr.compute` (in the open MATLAB first slice, before it merges); docs | — | everything (the migration touches no Python or MATLAB code) |
 | C3 | `run` for every pipeline; the clean switch | the command table: every `compute <what>` moves to `run <what>`; hidden aliases removed, old spellings refused with the new name; `run` takes `--from/--to/--all` and `--<parameter>`; the definitions' long-form parameters (`definition.h` parse) and the 15 shipped definitions documented; `list pipelines`; generated `run <pipeline> --help`; the name-collision test; smoke test and docs | — | migration 3 to 6. It touches `cli/`; migration step 7 touches only lookup lines in `cli/` (`run_command.cpp`'s `--dry-run` subject lookup). Whichever lands second rebases; C3 should land first if both are ready |
 | C4 | nodes without io | every step's `plan` and `prepare` stop reading the database or the subject: lookups become declared inputs bound by the runner (the glued surface, the ladder's tiling, the stored eigenmodes), `resolve` becomes the runner's binding step; the spatial band's "compute and store the eigenmodes when absent" leaves the node (question 6). One PR per file: `registry.cpp` (37 such reads), `spatial_events_steps.cpp` (14), `crossings_steps.cpp` (7), `extent_steps.cpp` (6), `cores_steps.cpp` (5), `surrogate_steps.cpp` (4); the shipped definitions name the new inputs | migration 3 (small steps) and 4 (runner): they rewrite these same lookups onto `task::find`; C4 then moves those calls from the node into the runner | migration 5 to 10 |
-| C5 | the runner split | the step logic of `runner.cpp`'s `execute` (halo composition, the sub-block and frame-block tails, start/step/finish, before/after) moves into `Execution`; the steps' code moves to `pipelines/graph/nodes/` as `NodeSpec`s; the runner keeps find → bind (task `Node` → `PortType`, constants read by name) → `haloed_loop` calling `Execution::block` → store; `StepSpec`, `PlanContext`, `ExecContext` go | C4; migration 4 | migration 5 to 10 (they touch other files) |
+| C5 | the runner split | the step logic of `runner.cpp`'s `execute` (overlap composition, the sub-block and frame-block tails, start/step/finish, before/after) moves into `Execution`; the steps' code moves to `pipelines/graph/nodes/` as `NodeSpec`s; the runner keeps find → bind (task `Node` → `PortType`, constants read by name) → `overlapped_loop` calling `Execution::block` → store; `StepSpec`, `PlanContext`, `ExecContext` go | C4; migration 4 | migration 5 to 10 (they touch other files) |
 | C6 | the registry's names and the pure functions as nodes | grouped names for every node (table in 8.1); the bound pure functions (`signal.psd`, `signal.xpsd`, `filter.*`, `pca.*`, `manifold.eigenmodes`, `mesh.gradient`) registered as nodes with their goldens; the shipped definitions use the new names; nxr's reference definitions follow (question 2) | C5 | — |
 | C7 | composite nodes | `wrap`, expansion in `check`, the composite YAML, `pipelines/graph/nodes/*.yaml`, the search path, `list nodes`, provenance of composites | C6 | C8 |
 | C8 | `compute` on files | the `compute` verb: ports positional, parameters from the registry, the format readers and writers, streamed recording inputs, the sidecar; man pages and completion from the registry | C6 (C7 for composites) | C7 |
@@ -508,14 +508,14 @@ not convert, so they never meet C4 or C5. Main stays green at each step: C1 adds
 - `check` refuses each bad arrow with the use, the port and the reason: a value type, rows against an operator, a manifold, a unit, `absq` as a phase input,
   a linear map after a non-linear node (D106), a chunk node in `after`, a block into a `before` node, an unknown node (the near names given), a node with
   undeclared traits.
-- The halo composed over a chain of windowed nodes equals the sum rule of 3.3; a toy chain run on blocks with that halo equals the whole array on every column.
+- The overlap composed over a chain of windowed nodes equals the sum rule of 3.3; a toy chain run on blocks with that overlap equals the whole array on every column.
 - **Block independence:** for every registered chunk and accumulate node, `apply` on a whole array equals `Execution::block` over blocks of several
   widths (including width 1 for pointwise nodes), to the tolerance of the folds' rounding; `block_samples` and `block_frames` likewise.
 - **State:** a stateful toy node (a running sum) and an accumulate one give the same result as the whole array; blocks out of time order are refused
   for them in a block-parallel context.
 - `dispatch_is_the_only_call_path` follows the moved files; the layering rule: `pipelines/graph/` includes no io header.
 
-**Composites (C7).** A composite equals its flat graph bit-for-bit; its derived kind, traits and halo; a cycle refused; a name that collides with a node or
+**Composites (C7).** A composite equals its flat graph bit-for-bit; its derived kind, traits and overlap; a cycle refused; a name that collides with a node or
 a pipeline refused; a port named as a parameter refused; the provenance names the composite, its version and sha256, and the expanded graph.
 
 **`run` (C3, C5).** Every hand-wired pipeline runs under `run <what>` with the same JSON lines as its old spelling; every old spelling is refused naming the
@@ -538,7 +538,7 @@ cache key (the second is a hit).
 |---|---|---|---|
 | 1 | Where the executor lives | `pipelines/graph/` as its own target `nxr_graph` (compute, meeg; no io) · a new top-level folder | **`pipelines/graph/`, own target**: one new row in the dependency table and a layering rule; no new top-level folder |
 | 2 | Grouped names and nxr's shared step names (chain-graph spec, decision 3: the same names in both tools) | rename in both tools together · nxr-neuro only, with nxr's name kept per node as an alias | **nxr-neuro only** (decided 2026-11-17): nxr is being phased out in favour of the bindings, so it is not changed; the parity tests map nxr's step names to the grouped names. The grouped names of 8.1 go to the maintainers for confirmation when the renaming PR (C6) is opened |
-| 3 | Composites: expanded at check, or run as nested executions | expand (TSL inlines) · nest | **expand**: one halo, one dispatch point, fusable later; the provenance keeps the composite |
+| 3 | Composites: expanded at check, or run as nested executions | expand (TSL inlines) · nest | **expand**: one overlap, one dispatch point, fusable later; the provenance keeps the composite |
 | 4 | A composite with both streamed and array outputs | allow · refuse | **allow**: after expansion it is an ordinary graph; its kind is `accumulate` and its streamed outputs are handed back per block |
 | 5 | Where a user's composites are found | a search path (`--nodes DIR`, `NXR_NEURO_NODES`) · paths only | **both**: a path always works; the search path for reuse; a user node never shadows a built-in one; the file's path and sha256 in the provenance |
 | 6 | A node that today computes and stores a missing input (the spatial band's eigenmodes) | the runner runs the `eigenmodes` pipeline first when a definition marks the input `make: eigenmodes` · the user runs it first, the run refused with the command to run · the node falls back to its series route (announced) | **the runner makes it, with a message (decided earlier, 2026-11-13: eigenmode first; when the stored eigenmodes are absent they are computed, with a message; the Chebyshev series is the announced fallback, never silent)**: a definition marks the input `make: eigenmodes`; the runner runs that pipeline first as its own run (its own provenance and cache key, so nothing is stored hidden inside the outer run), prints which input it made and why, then continues. `transform: chebyshev` stays a named option |
@@ -556,7 +556,7 @@ cache key (the second is a hit).
   (`compute`, the bindings) and its plan reads types, never rows.
 - **Can the pipeline run the same chain on another input of the same kind just by naming it?** Yes: `run` finds the inputs the definition names; `compute`
   takes any array or file of the right type.
-- **Is every loop over samples or chunks, and every file access, inside io?** Yes: the chunk loop is io's (`haloed_loop` in `run`, the chunk service over a
+- **Is every loop over samples or chunks, and every file access, inside io?** Yes: the chunk loop is io's (`overlapped_loop` in `run`, the chunk service over a
   format reader in `compute`); the executor is handed blocks; files are read and written by `io/formats`.
 - **Is every choice of which data (signal, source, span) made by the caller?** Yes: `run` takes the span and the inputs from the caller; `compute` takes the
   files and the span; no node picks or stores its input (C4 removes the last ones that did).

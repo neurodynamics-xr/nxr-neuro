@@ -55,7 +55,7 @@ pattern analysis reads stored nodes and has no loop.
 ```
 inputs:     recording (by name), channels (of a kernel, --channels-of, as today)
 parameters: band [lo, hi] Hz, family meyer, rate (Hz, the analytic signal's frame rate), window-seconds
-chunks:  over recording (the chunk service, with the filter's halo)
+chunks:  over recording (the chunk service, with the filter's overlap)
   analytic_band   chunk       ℝ [M x T] → ℂ [M x T]   the band's analytic signal (timebank::analysisOfBlock, Meyer)       the Studio's filter → transform "complex"
   downsample        chunk       ℂ [M x T] → ℂ [M x T/d] every d-th sample on a GLOBAL grid (sample index ≡ 0 mod d from the span's start; d = round(fs / rate))
   cross_spectrum  accumulate  ℂ [M x T'] → per window: Σ z zᴴ [M x M] and the count   partition::crossSpectrum over the window Selection
@@ -139,8 +139,8 @@ one [n x q] array on the band's rows. Nothing computed changes.
 ## Tests (scoped, `tools/tests.py`)
 
 - **Stage 1** (`pipelines/test/test_csd_analytic.cpp`, a synthetic recording):
-  - the windows are the same with chunks of two widths (700 and 1777 samples: windows crossing chunk edges), to the halo's truncation (< 1e-4; 1.6e-5
-    measured; a 4x halo gives 5e-9). Amendment 2026-11-13: the spec said 1e-12, which only a transform with no truncated tail could give;
+  - the windows are the same with chunks of two widths (700 and 1777 samples: windows crossing chunk edges), to the overlap's truncation (< 1e-4; 1.6e-5
+    measured; a 4x overlap gives 5e-9). Amendment 2026-11-13: the spec said 1e-12, which only a transform with no truncated tail could give;
   - the decimated estimate equals the full-rate one (÷ d);
   - a window with a bad sample is dropped and counted.
 - **Stage 2** (`pipelines/test/test_cyclepattern.cpp`, the two glued spheres of `test_phasegradient_band`):
@@ -211,7 +211,7 @@ Welch's estimate.
 
 ```
 parameters: band [lo, hi] Hz (Meyer, as before); level k (the window), default: the constant-Q level of the band (below)
-chunks:  over recording (the chunk service, with the filter's halo)
+chunks:  over recording (the chunk service, with the filter's overlap)
   analytic_band   chunk       ℝ [M x T] → ℂ [M x T]        unchanged
   downsample        chunk       ℂ [M x T] → ℂ [M x T/d]      d = constantq::strideFor(fs, lo), a power of two; the samples kept are those whose index on the LINE is ≡ 0 mod d
   cross_spectrum  accumulate  ℂ → per tile m of level k: Σ z zᴴ [M x M] and its count (2^k / d when whole)   partition::crossSpectrum over the level-k tiles
@@ -294,8 +294,8 @@ outputs:
 ### Tests (scoped, `tools/tests.py`)
 
 - `test_crossspectrum`:
-  - the analytic windows are the same with chunk widths 2^9 and 2^12 (one finer than the level-10 tile, one coarser), to the halo's truncation
-    (< 1e-4, as before). The halo, not the tiles, sets this tolerance, so the check is not exact;
+  - the analytic windows are the same with chunk widths 2^9 and 2^12 (one finer than the level-10 tile, one coarser), to the overlap's truncation
+    (< 1e-4, as before). The overlap, not the tiles, sets this tolerance, so the check is not exact;
   - the stride is `strideFor`;
   - a level-12 read equals the level-10 tiles summed by fours;
   - a tile with a bad sample drops its level-12 window.

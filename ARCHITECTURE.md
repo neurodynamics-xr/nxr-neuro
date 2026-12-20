@@ -141,7 +141,7 @@ blocks**, the chunk service, and the PR checklist. Design a new pipeline as its 
 - **A band's analytic signal reads the stored FFT too.** `band_analytic` (and the chains composing it: `cortical_band`, `band_outer`, the `measure` presets) takes
   `domain: frequency | time`. Frequency (the default) reads the recording's stored chunk FFT for the run's chunks and the bins of `frequency_span`, applies the
   projector of its `operators.projector` step to its bins, and inverts each band's gain (`spectral.analytic_stored`): no
-  sample is read and no transform computed. A band whose gain is still there at the edge of the bins read is refused. Time transforms each block with its halo.
+  sample is read and no transform computed. A band whose gain is still there at the edge of the bins read is refused. Time transforms each block with its overlap.
 
 ## Inputs made first (decided structure)
 
@@ -173,7 +173,7 @@ How every computation is ordered, in compute nodes, pipelines and any executor o
 3. **No round trip that does (almost) nothing.** An analysis followed by a synthesis over (nearly) a whole basis is (nearly) the identity; only what
    changes something (gains on a level) is applied.
 4. **State every intermediate's size and rank and the order of the products before building**, and keep the cheapest order.
-5. **The forward transform is io's and compute's**: recordings are read and transformed (decimation, the chunk's FFT with its halo) by nxr-neuro, not
+5. **The forward transform is io's and compute's**: recordings are read and transformed (decimation, the chunk's FFT with its overlap) by nxr-neuro, not
    re-implemented by a client.
 The runner (and any executor of the same graphs) checks a plan's sizes, ranks and costs and refuses one that transforms an outer product it could
 apply to vectors, applies two linear operators without composing them, or costs more than the cheapest order of the same products.
@@ -207,7 +207,7 @@ composes what the caller asks for. The dependency table says what a library may 
    - General algebra stays general (e.g. A M Aᴴ on a sparsity pattern), its own function, never buried inside a domain function.
    - The test: the function can be called with a matrix made anywhere.
 2. **Data (`io/`): loading and storing.**
-   - Recordings are read only through the chunk service (span, halo, chunks, the job). Stored nodes are read by name; results are written with their
+   - Recordings are read only through the chunk service (span, overlap, chunks, the job). Stored nodes are read by name; results are written with their
      provenance and cache key.
    - Data never does maths beyond decoding, and never decides what a run computes.
 3. **Orchestration (`pipelines/`, `cli/`): composition only.**
@@ -230,9 +230,9 @@ composes what the caller asks for. The dependency table says what a library may 
 
 **Pipelines are chains of passes over blocks.** Design every pipeline as a device chain, so the same expression runs on a CPU or a GPU, in nxr-neuro or
 in a program that reads it, with no redesign.
-- **Host: loading and orchestration.** The chunk service (residency, the chunk loop, the halo) delivers blocks; the
+- **Host: loading and orchestration.** The chunk service (residency, the chunk loop, the overlap) delivers blocks; the
   orchestration picks the chain from the caller's request and runs it block by block.
-- **Device: the chain.** An ordered series of pure stages, each a pass over a block (a chunk plus its halo):
+- **Device: the chain.** An ordered series of pure stages, each a pass over a block (a chunk plus its overlap):
   - members (a linear spatial map) → filter (zero-phase sections, a band, a Meyer or Morlet wavelet band) → transform (none · envelope ·
     wavelet power or complex · spectrum, with the output shapes `xt`, `xft`, `xf`);
   - a linear map (a kernel, a form's operator) reads the chain BEFORE any non-linear transform (D106); consecutive linear maps of the rows are composed ONCE
@@ -355,8 +355,8 @@ follows them from the start, and no change may move existing code further from t
   `nxr::expression::many_inputs`. It is how one node takes one value per member of a set whose size is a parameter (the bands' statistics of `fingerprint_features`).
 - **No pipeline is a hand-wired C++ chain.** A new analysis is new nodes (pure functions, registered with their ports, parameters and traits) plus a
   definition. Never a `<x>_compute` function that finds its own inputs, loops and stores.
-- **An expression of pure functions is itself a pure function.** Its executor (arrow and port checks, the halo composed from the nodes' traits, state
-  carried across chunks as (block, state) → (output, state)) is pure and io-free (`pipelines/expression/`). An accumulating node may declare a halo to the RIGHT (a segment family's n - 1 samples): the planner adds it to the loop's halo, the executor hands the block with it and the span's end (`Place`), and a segment belongs to the chunk that holds its start, so a Welch estimate carries no segment state between chunks. The runner only finds, streams and stores.
+- **An expression of pure functions is itself a pure function.** Its executor (arrow and port checks, the overlap composed from the nodes' traits, state
+  carried across chunks as (block, state) → (output, state)) is pure and io-free (`pipelines/expression/`). An accumulating node may declare an overlap to the RIGHT (a segment family's n - 1 samples): the planner adds it to the loop's overlap, the executor hands the block with it and the span's end (`Place`), and a segment belongs to the chunk that holds its start, so a Welch estimate carries no segment state between chunks. The runner only finds, streams and stores.
 - **An expression can be wrapped as a new node** (a composite, as TSL's `Fn` composes nodes), reusable in other expressions and by `compute`.
 - A missing derived input the pipeline needs (e.g. a surface's eigenmodes) is made by its own run first, with a message saying what was made and why;
   never stored silently inside another run.
@@ -389,7 +389,7 @@ Two cheap steps toward running an expression on a GPU. They change no result: th
 **Every node declares its traits, where it is registered** (`NodeTraits`, `pipelines/include/nxr/pipelines/registry.h`):
 - **Time behaviour**, one of:
   - `pointwise`: each timestep (frame, tile or event) is computed on its own, so any block split or block order gives the same values;
-  - `windowed`: each timestep needs a halo or window around it (an FIR or FFT filter, the analytic signal, a Welch segment, an event's margin); the node states its window rule in `window_rule`;
+  - `windowed`: each timestep needs an overlap or window around it (an FIR or FFT filter, the analytic signal, a Welch segment, an event's margin); the node states its window rule in `window_rule`;
   - `stateful`: carries state forward in time (a recursive filter, a state machine over frames, an accumulation that depends on the order of the blocks); its blocks must meet in time order.
 - **Numeric precision**: the precision the node computes in, and what it outputs. The rule is that stored precision follows the input. Where a node computes in double on float32 input, `computes_double_on_float_input()` flags it. A node that outputs double whatever its input is (an accumulated statistic, a table of events) declares `float64` output.
 - `uncertain` marks a classification that is a judgement the maintainers should confirm.

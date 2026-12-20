@@ -1,7 +1,7 @@
 // nxr::signal against nxr's own functions (golden: test/golden/gen_taps_golden.py, from nxr/filters/taps.py gain_taps and convolve_rows on
 // nxr/filters/frames.py meyer_band; nxr's are the Studio's gainTaps and convolveRows): the even and odd taps of two Meyer bands (alpha at 1200 Hz, beta at
 // 250 Hz) and the convolutions of random rows over a block's middle and over the whole block (its two ends reflected). Then what a pipeline relies on:
-// THE HALO (a chunk convolved with K samples of context on each side equals the whole recording's result on its columns, to the bit); THE ANALYTIC SIGNAL
+// THE OVERLAP (a chunk convolved with K samples of context on each side equals the whole recording's result on its columns, to the bit); THE ANALYTIC SIGNAL
 // (a 10 Hz cosine through the alpha band's even and odd taps is e^{iωt}: a constant amplitude and a phase advancing 2π·10/fs a sample); Σ h = G(0) = 0 for
 // a band-pass; refusals.
 #include "nxr/signal/filters_fir.h"
@@ -99,7 +99,7 @@ int main() {
   EXPECT(std::fabs(dc) < 1e-6, "the even taps' sum is not G(0) = 0: " << dc);
   EXPECT(ho[0] == 0.0f, "the odd taps' centre is not 0");
 
-  // THE HALO: a 4000-sample "recording", chunk [1500, 2500) convolved with K samples of context on each side, against the whole recording's result
+  // THE OVERLAP: a 4000-sample "recording", chunk [1500, 2500) convolved with K samples of context on each side, against the whole recording's result
   const std::size_t T = 4000, K = he.size() - 1, a = 1500, b = 2500;
   std::vector<float> rec(T);
   unsigned s = 7;
@@ -107,10 +107,10 @@ int main() {
   const auto whole = convolveRows(rec.data(), 1, T, he, 0, T);
   const std::vector<float> block(rec.begin() + static_cast<long>(a - K), rec.begin() + static_cast<long>(b + K));
   const auto part = convolveRows(block.data(), 1, block.size(), he, K, b - a);
-  std::size_t halo_diff = 0;
-  for (std::size_t t = 0; t < b - a; ++t) halo_diff += part[t] != whole[a + t];
-  std::printf("  halo: chunk [%zu, %zu) with %zu samples of context each side against the whole recording: %zu values differ\n", a, b, K, halo_diff);
-  EXPECT(halo_diff == 0, "a chunk with its halo does not equal the whole recording on its columns");
+  std::size_t overlap_diff = 0;
+  for (std::size_t t = 0; t < b - a; ++t) overlap_diff += part[t] != whole[a + t];
+  std::printf("  overlap: chunk [%zu, %zu) with %zu samples of context each side against the whole recording: %zu values differ\n", a, b, K, overlap_diff);
+  EXPECT(overlap_diff == 0, "a chunk with its overlap does not equal the whole recording on its columns");
 
   // THE ANALYTIC SIGNAL of a 10 Hz cosine through the alpha band: e^{iωt} (amplitude 1, phase advancing ω/fs a sample)
   const double f0 = 10.0, w0 = 2 * M_PI * f0 / fs;

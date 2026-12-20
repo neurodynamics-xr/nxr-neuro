@@ -1,7 +1,7 @@
 // The node `spectral.phase_split` (pipelines/src/form_steps.cpp) through the graph's dispatch point, on a synthetic sphere whose Hodge-Dirac modes are solved here (never a real dataset):
 //   - the package constant as the runner binds it (eigenvectors mode-major, mu, kind, the surface; the 2-form parts and the complex's options: `reads_package_forms`) is read back into the
 //     same intrinsic complex and modes: every output equals the compute functions it wraps (phaseGradient on the edges, splitPhase, vertexEnergy), per sample, to float32;
-//   - the outputs are pointwise: the result does not depend on how the samples are cut into blocks, and the halo kept is the caller's;
+//   - the outputs are pointwise: the result does not depend on how the samples are cut into blocks, and the overlap kept is the caller's;
 //   - the shares are measurements: the energies summed over the members of a partition (two hemispheres) give, through the registry's derived measures, the ratios of the sums; over the
 //     whole sphere a travelling (exact) phase is nearly all timing;
 //   - the node `spectral.hodge_one_form_parts` makes the package's 1-form parts (= compute's `oneFormParts`); a package WITH stored `forms1` is read by the node without rebuilding them (same outputs);
@@ -98,7 +98,7 @@ int main() {
   const char* const names[] = {"potential", "stream", "propagation", "one_form_energy", "exact_energy", "coexact_energy", "exact_misfit_energy"};
   auto direct = [&](int o) -> Eigen::MatrixXd { return o == 0 ? pot : o == 1 ? str : o == 2 ? prop : Eigen::MatrixXd(en.middleCols((o - 3) * T, T)); };
 
-  // run the node on blocks of `own` samples with one sample of halo each side, keep 0 (the halo is dropped) and gather the own columns
+  // run the node on blocks of `own` samples with one sample of overlap each side, keep 0 (the overlap is dropped) and gather the own columns
   auto run = [&](int own, std::int64_t keep) {
     std::vector<Eigen::MatrixXd> got(7);
     for (int o = 0; o < 7; ++o) got[static_cast<std::size_t>(o)] = Eigen::MatrixXd::Zero(o == 2 ? 3 * nV : nV, T);

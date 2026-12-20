@@ -298,7 +298,7 @@ class Bench:
                 nodes = [dict(section=n["section"], node=n["node"], kind=n["kind"], time=n.get("time"), inputs=", ".join(n.get("in", {}).values()),
                               outputs="; ".join(f"{v}: {values.get(v, {}).get('text', '?')}" for v in n.get("out", {}).values())) for n in g["nodes"]]
                 bound = [dict(input=b["input"], name=b["name"], cls=b["class"], kind=b.get("kind"), id=b["id"]) for b in plan.get("bind", []) + plan.get("streams", [])]
-                shown += [w.HTML(f"<b>{html.escape(g['name'])}</b> on <i>{html.escape(str(plan.get('anchor')))}</i>: overlap {g.get('halo')} samples, aligned to {g.get('align')}"),
+                shown += [w.HTML(f"<b>{html.escape(g['name'])}</b> on <i>{html.escape(str(plan.get('anchor')))}</i>: overlap {g.get('overlap')} samples, aligned to {g.get('align')}"),
                           w.HTML("<b>the inputs, bound to stored rows</b>"), _table(bound, ["input", "name", "cls", "kind", "id"]),
                           w.HTML("<b>the compiled graph</b> (each value's type checked)"), _table(nodes, ["section", "node", "kind", "time", "inputs", "outputs"]),
                           w.HTML("<b>outputs</b>"), _table([dict(name=o["name"], type=o["type"].get("text")) for o in g["outputs"]], ["name", "type"])]

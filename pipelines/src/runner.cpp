@@ -143,7 +143,7 @@ Plan plan(const Definition& d, const Values& found, const Json& params, const nx
   }
   P.graph = graph_of(d, params, present);
   const nxr::expression::Expression& g = P.graph;
-  // THE CHECK, on types, before any data: arrows, kinds by section, halo, retiming (the executor's). The steps read the subject's records through the plan's binding (nothing stored).
+  // THE CHECK, on types, before any data: arrows, kinds by section, overlap, retiming (the executor's). The steps read the subject's records through the plan's binding (nothing stored).
   const Bound bound{task::Subject::of(db, subject_id)};
   const auto binding = std::make_shared<Binding>();
   binding->bound = &bound;
@@ -1426,7 +1426,7 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
     }
 
   // THE EXECUTOR (nxr_expression, pipelines/expression/) does every step: `before` once, each chunk through the chunk and accumulate steps with their state carried, `after` once. The runner finds
-  // (above), streams (io's chunk service, with the halo the checked graph declares) and stores (below); it holds no step logic.
+  // (above), streams (io's chunk service, with the overlap the checked graph declares) and stores (below); it holds no step logic.
   const Bound bound(sub, &ds, progress);
   const auto binding = std::make_shared<Binding>();
   binding->bound = &bound;
@@ -1926,8 +1926,8 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
   Json facts = Json::object();
   Json recording_report;                                                   // a recording output, written as the loop ran
   if (!checked.loop.empty()) {
-    const std::int64_t H = ex->halo();
-    say(Json{{"stage", "run"}, {"pipeline", key.pipeline}, {"span", span ? Json(span->what) : Json("the map")}, {"halo", H}, {"steps", static_cast<std::int64_t>(checked.loop.size())}});
+    const std::int64_t H = ex->overlap();
+    say(Json{{"stage", "run"}, {"pipeline", key.pipeline}, {"span", span ? Json(span->what) : Json("the map")}, {"overlap", H}, {"steps", static_cast<std::int64_t>(checked.loop.size())}});
     std::int64_t blocks_n = 0;
     // A RECORDING OUTPUT (a filter's): the streamed value written as a new recording as the loop runs, in io's blocks; the source's flags, events, bad segments and projectors
     // carried over by io (add_derived_recording). Nothing else of the run is held in memory.
@@ -1946,7 +1946,7 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
         if (sink) sink(outs);
         return;
       }
-      cr = nxr::io::haloed_loop(*source, *span, H, [&](const nxr::io::HaloedChunk& h) {
+      cr = nxr::io::overlapped_loop(*source, *span, H, [&](const nxr::io::OverlappedChunk& h) {
         ++blocks_n;
         const std::int64_t w = h.left + h.n + h.right;
         Block x{source->reads_samples() ? source->rows() : 0, w, h.left, h.right, std::vector<float>(h.data.size()), {}};   // a shape-only source hands no rows (no samples)
@@ -1954,7 +1954,7 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
         Blocks blocks{{*d.over, std::move(x)}};
         std::vector<std::uint8_t> good;
         if (!h.good.empty()) good.assign(h.good.begin() + h.left, h.good.begin() + h.left + h.n);
-        std::vector<std::uint8_t> good_after;                                // the right halo's flags, for an accumulate node that reads past its block (a segment family)
+        std::vector<std::uint8_t> good_after;                                // the right overlap's flags, for an accumulate node that reads past its block (a segment family)
         if (!h.good.empty()) good_after.assign(h.good.begin() + h.left + h.n, h.good.end());
         Place place{h.first, h.n, &good};
         place.origin = span->s0; place.end = span->s1; place.good_after = &good_after;   // the segment grid starts at the span's first sample; no segment reaches past its end
@@ -2006,7 +2006,7 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
       });
       recording_report = Json{{"output", *rec_out}, {"kind", "recording"}, {"name", rname}, {"samples", written}};
     }
-    facts = Json{{"span", span_json}, {"projectors", projection_json}, {"halo", H}, {"blocks", blocks_n}, {"block_samples", opt.block_samples}, {"block_frames", opt.block_frames}, {"chunks_read", cr.visited}, {"samples_read", cr.samples}, {"bad_samples", cr.bad_samples}};
+    facts = Json{{"span", span_json}, {"projectors", projection_json}, {"overlap", H}, {"blocks", blocks_n}, {"block_samples", opt.block_samples}, {"block_frames", opt.block_frames}, {"chunks_read", cr.visited}, {"samples_read", cr.samples}, {"bad_samples", cr.bad_samples}};
   } else if (span) {
     // OVER A RECORDING WITH NO CHUNK LOOP (a recording read for its shape: the flows on the stored chunk FFT): nothing streamed, the span recorded all the same
     facts = Json{{"span", span_json}, {"projectors", projection_json}, {"chunks_read", Json::array()}, {"samples_read", 0}};

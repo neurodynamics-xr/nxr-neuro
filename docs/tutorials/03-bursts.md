@@ -28,12 +28,12 @@ channel. The band defaults to 8-16 Hz; a burst is entered at 1.5 robust standard
 shorter than 0.4 s are dropped (`--enter-sd`, `--exit-sd`, `--merge-s`, `--min-s`; all in the [band_bursts page](../pipelines/band_bursts.md)).
 
     {"stage": "run", "pipeline": "band_bursts@2", ...}
-    {"stage": "result", "pipeline": "band_bursts@2", ..., "hit": false, "run": {..., "halo": 41, ...},
+    {"stage": "result", "pipeline": "band_bursts@2", ..., "hit": false, "run": {..., "overlap": 41, ...},
        "stored": [{"output": "bursts", "selection": "band_bursts.bursts.task-rest", ..., "spans": 9},
                   {"output": "baseline", "kind": "statistic", ...}, {"output": "burst_stats", "kind": "statistic", ...},
                   {"output": "tiles", "kind": "measurement", ...}, {"output": "burst_values", "kind": "measurement", ...}]}
 
-Nine bursts were found. The `halo` of 41 samples is the context the band filter needs beyond a chunk's edges, read with the chunk so that the edge does not distort the amplitude.
+Nine bursts were found. The `overlap` of 41 samples is the context the band filter needs beyond a chunk's edges, read with the chunk so that the edge does not distort the amplitude.
 
 ## 3. Check against what was planted
 

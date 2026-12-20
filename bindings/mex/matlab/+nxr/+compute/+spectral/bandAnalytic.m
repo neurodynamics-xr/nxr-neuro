@@ -4,7 +4,7 @@ function z = bandAnalytic(x, sfreq, bands, opts)
 %   z = nxr.compute.spectral.bandAnalytic(x, 256, [8 12], shape="meyer")
 %
 %   One member per band [lo, hi] Hz of shape (morlet: a Gaussian of full width at half maximum hi - lo; meyer: Meyer edges, half_width octaves; power_partition: squared gains adding
-%   to 1), gain 2 (the one-sided analytic signal), DC and Nyquist dropped, designed on x's own length: x is the window the caller hands in (periodic on it; the caller's halo holds
+%   to 1), gain 2 (the one-sided analytic signal), DC and Nyquist dropped, designed on x's own length: x is the window the caller hands in (periodic on it; the caller's overlap holds
 %   the edge effect).
 %
 %   Inputs

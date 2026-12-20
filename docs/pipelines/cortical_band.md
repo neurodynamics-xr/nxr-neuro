@@ -19,7 +19,7 @@ nxr-neuro run cortical_band --dataset <folder> --subject sub-01 --recording rest
 |---|---|---|
 | `recording` | field recording, each true, where {"name": "$recording"}, project true | yes |
 | `kernel` | operator inverse kernel, from recording.manifold.0, where {"name": "$kernel", "params.inverse.measure": "$method"} | yes |
-| `z` | field analytic signal, chain band_analytic, chain_parameters {"recording": "{recording}", "band": "$band", "bands": "$bands", "shape": "$shape", "halo": "$halo", "domain": "$domain", "overlap_samples": "$overlap_samples", "transform_samples": "$transform_samples", "frequency_span": "$frequency_span"} (composed in: the recording's analytic signal in the band set (one transform a block shared by all bands)) | yes |
+| `z` | field analytic signal, chain band_analytic, chain_parameters {"recording": "{recording}", "band": "$band", "bands": "$bands", "shape": "$shape", "overlap": "$overlap", "domain": "$domain", "overlap_samples": "$overlap_samples", "transform_samples": "$transform_samples", "frequency_span": "$frequency_span"} (composed in: the recording's analytic signal in the band set (one transform a block shared by all bands)) | yes |
 | `grid` | selection ladder, manifold kernel.to, when $spatial_scale (the surface's grid, whose level the spatial scale is (`nxr-neuro run select_dyadic_surface` first); absent when there is no spatial scale) | yes |
 | `glued` | manifold surface, where {"name": "$glued_surface"}, required false (the glued cortex made by `nxr-neuro run glue`, by name: the field is made on it and restored to the original hemispheres for storage) | no |
 | `canonical` | field canonical frames, manifold kernel.to, required false (a free-orientation kernel's tensor is read in the canonical frames (`nxr-neuro run surface_frames` first)) | no |
@@ -30,7 +30,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 
 | parameter | option | default | unit | choices | meaning |
 |---|---|---|---|---|---|
-| `domain` | `--domain` | `frequency` | - | frequency, time | the band's analytic signal: frequency (each band's gain on the recording's STORED chunk FFT, inverted; no sample read) \| time (each block transformed with `halo` of context): band_analytic's |
+| `domain` | `--domain` | `frequency` | - | frequency, time | the band's analytic signal: frequency (each band's gain on the recording's STORED chunk FFT, inverted; no sample read) \| time (each block transformed with `overlap` of context): band_analytic's |
 | `overlap_samples` | `--overlap-samples` | `16384` | samples |  | domain frequency: the stored chunk FFT's overlap on each side of a chunk (the pipeline rfft's) |
 | `transform_samples` | `--transform-samples` | `65536` | samples |  | domain frequency: the stored chunk FFT's one transform a chunk (the pipeline rfft's) |
 | `frequency_span` | `--frequency-span` | `[0, 60]` | Hz |  | domain frequency: [lo, hi) the bins read of the stored FFT |
@@ -49,7 +49,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 | `modes` | `--modes` | `0` | modes |  | when the eigenmodes are made: the package's size; 0: the standard 3000, or more when the scale needs it |
 | `order` | `--order` | `0` | degree |  | chebyshev degree; 0: the smallest of 40 to 5120 within `tolerance` of the band's gain |
 | `tolerance` | `--tolerance` | `0.01` | fraction |  | the largest difference between the band's gain and the chebyshev series that is accepted |
-| `halo` | `--halo` | `8.0` | s |  | the context read on each side of a chunk for the filter |
+| `overlap` | `--overlap` | `8.0` | s |  | the context read on each side of a chunk for the filter |
 
 ## The chain of nodes
 

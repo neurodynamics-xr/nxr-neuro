@@ -34,7 +34,7 @@ modes), S = the sensors (vertices of the sensor surface), E = its intrinsic edge
 A = the frequency atoms, Q = the eigenvalue bands.
 
 ### Loading (io)
-- The recording, read only by io's chunk service with an overlap of O samples on each side (the chunk loop's halo, the word retired for overlap), clipped at
+- The recording, read only by io's chunk service with an overlap of O samples on each side (the chunk loop's overlap, the word retired for overlap), clipped at
   the recording's ends; the kept projectors applied by the service as for every chunked read.
 - Stored nodes, read by name: the sensor surface's Hodge-Dirac eigenvectors operator (`<stem>_eigenvectors`, with its 1- and 2-form parts and the complex's
   options: `reads_package_forms`), the surface's vertex-to-channel map (`<surface>_map`), two kernel sets (`select_kernels`): the frequency atoms on the
@@ -219,7 +219,7 @@ with no file, chunk loop or subject inside.
 ## Reused, changed, new
 
 - Reused as they are: `sensor_surface`, `eigenmodes`, `select_kernels` (two new profiles), `signal.mode_analysis` (one new `modes` choice), the intrinsic
-  forms (`phaseCurrent`, `projectOneForm`, `exactPotential`, `coexactStream`, `sharp`), the chunk service's halo (the overlap).
+  forms (`phaseCurrent`, `projectOneForm`, `exactPotential`, `coexactStream`, `sharp`), the chunk service's overlap (the overlap).
 - Retired (2026-11-24, the flow consolidation): `spectral_coefficients` (its tiles have no overlap; an accumulate node can take context only to its right), `flowmap` /
   `signal.flow_map` (synthesises every cell's field on the surface, V x columns per cell, where the cheaper order forms C_a once; no band pairs, no
   normalised atoms, no vertex phase current), `crossspectrum` (Welch: windows and tapers), `speedspectrum` and `hodgepower` (source space, windowed).

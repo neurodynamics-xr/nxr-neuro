@@ -1141,7 +1141,7 @@ ng::NodeSpec phase_gradient() {
 
 
 // ── filter.channel_mean · filter.apply ──────────────────────────────────────────────────────────────────────────
-// BRAINSTORM'S FILTERS AS NODES (the hand-wired lowpass, highpass, bandpass, bandstop and notch they replace): a windowed chunk node, each block filtered with the halo the design
+// BRAINSTORM'S FILTERS AS NODES (the hand-wired lowpass, highpass, bandpass, bandstop and notch they replace): a windowed chunk node, each block filtered with the overlap the design
 // needs (look-behind, look-ahead), the record's ends padded as the option set says. A FIR filter with remove_mean subtracts the record's channel means first (a statistic made by
 // `filter.channel_mean` in its own run: a first pass) and adds them back when the filter has no high-pass part.
 nxr::spectral::filters::FilterOptions filter_options(const Json& p, double sfreq) {
@@ -1187,7 +1187,7 @@ const std::vector<ng::ParamSpec>& filter_parameters() {
       {"ripple", Json(), "FIR: the passband and stopband deviation (linear); null: 1e-3", "-", {}, true},
       {"transition", Json(), "FIR: each transition band; null: the reference's rule", "Hz", {}, true},
       {"design", Json("brainstorm"), "FIR: the reference's rule for the transition bands: brainstorm (the current release: 0.5 Hz, 1 Hz above a 5 Hz high-pass edge) | brainstorm_2018 (the release of 2018-10-12: stop edges at 0.5 x (0.85 x above 5 Hz) the high-pass edge and 1.15 x the low-pass edge, the ends padded with zeros)", "-", {"brainstorm", "brainstorm_2018"}, false},
-      {"ends", Json("recording"), "the record whose ends are padded: recording (the whole recording; a block reads its halo across the run's span) | span (the run's span is the record, as a reference that filters only the time window it loaded: nothing outside it is read, and the output is 0 outside it)", "-", {"recording", "span"}, false},
+      {"ends", Json("recording"), "the record whose ends are padded: recording (the whole recording; a block reads its overlap across the run's span) | span (the run's span is the record, as a reference that filters only the time window it loaded: nothing outside it is read, and the output is 0 outside it)", "-", {"recording", "span"}, false},
       {"edge", Json(), "FIR: the record's ends padded with the mean of the transient (mean_of_transient) or zeros", "-", {"mean_of_transient", "zeros"}, true},
       {"transient_energy", Json(), "FIR: the transient holds this fraction of the response's energy; null: 0.99", "-", {}, true},
       {"transient_samples", Json(), "FIR: the transient's length stated", "samples", {}, true},
@@ -1200,7 +1200,7 @@ const std::vector<ng::ParamSpec>& filter_parameters() {
 
 // (filter.channel_mean is retired: `reduce` measure mean over the run's span, the preset channel_span_mean of the definition measure)
 
-struct FilterPrepared { nxr::spectral::filters::FilterOptions options; nxr::spectral::filters::Design design; Eigen::VectorXd mean; std::int64_t halo = 0; bool span = false; };
+struct FilterPrepared { nxr::spectral::filters::FilterOptions options; nxr::spectral::filters::Design design; Eigen::VectorXd mean; std::int64_t overlap = 0; bool span = false; };
 ng::NodeSpec filter_apply() {
   ng::NodeSpec n;
   n.name = "spectral.filter";
@@ -1210,9 +1210,9 @@ ng::NodeSpec filter_apply() {
   n.outputs = {{"y", "the filtered recording, channels x samples", false}};
   n.parameters = filter_parameters();
   n.traits = ng::node_traits(ng::TimeBehaviour::windowed, ng::Precision::float64, ng::OutputPrecision::follows_input, "each block filtered in double; the output follows the input (float32 stored for float32 input)",
-                             "the halo is the design's look-behind and look-ahead (the FIR's half length; the IIR's decayed response at `tolerance`), samples on each side");
+                             "the overlap is the design's look-behind and look-ahead (the FIR's half length; the IIR's decayed response at `tolerance`), samples on each side");
   n.matches = "Brainstorm's process_bandpass / process_notch (bst_bandpass_hfilter, kaiserord+fir1; filtfilt IIR); compute nxr::spectral::filter";
-  n.description = "a zero-phase filter (lowpass, highpass, bandpass, bandstop, notch) on each block, with the halo its design needs";
+  n.description = "a zero-phase filter (lowpass, highpass, bandpass, bandstop, notch) on each block, with the overlap its design needs";
   n.plan = [](const ng::Types& in, const Json& p) {
     const ng::PortType& x = streamed(in, "x", "spectral.filter");
     nxr::spectral::filters::Design d;
@@ -1221,7 +1221,7 @@ ng::NodeSpec filter_apply() {
     ng::PortType y = x;
     y.facts.erase("channels");
     out.out["y"] = y;
-    out.halo = static_cast<std::int64_t>(std::max(d.lookBehind, d.lookAhead));
+    out.overlap = static_cast<std::int64_t>(std::max(d.lookBehind, d.lookAhead));
     return out;
   };
   n.prepare = [](const ng::Types& in, const ng::Arrays& c, const Json& p, ng::Shared&) {
@@ -1239,7 +1239,7 @@ ng::NodeSpec filter_apply() {
     pr.options = o;
     pr.design = d;
     pr.mean = mean;
-    pr.halo = static_cast<std::int64_t>(std::max(d.lookBehind, d.lookAhead));
+    pr.overlap = static_cast<std::int64_t>(std::max(d.lookBehind, d.lookAhead));
     const std::string ends = p.value("ends", std::string("recording"));
     if (ends != "recording" && ends != "span") ng::refuse("spectral.filter: ends is recording or span, got '" + ends + "'");
     pr.span = ends == "span";
@@ -1254,7 +1254,7 @@ ng::NodeSpec filter_apply() {
     y.rows = b.rows; y.width = own; y.left = keep; y.right = keep;
     y.re.assign(static_cast<std::size_t>(b.rows * own), 0.0f);
     if (!pr.span) {
-      const bool at_start = at.first - b.left == 0 && b.left < pr.halo + keep, at_end = b.right < pr.halo + keep;
+      const bool at_start = at.first - b.left == 0 && b.left < pr.overlap + keep, at_end = b.right < pr.overlap + keep;
       const Eigen::MatrixXd yb = nxr::spectral::filters::filter(all.cast<double>(), pr.options, pr.design, pr.mean, static_cast<std::size_t>(left), static_cast<std::size_t>(own), at_start, at_end);  // time-domain: kept: spectral.filter, Brainstorm parity
       for (std::int64_t r = 0; r < b.rows; ++r) for (std::int64_t c = 0; c < own; ++c) y.re[static_cast<std::size_t>(r * own + c)] = static_cast<float>(yb(r, c));
       return ng::Blocks{{"y", std::move(y)}};
@@ -1556,7 +1556,7 @@ ng::NodeSpec analytic_stored() {
       if (v.contains("facts") && v["facts"].is_object()) { v["facts"].erase("read"); v["facts"]["made_by"] = "spectral.analytic_stored"; }
     }
     out.out["z"] = z;
-    out.halo = 0;
+    out.overlap = 0;
     return out;
   };
   n.prepare = [](const ng::Types&, const ng::Arrays& c, const Json& p, ng::Shared&) {

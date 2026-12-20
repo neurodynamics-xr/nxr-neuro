@@ -115,8 +115,8 @@ Span resolve_span(const SpanRequest& r, std::int64_t n_samples, double sfreq, do
   return snap(Span{chunk_span(a, n_samples, width).first, chunk_span(z, n_samples, width).second, (a == z ? "chunk " : "chunks ") + c}, r.level, n_samples, sfreq, width);
 }
 
-Span with_halo(const Span& span, std::int64_t before, std::int64_t after, std::int64_t n_samples, std::int64_t width) {
-  if (before < 0 || after < 0) throw Error(code::invalid_argument, "a halo is a number of samples, at least 0");
+Span with_overlap(const Span& span, std::int64_t before, std::int64_t after, std::int64_t n_samples, std::int64_t width) {
+  if (before < 0 || after < 0) throw Error(code::invalid_argument, "an overlap is a number of samples, at least 0");
   Span h = span;
   h.before = std::min(before, span.s0);
   h.after = std::min(after, std::max<std::int64_t>(0, n_samples - span.s1));
@@ -125,7 +125,7 @@ Span with_halo(const Span& span, std::int64_t before, std::int64_t after, std::i
 
 Json span_record(const Span& span, double sfreq, double t0) {
   return Json{{"start_sample", span.s0}, {"stop_sample", span.s1}, {"start_s", t0 + static_cast<double>(span.s0) / sfreq}, {"stop_s", t0 + static_cast<double>(span.s1) / sfreq},
-              {"chunks", span.what}, {"chunks_read", Json::array({span.first_chunk, span.last_chunk})}, {"halo_samples", Json::array({span.before, span.after})},
+              {"chunks", span.what}, {"chunks_read", Json::array({span.first_chunk, span.last_chunk})}, {"overlap_samples", Json::array({span.before, span.after})},
               {"tile_level", span.level}, {"asked_s", span.asked ? Json::array({span.asked->first, span.asked->second}) : Json()}};
 }
 
@@ -398,11 +398,11 @@ ChunkRun chunk_loop(const ChunkSource& src, const Span& span, const std::functio
   return run;
 }
 
-ChunkRun haloed_loop(const ChunkSource& src, const Span& span, std::int64_t halo, const std::function<void(const HaloedChunk&)>& visit, const ChunkLoopOptions* opt) {
-  if (halo < 0) throw Error(code::invalid_argument, "haloed_loop: a negative halo");
+ChunkRun overlapped_loop(const ChunkSource& src, const Span& span, std::int64_t overlap, const std::function<void(const OverlappedChunk&)>& visit, const ChunkLoopOptions* opt) {
+  if (overlap < 0) throw Error(code::invalid_argument, "overlapped_loop: a negative overlap");
   const std::int64_t W = src.width(), N = src.n_samples(), R = src.reads_samples() ? src.rows() : 0;   // a shape-only source: no rows of data are buffered
-  const Span hs = with_halo(span, halo, halo, N, W);
-  const std::int64_t a = span.s0 - hs.before, b = span.s1 + hs.after;   // what the job reads: the span and its halo, clipped at the recording's ends
+  const Span hs = with_overlap(span, overlap, overlap, N, W);
+  const std::int64_t a = span.s0 - hs.before, b = span.s1 + hs.after;   // what the job reads: the span and its overlap, clipped at the recording's ends
   // the buffer: the columns [lo, hi) read and not yet dropped, per row
   std::vector<std::vector<double>> buf(static_cast<std::size_t>(R));
   std::vector<std::uint8_t> gbuf;
@@ -413,9 +413,9 @@ ChunkRun haloed_loop(const ChunkSource& src, const Span& span, std::int64_t halo
   auto emit_ready = [&](bool end) {
     while (k <= k_last) {
       const std::int64_t own0 = std::max(span.s0, k * W), own1 = std::min(span.s1, (k + 1) * W);
-      const std::int64_t left = std::min(halo, own0 - a), right = std::min(halo, b - own1);
+      const std::int64_t left = std::min(overlap, own0 - a), right = std::min(overlap, b - own1);
       if (!end && hi < own1 + right) return;                              // its right-hand context has not arrived yet
-      HaloedChunk h;
+      OverlappedChunk h;
       h.k = k; h.first = own0; h.n = own1 - own0; h.left = left; h.right = right;
       const std::int64_t c0 = own0 - left - lo, w = left + h.n + right;
       h.data.resize(static_cast<std::size_t>(R * w));
@@ -425,7 +425,7 @@ ChunkRun haloed_loop(const ChunkSource& src, const Span& span, std::int64_t halo
       visit(h);
       ++k;
       // drop what no later chunk needs: everything before the next chunk's left context
-      const std::int64_t keep_from = std::min(hi, std::max(lo, std::max(span.s0, k * W) - halo));
+      const std::int64_t keep_from = std::min(hi, std::max(lo, std::max(span.s0, k * W) - overlap));
       const std::int64_t drop = keep_from - lo;
       if (drop > 0) {
         for (auto& row : buf) row.erase(row.begin(), row.begin() + drop);
@@ -435,7 +435,7 @@ ChunkRun haloed_loop(const ChunkSource& src, const Span& span, std::int64_t halo
     }
   };
   const ChunkRun run = chunk_loop(src, hs, [&](const Chunk& c) {
-    if (c.first != hi) throw Error(code::invalid_argument, "haloed_loop: the chunk service handed over samples out of order");
+    if (c.first != hi) throw Error(code::invalid_argument, "overlapped_loop: the chunk service handed over samples out of order");
     for (std::int64_t r = 0; r < R; ++r) {
       auto& row = buf[static_cast<std::size_t>(r)];
       row.insert(row.end(), c.data.begin() + r * c.n, c.data.begin() + (r + 1) * c.n);

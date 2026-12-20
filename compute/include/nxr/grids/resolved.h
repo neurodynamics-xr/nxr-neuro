@@ -30,7 +30,7 @@
 // member (c_0, .., c_{n-1}) from the factors' forms and never materializes the product. A BOX (a span with one extent per factor of a product manifold) resolves
 // to one interval per axis (`resolve_box`).
 //
-// HALOS are not selections: the margin a node reads round a block is a fact the node declares to the planner (spec section 8).
+// OVERLAPS are not selections: the margin a node reads round a block is a fact the node declares to the planner (spec section 8).
 //
 // Pure functions of their arguments: no file, no stored id; std::invalid_argument names the type or property refused and the resolver to use instead.
 #pragma once

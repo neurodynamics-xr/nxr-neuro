@@ -61,7 +61,7 @@ Array to_array(const Block& b, const PortType& t, bool single = false) {
   return a;
 }
 
-// a block cut to the columns [o, o + w) of its OWN columns, no halo
+// a block cut to the columns [o, o + w) of its OWN columns, no overlap
 Block cut_block(const Block& b, std::int64_t o, std::int64_t w) {
   Block c{b.rows, w, 0, 0, std::vector<float>(static_cast<std::size_t>(b.rows * w)), {}};
   if (b.complex()) c.im.resize(c.re.size());
@@ -173,7 +173,7 @@ Blocks Execution::block(const Blocks& in, const Place& at) {
     const auto b = in.find(name);
     if (b == in.end()) refuse("block: the streamed input '" + name + "' is missing");
     if (b->second.own() != at.n) refuse("block: input '" + name + "' has " + std::to_string(b->second.own()) + " own columns in a block of " + std::to_string(at.n));
-    if (b->second.left < 0 || b->second.right < 0) refuse("block: input '" + name + "' has a negative halo");
+    if (b->second.left < 0 || b->second.right < 0) refuse("block: input '" + name + "' has a negative overlap");
   }
   for (const auto& [name, b] : in) if (!c.values.count(name) || !c.values.at(name).streamed() || std::find(c.inputs.begin(), c.inputs.end(), name) == c.inputs.end()) refuse("block: '" + name + "' is not a streamed input of the graph");
   if (c.has_state) {
@@ -198,7 +198,7 @@ Blocks Execution::block(const Blocks& in, const Place& at) {
     Blocks ins;
     for (const auto& [port, name] : n.in) if (s.count(name)) ins[port] = s.at(name);
     for (const auto& [port, b] : ins)
-      if (c.values.at(n.in.at(port)).streamed() && b.own() != place.n) refuse(n.label + ": " + port + " has " + std::to_string(b.own()) + " own columns in a block of " + std::to_string(place.n) + ": a node's halo bookkeeping is off");
+      if (c.values.at(n.in.at(port)).streamed() && b.own() != place.n) refuse(n.label + ": " + port + " has " + std::to_string(b.own()) + " own columns in a block of " + std::to_string(place.n) + ": a node's overlap bookkeeping is off");
     Blocks made;
     if (n.uses_step()) {
       NodeCall call = NodeCall::step(prepared_[idx], std::move(states_[idx]), ins, n.keep, place);

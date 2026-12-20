@@ -29,9 +29,9 @@ class Execution {
   /** prepares every node and runs `before`. `constants` holds the expression's inputs that are not streamed (a kernel, a surface); `checked` must outlive the execution. */
   Execution(const Checked& checked, const Arrays& constants, const DispatchContext& ctx = {}, const Blocking& blocking = {});
   /** what each block handed must carry on each side */
-  std::int64_t halo() const { return checked_.halo; }
+  std::int64_t overlap() const { return checked_.overlap; }
   /** ONE BLOCK: the streamed inputs on [first - left, first + n + right), `at` the own columns' place. Runs the chunk nodes and steps the stateful and accumulate
-   *  nodes. Blocks must come in time order when the expression has state (refused otherwise). Returns the streamed outputs' own columns (no halo). */
+   *  nodes. Blocks must come in time order when the expression has state (refused otherwise). Returns the streamed outputs' own columns (no overlap). */
   Blocks block(const Blocks& in, const Place& at);
   /** finishes the accumulate nodes, runs `after`, and gives the array outputs. No block may follow. */
   Arrays finish();
@@ -53,7 +53,7 @@ class Execution {
   void run_arrays(std::size_t node_index);
 };
 
-/** whole arrays handed as ONE block (no halo: the nodes treat the ends as at a recording's ends): the streamed outputs and the array outputs, as arrays. The same as `block` then `finish`.
+/** whole arrays handed as ONE block (no overlap: the nodes treat the ends as at a recording's ends): the streamed outputs and the array outputs, as arrays. The same as `block` then `finish`.
  *  A streamed array is [rows x samples x comps]; a complex one has comps 2 (re, im). */
 Arrays apply(const Checked& checked, const Arrays& inputs, const DispatchContext& ctx = {}, const Blocking& blocking = {});
 

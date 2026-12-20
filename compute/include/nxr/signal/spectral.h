@@ -17,11 +17,11 @@
 // ONE ACCUMULATION: the estimate is the mean over the family of segments of a per-segment quantity, `nxr::statistics::SegmentMean` (estimate.h, spec docs/specs/2026-11-17-consolidation.md);
 // the per-segment quantities (detrend, window, FFT, |X|^2, X X^H, |A X|^2) are the pointwise transforms.
 //
-// BLOCKS WITH A RIGHT HALO. `Welch::add(block, good, first, own)` takes a block of the stream whose first `own` columns are the ones it OWNS (stream position `first`, counted from the
-// span's first sample) and, after them, any right context the caller could read (the halo, at most n - 1 samples; fewer where the span ends: a segment never reaches past what the block
+// BLOCKS WITH A RIGHT OVERLAP. `Welch::add(block, good, first, own)` takes a block of the stream whose first `own` columns are the ones it OWNS (stream position `first`, counted from the
+// span's first sample) and, after them, any right context the caller could read (the overlap, at most n - 1 samples; fewer where the span ends: a segment never reaches past what the block
 // holds). A segment belongs to the block that holds its START sample (starts are multiples of the hop); the block forms every segment it owns whose n samples lie inside it, so no segment is
 // counted twice or dropped, and nothing is carried between blocks: the classes hold only the sum of the per-segment quantities (the measurement) and its counts. Segments are added in start
-// order, so the result is identical to the last bit for any cut that gives every block its n - 1 samples of halo. `add(whole)` is the whole record as one block.
+// order, so the result is identical to the last bit for any cut that gives every block its n - 1 samples of overlap. `add(whole)` is the whole record as one block.
 //
 // BAD SAMPLES. `add(chunk, good)` takes a per-sample mask; a segment that touches a sample that is not good is LEFT OUT (Brainstorm's bad segments; nxr's `good`).
 // The segment grid does not move: segments keep their place, those touching a bad sample are skipped (nxr.spectral.chain._welch).
@@ -98,7 +98,7 @@ SegmentFamily segmentFamily(const WelchOptions& options);
 double segmentScale(const WelchOptions& options, const SegmentFamily& family);
 
 /** STFT over a segment family, for the segments a block OWNS. `block` [rows x width] holds samples of a stream from stream position `first` on; its first `own` columns are the block's own, the rest
- *  (width - own) its right halo. `good` one flag a sample (the halo's too). Every segment whose start (a multiple of the hop) lies in [first, first + own) and whose n samples lie inside the block is
+ *  (width - own) its right overlap. `good` one flag a sample (the overlap's too). Every segment whose start (a multiple of the hop) lies in [first, first + own) and whose n samples lie inside the block is
  *  transformed (rfft of a real block, the FFT of a complex one) and given to `visit(id, spectrum, bins)`, `spectrum` [rows x bins] row-major (`id` = the segment's number on the stream, start / hop),
  *  in start order; a segment touching a sample that is not good is given to `skipped(id)` instead. A segment that would reach past the block is not formed (the span's end: the next block does not
  *  own it). No state: the segments do not depend on how the stream was cut. */
@@ -120,7 +120,7 @@ public:
     /** the whole record as one block: every sample good (the second form: with a mask of one flag a sample) */
     void add(const Eigen::MatrixXd& whole);
     void add(const Eigen::MatrixXd& whole, const std::vector<std::uint8_t>& good);
-    /** a block that owns its first `own` columns from stream position `first` and carries the halo after them (see the top of this file) */
+    /** a block that owns its first `own` columns from stream position `first` and carries the overlap after them (see the top of this file) */
     void add(const Eigen::MatrixXd& block, const std::vector<std::uint8_t>& good, std::int64_t first, std::int64_t own);
     /** The estimate of everything fed so far (the state is not changed: feeding may go on). */
     WelchResult result() const;
@@ -162,7 +162,7 @@ public:
     /** the whole record as one block: every sample good (the second form: with a mask of one flag a sample) */
     void add(const Eigen::MatrixXd& whole);
     void add(const Eigen::MatrixXd& whole, const std::vector<std::uint8_t>& good);
-    /** a block that owns its first `own` columns from stream position `first` and carries the halo after them (see the top of this file) */
+    /** a block that owns its first `own` columns from stream position `first` and carries the overlap after them (see the top of this file) */
     void add(const Eigen::MatrixXd& block, const std::vector<std::uint8_t>& good, std::int64_t first, std::int64_t own);
     CrossWelchResult result() const;
     std::int64_t segments() const { return segments_; }
@@ -196,7 +196,7 @@ public:
     /** the whole record as one block: every sample good (the second form: with a mask of one flag a sample) */
     void add(const Eigen::MatrixXd& whole);
     void add(const Eigen::MatrixXd& whole, const std::vector<std::uint8_t>& good);
-    /** a block that owns its first `own` columns from stream position `first` and carries the halo after them (see the top of this file) */
+    /** a block that owns its first `own` columns from stream position `first` and carries the overlap after them (see the top of this file) */
     void add(const Eigen::MatrixXd& block, const std::vector<std::uint8_t>& good, std::int64_t first, std::int64_t own);
     LinearWelchResult result() const;
     std::int64_t segments() const { return segments_; }
@@ -231,7 +231,7 @@ public:
     /** the whole record as one block: every sample good (the second form: with a mask of one flag a sample) */
     void add(const Eigen::MatrixXcd& whole);
     void add(const Eigen::MatrixXcd& whole, const std::vector<std::uint8_t>& good);
-    /** a block that owns its first `own` columns from stream position `first` and carries the halo after them (see the top of this file) */
+    /** a block that owns its first `own` columns from stream position `first` and carries the overlap after them (see the top of this file) */
     void add(const Eigen::MatrixXcd& block, const std::vector<std::uint8_t>& good, std::int64_t first, std::int64_t own);
     ComplexWelchResult result() const;
     std::int64_t segments() const { return segments_; }

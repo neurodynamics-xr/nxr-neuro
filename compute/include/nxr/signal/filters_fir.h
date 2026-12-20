@@ -9,7 +9,7 @@
 // g[0] = 0), so the analytic signal of a band is two convolutions of the same raw rows: re = Σ h[k](x[u−k] + x[u+k]), im = Σ g[k](x[u−k] − x[u+k]). A pure
 // cosine at a frequency the band passes comes out as e^{iωt}: a constant amplitude and a phase advancing at ω.
 //
-// THE HALO: the taps are finite (K a side), so a block read with K samples of context on each side gives, on its own columns, exactly what the whole
+// THE OVERLAP: the taps are finite (K a side), so a block read with K samples of context on each side gives, on its own columns, exactly what the whole
 // recording gives there; at a recording's end the block's own edge is reflected, as the Studio's convolveRows does. What makes a filter a per-chunk step.
 //
 // PURE MATHS: arrays in, arrays out (the FFT is nxr::signal, numpy's pocketfft). Rows are row-major [C x Wr], float32 as the Studio's and nxr's.

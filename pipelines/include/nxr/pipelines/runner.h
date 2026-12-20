@@ -2,9 +2,9 @@
 // the reference; the spec: docs/specs/2026-11-12-chain-graph.md §4. Generic: no analysis-specific code.
 //
 //   plan     the inputs found by the model's links (io/finder.h), the definition written as a graph of nodes and CHECKED ON TYPES by the executor (nxr_expression: arrows, kinds by section,
-//            the halo composed, retiming); every output's manifold known: nothing read yet. `--dry-run` stops here and prints it.
-//   run      the executor does every step (before · each chunk through the chunk and accumulate steps, state carried · after); the runner only streams: io's chunk service (`haloed_loop`)
-//            hands each chunk of the span (always stated by the caller) with the halo the checked graph declares. A spatial band whose eigenmodes are not stored: the runner makes them
+//            the overlap composed, retiming); every output's manifold known: nothing read yet. `--dry-run` stops here and prints it.
+//   run      the executor does every step (before · each chunk through the chunk and accumulate steps, state carried · after); the runner only streams: io's chunk service (`overlapped_loop`)
+//            hands each chunk of the span (always stated by the caller) with the overlap the checked graph declares. A spatial band whose eigenmodes are not stored: the runner makes them
 //            FIRST, as their own `eigenmodes` run (own provenance and cache key), says so, and starts again; nothing is stored hidden inside the run.
 //   store    ONE task::Unit for the run (nodes, arrays, measurements, recipe, cache key together, or nothing): each output a Field of the subject, on the manifold its steps made it on, named `<pipeline>.<output>.<anchor>` in that manifold's folder
 //            (D157), its producer_json the pipeline (name, version, the definition's sha256), the parameters, the inputs' ids, the span and the run's
@@ -46,7 +46,7 @@ struct Plan {
   nxr::expression::Types types;                     // its inputs' types, from what was found
   std::string preset;                          // the named parameter set the run was asked for (`--set NAME`): in the provenance only, never the cache key (a preset is only a named parameter set); empty: none
   std::int64_t align = 0;                      // the grid (samples) the span snaps to: the largest a node of the graph asks (Planned::align); 0: none
-  std::shared_ptr<const nxr::expression::Checked> checked;   // the graph as the plan checked it (every value's type, the halo): what `compile` hands back
+  std::shared_ptr<const nxr::expression::Checked> checked;   // the graph as the plan checked it (every value's type, the overlap): what `compile` hands back
 
   std::vector<const Planned*> section(const std::string& sec) const;
   /** the plan as a person reads it (`--dry-run`) */
@@ -74,7 +74,7 @@ struct RunOptions {
   bool replace = false;
   std::string requested_by;                    // the program (`nxr-neuro 0.1 / C++17`) the run's job row names (docs/specs/2026-11-20-data-layer-queries.md, 3.8); empty: no job row (a run made inside another command, e.g. a surrogate's draws)
   std::string preset;                          // the definition's named parameter set to start from (`--set NAME`); empty: the defaults
-  /** the width (samples) of the time SUB-BLOCKS a chunk's pointwise tail runs on: after the last chunk step that needs a halo (a band's taps), every step is pointwise in
+  /** the width (samples) of the time SUB-BLOCKS a chunk's pointwise tail runs on: after the last chunk step that needs an overlap (a band's taps), every step is pointwise in
    *  time, so it runs on the chunk's own columns a sub-block at a time and folds in time order. The result does not depend on it (as on the chunk size); only memory does.
    *  MEMORY held by the tail: about (the tail's rows, e.g. 3 x vertices of a free kernel) x block_samples x 8 bytes per complex value alive at once. 0: the whole chunk. */
   std::int64_t block_samples = 1024;

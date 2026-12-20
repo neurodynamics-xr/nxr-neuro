@@ -113,13 +113,13 @@ ng::NodeSpec node_of(const StepSpec& st, const std::shared_ptr<Binding>& binding
                      "is applied (give it to the first linear map as `pre_operator`, e.g. apply_kernel's)");
     ng::Planned out;
     for (const auto& [port, v] : made) out.out[port] = port_of(v);
-    // the halo a chunk step needs is known from its prepared state (the taps designed, the frame tiling read); prepared here on the records alone, as the plan reads nothing stored.
-    // An ACCUMULATING step may declare one too (the executor hands it the block with the loop's halo, as it does a Welch segment family's): its own columns are folded, the halo only read
-    if ((s->kind == "chunk" || s->kind == "accumulate") && s->halo) {
-      if (s->halo_at_plan) out.halo = s->halo_at_plan(ins, params);
+    // the overlap a chunk step needs is known from its prepared state (the taps designed, the frame tiling read); prepared here on the records alone, as the plan reads nothing stored.
+    // An ACCUMULATING step may declare one too (the executor hands it the block with the loop's overlap, as it does a Welch segment family's): its own columns are folded, the overlap only read
+    if ((s->kind == "chunk" || s->kind == "accumulate") && s->overlap) {
+      if (s->overlap_at_plan) out.overlap = s->overlap_at_plan(ins, params);
       else {
         ExecContext ec{*binding->bound, nullptr, {}};
-        out.halo = s->halo(s->prepare ? s->prepare(ins, params, ec) : std::any{});
+        out.overlap = s->overlap(s->prepare ? s->prepare(ins, params, ec) : std::any{});
       }
     }
     return out;

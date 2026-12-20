@@ -1,5 +1,5 @@
 // `compile` (nxr/pipelines/face.h): a definition expanded and type-checked without running it, on a small synthetic dataset made in a temp directory.
-//   1. a shipped definition (psd) compiled against the subject's records: the compiled graph is the graph the runner checks (the same types, the same halo), the bound and
+//   1. a shipped definition (psd) compiled against the subject's records: the compiled graph is the graph the runner checks (the same types, the same overlap), the bound and
 //      streamed inputs are named, and nothing is written (the subject's database is byte for byte unchanged);
 //   2. a type error is refused before any data with the checker's message;
 //   3. an external sink declared by its signature is checked with the rest: a complex field into a real-only sink is refused, the same field through the magnitude form is
@@ -141,7 +141,7 @@ int main() {
     CHECK(plans.size() == 1 && plans[0].checked);
     if (!plans.empty() && plans[0].checked) {
       const ng::Checked& k = *plans[0].checked;
-      CHECK(c["halo"] == k.halo && c["align"] == k.align);
+      CHECK(c["overlap"] == k.overlap && c["align"] == k.align);
       for (const auto& [name, t] : k.values) CHECK(c["values"][name] == ng::to_json(t));   // every value's type, as the runner checks it
     }
   }
@@ -217,7 +217,7 @@ outputs:
     CHECK(g["nodes"].size() == 3 && g["nodes"][2]["node"] == "scope.trace" && g["nodes"][2]["parameters"]["colour"] == "red");
     CHECK(g["values"]["a"]["value"] == "real" && g["values"]["a"]["quantity"] == "amplitude" && g["values"]["z"]["value"] == "complex");
     CHECK(g["edges"][2]["from"]["node"] == 1 && g["edges"][2]["to"]["node"] == 2);
-    CHECK(g["halo"].is_number());
+    CHECK(g["overlap"].is_number());
   }
   face::CompileRequest undeclared = sink;
   undeclared.signatures = Json();
@@ -237,7 +237,7 @@ outputs:
   if (const std::string w = refusal([&] { g2 = face::compile(given).result; }); !w.empty()) { std::printf("  refused: %s\n", w.c_str()); CHECK(false); }
   if (!g2.is_null()) {
     CHECK_EQ(g2["types"].get<std::string>(), std::string("given"));
-    CHECK(g2["plans"][0]["graph"]["halo"].is_null() && g2["plans"][0]["graph"]["values"]["a"]["value"] == "real");
+    CHECK(g2["plans"][0]["graph"]["overlap"].is_null() && g2["plans"][0]["graph"]["values"]["a"]["value"] == "real");
     CHECK(g2["plans"][0]["graph"]["values"]["z"]["resolution"]["band"] == Json::array({8.0, 12.0}));
   }
   face::CompileRequest none = given;

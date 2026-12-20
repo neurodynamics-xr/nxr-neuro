@@ -13,7 +13,7 @@ NodeTraits traits() {
 
 void need(bool ok, const std::string& msg) { if (!ok) refuse(msg); }
 
-// a block of the shape of `in` with `rows` rows (the halo kept as it is)
+// a block of the shape of `in` with `rows` rows (the overlap kept as it is)
 Block shaped(const Block& in, std::int64_t rows, std::int64_t keep, bool complex) {
   Block o;
   o.rows = rows;

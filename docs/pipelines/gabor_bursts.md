@@ -32,7 +32,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 | `sigma_max` | `--sigma-max` | `0.64` | s |  | the widest atom's width sigma (the reference detector's 640 ms) |
 | `per_octave` | `--per-octave` | `4` | widths/octave |  | widths an octave (the reference detector's 4) |
 | `min_f_sigma` | `--min-f-sigma` | `0.5` | - |  | the smallest f x sigma of an atom (0.5: about 1.2 cycles at half maximum; the Gaussian kept off DC) |
-| `tolerance` | `--tolerance` | `1e-06` | fraction |  | the share of the widest atom's response (L1) left outside the halo: the halo the chunks are read with |
+| `tolerance` | `--tolerance` | `1e-06` | fraction |  | the share of the widest atom's response (L1) left outside the overlap: the overlap the chunks are read with |
 | `decimation` | `--decimation` | `own` | - | own, none | own: each width at its own rate (every D-th sample, D the largest power of two keeping 3 samples a sigma; the reference detector's) \| none: every width at the recording's rate (for checks: memory as the full block) |
 | `k` | `--k` | `4.0` | robust SD |  | robust SDs above each atom's median \|W\| over time for a candidate (the reference detector's 4) |
 | `edge` | `--edge` | `0.5` | s |  | candidates within max(edge, 3 sigma) of the run's ends are left out (the reference detector's 0.5 s) |

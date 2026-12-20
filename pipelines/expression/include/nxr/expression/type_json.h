@@ -61,10 +61,10 @@ std::vector<NodeSpec> external_nodes(const Json& doc);
 inline constexpr const char* kTypeSchemaVersion = "1.6";
 Json type_schema();
 
-/** THE COMPILED EXPRESSION of a checked expression: {name, parameters, inputs: [{name, type}], nodes: [{index, label, section, node, kind, time, parameters, in, out, halo, keep}],
- *  edges: [{from: {input} | {node, port}, value, to: {node, port}}], values: {name: type}, outputs: [{name, type}], halo, align, retime}. Types in the structured form. */
+/** THE COMPILED EXPRESSION of a checked expression: {name, parameters, inputs: [{name, type}], nodes: [{index, label, section, node, kind, time, parameters, in, out, overlap, keep}],
+ *  edges: [{from: {input} | {node, port}, value, to: {node, port}}], values: {name: type}, outputs: [{name, type}], overlap, align, retime}. Types in the structured form. */
 Json compiled_json(const Checked& c);
-/** the same for an expression typed by signatures alone (`type_check`): no plan ran, so `halo` and `align` are null and each node's `halo` is absent */
+/** the same for an expression typed by signatures alone (`type_check`): no plan ran, so `overlap` and `align` are null and each node's `overlap` is absent */
 Json compiled_json(const Expression& g, const TypedExpression& typed, const Json& params,
                    const std::function<const Signature*(const std::string&)>& signatures = builtin_signature);
 

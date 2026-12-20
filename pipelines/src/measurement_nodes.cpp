@@ -129,11 +129,11 @@ StepSpec combine_by_param(const std::string& name, const std::string& param, std
     return {part_of(*shared, w.which, name, param_name), w.inner};
   };
   s.record = [inner](const std::any& st) { auto [p, in] = inner(st); return p.record ? p.record(in) : Json::object(); };
-  s.halo = [inner](const std::any& st) { auto [p, in] = inner(st); return p.halo ? p.halo(in) : std::int64_t(0); };
-  s.halo_at_plan = [shared, name, param_name, sees, pick](const Values& ins, const Json& p) {
+  s.overlap = [inner](const std::any& st) { auto [p, in] = inner(st); return p.overlap ? p.overlap(in) : std::int64_t(0); };
+  s.overlap_at_plan = [shared, name, param_name, sees, pick](const Values& ins, const Json& p) {
     const std::string which = pick(ins, p);
     const StepSpec& part = part_of(*shared, which, name, param_name);
-    return part.halo_at_plan ? part.halo_at_plan(ins, sees(p, which)) : std::int64_t(0);
+    return part.overlap_at_plan ? part.overlap_at_plan(ins, sees(p, which)) : std::int64_t(0);
   };
   s.chunk = [inner](const std::any& st, const Blocks& ins, std::int64_t keep) { auto [p, in] = inner(st); return p.chunk(in, ins, keep); };
   s.start = [inner](const std::any& st) { auto [p, in] = inner(st); return p.start(in); };

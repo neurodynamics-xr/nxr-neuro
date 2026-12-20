@@ -25,7 +25,7 @@ parameters:
   sigma_max: {default: 0.64, meaning: "the widest atom's width sigma (the reference detector's 640 ms)", unit: s}
   per_octave: {default: 4, meaning: "widths an octave (the reference detector's 4)", unit: widths/octave}
   min_f_sigma: {default: 0.5, meaning: "the smallest f x sigma of an atom (0.5: about 1.2 cycles at half maximum; the Gaussian kept off DC)", unit: "-"}
-  tolerance: {default: 1.0e-6, meaning: "the share of the widest atom's response (L1) left outside the halo: the halo the chunks are read with", unit: fraction}
+  tolerance: {default: 1.0e-6, meaning: "the share of the widest atom's response (L1) left outside the overlap: the overlap the chunks are read with", unit: fraction}
   decimation: {default: own, meaning: "own: each width at its own rate (every D-th sample, D the largest power of two keeping 3 samples a sigma; the reference detector's) | none: every width at the recording's rate (for checks: memory as the full block)", unit: "-", choices: [own, none]}
   k: {default: 4.0, meaning: "robust SDs above each atom's median |W| over time for a candidate (the reference detector's 4)", unit: "robust SD"}
   edge: {default: 0.5, meaning: "candidates within max(edge, 3 sigma) of the run's ends are left out (the reference detector's 0.5 s)", unit: s, chart: clock}

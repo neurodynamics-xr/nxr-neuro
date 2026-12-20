@@ -34,7 +34,7 @@ Look at what is there:
 `--all` is the time range: **you always state it** (`--from 0 --to 30` would use the first 30 s). The recording is read one chunk at a time. The run prints a progress line per
 chunk and a result line whose end says what was stored:
 
-    {"stage": "run", "pipeline": "psd@1", "span": "all 1 chunks", "halo": 0, "steps": 1}
+    {"stage": "run", "pipeline": "psd@1", "span": "all 1 chunks", "overlap": 0, "steps": 1}
     {"stage": "chunk", "done": 1, "count": 1, "chunk": 0, "seconds": 0.006, "state": "done"}
     {"stage": "result", "pipeline": "psd@1", "subject": "sub-01", "anchor": "task-rest", "hit": false, ...
        "stored": [{"output": "psd", "kind": "statistic", "name": "task-rest_psd_welch", ...}]}

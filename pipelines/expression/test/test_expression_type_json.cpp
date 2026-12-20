@@ -161,7 +161,7 @@ int main() {
     const Json c = ng::compiled_json(chain(true), ok, Json::object(), lookup);
     CHECK(c["nodes"].size() == 3 && c["nodes"][2]["node"] == "scope.trace" && c["nodes"][2]["parameters"]["colour"] == "red");
     CHECK(c["edges"].size() == 3 && c["edges"][2]["from"]["node"] == 1 && c["edges"][2]["from"]["port"] == "y" && c["edges"][2]["to"]["port"] == "field");
-    CHECK(c["values"]["a"]["value"] == "real" && c["halo"].is_null());
+    CHECK(c["values"]["a"]["value"] == "real" && c["overlap"].is_null());
   }
   // a variable bound only to a surface: a field on the cortex and the cortex are accepted, a field on the sensors (points) is refused
   {

@@ -8,7 +8,7 @@
 //             --flow.series--------------> the flow weights as an array [K x steps] and the line they lie on
 //
 // Every node is a function of the block it is handed. The neighbourhood is explicit: the member's coefficients at the frames inside a block's own samples are computed from the block and its
-// halo (the member's impulse response down to `tolerance` of its L1 norm), so a result does not depend on the chunk size beyond that tail. The frames are a time selection the caller made (`grid.time_grid` rule frames):
+// overlap (the member's impulse response down to `tolerance` of its L1 norm), so a result does not depend on the chunk size beyond that tail. The frames are a time selection the caller made (`grid.time_grid` rule frames):
 // frame j starts at sample origin + j hop, the same for every chunk; the transform evaluates the member's full-rate analytic signal there and chooses nothing. A reduction over space or time of the velocity (divergence, curl, speed over a leaf and a frame) is a
 // measurement over a grid selection: it is NOT a node here (the grids are being redesigned as plain selections; see the spec).
 //
@@ -82,7 +82,7 @@ Eigen::MatrixXcd own_complex(const ng::Block& b) {
     }
   return A;
 }
-// a block of the own columns only (no halo): what a node after the retiming node hands on
+// a block of the own columns only (no overlap): what a node after the retiming node hands on
 ng::Block block_of(const Eigen::MatrixXd& A) {
   ng::Block b;
   b.rows = A.rows(); b.width = A.cols();
@@ -167,7 +167,7 @@ double tolerance_of(const Json& p, const char* who) {
 // (`read: shape`) and no transform is computed. At prepare, each stored chunk's bins of the member (memberBins on the stored transform's grid) are taken, the projector the run chose
 // (operators.projector) and the kernel's channels composed into one map of the channels [kept x stored] and applied to those bins only: [member bins x kept] a chunk. Per block, the
 // member is evaluated at the frames inside the block (wtFromBins: frames x member bins x kept channels). The context each side of a frame is the stored FFT's OVERLAP: refused when the
-// member's reach to `tolerance` (timefilterbank::haloOf) is longer, and when its gain reaches past the bins read. Where the recording ends the overlap is the recording reflected.
+// member's reach to `tolerance` (timefilterbank::overlapOf) is longer, and when its gain reaches past the bins read. Where the recording ends the overlap is the recording reflected.
 struct MemberStoredPrepared {
   tb::TimeFilterbank bank;
   FrameGrid grid;
@@ -201,7 +201,7 @@ ng::NodeSpec member_analytic_stored() {
                   {"gamma", Json(3.0), "Morse: gamma", "-", {}, false},
                   {"time_bandwidth", Json(60.0), "Morse: the time-bandwidth product", "-", {}, false},
                   {"resolution", Json(0.5), "the frequency resolution of the grid the bank is designed on", "Hz", {}, false},
-                  {"tolerance", Json(1e-6), "the member's impulse response that may lie beyond the stored FFT's overlap, relative to its L1 norm (timefilterbank::haloOf): a longer reach is refused", "-", {}, false}};
+                  {"tolerance", Json(1e-6), "the member's impulse response that may lie beyond the stored FFT's overlap, relative to its L1 norm (timefilterbank::overlapOf): a longer reach is refused", "-", {}, false}};
   n.traits = ng::node_traits(ng::TimeBehaviour::windowed, ng::Precision::float64, ng::OutputPrecision::follows_input,
                              "the member's bins of the stored float32 coefficients evaluated in double at the frames' instants (nxr::spectral::wtFromBins); the frames handed on in float32",
                              "none from the input: the stored FFT's overlap is the context (refused when the member's reach to `tolerance` is longer); at the recording's ends the overlap is the recording reflected");
@@ -236,7 +236,7 @@ ng::NodeSpec member_analytic_stored() {
       if (v.contains("facts") && v["facts"].is_object()) { v["facts"].erase("read"); v["facts"]["made_by"] = who; }
     }
     out.out["z"] = z;
-    out.halo = 0;
+    out.overlap = 0;
     return out;
   };
   n.prepare = [](const ng::Types& in, const ng::Arrays& constants, const Json& p, ng::Shared&) {
@@ -264,7 +264,7 @@ ng::NodeSpec member_analytic_stored() {
     for (const auto& ch : pr["chunks"]) { m.first.push_back(ch.value("first", std::int64_t(0))); m.samples.push_back(ch.value("samples", std::int64_t(0))); }
     if (static_cast<std::int64_t>(m.first.size()) != C) ng::refuse(std::string(who) + ": the stored chunk FFT's chunks do not match its values");
     // the member's reach must lie inside the overlap: the frames of a chunk are then the whole record's to `tolerance`
-    m.reach = static_cast<std::int64_t>(tb::haloOf(c.bank, c.member, tolerance_of(p, who)));
+    m.reach = static_cast<std::int64_t>(tb::overlapOf(c.bank, c.member, tolerance_of(p, who)));
     if (m.reach > m.overlap)
       ng::refuse(std::string(who) + ": the member at " + std::to_string(c.centre) + " Hz reaches " + std::to_string(m.reach) + " samples to a tolerance of " + std::to_string(tolerance_of(p, who)) +
                  ", more than the stored FFT's overlap of " + std::to_string(m.overlap) + " samples: store the FFT with a longer overlap (rfft overlap_samples)");

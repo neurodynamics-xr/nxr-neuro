@@ -3,7 +3,7 @@
 //     (power, env, envmax, the good samples a frame): `nxr::selection::reduce` over the PRODUCT of the frame of each sample and the leaf of each vertex (the joint partition), with the
 //     power-partition bank on the whole record in one block (parity up to nxr's float32); the frame of a sample is the golden's (the frame grid is a selection, its tiles one of the inputs);
 //   - the result does not depend on the block size or on how the record is cut into blocks (sums add, maxima merge);
-//   - the power partition's band powers add to the broadband power; the Morlet shape chunked with a halo matches the same filter over the whole record.
+//   - the power partition's band powers add to the broadband power; the Morlet shape chunked with an overlap matches the same filter over the whole record.
 #include "nxr/signal/wavelet.h"
 #include <cmath>
 #include <limits>
@@ -270,7 +270,7 @@ int main() {
     broad = analyticBroadband(st).cwiseAbs2().sum();
     EXPECT(std::abs(total / broad - 1) < 1e-3, "band powers add to broadband: " << total / broad);
   }
-  // Morlet: a halo'd block (the chunk service's way) equals the whole-record filter over the samples kept
+  // Morlet: an overlap'd block (the chunk service's way) equals the whole-record filter over the samples kept
   {
     const int N = 6000;
     Eigen::MatrixXd x(N, 2);
@@ -278,14 +278,14 @@ int main() {
     const Bands bd{{8.0, 16.0}};
     const Spec whole = spectrumOf(x, 250.0);
     const Eigen::MatrixXcd Aw = bandAnalytic(whole, bd, tb::Family::Morlet, 0);
-    const int own0 = 2000, own1 = 3500, halo = 8 * 250;                             // 8 s of context
-    const Eigen::MatrixXd part = x.middleRows(own0 - halo, own1 - own0 + 2 * halo);
+    const int own0 = 2000, own1 = 3500, overlap = 8 * 250;                             // 8 s of context
+    const Eigen::MatrixXd part = x.middleRows(own0 - overlap, own1 - own0 + 2 * overlap);
     const Spec sp = spectrumOf(part, 250.0);
     const Eigen::MatrixXcd Ap = bandAnalytic(sp, bd, tb::Family::Morlet, 0);
     double e = 0, sc = 0;
-    for (int t = 0; t < own1 - own0; ++t) for (int c = 0; c < 2; ++c) { e = std::max(e, std::abs(Ap(halo + t, c) - Aw(own0 + t, c))); sc = std::max(sc, std::abs(Aw(own0 + t, c))); }
-    std::cout << "  morlet 8-16 Hz, 8 s halo vs whole record: max rel error " << e / sc << "\n";
-    EXPECT(e / sc < 1e-3, "Morlet in a halo'd block matches the whole-record filter: " << e / sc);
+    for (int t = 0; t < own1 - own0; ++t) for (int c = 0; c < 2; ++c) { e = std::max(e, std::abs(Ap(overlap + t, c) - Aw(own0 + t, c))); sc = std::max(sc, std::abs(Aw(own0 + t, c))); }
+    std::cout << "  morlet 8-16 Hz, 8 s overlap vs whole record: max rel error " << e / sc << "\n";
+    EXPECT(e / sc < 1e-3, "Morlet in an overlap'd block matches the whole-record filter: " << e / sc);
   }
   // THE FREE-ORIENTATION TENSOR against nxr's band_tensor (the power-partition bank, the whole record in one block; synthetic frames with singular vertices, a free kernel [3V x M])
   {

@@ -182,7 +182,7 @@ R"TBL(--extra-surface	FILE	An extra surface file to import with the condition (r
 --graph-filters	N	Number of members of the graph (eigenvalue) filterbank; 0 means derived from --graph-voices.	0	filters
 --graph-voices	N	Members per octave of the spatial (graph) filterbank	3	members/octave
 --half-width	OCT	Meyer family: half-width of each transition between members, in octaves.	0.3333 (1/3)	octaves
---halo-seconds	SECONDS	Context read on each side of a chunk so the band filter's edge effects fall inside it	8	s
+--overlap-seconds	SECONDS	Context read on each side of a chunk so the band filter's edge effects fall inside it	8	s
 --harmonics	N	With --line, the number of harmonics of the line frequency to notch.	every multiple below the Nyquist frequency	-
 )TBL",
 R"TBL(--include-imported		Also import conditions that were themselves imported.	off	-

@@ -182,7 +182,7 @@ int main() {
   for (std::int64_t v = 0; v < Vg; ++v) for (std::size_t k = 0; k < range; ++k) { const double r = static_cast<double>(rel[static_cast<std::size_t>(v) * outside.size() + k]); if (r > mx) mx = r; }
 
   const nxr::statistics::histogram::LogBins lb = nxr::statistics::histogram::logBinsFor(mx, 4096);
-  // the stored range is fixed from the run's first 3000 good frames; the frames read in blocks (with the band's full halo) are the whole-record direct value's to the float32 storage:
+  // the stored range is fixed from the run's first 3000 good frames; the frames read in blocks (with the band's full overlap) are the whole-record direct value's to the float32 storage:
   // the direct histogram is binned over the STORED range, and the two ranges are compared
   const nxr::statistics::histogram::LogBins lbs{Hs.options["lo"].get<double>(), Hs.options["hi"].get<double>(), 4096};
   const nxr::statistics::histogram::Counts dc = histogramTiles(rel.data(), static_cast<std::size_t>(Vg), outside.size(), outside.size(), 1, lbs);

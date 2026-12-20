@@ -615,7 +615,7 @@ with the `run` spelling.
 
 `nxr-neuro compile <definition> [--dataset D --subject S] [--set NAME=VALUE ...] [--signatures FILE.json] [--inputs FILE.json]` expands a definition (its `for:`, `when:`,
 `chain:` and `make:` written out for the parameters), checks every connection before any data, and prints the **compiled graph**: the nodes (name, section, kind, every
-parameter resolved), the edges (from an input or a node's output port to a node's input port), every value's type in the structured JSON form, the halo, the span grid, the
+parameter resolved), the edges (from an input or a node's output port to a node's input port), every value's type in the structured JSON form, the overlap, the span grid, the
 outputs, and the inputs to bind. Nothing is read beyond metadata and nothing is written. The library function is `nxr::pipelines::face::compile` (one function, one command;
 the Python and WebAssembly faces will call it as `compile(definition, ...)`).
 - With `--dataset` and `--subject` the inputs are found and typed from the subject's stored records exactly as `run` finds them (the dataset is opened read-only), and the graph is
@@ -624,7 +624,7 @@ the Python and WebAssembly faces will call it as `compile(definition, ...)`).
   unset, so a node reading a named quantity refuses it and one reading any quantity takes it. A stored manifold given as an input is typed `manifold<name(id)>`, with its kind,
   size and coordinate system.
 - Without them, `--inputs` gives each input's type (the structured form or the printed form); the graph is checked by the node signatures alone, so a node typed only by its
-  plan (today `spectral.psd`, among others) is refused, and `halo` is null.
+  plan (today `spectral.psd`, among others) is refused, and `overlap` is null.
 - `--signatures` declares nodes another program implements (a renderer's sinks) by their signatures: checked with nxr-neuro's nodes, never run. A definition naming a node that is
   neither registered nor declared is refused; a declared signature never replaces a registered node.
 
@@ -1064,11 +1064,11 @@ one place a recording is read and looped over.
   another choice is another stored result. A projector's status is changed with `edit operator --status 0|1`: `active` then applies the new set, and the cache key,
   which lists what was applied, changes with it. A projector is idempotent (P P = P), so samples that already carry one are read back unchanged up to rounding.
 - **What is recorded.** Each producer record states the span (`analysis_window.chunks`) and the chunks read (`chunks_read`, first and last).
-- **The halo** (the Studio's `haloOf`): samples of context a computation needs on each side of its span, so its edges are computed with real samples, never a
-  reflection. The service reads them from the neighbouring chunks and clips them where the recording ends (`with_halo`). Its size is the computation's: optical
-  flow's member asks for its taps (`haloOf`); a Welch spectrum asks for n - 1 samples to the RIGHT (an accumulating node's halo: a segment belongs to the chunk that holds its start and reads into the halo; it never reaches past the span's end, and nothing is carried between chunks).
+- **The overlap** (the Studio's `overlapOf`): samples of context a computation needs on each side of its span, so its edges are computed with real samples, never a
+  reflection. The service reads them from the neighbouring chunks and clips them where the recording ends (`with_overlap`). Its size is the computation's: optical
+  flow's member asks for its taps (`overlapOf`); a Welch spectrum asks for n - 1 samples to the RIGHT (an accumulating node's overlap: a segment belongs to the chunk that holds its start and reads into the overlap; it never reaches past the span's end, and nothing is carried between chunks).
 - **The job** (the Studio's `chunkLoop`):
-  - Every chunk is read **whole** (the Studio's residency) and handed over cut to the span and its halo.
+  - Every chunk is read **whole** (the Studio's residency) and handed over cut to the span and its overlap.
   - Chunk k + 1 is **read while chunk k is folded**. The memory held is two chunks.
   - **Progress:** a `"stage": "chunk"` line after each chunk.
   - **Cancel:** Ctrl-C stops the job cleanly. Nothing of it is stored (`code::cancelled`), and a second Ctrl-C kills the process.
@@ -1581,8 +1581,8 @@ the same samples exactly, the mapping in the provenance, a rerun a hit, a set mi
 
 ## The Welch PSD (`compute/include/nxr/statistics/estimate.h`, the definition `run psd`)
 
-`nxr::spectral::welch::Welch` is a streaming estimator with no carried segment state: a block owns its first `own` columns and carries the right halo (n - 1 samples, fewer where the span ends); it forms every segment that STARTS in its own columns
-(`stft`), so segments cross chunk edges and **the result is identical to the last bit whatever the chunk size** (`test_welch`, `test_welch_halo`: 1 sample to the whole record). Memory: one block with its halo + one segment; the estimator holds only the sum over the segments. A sample mask leaves out every segment that touches a bad sample (the segment grid does not move).
+`nxr::spectral::welch::Welch` is a streaming estimator with no carried segment state: a block owns its first `own` columns and carries the right overlap (n - 1 samples, fewer where the span ends); it forms every segment that STARTS in its own columns
+(`stft`), so segments cross chunk edges and **the result is identical to the last bit whatever the chunk size** (`test_welch`, `test_welch_overlap`: 1 sample to the whole record). Memory: one block with its overlap + one segment; the estimator holds only the sum over the segments. A sample mask leaves out every segment that touches a bad sample (the segment grid does not move).
 Options (each a named field of `WelchOptions`): segment length (samples, or seconds with `segmentSamplesFor`), overlap (a fraction; hop = n - floor(n*overlap)), window (Hann · Hamming · Blackman · Rectangular, periodic or symmetric),
 detrend (none · constant · linear), scaling (`Density` power per Hz = scipy "density" and Brainstorm's physical units · `Spectrum` · `Chain` = nxr.spectral.chain's per-bin power). One-sided: interior bins doubled.
 The references are named option sets: `brainstormPsdOptions()` (4 s, 50 %, Hamming **symmetric**, the mean of each segment removed, power per Hz), `scipyWelchOptions()` (Hann periodic, constant detrend; nxr's `qc.sensors.psd` is this at 4 s),
@@ -1598,7 +1598,7 @@ output, and `rotary_welch_golden.txt`, to float32 storage), not against an older
 · fs)), the nearest level, as the Studio's `anchorsFor` rounds (the Studio's `welchSeg` rounds up), or `--segment-level k`, or a power-of-two `--segment-samples`;
 half overlapping, so the hop is level k − 1 and the overlap must keep it a tile (0, ½, ¾, …); Brainstorm's taper, detrend and density; the span snaps to level k;
 4 s gives level 12 at 1200 Hz, 4096 samples, 3.41 s) · `brainstorm` (Brainstorm's exact behaviour, the default until 2026-11-13: round(4 · fs) samples from the
-span's start) · `scipy` · `nxr-chain`. Segments still cross chunk edges at ½ overlap: the right halo carries the samples, no state does. Parity (`compute/test/test_welch.cpp`, goldens in `compute/test/golden/`, synthetic signals; generators `gen_welch_golden.py`/`.m`): scipy, nxr and Brainstorm's `bst_psd` outputs agree to 1e-15.
+span's start) · `scipy` · `nxr-chain`. Segments still cross chunk edges at ½ overlap: the right overlap carries the samples, no state does. Parity (`compute/test/test_welch.cpp`, goldens in `compute/test/golden/`, synthetic signals; generators `gen_welch_golden.py`/`.m`): scipy, nxr and Brainstorm's `bst_psd` outputs agree to 1e-15.
 
 `run psd` reads a recording chunk by chunk, leaves out the recording's bad segments (the Selection `<recording>_bad_segments`) and stores the PSD as
 a STATISTIC (2026-11-13, `docs/specs/2026-11-13-statistics.md`; until then a Field on channels × frequency, which stays readable): `<recording>_psd_welch`,
@@ -1684,7 +1684,7 @@ from lo to hi inclusive).
   the cross-spectrum within the band is not kept.
   **`--estimator analytic`** (spec `docs/specs/2026-11-13-cycle-pattern.md`, stage 1, as amended 2026-11-13: the time tiles): a cross-spectrum PER WINDOW,
   for what repeats across a rhythm's cycles. Per band, the band's analytic signal (the Studio's Meyer band, `spectral::wtBlock`, gain 2: Re z is the
-  band-passed signal) read chunk by chunk with the band's halo, decimated by the constant-Q ladder's stride (`selection::constantq::strideFor` at the band's low edge, a
+  band-passed signal) read chunk by chunk with the band's overlap, decimated by the constant-Q ladder's stride (`selection::constantq::strideFor` at the band's low edge, a
   power of two leaving ≥ 24 samples a cycle; alpha at 1200 Hz: 4, so 300 Hz; the samples kept are its multiples on the recording's line; not a filter: a band
   reaching the decimated Nyquist rate is refused), and Σ z zᴴ per TILE of the window level (`partition::crossSpectrum`, m = line sample >> level). The level
   is `--level K`, or `--window-seconds` snapped to the nearest level, by default the finest of the bands' constant-Q windows (`selection::constantq::windowFor`: the
@@ -1695,9 +1695,9 @@ from lo to hi inclusive).
   level's tiling of the line, the closed-form `spans` Selection `<stem>_windows` (the envelope's form: `params_json.tiling`). A COARSER WINDOW IS A SUM AT
   READ: `crossspectrum_windows_read(…, level)` sums the stored tiles m with m >> (level − stored), keeping a window only when all its tiles are stored (the
   Studio's envelope roll-up). Memory and storage: (span / 2^level) · M² · 16 bytes a band (chunk 0 of a 268-channel recording at level 10: 37 MB). The Welch
-  options do not apply. Tested (`test_crossspectrum`): Hermitian; the tiles equal a full-recording reference to the halo's truncation (1.1e-5), and a
+  options do not apply. Tested (`test_crossspectrum`): Hermitian; the tiles equal a full-recording reference to the overlap's truncation (1.1e-5), and a
   stride-2 band's sums × 2 equal the full-rate ones (1.5e-3); the same tiles with chunks of 128, 512, 700 and 1777 samples (finer and coarser than the tile) to
-  the halo's truncation (< 1.5e-5); level 10 stored directly equals the level-8 tiles rolled up; a bad span drops its tiles and the coarser windows that hold
+  the overlap's truncation (< 1.5e-5); level 10 stored directly equals the level-8 tiles rolled up; a bad span drops its tiles and the coarser windows that hold
   them; a span in seconds snaps to the tiles. What it cannot show: a window of a band of width B and length T holds about B·T independent complex samples
   (stored as `independent_estimates_per_window`), so a statistic of one window has at most that many degrees of freedom.
   **`--resolve bins`** (spec `docs/specs/2026-11-15-band-resolved-cross-spectrum.md`, 2026-11-15; Welch only, the analytic estimator is refused): the same pass keeps the band's cross-spectrum
@@ -1808,16 +1808,16 @@ reference is nxr's `nxr/pipelines/` (`definition.py`, `registry.py`, `inputs.py`
 - **The plan** (`run --dry-run`): the inputs found (absent or ambiguous inputs refused, named), every step planned in order, what each makes (its
   manifolds, value type, ℝ or ℂ), the outputs' places. Nothing is read beyond the rows; nothing is written.
 - **The run:** each step's constants bound once (the taps; the kernel padded to every channel of the recording; the surface's gradient and area-weighted
-  normals); the recording read by io's chunk service, each chunk of the span (chunk 0 by default) handed over WITH ITS HALO from the neighbouring chunks
-  (`haloed_loop`: the Studio's `#haloed`; the halos of the chunk steps composed, each leaving the halo the steps after it need), so every chunk is exact on
+  normals); the recording read by io's chunk service, each chunk of the span (chunk 0 by default) handed over WITH ITS OVERLAP from the neighbouring chunks
+  (`overlapped_loop`: the Studio's `#overlapped`; the overlaps of the chunk steps composed, each leaving the overlap the steps after it need), so every chunk is exact on
   its own columns and the result does not depend on the chunk width (`test_runner_execute`: 3 or 9 chunks, both within 1e-7 of the whole recording
   computed at once); `measure` folds the Studio's `reduceTiles` over the good samples (the bad spans the chunk service masks); after steps; then STORE.
-  **Time sub-blocks** (2026-11-13): after the last chunk step that needs a halo (a band's taps), every step is pointwise in time, so that tail runs on the
+  **Time sub-blocks** (2026-11-13): after the last chunk step that needs an overlap (a band's taps), every step is pointwise in time, so that tail runs on the
   chunk's own columns a SUB-BLOCK at a time, in time order (`--block-samples`, default 1024; 0 the whole chunk). Only memory changes: a free kernel on a
   20 484-vertex cortex holds 61 452 rows × the block, not × the chunk.
   The width is in the cache key (the folds' sums may round differently); `test_global_bursts` checks 0, 333 and 1024 give the same values.
 - **What is stored:** each output a Field `<pipeline>.<output>.<anchor>` on the manifold its steps made it on, in that manifold's folder, with its
-  provenance (the pipeline, the definition's sha256, the parameters, the inputs' ids, the span, the chunks read, the halo) and its CACHE KEY (the same four
+  provenance (the pipeline, the definition's sha256, the parameters, the inputs' ids, the span, the chunks read, the overlap) and its CACHE KEY (the same four
   things): a rerun is a hit; a node made with another key is refused before any data is read, unless `--replace` (then moved aside, and the copy dropped once the new node reads; `--keep-replaced` keeps it).
 - **Three kinds of output** (`outputs: {name: {kind: …}}`): a Field (above); `kind: measurement`, a measurement over a time partition stored as the
   envelope is (an array [rows × tiles × 2] beside the recording, `selection_measurement` rows on the level, `computed_by` naming the pipeline and its cache
@@ -1924,7 +1924,7 @@ cycles, amplitude A = 2|W| / (π^(1/4) √σ) and phase, in physical units, and 
 - **The method** (the default reproduces the reference detector the spec ports, written in Python; chosen 2026-11-20):
   - the atoms: the time filter bank's `Family::Gabor` (`timefilterbank.h`: one member an atom, gain G times the unit-energy atom, `Normalisation::UnitEnergy` recorded on the bank; analytic
     only; not a frame), on the grid `gaborGrid`: widths σ_min · 2^(k/per_octave) up to σ_max, at each width the band's frequencies widened by one σ_f = 1/(2πσ) in steps of σ_f/2, f·σ ≥ min_f_sigma.
-    The node `spectral.gabor` (accumulating, with the halo) gives |W| on every atom, EACH WIDTH AT ITS OWN RATE (the reference's): one spectrum of the block, then one width at a time, each atom read on
+    The node `spectral.gabor` (accumulating, with the overlap) gives |W| on every atom, EACH WIDTH AT ITS OWN RATE (the reference's): one spectrum of the block, then one width at a time, each atom read on
     its own bins at every D-th sample (`nxr::spectral::wtDecimated`: exactly the full-rate values there), D the largest power of two keeping at least 3 samples a σ; each width's |W| is a series on its own
     frames, a line tiled from the recording's samples (frame j at sample j·D). Rows atom-major (row = atom × channels + channel), one row group a width. `decimation: none` reads every width at every sample (for checks).
   - each atom's own LEVEL: the median and robust SD (1.4826 × MAD) of its |W| over its width's frames (`statistics.summarize`, extended to row groups each over its own members): a statistic, never
@@ -1944,7 +1944,7 @@ cycles, amplitude A = 2|W| / (π^(1/4) √σ) and phase, in physical units, and 
     each window records its bursts. `overlap: time` joins by time alone.
 - **Defaults** (the reference detector's): band 8–35 Hz, σ 25–640 ms, 4 widths an octave, min_f_sigma 0.5, k = 4, edge 0.5 s, 2 rounds of the fit, 2 cycles, R² ≥ 0.7 against the band's signal
   (`r2_shape: morlet_ladder`, the reference's: the recording through Σ g² of the members of a Morlet ladder, 1–64 Hz, 8 an octave, whose centres lie in the band, by `spectral.band_filter`; `meyer` and `morlet` are
-  named options), tangent edges, windows by time-frequency overlap, each width at its own rate. The halo is the widest atom's reach down to `tolerance` (1e-6) of its response, so the result does not depend on the
+  named options), tangent edges, windows by time-frequency overlap, each width at its own rate. The overlap is the widest atom's reach down to `tolerance` (1e-6) of its response, so the result does not depend on the
   chunk size. Every option is a parameter, recorded in the provenance and the cache key.
 - **Stored:** `gabor_bursts.candidates.<recording>` (spans, type `atom`: every candidate, its frame) and `atoms` over them (`atom_time`, `atom_frequency`, `atom_width`, `atom_fwhm`, `atom_cycles`,
   `atom_amplitude`, `atom_phase`, `atom_coefficient`, `atom_width_peak`, `atom_r2`, [channels × candidates], NaN off a candidate's channel); `bursts` (spans, type `burst`, [onset, offset) on the channel)
@@ -2397,7 +2397,7 @@ Studio have no Riesz transform, so this is new, and the maths is written from th
 - **Rows of the two envelopes.** The stored measures stay `amplitude` / `envelope_max` on the pair's joint Selection, and a stored measurement is unique by (Selection, recording, measure): the two envelopes of one pair cannot sit side by side. The run's cache key holds
   `parameters.envelope`, so the other envelope is a miss and the existing rows are REFUSED unless `--replace` (never silently replaced), and `producer_json.parameters.envelope` records which one the rows are. Both side by side need a measure name of their own (open item).
 - **Memory.** The stacked map is 4c rows a vertex instead of c, float64, held for the run and shared by every band reading the level (20k-vertex free cortex, 3 components, 300 channels: about 576 MB a level instead of 144 MB); a chunk's stacked sources are
-  `[4c·V × (chunk + halo)]` complex float32 until `magnitude` releases them.
+  `[4c·V × (chunk + overlap)]` complex float32 until `magnitude` releases them.
 - **Cannot resolve.** The Riesz part of a field on a mesh is the P1 gradient of `Δ^{-1/2} f`: near the cut medial wall (the glued band is 0 there) the gradient uses only the faces whose vertices are all kept, so the wall's edge is one-sided; a band of a few lobes on a
   coarse mesh has `|R f|` smoothed by the P1 gradient. `A` is a local amplitude of the BAND's pattern: it removes the dip of a sign change, not the real cancellation of two superposed patterns in anti-phase in time (their sum is the field). An event's extent still comes
   from the cell means.
@@ -2732,7 +2732,7 @@ accordingly (the partition stays the source of truth).
 ## Optical flow (`compute/include/nxr/opticalflow*.h`, `run optical_flow_modes`)
 
 Rheome's `flow.apparent` for a recording, streamed (the memory held does not depend on the window's length). One member of a time filterbank (`--family`, `--gain`, `--freq`: no defaults) is
-applied at the sensors and read at the frames of a frame grid made first (`run select_time_grid --rule frames`, input `grid`). The recording is read as its **stored chunk FFT** (the pipeline `rfft`, made first when missing; no sample is read and no transform computed): `spectral.member_analytic_stored` takes the member's bins of each stored chunk (`nxr::spectral::memberBins`), applies the run's projectors and the kernel's channels to them as one map, and evaluates the member exactly at the frames' instants (`nxr::spectral::wtFromBins`, the same sum as `wt` on the stored transform's grid; cost per chunk: frames x the member's bins x the kept channels). It never decimates, resamples or windows; the frames are the grid's. The context of a frame is the stored FFT's overlap: a member whose reach to `--tolerance` is longer (`timefilterbank::haloOf`), or whose gain runs past the bins of `--frequency-span`, is refused with the numbers. At a recording's ends the overlap is the recording reflected (rfft's rule). `member_activation` (the amplitude scale's chain, preset `flow_max_amplitude`) reads the member through the same node, so the scale and the flow are made from the same coefficients. They are carried through the kernel, and reduced to the amplitude |J| per source (`--input signed`: the band signal itself, fixed kernel only). Horn–Schunck optical flow is solved per
+applied at the sensors and read at the frames of a frame grid made first (`run select_time_grid --rule frames`, input `grid`). The recording is read as its **stored chunk FFT** (the pipeline `rfft`, made first when missing; no sample is read and no transform computed): `spectral.member_analytic_stored` takes the member's bins of each stored chunk (`nxr::spectral::memberBins`), applies the run's projectors and the kernel's channels to them as one map, and evaluates the member exactly at the frames' instants (`nxr::spectral::wtFromBins`, the same sum as `wt` on the stored transform's grid; cost per chunk: frames x the member's bins x the kept channels). It never decimates, resamples or windows; the frames are the grid's. The context of a frame is the stored FFT's overlap: a member whose reach to `--tolerance` is longer (`timefilterbank::overlapOf`), or whose gain runs past the bins of `--frequency-span`, is refused with the numbers. At a recording's ends the overlap is the recording reflected (rfft's rule). `member_activation` (the amplitude scale's chain, preset `flow_max_amplitude`) reads the member through the same node, so the scale and the flow are made from the same coefficients. They are carried through the kernel, and reduced to the amplitude |J| per source (`--input signed`: the band signal itself, fixed kernel only). Horn–Schunck optical flow is solved per
 frame on the cortex, and each velocity is read at once in the Hodge–Dirac modes: **exact** coefficients (sources and sinks of the motion) and **coexact** coefficients (its rotation).
 
 - Defaults: the **connection** regulariser, the Cortical Flow Studio's connection Laplacian on the signpost gauge with its gauge data term (ported line for line), solved by
@@ -2776,7 +2776,7 @@ ports them.
 ## Zero-phase taps and the analytic signal (`compute/include/nxr/statistics/lagfree.h`; the `spectral.band_filter` step and its analytic signal)
 
 **Why.** A pipeline filters a recording to a band one chunk at a time, and reads the band's phase. A filter that can be computed chunk by chunk with a
-known halo is what makes that exact.
+known overlap is what makes that exact.
 - **The reference:** nxr's `filters/taps.py` (`gain_taps`, `convolve_rows`), which is the Studio's `gainTaps` and `convolveRows` (`deviceChain.ts`).
   Ported line for line, numpy's pairwise sums included.
   - A real gain G(f) (a Morlet band, `shapes::morletBand`, nxr's `morlet_gain`/2, the pipelines' default; or a Meyer band, `shapes::meyerBand`, nxr's `meyer_band`) is taken to the time domain once: the inverse FFT on a 2^14 grid,
@@ -2784,12 +2784,12 @@ known halo is what makes that exact.
   - Every row is then convolved with the taps, an index past the block's end reflected evenly.
 - **The analytic signal** is the same gain's odd taps (its Hilbert transform) on the same rows: re from the even taps, im from the odd ones. A tone the
   band passes comes out as e^{iωt}.
-- **The halo:** the taps are finite (K a side), so a chunk read with K samples of context on each side gives exactly the whole recording's result on its
-  columns. The chunk service serves that halo.
+- **The overlap:** the taps are finite (K a side), so a chunk read with K samples of context on each side gives exactly the whole recording's result on its
+  columns. The chunk service serves that overlap.
 - **Tested** (`test_taps`):
   - equal to nxr's functions to the bit: the taps of two bands (even and odd, the truncation included) and the convolutions (a block's middle and its
     reflected ends), golden from nxr's code (`gen_taps_golden.py`);
-  - the halo (a chunk with its context equals the whole recording, to the bit);
+  - the overlap (a chunk with its context equals the whole recording, to the bit);
   - a 10 Hz cosine's analytic signal (amplitude within 2×10⁻⁴ of 1, phase step within 10⁻⁵ rad of ω/fs).
 - **Tested, Morlet** (`test_morlet`, golden `gen_morlet_golden.py` from nxr's `morlet_gain`, `gain_taps`): the gain, the even and odd taps of two bands, and a band's analytic
   signal of a synthetic series by taps against nxr's FFT route (interior, within 2×10⁻³ of the peak amplitude); the unit peak at (lo + hi)/2 and the half maximum at ± (hi − lo)/2.
@@ -2854,15 +2854,15 @@ pairs at a distance, a filterbank band's matrix).
   lags summarised over distance bins by the measurement system.
 - `circularShift(Z, shifts)`: each channel's coefficients rotated in time: its spectrum kept, the lags between channels destroyed: the surrogate of a null.
 
-## A band's coefficients on a chunk: the filterbank transform of a haloed block (`nxr::spectral::wtBlock`, `haloOf`)
+## A band's coefficients on a chunk: the filterbank transform of an overlapped block (`nxr::spectral::wtBlock`, `overlapOf`)
 
-**Why.** The FFT route to a band's complex signal: the chunk (with its halo, from io's chunk service) Fourier transformed, the band's gain put on the bins,
+**Why.** The FFT route to a band's complex signal: the chunk (with its overlap, from io's chunk service) Fourier transformed, the band's gain put on the bins,
 transformed back; any number of members at once, so a time–frequency cross-spectrum or an average over frequencies is the same call. Every transform returns its coefficients at the input's rate: it never decimates, resamples or windows its input (`wt(bank, member, x, at)` reads one member's analytic signal at instants the caller gives, exactly). The bank is the
 caller's `timebank::Design`: the Signal chain's single Meyer band (`bands = {{8, 12}}`, the Studio's `meyerBand`, not the tight frame: alpha's edges are
 closer than the frame allows), Morlet centres, or any of the frame families. The caller designs the bank ONCE per block width, on the block's own grid (`timeBank(design, gridLength(width, FastLen), fs)`: zero-padded, no wrap), and `wtBlock(bank, block, left, own)` refuses a bank on another grid; only
-the own columns are kept. **The halo** (`haloOf(bank, member)`) is the member's response length, as the Studio's device chain sizes its HALO by the band's
+the own columns are kept. **The overlap** (`overlapOf(bank, member)`) is the member's response length, as the Studio's device chain sizes its OVERLAP by the band's
 taps (1e-6 of the energy left out): alpha [8, 12] Hz at 1000 Hz needs 783 samples, about 6 periods (the Studio's CPU rule of 3 periods leaves 1 % at the
-chunk edges). Tested (`test_cross_spectrum`): chunks of 4096 with that halo equal the whole record transformed at once to 2.5e-4; the FFT route equals the
+chunk edges). Tested (`test_cross_spectrum`): chunks of 4096 with that overlap equal the whole record transformed at once to 2.5e-4; the FFT route equals the
 taps route (the same gain's even and odd taps) to 5e-4; a Morlet member returns a tone's amplitude. Where a recording ENDS the block has no context and
 the transform zero-pads (the taps route reflects there).
 
@@ -3029,7 +3029,7 @@ The designs behind the verbs and methods are the files of `docs/specs/`, one per
 ## Node traits: the settled classifications (2026-11-17)
 
 Every registered node declares its time behaviour and precision (`ARCHITECTURE.md`, *Backends and node traits*); no node is `uncertain` any more (`test_node_traits` fails on one). What each was decided from:
-- `statistics.lagfree`: **windowed**. The noise is a function of the sample index, but each output sample is that noise filtered by the shaping taps (`taps_half` samples each side), made from the sample index: it asks no halo of its input, whose shape only it reads.
+- `statistics.lagfree`: **windowed**. The noise is a function of the sample index, but each output sample is that noise filtered by the shaping taps (`taps_half` samples each side), made from the sample index: it asks no overlap of its input, whose shape only it reads.
 - `selection.tile_crossings` (the crossings step): **windowed**, a window of two cores along a track; it runs once on the whole event table and carries no state between blocks.
 - `extent` grow (hysteresis regions): **stateful**; the labelling is carried forward in time.
 - `extent` roll-up and `rollup_events`: **windowed**; the window is the event's own cells or tiles (variable length).

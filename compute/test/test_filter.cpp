@@ -181,7 +181,7 @@ static void chunkInvariance() {
         EXPECT(d.lookAhead > 0 && static_cast<int>(d.lookAhead) < T / 2, std::string(s.name) + ": look-ahead " + std::to_string(d.lookAhead) + " samples");
         double worst = 0;
         for (int chunk : {1, 7, 100, 333, 1000, 1023, 1024, 2500, 8999, 9000}) {
-            // the node's way: each block of `chunk` own samples, with its halo of look-behind and look-ahead samples (or the record's ends)
+            // the node's way: each block of `chunk` own samples, with its overlap of look-behind and look-ahead samples (or the record's ends)
             MatrixXd y(C, T);
             for (int i = 0; i < T; i += chunk) {
                 const int own = std::min(chunk, T - i);

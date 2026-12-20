@@ -23,7 +23,7 @@ namespace nxr::statistics {
 
 /** the standard normal of (seed, stream, index): a counter-based generator (splitmix64 of the three, Box-Muller): the same value however the samples are cut into blocks */
 double standardNormalAt(std::uint64_t seed, std::uint64_t stream, std::uint64_t index);
-/** [rows x n] standard normals, column j the sample `first + j` (row r the stream r); `first` may be negative (a halo before the run) */
+/** [rows x n] standard normals, column j the sample `first + j` (row r the stream r); `first` may be negative (an overlap before the run) */
 Eigen::MatrixXd whiteNoiseBlock(std::uint64_t seed, int rows, std::int64_t first, std::int64_t n);
 
 /** zero-phase taps (2 half + 1, symmetric, Hann-windowed, unit energy) whose amplitude response follows sqrt(psd) at `freq` (Hz, increasing; psd power per Hz, interpolated linearly in between;

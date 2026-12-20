@@ -112,7 +112,7 @@ Json rows_axis(const std::string& name, std::int64_t n, const std::string& parti
 // THE ANALYTIC SIGNAL OF A BAND-PASSED SERIES, STREAMED: z = x + i (h * x), h a type III Hilbert transformer (h_k = 2 / (pi k), odd k) windowed by Kaiser(beta), of half length L chosen for the band:
 // its transition at DC (and Nyquist) spans `lowest` / 2 Hz, so a series band-limited above lowest / 4 is transformed to the window's ripple (beta 8: about 1e-4). The reference transform (MATLAB's
 // hilbert, Brainstorm's hilbert_fcn) is the FFT of the whole window it is handed (a circular response): equal to this one away from the window's ends, within about L samples of them it differs.
-// A block is read with L samples of halo on each side; where the recording ends (or a filter before it made the span its record: 0 outside), the halo is zeros. Pointwise in the result's place: any
+// A block is read with L samples of overlap on each side; where the recording ends (or a filter before it made the span its record: 0 outside), the overlap is zeros. Pointwise in the result's place: any
 // cut of the recording gives the same values.
 std::size_t hilbert_half_length(double sfreq, double lowest, double beta) {
   const double A = beta > 4.5513 ? beta / 0.1102 + 8.7 : 50.0;     // the attenuation a Kaiser window of shape beta gives (the inverse of kaiserord's beta for A > 50)
@@ -145,7 +145,7 @@ ng::NodeSpec hilbert() {  // time-domain: kept: the fingerprint's analytic-signa
     z.value = tr == "envelope" ? ng::ValueType::real : ng::ValueType::complex;
     z.nonlinear = x.nonlinear || tr == "envelope";
     out.out["z"] = z;
-    out.halo = static_cast<std::int64_t>(hilbert_half_length(*x.sfreq, p["lowest"].get<double>(), p.value("beta", 8.0)));
+    out.overlap = static_cast<std::int64_t>(hilbert_half_length(*x.sfreq, p["lowest"].get<double>(), p.value("beta", 8.0)));
     return out;
   };
   n.prepare = [](const ng::Types& in, const ng::Arrays&, const Json& p, ng::Shared&) {

@@ -11,10 +11,10 @@
 //   - the arrows: each node's `plan` on its inputs' types (value type, rows, manifolds, units); D106 (a linear map after a non-linear node is refused);
 //   - the kinds by section (a chunk or accumulate node only in `chunks`; a `before` node takes no streamed value; an `after` node takes no block);
 //   - the traits (every node declares them; a `stateful` node is refused where blocks may come out of order);
-//   - the HALO, composed backwards over the chunk nodes: with h(n) the halo node n needs and keep(n) the halo it must leave for its consumers,
+//   - the OVERLAP, composed backwards over the chunk nodes: with h(n) the overlap node n needs and keep(n) the overlap it must leave for its consumers,
 //       keep(n) = max over the chunk nodes c reading n of (h(c) + keep(c)),   0 for a node read only by accumulate nodes or outputs;
-//       the loop's halo = max over the nodes reading a streamed input of (h(n) + keep(n));
-//   - the retiming (the frame tiling): the nodes after it run on frames, and none of them may need a halo.
+//       the loop's overlap = max over the nodes reading a streamed input of (h(n) + keep(n));
+//   - the retiming (the frame tiling): the nodes after it run on frames, and none of them may need an overlap.
 #pragma once
 #include <memory>
 #include <optional>
@@ -48,7 +48,7 @@ Expression expression_from_json(const Json& doc);
 enum class Section { before, chunks, after };
 const char* to_string(Section s);
 
-/** one node as checked: where it sits, its resolved parameters, its inputs' types, what it makes, and the halo it needs and must keep */
+/** one node as checked: where it sits, its resolved parameters, its inputs' types, what it makes, and the overlap it needs and must keep */
 struct CheckedNode {
   std::shared_ptr<const NodeSpec> spec;
   Section section = Section::chunks;
@@ -58,7 +58,7 @@ struct CheckedNode {
   std::map<std::string, std::string> out;            // output port -> value name
   Types in_types;                                    // the types of the inputs present, by port
   Planned planned;
-  std::int64_t keep = 0;                             // the halo it leaves on each side for the chunk nodes after it
+  std::int64_t keep = 0;                             // the overlap it leaves on each side for the chunk nodes after it
   bool uses_step() const { return spec->kind == Kind::accumulate || spec->traits.time == TimeBehaviour::stateful; }
 };
 
@@ -69,15 +69,15 @@ struct Checked {
   std::vector<CheckedNode> nodes;                    // flat: before, then chunks, then after
   Types values;                                      // every value's type: the inputs and what the nodes make
   std::vector<std::string> inputs, outputs;
-  std::int64_t halo = 0;                             // what each block handed to the executor must carry on each side
+  std::int64_t overlap = 0;                             // what each block handed to the executor must carry on each side
   std::int64_t align = 0;                            // the grid (samples) the run's span snaps to: the largest a node asks (Planned::align); 0: none
   std::vector<std::size_t> loop;                     // the indices (into `nodes`) of the chunks section, in order
-  std::size_t tail = 0;                              // loop positions [0, tail) run on the whole block; the pointwise rest on sub-blocks (after the last node that needs a halo)
+  std::size_t tail = 0;                              // loop positions [0, tail) run on the whole block; the pointwise rest on sub-blocks (after the last node that needs an overlap)
   std::optional<std::size_t> retime;                 // the loop position of the retiming node, if any: the nodes after it run on blocks of frames
   std::map<std::string, std::size_t> last_use;       // value -> the loop position of its last reader (an expression output is never released)
   bool has_state = false;                            // a stateful or accumulate node: blocks must meet in time order
 
-  /** the plan as a person reads it (`--dry-run`): each use with its parameters and what it makes, the halo, the outputs */
+  /** the plan as a person reads it (`--dry-run`): each use with its parameters and what it makes, the overlap, the outputs */
   std::string text() const;
 };
 

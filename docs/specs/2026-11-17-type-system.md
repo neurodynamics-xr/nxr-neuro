@@ -288,7 +288,7 @@ so the rule above (detect with measurements over `members(made)`) covers every e
 
 ## 6. The checker
 
-`check` (`graph.h`) keeps its order (structure, nodes, traits, kinds by section, arrows, halo, retiming, outputs) and its arrow step becomes one
+`check` (`graph.h`) keeps its order (structure, nodes, traits, kinds by section, arrows, overlap, retiming, outputs) and its arrow step becomes one
 shared function, `type_use(use, inputs, signature)`: unify, the move's rule, `refine`. A node without a signature (until its PR converts it) runs
 its old `plan`. Refusals name the definition, the section and index, the node, the output, the port, the two types in the printed form, the rule,
 and what to do. Examples, each from a real mistake (the first five are in the prototype, appendix B):

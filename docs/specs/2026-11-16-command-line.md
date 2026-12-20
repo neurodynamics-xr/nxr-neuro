@@ -142,7 +142,7 @@ Without one the command refuses and names the options. Two rules, in `ARCHITECTU
 **Library amendment.** The span is a required field the caller sets: `io::resolve_span` refuses a request with neither chunks nor a start and stop (it used to
 read chunk 0), so every front end and test states its range. The tests that relied on the default now say `chunks = "0"`, the first chunk's samples.
 The range actually used, after snapping to the method's boundaries, is in the result and in the stored provenance (the producer's `span` record: samples,
-seconds, chunks read, halo, tile level, and the seconds asked); the readable output prints it.
+seconds, chunks read, overlap, tile level, and the seconds asked); the readable output prints it.
 
 `compute null` and `compute spatialnull` need a range too (`--from/--to` or `--all`): their options structs have no default span either.
 
