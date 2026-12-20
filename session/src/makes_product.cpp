@@ -269,7 +269,7 @@ std::string product_library_row(const std::string& name) {
   if (name == kGain) return "L-E15";
   if (name == kLaplacian) return "L-E13";
   if (name == kComplex) return "L-M40";
-  if (name == kBand) return "L-E15";   // the row reduceRest realises (library.csv): a weighting of the rest factor's cells, read on the draws
+  if (name == kBand) return "L-ME04";   // a cross-spectrum summed over a cell (a band is a cell in frequency): coarser reads are sums of the stored draws
   throw std::invalid_argument(name + " is no product make");
 }
 
@@ -573,7 +573,7 @@ Made complex_make(const Object& object, const Json& a) {
   return made;
 }
 
-// ── cross_spectrum_band (L-E15, as reduceRest realises it): a bin or a band of a cross-spectrum on M x M x F (one a frequency bin, held as its draws [T x F x n]), a cross-spectrum on
+// ── cross_spectrum_band (L-ME04: a cross-spectrum summed over a cell, here a band of frequency bins): a bin or a band of a cross-spectrum on M x M x F (one a frequency bin, held as its draws [T x F x n]), a cross-spectrum on
 // M x M: C_g(x, y) = sum_f g(f)^2 C(x, y, f) = sum_t sum_f w_t g(f)^2 z_t(x, f) conj z_t(y, f). Only the band's bins are read from the draws, by region (one region a run of bins with a
 // gain), never the whole part and never a dense K x K x F; the result stays factored (its draws: T times the band's bins). The band: `bin` (gain 1 there), `gains` (g(f), one a bin) or
 // `shape` with its `parameters` (a shape of the gain library at each bin's frequency, the line's origin + f spacing)
