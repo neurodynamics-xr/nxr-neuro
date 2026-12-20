@@ -71,6 +71,7 @@ const char* kStreamlines = "volume_streamlines";
 constexpr double kGridSpacing = 3, kGridPadding = 20;
 // the direct sum takes a tetrahedron in closed form when its centroid is within this many of its longest edges of the point (its point element beyond)
 constexpr double kExactWithin = 5;
+constexpr double kGridExactWithin = 0;   // lattice spacings: the grid's near-field correction (#464) off by default; its cost and accuracy a radius in test_make_volume_lines
 const char* kSeeds = "volume_seeds";
 
 std::vector<double> numbers_of(const Json& a, const char* key, const std::string& operation, std::size_t count, const char* meaning) {
@@ -319,7 +320,9 @@ struct Magnetic {
   std::vector<double> flux;   // B through the lattice's faces, Wb
   double low[3]{}, high[3]{};  // where the grid is read
   // the field on the lattice, once: the elements' box (and `also`, mm [P x 3]: the seeds) with `padding` mm more each side
-  void use_grid(double spacing, double padding, const std::vector<double>& also) {
+  double grid_exact_within = 0;   // the grid: tetrahedra within this many spacings of a point read in closed form, their share of the grid removed (#464)
+  void use_grid(double spacing, double padding, const std::vector<double>& also, double exact_cells = 0) {
+    grid_exact_within = exact_cells;
     vcd::Triple lo{1e300, 1e300, 1e300}, hi{-1e300, -1e300, -1e300};
     const auto take = [&](const double* x, double scale) {
       for (int a = 0; a < 3; ++a) { lo[a] = std::min(lo[a], x[a] * scale); hi[a] = std::max(hi[a], x[a] * scale); }
@@ -360,7 +363,19 @@ struct Magnetic {
       }
       B.assign(points.size(), 0.0);
       const std::vector<double> read = in.empty() ? std::vector<double>{} : lcd::readAtPoints(lattice, flux, lcd::Measure::Face, in);
-      for (std::size_t k = 0; k < in_at.size(); ++k) for (int c = 0; c < 3; ++c) B[3 * in_at[k] + static_cast<std::size_t>(c)] = read[3 * k + static_cast<std::size_t>(c)];
+      std::vector<double> near_exact, near_share;
+      if (grid_exact_within > 0 && !in.empty() && !elements.size.empty()) {
+        // the near field (particle-particle particle-mesh): the tetrahedra within grid_exact_within spacings, in closed form, less what the grid made of them
+        const double reach = grid_exact_within * std::min({lattice.spacing[0], lattice.spacing[1], lattice.spacing[2]}) * 1e-3;
+        const vcd::NearLists near = vcd::nearTetrahedra(elements, in, reach);
+        near_exact = vcd::fieldOfListedTetrahedra(elements, in, near, permeability);
+        near_share = lcd::latticeShareOfElements(lattice, elements.element, elements.centre, in, near.start, near.items, permeability);
+      }
+      for (std::size_t k = 0; k < in_at.size(); ++k)
+        for (int c = 0; c < 3; ++c) {
+          const std::size_t i = 3 * k + static_cast<std::size_t>(c);
+          B[3 * in_at[k] + static_cast<std::size_t>(c)] = read[i] + (near_exact.empty() ? 0.0 : near_exact[i] - near_share[i]);
+        }
     }
     if (dipole) {   // the primary dipole: a current element Q at its position (L-M30's free-space field)
       const double scale = permeability / (4 * 3.14159265358979323846);
@@ -420,7 +435,10 @@ Json sum_parameters(const Json& a, const char* operation, const char* fallback) 
   if (p["field"] == "grid") {
     p["grid_spacing"] = number_or(a, "grid_spacing", kGridSpacing, "the lattice's spacing, mm");
     p["grid_padding"] = number_or(a, "grid_padding", kGridPadding, "mm of lattice round the current and the points (a point beyond it is summed directly)");
-    if (!(p["grid_spacing"].get<double>() > 0) || !(p["grid_padding"].get<double>() >= 0)) refuse(operation, "`grid_spacing` is above 0 and `grid_padding` at least 0");
+    p["grid_exact_within"] = number_or(a, "grid_exact_within", kGridExactWithin,
+                                       "the tetrahedra whose centroid is within this many lattice spacings of a point: their share of the grid replaced by their closed form (0: none)");
+    if (!(p["grid_spacing"].get<double>() > 0) || !(p["grid_padding"].get<double>() >= 0) || !(p["grid_exact_within"].get<double>() >= 0))
+      refuse(operation, "`grid_spacing` is above 0, `grid_padding` and `grid_exact_within` at least 0");
   } else {
     p["exact_within"] = number_or(a, "exact_within", kExactWithin, "the tetrahedra summed in closed form: those whose centroid is within this many of their longest edges of the point");
     if (!(p["exact_within"].get<double>() >= 0)) refuse(operation, "`exact_within` is at least 0 (0: every tetrahedron a point element at its centroid)");
@@ -437,7 +455,7 @@ Made biot_savart_make(const Object& object, const Json& a, const Json& ids) {
   const std::vector<double> at = positions_of(target, kBiotSavart, "points");
   Magnetic magnetic = magnetic_of(object, a, kBiotSavart, mesh, values);
   const Json sum = sum_parameters(a, kBiotSavart, "direct");   // a sensor's reading: the direct sum by default
-  if (sum["field"] == "grid") magnetic.use_grid(sum["grid_spacing"].get<double>(), sum["grid_padding"].get<double>(), at);
+  if (sum["field"] == "grid") magnetic.use_grid(sum["grid_spacing"].get<double>(), sum["grid_padding"].get<double>(), at, sum["grid_exact_within"].get<double>());
   else magnetic.exact_within = sum["exact_within"].get<double>();
   std::vector<double> B = magnetic.at(at);
   const auto n = static_cast<std::int64_t>(at.size() / 3);
@@ -542,7 +560,7 @@ Made streamlines_make(const Object& object, const Json& a, const Json& ids) {
     } else {
       Magnetic magnetic = magnetic_of(object, a, kStreamlines, mesh, values);
       // the lattice covers the elements and the seeds and, round them, what a line can reach: at most `max_length` mm of arc from its seed (the padding, no more)
-      if (p["field"] == "grid") magnetic.use_grid(p["grid_spacing"].get<double>(), std::min(p["grid_padding"].get<double>(), options.maxLength), seeds);
+      if (p["field"] == "grid") magnetic.use_grid(p["grid_spacing"].get<double>(), std::min(p["grid_padding"].get<double>(), options.maxLength), seeds, p["grid_exact_within"].get<double>());
       else magnetic.exact_within = p["exact_within"].get<double>();
       const vfl::Reader reader = [&magnetic](const std::vector<double>& points, std::vector<double>& vectors, std::vector<std::uint8_t>& defined) { vectors = magnetic.at(points, &defined); };
       lines = vfl::trace(reader, seeds, options);

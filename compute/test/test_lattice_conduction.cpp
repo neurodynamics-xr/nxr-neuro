@@ -150,5 +150,39 @@ int main() {
   }
   std::printf("  Biot-Savart of the primary current: worst error %.3f%% of the largest component\n", 100 * err / peak);
   CHECK(err / peak < 0.03);
+
+  // 5. the lattice's own share of some elements (latticeShareOfElements, the near-field correction's subtrahend) is the same linear map as deposit, convolution,
+  // d1 and read: for elements listed at every point it equals the transform's result (on an anisotropic lattice, elements and points anywhere off the nodes)
+  {
+    lc::Lattice small;
+    small.counts = {18, 16, 20};
+    small.spacing = {2, 2.5, 1.5};
+    small.origin = {-17, -19, -14};
+    std::mt19937 rng(7);
+    std::uniform_real_distribution<double> unit(-1, 1);
+    std::vector<double> moments, centres, points;
+    for (int e = 0; e < 25; ++e)
+      for (int c = 0; c < 3; ++c) {
+        moments.push_back(1e-9 * unit(rng));
+        centres.push_back(1e-3 * 9 * unit(rng));
+      }
+    for (int q = 0; q < 12; ++q)
+      for (int c = 0; c < 3; ++c) points.push_back(10 * unit(rng));
+    const auto read = lc::readAtPoints(small, lc::d1(small, lc::freeSpacePotential(small, lc::depositElements(small, moments, centres), mu0)), lc::Measure::Face, points);
+    std::vector<std::int64_t> start{0};
+    std::vector<std::int32_t> items;
+    for (int q = 0; q < 12; ++q) {
+      for (int e = 0; e < 25; ++e) items.push_back(e);
+      start.push_back(static_cast<std::int64_t>(items.size()));
+    }
+    const auto share = lc::latticeShareOfElements(small, moments, centres, points, start, items, mu0);
+    double worst = 0, largest = 0;
+    for (std::size_t k = 0; k < read.size(); ++k) {
+      worst = std::max(worst, std::abs(share[k] - read[k]));
+      largest = std::max(largest, std::abs(read[k]));
+    }
+    std::printf("  the lattice's share of listed elements against the transform: %.2e of the largest component\n", worst / largest);
+    CHECK(worst < 1e-10 * largest);
+  }
   return nxrtest::finish("test_lattice_conduction");
 }

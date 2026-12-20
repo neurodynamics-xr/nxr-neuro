@@ -170,6 +170,15 @@ CurrentElements unboundedCurrentElements(const std::vector<double>& positions, c
  *  point (0: none) is summed in closed form instead, its uniform current J = I_e / vol: mu_0 / (4 pi) J x int_T (r - x) / |r - x|^3 dV
  *  (tetrahedronInverseSquareIntegral), exact inside the conductor where the point elements' near field is far off */
 std::vector<double> fieldOfElements(const CurrentElements& elements, const std::vector<double>& points, double permeability, double exactWithin);
+/** the tetrahedra (the first elements, those with corners) whose centroid lies within `radius` (m) of each point (mm, [P x 3]), as compressed rows (point q's
+ *  at items[start[q] .. start[q + 1]], in increasing order): a uniform grid of the centroids of cell `radius`, each point searching its cell and the 26 round it */
+struct NearLists {
+  std::vector<std::int64_t> start;
+  std::vector<std::int32_t> items;
+};
+NearLists nearTetrahedra(const CurrentElements& elements, const std::vector<double>& points, double radius);
+/** the magnetic field (T, [P x 3]) at points (mm) of the tetrahedra listed for each point (`near`), each in closed form (as fieldOfElements's near ones) */
+std::vector<double> fieldOfListedTetrahedra(const CurrentElements& elements, const std::vector<double>& points, const NearLists& near, double permeability);
 /** the magnetic field (T, [P x 3]) at points (mm, [P x 3]) of a current density constant in each tetrahedron (A/m^2, [m x 3]), `permeability` mu_0 (T.m/A); the
  *  tetrahedra within `exactWithin` of their longest edges of a point in closed form (fieldOfElements) */
 std::vector<double> cellCurrentField(const std::vector<double>& positions, const std::vector<std::int32_t>& tetrahedra, const std::vector<double>& current,

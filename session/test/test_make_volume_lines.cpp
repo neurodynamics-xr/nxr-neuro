@@ -322,6 +322,27 @@ int main() {
     std::sort(off.begin(), off.end());
     std::printf("  B of the volume current inside the conductor (direct, point elements only): %.1f%% (median)\n", 100 * off[off.size() / 2]);
     CHECK(medians[0] < 0.02 && medians[0] < medians[3] && medians[0] < 0.5 * off[off.size() / 2]);   // measured: 0.3%, against 4.5% (grid, 3 mm) and 28% (points)
+    // the grid's near field (#464): the tetrahedra within `grid_exact_within` spacings of a point in closed form, their share of the grid removed
+    // (particle-particle particle-mesh); 0 is the grid alone
+    double grid_alone_tail = 0, corrected_tail = 0, corrected_median = 0;
+    for (const double cells : {0.0, 2.0, 4.0, 6.0}) {
+      const auto begun = std::chrono::steady_clock::now();
+      const std::vector<double> B = inside_at(Json{{"field", "grid"}, {"grid_spacing", 3.0}, {"grid_exact_within", cells}});
+      const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - begun).count();
+      std::vector<double> relative;
+      for (std::size_t q = 0; q < inside.size() / 3; ++q) {
+        const double want_scale = -mu0 * kMoment / (4 * 3.14159265358979323846 * std::pow(kRadius * 1e-3, 3)) * 1e-3;
+        const double want[3] = {-inside[3 * q + 1] * want_scale, inside[3 * q] * want_scale, 0};
+        relative.push_back(std::sqrt(std::pow(B[3 * q] - want[0], 2) + std::pow(B[3 * q + 1] - want[1], 2) + std::pow(B[3 * q + 2] - want[2], 2)) / std::hypot(want[0], want[1]));
+      }
+      std::sort(relative.begin(), relative.end());
+      const double median = relative[relative.size() / 2], tail = relative[relative.size() * 95 / 100];
+      std::printf("  B inside the conductor, grid 3 mm, grid_exact_within %.0f: %.1f%% (median), %.1f%% (95th percentile); %.1f ms for %zu points\n", cells, 100 * median,
+                  100 * tail, 1e3 * seconds, inside.size() / 3);
+      if (cells == 0) grid_alone_tail = tail;
+      if (cells == 6) { corrected_tail = tail; corrected_median = median; }
+    }
+    CHECK(corrected_median < 0.02 && corrected_tail < 0.1 * grid_alone_tail);   // measured: 6 spacings 1.0% / 3.1% against 4.5% / 106% alone
   }
 
   // ── the magnetic lines summed directly and on the grid: the same closed circles, the grid's far cheaper; the lines' smoothness (the turn between consecutive

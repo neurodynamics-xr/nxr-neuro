@@ -97,6 +97,14 @@ enum class Measure { Point, Edge, DualFace, Face };
  *  own staggered sub-lattice over the cell's measure in m (an edge's length; a dual face's area; a face's area). Points outside are read at the border */
 std::vector<double> readAtPoints(const Lattice& g, const std::vector<double>& values, Measure measure, const std::vector<double>& atPoints);
 
+/** THE LATTICE'S OWN SHARE of some elements' field at points: what readAtPoints(Face) of d1(freeSpacePotential(depositElements(...), scale)) gives at point q for
+ *  the elements listed for it alone (items[start[q] .. start[q + 1]]), by the four steps' stencils summed directly (no transform: the same linear map, exact to
+ *  rounding). The near-field correction of particle-particle particle-mesh methods subtracts it and adds the listed elements' exact field. `moments` (A.m,
+ *  [E x 3]) and `centres` (m, [E x 3]) as depositElements; `atPoints` (mm, [P x 3]) inside the lattice; out [P x 3] (T with scale mu_0). Threaded over the
+ *  points; O(listed elements) a point, the kernel read from a table of the offsets the lists reach */
+std::vector<double> latticeShareOfElements(const Lattice& g, const std::vector<double>& moments, const std::vector<double>& centres, const std::vector<double>& atPoints,
+                                           const std::vector<std::int64_t>& start, const std::vector<std::int32_t>& items, double scale);
+
 struct Streamlines {
   std::vector<double> positions;        // [N x 3] mm, every line's points in turn
   std::vector<std::int32_t> line;       // [N] the line each point belongs to (the seed's index; a seed's two halves are one line, joined at the seed)

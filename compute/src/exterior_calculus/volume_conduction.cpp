@@ -681,6 +681,98 @@ std::vector<double> fieldOfElements(const CurrentElements& elements, const std::
   return B;
 }
 
+NearLists nearTetrahedra(const CurrentElements& elements, const std::vector<double>& points, double radius) {
+  if (!(radius > 0) || points.size() % 3 != 0) throw std::invalid_argument("nearTetrahedra: a radius above 0 and points [P x 3]");
+  const std::size_t T = elements.size.size(), P = points.size() / 3;
+  NearLists near;
+  near.start.assign(P + 1, 0);
+  if (T == 0 || P == 0) return near;
+  // the centroids bucketed on a grid of cell `radius`
+  double low[3] = {1e300, 1e300, 1e300}, high[3] = {-1e300, -1e300, -1e300};
+  for (std::size_t e = 0; e < T; ++e)
+    for (int a = 0; a < 3; ++a) { low[a] = std::min(low[a], elements.centre[3 * e + a]); high[a] = std::max(high[a], elements.centre[3 * e + a]); }
+  std::int64_t counts[3];
+  for (int a = 0; a < 3; ++a) counts[a] = static_cast<std::int64_t>(std::floor((high[a] - low[a]) / radius)) + 1;
+  const auto cell_of = [&](const double* x, std::int64_t* c) {
+    for (int a = 0; a < 3; ++a) c[a] = static_cast<std::int64_t>(std::floor((x[a] - low[a]) / radius));
+  };
+  const auto index = [&](const std::int64_t* c) { return (c[0] * counts[1] + c[1]) * counts[2] + c[2]; };
+  std::vector<std::int64_t> bucket_start(static_cast<std::size_t>(counts[0] * counts[1] * counts[2]) + 1, 0);
+  std::vector<std::int64_t> cell_of_element(T);
+  for (std::size_t e = 0; e < T; ++e) {
+    std::int64_t c[3];
+    cell_of(&elements.centre[3 * e], c);
+    for (int a = 0; a < 3; ++a) c[a] = std::clamp<std::int64_t>(c[a], 0, counts[a] - 1);
+    cell_of_element[e] = index(c);
+    ++bucket_start[static_cast<std::size_t>(cell_of_element[e]) + 1];
+  }
+  for (std::size_t b = 1; b < bucket_start.size(); ++b) bucket_start[b] += bucket_start[b - 1];
+  std::vector<std::int32_t> bucket(T);
+  {
+    std::vector<std::int64_t> fill(bucket_start.begin(), bucket_start.end() - 1);
+    for (std::size_t e = 0; e < T; ++e) bucket[static_cast<std::size_t>(fill[static_cast<std::size_t>(cell_of_element[e])]++)] = static_cast<std::int32_t>(e);
+  }
+  std::vector<std::vector<std::int32_t>> lists(P);
+  const double r2 = radius * radius;
+  core::forRanges(static_cast<std::int64_t>(P), core::processThreads(), [&](std::int64_t begin, std::int64_t end) {
+    for (std::int64_t q = begin; q < end; ++q) {
+      const double x[3] = {points[3 * static_cast<std::size_t>(q)] * 1e-3, points[3 * static_cast<std::size_t>(q) + 1] * 1e-3, points[3 * static_cast<std::size_t>(q) + 2] * 1e-3};
+      std::int64_t c[3];
+      cell_of(x, c);
+      auto& list = lists[static_cast<std::size_t>(q)];
+      for (std::int64_t i = c[0] - 1; i <= c[0] + 1; ++i)
+        for (std::int64_t j = c[1] - 1; j <= c[1] + 1; ++j)
+          for (std::int64_t k = c[2] - 1; k <= c[2] + 1; ++k) {
+            if (i < 0 || j < 0 || k < 0 || i >= counts[0] || j >= counts[1] || k >= counts[2]) continue;
+            const std::int64_t at[3] = {i, j, k};
+            const std::int64_t b = index(at);
+            for (std::int64_t n = bucket_start[static_cast<std::size_t>(b)]; n < bucket_start[static_cast<std::size_t>(b) + 1]; ++n) {
+              const std::size_t e = static_cast<std::size_t>(bucket[static_cast<std::size_t>(n)]);
+              const double d0 = x[0] - elements.centre[3 * e], d1 = x[1] - elements.centre[3 * e + 1], d2 = x[2] - elements.centre[3 * e + 2];
+              if (d0 * d0 + d1 * d1 + d2 * d2 < r2) list.push_back(static_cast<std::int32_t>(e));
+            }
+          }
+      std::sort(list.begin(), list.end());
+    }
+  });
+  for (std::size_t q = 0; q < P; ++q) near.start[q + 1] = near.start[q] + static_cast<std::int64_t>(lists[q].size());
+  near.items.reserve(static_cast<std::size_t>(near.start[P]));
+  for (const auto& list : lists) near.items.insert(near.items.end(), list.begin(), list.end());
+  return near;
+}
+
+std::vector<double> fieldOfListedTetrahedra(const CurrentElements& elements, const std::vector<double>& points, const NearLists& near, double permeability) {
+  const std::size_t P = points.size() / 3;
+  if (near.start.size() != P + 1) throw std::invalid_argument("fieldOfListedTetrahedra: one list a point");
+  if (elements.corners.size() != 12 * elements.size.size()) throw std::invalid_argument("fieldOfListedTetrahedra: corners [T x 12] of the tetrahedra");
+  for (const std::int32_t e : near.items)
+    if (e < 0 || static_cast<std::size_t>(e) >= elements.size.size()) throw std::invalid_argument("fieldOfListedTetrahedra: a listed element is not a tetrahedron");
+  std::vector<double> B(3 * P, 0.0);
+  const double scale = permeability / (4 * kPi);
+  core::forRanges(static_cast<std::int64_t>(P), core::processThreads(), [&](std::int64_t begin, std::int64_t end) {
+    for (std::int64_t q = begin; q < end; ++q) {
+      const Triple r{points[3 * static_cast<std::size_t>(q)] * 1e-3, points[3 * static_cast<std::size_t>(q) + 1] * 1e-3, points[3 * static_cast<std::size_t>(q) + 2] * 1e-3};
+      double b0 = 0, b1 = 0, b2 = 0;
+      for (std::int64_t k = near.start[static_cast<std::size_t>(q)]; k < near.start[static_cast<std::size_t>(q) + 1]; ++k) {
+        const std::size_t e = static_cast<std::size_t>(near.items[static_cast<std::size_t>(k)]);
+        const double* c = &elements.corners[12 * e];
+        const double* I = &elements.element[3 * e];
+        const Eigen::Vector3d a(c[0], c[1], c[2]), b(c[3], c[4], c[5]), cc(c[6], c[7], c[8]), dd(c[9], c[10], c[11]);
+        const double volume = std::abs((b - a).dot((cc - a).cross(dd - a))) / 6;
+        const Triple V = tetrahedronInverseSquareIntegral(c, r);
+        const double s0 = -I[0] / volume, s1 = -I[1] / volume, s2 = -I[2] / volume;
+        b0 += s1 * V[2] - s2 * V[1];
+        b1 += s2 * V[0] - s0 * V[2];
+        b2 += s0 * V[1] - s1 * V[0];
+      }
+      B[3 * static_cast<std::size_t>(q)] = scale * b0;
+      B[3 * static_cast<std::size_t>(q) + 1] = scale * b1;
+      B[3 * static_cast<std::size_t>(q) + 2] = scale * b2;
+    }
+  });
+  return B;
+}
+
 std::vector<double> cellCurrentField(const std::vector<double>& positions, const std::vector<std::int32_t>& tetrahedra, const std::vector<double>& current,
                                      const std::vector<double>& points, double permeability, double exactWithin) {
   if (current.size() != 3 * (tetrahedra.size() / 4)) throw std::invalid_argument("cellCurrentField: a current [m x 3], one a tetrahedron");

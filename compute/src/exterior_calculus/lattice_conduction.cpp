@@ -501,6 +501,114 @@ std::vector<double> readAtPoints(const Lattice& g, const std::vector<double>& va
   return out;
 }
 
+std::vector<double> latticeShareOfElements(const Lattice& g, const std::vector<double>& moments, const std::vector<double>& centres, const std::vector<double>& at,
+                                           const std::vector<std::int64_t>& start, const std::vector<std::int32_t>& items, double scale) {
+  check(g, "latticeShareOfElements");
+  if (moments.size() != centres.size() || moments.size() % 3 != 0) throw std::invalid_argument("latticeShareOfElements: moments and centres, [E x 3] each");
+  if (at.size() % 3 != 0 || start.size() != at.size() / 3 + 1 || start.front() != 0 || start.back() != static_cast<std::int64_t>(items.size()))
+    throw std::invalid_argument("latticeShareOfElements: points [P x 3] and their lists (start [P + 1], items)");
+  const std::size_t P = at.size() / 3, E = moments.size() / 3;
+  for (const std::int32_t e : items)
+    if (e < 0 || static_cast<std::size_t>(e) >= E) throw std::invalid_argument("latticeShareOfElements: a listed element out of range");
+  const double hm[3] = {g.spacing[0] * kMetre, g.spacing[1] * kMetre, g.spacing[2] * kMetre};
+  const double cell = std::cbrt(hm[0] * hm[1] * hm[2]);
+  // the kernel of freeSpacePotential at the integer offsets the lists reach (the read's and the deposit's stencils add at most 2 cells, the face's far edge 1)
+  std::int64_t reach = 0;
+  for (std::size_t q = 0; q < P; ++q)
+    for (std::int64_t k = start[q]; k < start[q + 1]; ++k)
+      for (int x = 0; x < 3; ++x)
+        reach = std::max<std::int64_t>(reach, static_cast<std::int64_t>(std::ceil(std::abs(at[3 * q + x] - centres[3 * static_cast<std::size_t>(items[static_cast<std::size_t>(k)]) + x] / kMetre) / g.spacing[x])));
+  const std::int64_t L = reach + 4, side = 2 * L + 1;
+  std::vector<double> kernel(static_cast<std::size_t>(side * side * side));
+  for (std::int64_t i = -L; i <= L; ++i)
+    for (std::int64_t j = -L; j <= L; ++j)
+      for (std::int64_t l = -L; l <= L; ++l) {
+        const double d = std::sqrt(std::pow(i * hm[0], 2) + std::pow(j * hm[1], 2) + std::pow(l * hm[2], 2));
+        kernel[static_cast<std::size_t>(((i + L) * side + (j + L)) * side + (l + L))] = d > 0 ? 1 / (4 * kPi * d) : kCubeMeanInverseDistance / (4 * kPi * cell);
+      }
+  const auto K = [&](std::int64_t i, std::int64_t j, std::int64_t l) { return kernel[static_cast<std::size_t>(((i + L) * side + (j + L)) * side + (l + L))]; };
+  std::vector<double> out(3 * P, 0.0);
+  core::forRanges(static_cast<std::int64_t>(P), core::processThreads(), [&](std::int64_t begin, std::int64_t end) {
+    for (std::int64_t q = begin; q < end; ++q) {
+      const double* x = &at[3 * static_cast<std::size_t>(q)];
+      // the read: each component's eight faces and weights (trilinear on its staggered sub-lattice, clamped as readAtPoints does)
+      std::int64_t face[3][8][3];
+      double weight[3][8];
+      for (int c = 0; c < 3; ++c) {
+        const Block b = faceBlock(g, c);
+        const auto s = spanning(c);
+        std::int64_t base[3];
+        double t[3];
+        for (int y = 0; y < 3; ++y) {
+          const double shift = (y == s[0] || y == s[1]) ? g.spacing[y] / 2 : 0;
+          const double f = (x[y] - g.origin[y] - shift) / g.spacing[y];
+          const std::int64_t last = b.dims[y] - 1;
+          if (last == 0) { base[y] = 0; t[y] = 0; continue; }
+          const double clamped = std::clamp(f, 0.0, static_cast<double>(last));
+          base[y] = std::min<std::int64_t>(static_cast<std::int64_t>(std::floor(clamped)), last - 1);
+          t[y] = clamped - static_cast<double>(base[y]);
+        }
+        for (int corner = 0; corner < 8; ++corner) {
+          double w = 1;
+          for (int y = 0; y < 3; ++y) {
+            const int up = (corner >> y) & 1;
+            face[c][corner][y] = base[y] + (b.dims[y] > 1 ? up : 0);
+            w *= up ? t[y] : 1 - t[y];
+          }
+          weight[c][corner] = w;
+        }
+      }
+      double B[3] = {0, 0, 0};
+      for (std::int64_t k = start[static_cast<std::size_t>(q)]; k < start[static_cast<std::size_t>(q) + 1]; ++k) {
+        const std::size_t e = static_cast<std::size_t>(items[static_cast<std::size_t>(k)]);
+        for (int a = 0; a < 3; ++a) {
+          const double m = moments[3 * e + static_cast<std::size_t>(a)];
+          if (m == 0) continue;
+          // the deposit (depositOne): the edges of axis a round the element, trilinear among their midpoints
+          std::int64_t base[3];
+          double t[3];
+          for (int y = 0; y < 3; ++y) {
+            const double f = (centres[3 * e + static_cast<std::size_t>(y)] / kMetre - g.origin[y] - (y == a ? g.spacing[a] / 2 : 0)) / g.spacing[y];
+            base[y] = static_cast<std::int64_t>(std::floor(f));
+            t[y] = f - static_cast<double>(base[y]);
+          }
+          // the potential on edge p of axis a: scale h_a^2 (m / h_a) sum_q u_q K(p - q); d1 takes it into the faces normal to the two other axes
+          const double potential = scale * hm[a] * m;
+          for (int c = 0; c < 3; ++c) {
+            if (c == a) continue;
+            const auto s = spanning(c);
+            const int other = s[0] == a ? s[1] : s[0];
+            const double sign = s[0] == a ? 1 : -1;   // the face's circulation: + A_s0(p) - A_s0(p + e_s1), - A_s1(p) + A_s1(p + e_s0)
+            double sum = 0;
+            for (int f = 0; f < 8; ++f) {
+              if (weight[c][f] == 0) continue;
+              double inner = 0;
+              for (int corner = 0; corner < 8; ++corner) {
+                double u = 1;
+                std::int64_t d[3];
+                for (int y = 0; y < 3; ++y) {
+                  const int up = (corner >> y) & 1;
+                  u *= up ? t[y] : 1 - t[y];
+                  d[y] = face[c][f][y] - base[y] - up;
+                }
+                double far = 0;
+                d[other] += 1;
+                far = K(d[0], d[1], d[2]);
+                d[other] -= 1;
+                inner += u * (K(d[0], d[1], d[2]) - far);
+              }
+              sum += weight[c][f] * inner;
+            }
+            B[c] += sign * potential * sum / (hm[s[0]] * hm[s[1]]);
+          }
+        }
+      }
+      for (int c = 0; c < 3; ++c) out[3 * static_cast<std::size_t>(q) + static_cast<std::size_t>(c)] = B[c];
+    }
+  });
+  return out;
+}
+
 Streamlines streamlines(const Lattice& g, const std::vector<double>& values, Measure m, const std::vector<double>& seeds, double step, int maxSteps,
                         double stopFraction) {
   check(g, "streamlines");
