@@ -172,6 +172,8 @@ export class Axes extends GraphicsObject implements AxesLike {
   /** Colorbar illustration visibility. When on, the Axes reserves extra right
    *  margin (`COLORBAR_RESERVE`) and the colorbar renders in that band. */
   colorbar = false
+  /** A label the colorbar carries above its bar: the field's unit (`'T'`, `'A/m²'`). Empty: none. */
+  colorbarLabel = ''
   /** Optional PLAYHEAD cursor for a 2D axes: a provider returning the data-x to mark
    *  with a vertical line (or null to hide). Evaluated by the overlay every frame, so a
    *  host can bind it to the clock — `axes.cursorX = () => clock.position` — and the

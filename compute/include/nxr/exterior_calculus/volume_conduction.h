@@ -52,6 +52,7 @@ class Locator {
     std::int64_t tetrahedron = -1;      // -1 when no usable tetrahedron is near
     std::array<double, 4> barycentric{};
     double least = 0;                   // the least barycentric coordinate before clamping (below 0: the point lies outside, read at the nearest)
+    double distance = 0;                // mm, 0 inside: how far outside the tetrahedron the point lies, along the normal of its nearest face plane (a lower bound of the distance)
   };
   /** the tetrahedron of greatest least barycentric coordinate among the usable ones near the point (`usable` [m] 1 or 0; empty: all), its coordinates clamped
    *  to [0, 1] and renormalised */
@@ -142,9 +143,19 @@ std::vector<double> cellCurrents(const std::vector<double>& positions, const std
                                  const std::vector<double>& potential, const std::vector<double>& addedGradientIntegrals = {});
 
 /** a 0-form's values read at points (mm, [P x 3]): linear in the tetrahedron holding each point (Locator::locate; tetrahedra with a NaN value at a vertex are
- *  not used), NaN where none is near */
-std::vector<double> readAtPoints(const Locator& locator, const std::vector<std::int32_t>& tetrahedra, const std::vector<double>& values, const std::vector<double>& points);
+ *  not used). OUTSIDE THE MESH THE VALUE IS NaN: a point farther than `outsideDistance` (mm; 0: any point outside) from every usable tetrahedron is NaN, one within it is
+ *  read at the nearest point of the nearest tetrahedron (a sensor on a faceted scalp). `inside` (optional, [P]) is set to 1 where a value was read, 0 where NaN. */
+std::vector<double> readAtPoints(const Locator& locator, const std::vector<std::int32_t>& tetrahedra, const std::vector<double>& values, const std::vector<double>& points,
+                                 double outsideDistance = 0, std::vector<std::uint8_t>* inside = nullptr);
 
+/** a current's elements, made once for many reads: each tetrahedron's current element vol J (A.m, [E x 3]) and centroid (m, [E x 3]), the ones with current only */
+struct CurrentElements {
+  std::vector<double> element, centre;
+};
+CurrentElements currentElements(const std::vector<double>& positions, const std::vector<std::int32_t>& tetrahedra, const std::vector<double>& current);
+/** the magnetic field (T, [P x 3]) at points (mm) of current elements: mu_0 / (4 pi) sum_e I_e x (r - c_e) / |r - c_e|^3, over blocks of elements read once for every
+ *  point, threaded, the same result on any number of threads; O(E P) */
+std::vector<double> fieldOfElements(const CurrentElements& elements, const std::vector<double>& points, double permeability);
 /** the magnetic field (T, [P x 3]) at points (mm, [P x 3]) of a current density constant in each tetrahedron (A/m^2, [m x 3]), `permeability` mu_0 (T.m/A) */
 std::vector<double> cellCurrentField(const std::vector<double>& positions, const std::vector<std::int32_t>& tetrahedra, const std::vector<double>& current,
                                      const std::vector<double>& points, double permeability);

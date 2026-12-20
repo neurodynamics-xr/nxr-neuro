@@ -9,7 +9,7 @@ import { gridPlacement, type GridPlacement } from './placement/gridPlacement'
 import { resolveField, type FieldSource, type ResolvedField , type Timepoint } from './field/source'
 import type { Limits, Bounds } from './limits'
 import { colormapRowOrNull, createColormapSampler } from './colormap-node'
-import { sampleVolume, type VolumeSeams } from './volumeSample'
+import { sampleVolume, withVoidValue, type VolumeSeams } from './volumeSample'
 export type { VolumeSeams, VolumeGrid } from './volumeSample'
 
 /**
@@ -65,6 +65,10 @@ export interface VolumeOptions {
   seams?: VolumeSeams
   /** `slices` style: the three planes' places, [x, y, z] in the placement's coordinates (default the box's centre) — a live uniform (`setSlices`). */
   slices?: readonly [number, number, number]
+  /** What a voxel that is not a number (NaN: a field read outside the conductor) reads as, in a `Float32Array` given as the values. Default: the range's floor (`clim[0]`), so
+   *  such a voxel is below every threshold of a shell above the floor and never drawn in `mip`: a shell then closes on the edge of the defined region instead of
+   *  being cut ragged by cells the GPU cannot compare. A GPU buffer is read as it is: make it finite where it is written. */
+  voidValue?: number
 }
 
 /**
@@ -171,7 +175,7 @@ export class Volume extends Drawable {
     this.slices = (uniform as any)(new Vector3(...(opts.slices ?? centre)))
     this.placement = placement
     this._clim = opts.clim ?? [0, 1]
-    this._field = this.own(resolveField(values, 'float'))
+    this._field = this.own(resolveField(values instanceof Float32Array ? withVoidValue(values, opts.voidValue ?? this._clim[0]) : values, 'float'))
     this._W = W; this._H = H; this._D = D
     this._tp = typeof opts.timepoint === 'number'
       ? (uniform as any)(opts.timepoint)          // static: a fixed volume, off the clock (as every drawable takes it)

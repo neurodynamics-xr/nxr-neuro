@@ -223,7 +223,9 @@ int main() {
   // a read is linear inside a tetrahedron: x + 2 y - z at a point
   std::vector<double> linear(V);
   for (std::size_t v = 0; v < V; ++v) linear[v] = mesh.positions[3 * v] + 2 * mesh.positions[3 * v + 1] - mesh.positions[3 * v + 2];
-  const std::vector<double> read = cd::readAtPoints(locator, mesh.tetrahedra, linear, {3.3, 1.25, -7.7, 0, 0, 14.0});
+  const std::vector<double> read = cd::readAtPoints(locator, mesh.tetrahedra, linear, {3.3, 1.25, -7.7, 0, 0, 14.0}, 1.0);   // the second point lies on the faceted surface: within 1 mm of the mesh it is read at the nearest point
   CHECK(std::abs(read[0] - (3.3 + 2.5 + 7.7)) < 1e-9 && std::abs(read[1] - (-14.0)) < 0.05);
+  const std::vector<double> outside = cd::readAtPoints(locator, mesh.tetrahedra, linear, {3.3, 1.25, -7.7, 0, 0, 25.0});   // beyond the mesh: NaN by default
+  CHECK(!std::isnan(outside[0]) && std::isnan(outside[1]));
   return nxrtest::finish("test_lattice_tetrahedra");
 }

@@ -225,6 +225,16 @@ export type TracesSource =
     }
 
 /**
+ * The strides of a frame in the buffer: from one sample to the next, from one buffer row (channel) to the next, and from one frame to the next. They belong to the BUFFER's
+ * channel count, never to the number of channels drawn: a row map that draws a subset of the rows leaves them where they are. `bufferChannels` is the buffer's.
+ */
+export function frameStrides(order: 'channel-major' | 'sample-major' | undefined, bufferChannels: number, samples: number): { sample: number; row: number; frame: number } {
+  return order === 'sample-major'
+    ? { sample: bufferChannels, row: 1, frame: bufferChannels * samples }
+    : { sample: 1, row: samples, frame: bufferChannels * samples }
+}
+
+/**
  * Build a `rowMap` / `colorIndex` buffer from plain numbers.
  *
  * Exported so a host can select rows without importing `three` — a host composing this engine has no business reaching into TSL to make a buffer of
@@ -333,6 +343,8 @@ export class Traces extends Drawable {
   private _field: ResolvedField
   private readonly _opts: TracesOptions
   private _channels: number
+  /** The buffer's own channel count: the stride between samples (sample-major) and between frames, whatever subset `setRowMap` draws. */
+  private readonly _bufferChannels: number
   /** Slots per channel in the GEOMETRY: `samples` normally, `2·buckets` in
    *  envelope mode. Mutable because `setSource` swaps between the two. */
   private _samples: number
@@ -408,7 +420,7 @@ export class Traces extends Drawable {
     this._material = material; this._mesh = mesh
     this._field = this.own(resolveField(values, 'float')); this._opts = opts
     const dims = opts.dims ?? 2
-    this._channels = channels; this._samples = nSlots
+    this._channels = channels; this._bufferChannels = channels; this._samples = nSlots
     /* `samples` values span `samples − 1` gaps as vertices, `samples` cells as edges. */
     if (opts.placement && opts.xExtent) throw new Error('Traces: a placement places the samples; an xExtent as well is a second axis')
     if (opts.placement && opts.placement.count !== samples) throw new Error(`Traces: the line has ${opts.placement.count} samples, the series ${samples}`)
@@ -460,7 +472,7 @@ export class Traces extends Drawable {
    */
   private _decode(idx: any, xslot: any = idx): { chan: any; flat: any; x: any } {
     const opts = this._opts
-    const chans = this._channels, samps = this._samples
+    const chans = this._bufferChannels, samps = this._samples   // the BUFFER's channels: a row map draws fewer, and the strides stay the buffer's
     const { scroll, _tp: tp } = this
 
     // 3D outranks envelope, as it always has: a 3D curve ignores gain / spacing /
@@ -516,8 +528,9 @@ export class Traces extends Drawable {
     // `samples − 1` gaps as vertices, `samples` cells as edges.
     const gaps = this._cell === '1' ? Math.max(1, samps) : Math.max(1, samps - 1)
     const x = float(x0).add(xLocal.div(gaps).mul(x1 - x0))
-    const inFrame = opts.order === 'sample-major' ? samp.mul(chans).add(row) : row.mul(samps).add(samp)
-    return { chan, flat: int(tp).mul(chans * samps).add(int(inFrame)), x }
+    const stride = frameStrides(opts.order, chans, samps)
+    const inFrame = samp.mul(stride.sample).add(row.mul(stride.row))
+    return { chan, flat: int(tp).mul(stride.frame).add(int(inFrame)), x }
   }
 
   /**

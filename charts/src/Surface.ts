@@ -1127,6 +1127,13 @@ export class Surface extends Drawable {
    *  or the clock drives itself). */
   setTimepoint(k: number): void { if (this._tp && 'value' in this._tp) { this._tp.value = k; touch() } }
 
+  /** The range the axes' colorbar states while this surface is coloured by the colormap through its scalar: not while it is faded out, paints plain anatomy, is categorical, is
+   *  domain-coloured (hue and lightness, no ramp) or carries the host's own colours. Live: it follows `setClim`. */
+  override colorKey(): Limits | null {
+    if (!this.visible || this.opacity.value <= 0 || !this.paintsScalar || !this._scalar || this._categorical || this._placement || this._colors) return null
+    return this.clim()
+  }
+
   legendEntry(): LegendEntry | null {
     if (!this.legend || !this.visible || this.opacity.value <= 0) return null
     /* Not painting the scalar ⇒ nothing to key. The colorbar belongs to whichever

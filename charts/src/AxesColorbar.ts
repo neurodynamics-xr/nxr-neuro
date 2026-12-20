@@ -13,6 +13,7 @@ export class AxesColorbar {
   private root: HTMLDivElement
   private bar: HTMLDivElement
   private axisEl: HTMLDivElement
+  private labelEl: HTMLDivElement
   private _lastCmap = ''
   private _lastClim = ''
 
@@ -31,6 +32,10 @@ export class AxesColorbar {
     // 34 px was off the 2 px ladder; the nearest rung that still fits an
     // exponent-formatted tick is 36.
     this.axisEl.style.cssText = 'position:relative;width:36px;'
+    // the label stands just above the bar (outside the box that aligns with the data box)
+    this.labelEl = document.createElement('div')
+    this.labelEl.style.cssText = 'position:absolute;left:0;bottom:calc(100% + 4px);white-space:nowrap;'
+    this.root.appendChild(this.labelEl)
     this.root.appendChild(this.bar)
     this.root.appendChild(this.axisEl)
     container.appendChild(this.root)
@@ -49,6 +54,7 @@ export class AxesColorbar {
     this.root.style.left =
       `calc(${vp.left + box.left + box.w + rulerPx}px + var(--nxr-chart-legend-inset, 8px))`
     this.root.style.top = `${vp.top + box.top}px`
+    if (this.labelEl.textContent !== axes.colorbarLabel) this.labelEl.textContent = axes.colorbarLabel
     this.bar.style.height = `${box.h}px`
     this.axisEl.style.height = `${box.h}px`
 

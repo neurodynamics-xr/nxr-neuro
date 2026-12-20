@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, it, expect } from 'vitest'
-import { segmentOf, axisTaps, sampleVolume } from './volumeSample'
+import { segmentOf, axisTaps, sampleVolume, withVoidValue } from './volumeSample'
 
 describe('volumeSample — the read rule the raymarch implements', () => {
   it('a seam splits an axis into segments', () => {
@@ -28,5 +28,18 @@ describe('volumeSample — the read rule the raymarch implements', () => {
     expect(sampleVolume(plain, 4 / 8 - 0.01, 0.5, 0.5, true)).toBeGreaterThan(0)
     expect(sampleVolume(split, 4 / 8 - 0.01, 0.5, 0.5, true)).toBe(0)
     expect(sampleVolume(split, 4 / 8 + 0.01, 0.5, 0.5, true)).toBe(10)
+  })
+})
+
+describe('withVoidValue — a voxel that is not a number', () => {
+  it('replaces NaN and infinities, on a copy', () => {
+    const given = Float32Array.from([1, NaN, 3, Infinity, -Infinity])
+    const read = withVoidValue(given, -5)
+    expect(Array.from(read)).toEqual([1, -5, 3, -5, -5])
+    expect(Number.isNaN(given[1])).toBe(true)
+  })
+  it('gives the array itself when every voxel is a number', () => {
+    const given = Float32Array.from([1, 2, 3])
+    expect(withVoidValue(given, 0)).toBe(given)
   })
 })

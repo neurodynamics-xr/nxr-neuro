@@ -246,7 +246,7 @@ std::vector<Result> run_tetrahedra(const Head& h, double spacing, double snap, b
     const double solve_seconds = since(t1);
     const Json m = solve.arguments["made"];
     const auto t2 = Clock::now();
-    const Operation read = must(s, "volume_read_points", {{"field", m["potential"]}, {"points", e_points}});
+    const Operation read = must(s, "volume_read_points", {{"field", m["potential"]}, {"points", e_points}, {"outside_distance", 1.0}});   // electrodes on a faceted scalp: read at the nearest point
     Json bs = {{"current", m["volume_current"]}, {"points", c_points}, {"permeability", 1.2566370614359173e-6},
                {"dipole_position", {dipole(0), dipole(1), dipole(2)}}, {"dipole_moment", {kMoment(0), kMoment(1), kMoment(2)}}};
     if (m.contains("correction_current")) {   // the subtraction: the correction's currents and the unbounded dipole's through the interfaces

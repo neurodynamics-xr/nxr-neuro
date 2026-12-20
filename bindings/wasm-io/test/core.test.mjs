@@ -412,3 +412,34 @@ test('interpolate_sensors: one operator from the sensors to a surface (the spher
   s.put_made(elsewhere);
   assert.match(s.interpolate_sensors(elsewhere, ball).result, /different coordinate systems/);
 });
+
+test('the lines of a field on a tetrahedral mesh: the magnetic field of a centred dipole closes round its axis; outside the mesh a read is NaN', { skip }, async () => {
+  const { nxr } = await load();
+  const s = new nxr.Session();
+  const sphere = s.parametric({ icosahedral: { subdivisions: 4 } }, ['30*x', '30*y', '30*z'], null, 'ball');
+  const spacing = 3, n = 25, origin = -36.37;   // a lattice a little wider than the ball, its points off the ball's centre
+  const lattice = nxr.Manifold.volume([n, n, n], { voxel_to_mm: [spacing, 0, 0, origin, 0, spacing, 0, origin, 0, 0, spacing, origin, 0, 0, 0, 1], name: 'lattice' });
+  s.put_made(lattice);
+  const cut = s.run('lattice_tetrahedra', { volume: lattice.id, surfaces: [sphere.arguments.made.surface], snap: 0.2, outside: 'drop' }).arguments.made;
+  assert.ok(cut.mesh);
+  const sigma = s.run('expand_labelling', { labelling: cut.tissue, values: [0.33], unit: 'S/m' }).arguments.made;
+  const moment = 10e-9;
+  const solved = s.run('volume_conduction', { manifold: cut.mesh, conductivity: sigma.values, dipole_position: [0, 0, 0], dipole_moment: [0, 0, moment], tolerance: 1e-9, max_iterations: 5000 });
+  assert.equal(solved.result, 'applied');
+  const made = solved.arguments.made;
+  const seeds = s.run('volume_seeds', { kind: 'moment_circles', dipole_position: [0, 0, 0], dipole_moment: [0, 0, moment], radii: [8, 15], heights: [3] });
+  assert.equal(seeds.result, 'applied');
+  const lines = s.run('volume_streamlines', { kind: 'magnetic', current: made.volume_current, seeds: seeds.arguments.made.seeds, step: 1.5, max_length: 150, permeability: 1.2566370614359173e-6,
+                                              dipole_position: [0, 0, 0], dipole_moment: [0, 0, moment] });
+  assert.equal(lines.result, 'applied');
+  const values = (id) => { const a = s.object(id).array('values'); return Array.from(a.data ?? a); };
+  const closed = values(lines.arguments.made.closed);
+  assert.deepEqual(closed, [1, 1]);
+  const outside = nxr.Manifold.points(nxr.array(Float64Array.from([0, 0, 5, 0, 0, 90]), [2, 3]), 'read');
+  s.put_made(outside);
+  const read = s.run('volume_read_points', { field: made.potential, points: outside.id });
+  assert.equal(read.result, 'applied');
+  const inside = values(read.arguments.made.inside);
+  assert.deepEqual(inside, [1, 0]);
+  assert.ok(Number.isNaN(values(read.arguments.made.values)[1]));
+});
