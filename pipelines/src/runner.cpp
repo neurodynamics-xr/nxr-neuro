@@ -1284,9 +1284,23 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
       const std::string of = ospec["of_statistic"].get<std::string>();
       if (P.found.count(of) && P.found.at(of).row && P.found.at(of).cls == "statistic") of_stat_id = text(*P.found.at(of).row, "id");
     }
+    // or of NOTHING (no `of`, no `of_statistic`: the members' own measures, a group roll-up's, issue #333): its rows are the selection's own rows
+    const bool own_rows = is_declared(P, o) && ospec["kind"] == "measurement" && !ospec.contains("of") && !ospec.contains("of_statistic") && ospec.contains("over") && ospec["over"].is_string() &&
+                          P.found.count(ospec["over"].get<std::string>()) && P.found.at(ospec["over"].get<std::string>()).row;
     auto computed_by_over = [&](const std::string& selection_id) {
+      if (own_rows) return nxr::io::selection::computed_by_own(sub.db(), selection_id);
       return !of_id.empty() ? nxr::io::selection::computed_by_over_field(sub.db(), selection_id, of_id) : nxr::io::selection::computed_by_over_statistic(sub.db(), selection_id, of_stat_id);
     };
+    if (own_rows) {
+      // a selection's own rows are rewritten by a run of the same measures with another key (store_declared removes them first), so rows made by this very key that are still
+      // there are this run's result: a hit when the selection holds rows of this key (other measures' rows, made by other runs, may lie beside them)
+      const std::string sel = text(*P.found.at(ospec["over"].get<std::string>()).row, "id");
+      bool found = false;
+      for (const auto& by : computed_by_over(sel)) found = found || same_recipe(by, made_by(key));
+      if (!found) { hit = false; break; }
+      stored.push_back(Json{{"output", o}, {"kind", "measurement"}, {"over", sel}});
+      continue;
+    }
     if (is_declared(P, o) && ospec["kind"] == "measurement" && (ospec.contains("of") || ospec.contains("of_statistic")) && (!of_id.empty() || !of_stat_id.empty()) && ospec["over"].is_string()) {
       // a declared measurement of a FOUND field (or of the run's own stored field) over a found selection, or over a MAKER's selection of this run (get-or-create: stored by its maker key, so a rerun finds it
       // at its place) takes no node: it is a hit when every row of the pair was made by this very run (same key)
