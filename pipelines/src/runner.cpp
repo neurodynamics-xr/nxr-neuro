@@ -1446,6 +1446,13 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
     if (!checked.values.at(name).streamed()) { nxr::expression::Array a; a.rows = 0; a.cols = 0; a.meta["placeholder"] = true; constants[name] = std::move(a); }
   if (group)                                                               // the per-subject inputs of a group run, stacked over the members: their values, not a description
     for (const auto& [name, stack] : group->stacked) constants[name] = stack;
+  // an input's region read with its `$name`s resolved (the frequency span a parameter)
+  auto resolved_region = [&](const Json& region) {
+    Json r = region;
+    if (r.contains("frequency_span") && r["frequency_span"].is_string() && r["frequency_span"].get<std::string>().rfind("$", 0) == 0)
+      r["frequency_span"] = P.parameters.value(r["frequency_span"].get<std::string>().substr(1), Json());
+    return r;
+  };
   // what a native node (a grouped name: a pure function of arrays) reads is handed to it as arrays (the node reads no store): an OPERATOR as its matrix and the channels it
   // lies over; a stored FIELD that is not streamed as its values (rows x components); a MANIFOLD (a surface) as its vertices [n x 3], its faces in meta["faces"]
   for (const auto& n : checked.nodes) {
@@ -1530,43 +1537,11 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
         if (shape_only) {                                                  // `read: shape`: the row, its shape and producer; no value read
           if (!nxr::io::is_null(row, "path")) shape = nxr::io::ArrayReader::open(sub.store(), text(row, "path")).shape();
         } else if (region && stored_single) {
-          const Json pr = Json::parse(nxr::io::opt_text(row, "producer_json").value_or("{}"), nullptr, false);
-          const nxr::io::ArrayReader ar = nxr::io::ArrayReader::open(sub.store(), text(row, "path"));
-          const std::vector<std::int64_t> full = ar.shape();
-          if (full.size() != 4 || full[3] != 2 || !pr.is_object() || !pr.contains("chunks") || !pr.contains("first_bin") || !pr.contains("sfreq") || !pr.contains("transform_samples"))
-            throw nxr::io::Error(nxr::io::code::invalid_argument, d.name + ": input " + name + ": a region is read of a stored chunk FFT ([chunks x bins x channels x 2] with its chunks and bins recorded)");
-          std::int64_t c0 = 0, c1 = full[0];
-          if (region->value("chunks", std::string()) == "run") {
-            if (!span) throw nxr::io::Error(nxr::io::code::invalid_argument, d.name + ": input " + name + ": region chunks `run` needs a run over a span");
-            c0 = -1; c1 = -1;
-            for (std::size_t k = 0; k < pr["chunks"].size(); ++k) {
-              const std::int64_t f = pr["chunks"][k].value("first", std::int64_t(0));
-              if (f >= span->s0 && f < span->s1) { if (c0 < 0) c0 = static_cast<std::int64_t>(k); c1 = static_cast<std::int64_t>(k) + 1; }
-            }
-            if (c0 < 0) throw nxr::io::Error(nxr::io::code::no_such_row, d.name + ": input " + name + ": the stored chunk FFT holds no chunk of the run's span");
-          }
-          const std::int64_t first = pr["first_bin"].get<std::int64_t>(), N = pr["transform_samples"].get<std::int64_t>();
-          const double fs = pr["sfreq"].get<double>();
-          std::int64_t k0 = 0, k1 = full[1];
-          Json fspan = region->value("frequency_span", Json());
-          if (fspan.is_string() && fspan.get<std::string>().rfind("$", 0) == 0) fspan = P.parameters.value(fspan.get<std::string>().substr(1), Json());
-          if (fspan.is_array() && fspan.size() == 2) {
-            const auto [a0, a1] = nxr::spectral::rfftBinsIn(fspan[0].get<double>(), fspan[1].get<double>(), fs, N);
-            if (a0 < first || a1 > first + full[1])
-              throw nxr::io::Error(nxr::io::code::invalid_argument, d.name + ": input " + name + ": the stored chunk FFT holds bins " + std::to_string(first) + " to " + std::to_string(first + full[1]) +
-                                   ", not the " + fspan.dump() + " Hz asked (store it at full resolution: the pipeline rfft's default)");
-            k0 = a0 - first; k1 = a1 - first;
-          }
-          const std::vector<std::uint8_t> bytes = ar.read({c0, k0, 0, 0}, {c1, k1, full[2], 2});
-          a.single.resize(bytes.size() / sizeof(float));
-          std::memcpy(a.single.data(), bytes.data(), bytes.size());
-          shape = {c1 - c0, k1 - k0, full[2], 2};
-          region_producer = pr;
-          region_producer["first_bin"] = first + k0; region_producer["bins"] = k1 - k0;
-          Json ch = Json::array();
-          for (std::int64_t k = c0; k < c1; ++k) ch.push_back(pr["chunks"][static_cast<std::size_t>(k)]);
-          region_producer["chunks"] = ch;
-          region_producer["region"] = Json{{"chunks", Json::array({c0, c1})}, {"bins", Json::array({first + k0, first + k1})}, {"of", Json::array({full[0], full[1]})}};
+          nxr::pipelines::ChunkSpectraRegion r = nxr::pipelines::chunk_spectra_region(sub.store(), text(row, "path"), Json::parse(nxr::io::opt_text(row, "producer_json").value_or("{}"), nullptr, false),
+                                                                                       resolved_region(*region), span, d.name + ": input " + name);
+          a.single = std::move(r.values);
+          shape = std::move(r.shape);
+          region_producer = std::move(r.producer);
         } else if (stored_single) a.single = bound.array_float(text(row, "path"), &shape);
         else a.data = bound.array_double(text(row, "path"), &shape);
         a.rows = shape.empty() ? 0 : shape[0];
@@ -1620,6 +1595,52 @@ Json execute(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Plan
         a.data = mv.values;
         a.meta["name"] = text(row, "name"); a.meta["id"] = text(row, "id"); a.meta["measure"] = v.facts.value("measure", std::string());
         if (mv.unit && !mv.unit->empty()) a.meta["unit"] = *mv.unit;
+        constants[name] = std::move(a);
+      } else if (v.cls == "field" && nxr::io::opt_text(row, "layout").value_or("dense") == "factored") {
+        // A FACTORED FIELD (a cross-spectrum kept as its draws: the chunk spectra [chunks x bins x cells x 2]): its draws handed as the statistic branch hands a stored chunk FFT, in
+        // their stored float32 (no double copy), only the run's chunks and the bins asked when the input reads a `region`, with the producer record (sfreq, transform_samples,
+        // first_bin, chunks) of what was read; its weights [chunks] float64 (the same chunks) in meta. No dense cross-spectrum is formed.
+        const Json parts = Json::parse(nxr::io::opt_text(row, "parts_json").value_or("{}"), nullptr, false);
+        const std::string who = d.name + ": input " + name;
+        if (!parts.is_object() || !parts.contains("draws") || !parts["draws"].is_string()) throw nxr::io::Error(nxr::io::code::invalid_argument, who + ": a factored field records where its draws live (parts_json)");
+        if (parts.contains("right_draws"))
+          throw nxr::io::Error(nxr::io::code::unsupported, who + ": a factored field with right draws (not Hermitian) is not yet handed to a node; only its draws and weights are");
+        const std::string draws = parts["draws"].get<std::string>();
+        const Json producer = Json::parse(nxr::io::opt_text(row, "producer_json").value_or("{}"), nullptr, false);
+        const Json* region = d.inputs.contains(name) && d.inputs.at(name).is_object() && d.inputs.at(name).contains("region") ? &d.inputs.at(name)["region"] : nullptr;
+        const bool shape_only = d.inputs.contains(name) && d.inputs.at(name).is_object() && d.inputs.at(name).value("read", std::string("samples")) == "shape";
+        nxr::expression::Array a;
+        std::vector<std::int64_t> shape;
+        std::int64_t c0 = 0, c1 = -1;
+        Json handed_producer = producer;
+        if (shape_only) {
+          shape = nxr::io::ArrayReader::open(sub.store(), draws).shape();
+        } else if (region) {
+          nxr::pipelines::ChunkSpectraRegion r = nxr::pipelines::chunk_spectra_region(sub.store(), draws, producer, resolved_region(*region), span, who);
+          a.single = std::move(r.values);
+          shape = std::move(r.shape);
+          c0 = r.first_chunk; c1 = r.end_chunk;
+          handed_producer = std::move(r.producer);
+        } else {
+          if (nxr::io::ArrayReader::open(sub.store(), draws).dtype() != nxr::io::DType::Float32)
+            throw nxr::io::Error(nxr::io::code::unsupported, who + ": a factored field's draws are handed in their stored float32; these are not");
+          a.single = bound.array_float(draws, &shape);
+        }
+        if (c1 < 0) c1 = shape.empty() ? 0 : shape[0];
+        if (parts.contains("weights") && parts["weights"].is_string() && !shape_only) {
+          std::vector<std::int64_t> wshape;
+          const std::vector<double> w = bound.array_double(parts["weights"].get<std::string>(), &wshape);
+          if (wshape.size() != 1 || c1 > static_cast<std::int64_t>(w.size())) throw nxr::io::Error(nxr::io::code::invalid_argument, who + ": a factored field's weights are one a draw");
+          a.meta["weights"] = std::vector<double>(w.begin() + c0, w.begin() + c1);
+        }
+        a.rows = shape_only || shape.empty() ? 0 : shape[0];
+        a.cols = a.rows > 0 ? static_cast<std::int64_t>(a.size()) / a.rows : 0;
+        a.meta["name"] = text(row, "name"); a.meta["id"] = text(row, "id"); a.meta["shape"] = shape;
+        a.meta["layout"] = "factored";
+        a.meta["value_type"] = nxr::io::opt_text(row, "value_type").value_or("complex");
+        if (const auto u = nxr::io::opt_text(row, "unit"); u && !u->empty()) a.meta["unit"] = *u;
+        a.meta["stored_precision"] = "float32";
+        a.meta["producer"] = handed_producer;
         constants[name] = std::move(a);
       } else if (v.cls == "field" && d.inputs.contains(name) && d.inputs.at(name).is_object() && d.inputs.at(name).value("read", std::string("samples")) == "shape") {   // `read: shape`: the row, its shape and its time line's rate; no sample read
         nxr::expression::Array a;

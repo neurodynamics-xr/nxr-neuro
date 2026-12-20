@@ -524,6 +524,10 @@ add_executable(test_source_flow_nodes test/test_source_flow_nodes.cpp)   # the s
   target_link_libraries(test_source_flow_store PRIVATE nxr_pipelines)
   target_include_directories(test_source_flow_store PRIVATE ${CMAKE_SOURCE_DIR}/io/test ${CMAKE_SOURCE_DIR}/compute/test)
   add_test(NAME test_source_flow_store COMMAND test_source_flow_store)
+add_executable(test_chunk_spectra_region test/test_chunk_spectra_region.cpp)   # a region (the run's chunks, the bins of a frequency span) of a stored chunk spectrum, a factored field's draws; synthetic
+  target_link_libraries(test_chunk_spectra_region PRIVATE nxr_pipelines)
+  target_include_directories(test_chunk_spectra_region PRIVATE ${CMAKE_SOURCE_DIR}/io/test ${CMAKE_SOURCE_DIR}/compute/test)
+  add_test(NAME test_chunk_spectra_region COMMAND test_chunk_spectra_region)
 add_executable(test_rfft_store test/test_rfft_store.cpp)   # run rfft stores each chunk's FFT with its overlap on the channels, equal to numpy's; a rerun is a cache hit; synthetic
   target_link_libraries(test_rfft_store PRIVATE nxr_pipelines)
   target_include_directories(test_rfft_store PRIVATE ${CMAKE_SOURCE_DIR}/io/test ${CMAKE_SOURCE_DIR}/compute/test)
