@@ -1,7 +1,6 @@
 // nxr-pipelines — THE APPARENT MOTION OF A SOURCE MAP AS NODES (the chain of the hand-wired `opticalflow` verb; spec docs/specs/2026-11-17-flow-verbs.md, section 2).
 //
-//   recording --spectral.member_analytic--> z [channels x frames, complex]       RETIMING: one filter-bank member's full-rate analytic signal at the frame grid's frames, the halo declared (the member's impulse response to a tolerance)
-//   (or) stored chunk FFT --spectral.member_analytic_stored--> z                    the same RETIMING read from the recording's stored chunk FFT: the member's bins, evaluated at the frames; the context is the FFT's overlap (flow_modes)
+//   stored chunk FFT --spectral.member_analytic_stored--> z [channels x frames, complex]   RETIMING: one filter-bank member's analytic signal read from the recording's stored chunk FFT: the member's bins, evaluated at the frame grid's frames; the context is the FFT's overlap (member_activation, optical_flow_modes)
 //             --flow.activation----------> a [N x frames]                       pointwise: J = K z (the linear map before the non-linear step, D106), then |J|
 //             --flow.max_amplitude-------> the window's maximum |a|              accumulate: stored by its own definition (`flow_amplitude`), read BY NAME by the flow run
 //             --flow.velocity------------> v [3N x frames]                       stateful: Horn-Schunck between consecutive frames; the previous map is its state; the unit amplitude is the stored maximum
@@ -163,117 +162,8 @@ double tolerance_of(const Json& p, const char* who) {
   return t;
 }
 
-struct MemberPrepared {
-  tb::TimeFilterbank bank;
-  FrameGrid grid;
-  int member = 0;
-  std::int64_t halo = 0, channels = 0;
-  std::vector<std::int32_t> picked;
-  double centre = 0;
-};
-
-ng::NodeSpec member_analytic() {
-  ng::NodeSpec n;
-  n.name = "spectral.member_analytic";
-  n.kind = ng::Kind::chunk;
-  n.inputs = {{"x", "the recording: channels x samples (streamed)", false}, {"channels_of", "an operator whose channels (its from_selection) are the ones kept, in its order (the inverse kernel)", false},
-              {"tiling", "the frame grid: a time selection made by `grid.time_grid` rule frames (the frames are the caller's, not the transform's)", false}};
-  n.outputs = {{"z", "the member's analytic signal at the frames, on the kept channels: channels rows, complex, axis frames", false}};
-  n.parameters = {{"family", Json(), "the filter bank: itersine | meyer | morlet | morse | amor | bump (no default)", "-", {"itersine", "meyer", "morlet", "morse", "amor", "bump"}, false},
-                  {"gain", Json(), "the peak in-band response of each member (no default; 2 makes |c| the physical amplitude of a real recording)", "-", {}, false},
-                  {"freq", Json(), "the frequency whose nearest member is analysed", "Hz", {}, false},
-                  {"centres", Json::array(), "Morlet, Morse, Amor, Bump: the members' centres; for Morlet, empty means the single member at freq", "Hz", {}, false},
-                  {"cycles", Json(6.0), "Morlet: the width is centre / cycles", "cycles", {}, false},
-                  {"voices", Json(4), "Itersine: members per octave", "voices/octave", {}, false},
-                  {"anchor", Json(1.0), "Itersine: the anchor frequency", "Hz", {}, false},
-                  {"limits", Json(), "Itersine, Meyer: the bank's frequency limits [lo, hi]", "Hz", {}, true},
-                  {"half_width", Json(1.0 / 3.0), "Meyer: the transition half-width", "octaves", {}, false},
-                  {"gamma", Json(3.0), "Morse: gamma", "-", {}, false},
-                  {"time_bandwidth", Json(60.0), "Morse: the time-bandwidth product", "-", {}, false},
-                  {"resolution", Json(0.5), "the frequency resolution of the grid the bank is designed on", "Hz", {}, false},
-                  {"tolerance", Json(1e-6), "the member's impulse response left out by the halo, relative to its L1 norm (timefilterbank::haloOf)", "-", {}, false}};
-  n.traits = ng::node_traits(ng::TimeBehaviour::windowed, ng::Precision::float64, ng::OutputPrecision::follows_input,
-                             "each block (own samples and halo) is transformed in double (nxr::spectral::wt at the frames' instants) and the frames inside the own samples are handed on in float32",
-                             "the member's impulse response to `tolerance` (timefilterbank::haloOf) on each side of the chunk; the record's ends are zero padded");
-  n.matches = "Rheome @timefilterbank wt (the member's full-rate coefficients) evaluated at the frames' instants; compute nxr::spectral::wt(bank, member, x, at)";
-  n.description = "one filter-bank member's full-rate analytic signal of the recording's channels at the frames of a frame grid, a retiming node";
-  n.plan = [](const ng::Types& in, const Json& p) {
-    const ng::PortType& x = need_port(in, "x", "spectral.member_analytic");
-    if (!x.streamed() || x.axis != ng::Axis::samples || !x.sfreq || !(*x.sfreq > 0)) ng::refuse("spectral.member_analytic: x is a recording's samples (a streamed field with a rate)");
-    if (x.value != ng::ValueType::real) ng::refuse("spectral.member_analytic: x is a real recording");
-    if (!in.count("channels_of")) ng::refuse("spectral.member_analytic: channels_of (the kernel) names the channels kept");
-    const ng::PortType& t = need_port(in, "tiling", "spectral.member_analytic");
-    if (t.cls != ng::PortClass::selection) ng::refuse("spectral.member_analytic: tiling must be the frame grid (`grid.time_grid` rule frames)");
-    const BankChoice c = choose_bank(p, *x.sfreq, 0, "spectral.member_analytic");
-    // the grid's record, when the input is a stored one (a type-only check has none: the frames then come at x's rate until the run reads the grid)
-    std::optional<FrameGrid> g;
-    if (t.facts.contains("value") && t.facts["value"].contains("row") && t.facts["value"]["row"].is_object() && t.facts["value"]["row"].contains("params_json") && t.facts["value"]["row"]["params_json"].is_string())
-      g = grid_of(Json::parse(t.facts["value"]["row"]["params_json"].get<std::string>(), nullptr, false));
-    if (g && std::fabs(g->rate - *x.sfreq) > 1e-9 * *x.sfreq) ng::refuse("spectral.member_analytic: the frame grid was made for " + std::to_string(g->rate) + " samples a second, x has " + std::to_string(*x.sfreq));
-    ng::Planned out;
-    ng::PortType z = x;
-    z.value = ng::ValueType::complex;
-    z.rows = 0;
-    z.axis = ng::Axis::frames;
-    z.sfreq = g ? *x.sfreq / g->hop : *x.sfreq;
-    z.facts.erase("channels");
-    z.facts["centre_hz"] = c.centre; z.facts["rate_hz"] = *z.sfreq;
-    z.facts["frame_origin_s"] = g ? static_cast<double>(g->origin) / *x.sfreq : 0.0;
-    out.out["z"] = z;
-    out.halo = static_cast<std::int64_t>(tb::haloOf(c.bank, c.member, tolerance_of(p, "spectral.member_analytic")));
-    return out;
-  };
-  n.prepare = [](const ng::Types& in, const ng::Arrays& constants, const Json& p, ng::Shared&) {
-    const double fs = *in.at("x").sfreq;
-    const std::vector<std::int32_t> chans = constant(constants, "channels_of", "spectral.member_analytic").meta.value("channels", std::vector<std::int32_t>());
-    if (chans.empty()) ng::refuse("spectral.member_analytic: the kernel names no channel");
-    const ng::Array& tile = constant(constants, "tiling", "spectral.member_analytic");
-    Json params = tile.meta.value("params", Json::object());
-    if (!grid_of(params) && tile.meta.contains("describe")) params = tile.meta["describe"].value("params", Json::object());   // a grid made earlier in the same run
-    const std::optional<FrameGrid> g = grid_of(params);
-    if (!g) ng::refuse("spectral.member_analytic: the frame grid records no time grid (`grid.time_grid` rule frames)");
-    if (std::fabs(g->rate - fs) > 1e-9 * fs) ng::refuse("spectral.member_analytic: the frame grid was made for " + std::to_string(g->rate) + " samples a second, x has " + std::to_string(fs));
-    const BankChoice c = choose_bank(p, fs, static_cast<int>(chans.size()), "spectral.member_analytic");
-    MemberPrepared m;
-    m.bank = c.bank; m.grid = *g; m.member = c.member; m.centre = c.centre;
-    m.halo = static_cast<std::int64_t>(tb::haloOf(c.bank, c.member, tolerance_of(p, "spectral.member_analytic")));
-    m.channels = static_cast<std::int64_t>(chans.size()); m.picked = chans;
-    return std::any(std::move(m));
-  };
-  n.chunk = [](const std::any& prepared, const ng::Blocks& in, std::int64_t, const ng::Place& at) {
-    const MemberPrepared& m = std::any_cast<const MemberPrepared&>(prepared);
-    const ng::Block& b = in.at("x");
-    const auto [j0, j1] = m.grid.span(at.first, at.n);
-    // the block read as the recording is: zero outside. Where it has less than the member's reach of context (a recording's end) it is padded with zeros to that reach, so wt's periodic
-    // window never brings its far end into the frames at its near end: the frames do not depend on where the chunks cut
-    const std::int64_t pad_left = std::max<std::int64_t>(0, m.halo - b.left), pad_right = std::max<std::int64_t>(0, m.halo - b.right), width = pad_left + b.width + pad_right;
-    Eigen::VectorXd pos(j1 - j0);
-    for (std::int64_t j = j0; j < j1; ++j) pos(j - j0) = m.grid.position(j) - static_cast<double>(at.first - b.left) + static_cast<double>(pad_left);   // from the padded block's column 0
-    Eigen::MatrixXd X = Eigen::MatrixXd::Zero(m.channels, width);
-    for (std::int64_t i = 0; i < m.channels; ++i) {
-      const std::int32_t ch = m.picked[static_cast<std::size_t>(i)];
-      if (ch < 0 || ch >= b.rows) ng::refuse("spectral.member_analytic: a channel of the kernel is outside the recording's channels");
-      for (std::int64_t t = 0; t < b.width; ++t) X(i, pad_left + t) = b.re[static_cast<std::size_t>(ch * b.width + t)];
-    }
-    const Eigen::MatrixXcd Z = nxr::spectral::wt(m.bank, m.member, X, pos);              // the member's analytic signal at the frames, [channels x frames]
-    return ng::Blocks{{"z", block_of(Z)}};
-  };
-  n.frame_place = [](const std::any& prepared, const ng::Place& at) {
-    const MemberPrepared& m = std::any_cast<const MemberPrepared&>(prepared);
-    const auto [j0, j1] = m.grid.span(at.first, at.n);
-    ng::FramePlace f;
-    f.first = j0; f.n = j1 - j0;
-    return f;
-  };
-  n.record = [](const std::any& prepared) {
-    const MemberPrepared& m = std::any_cast<const MemberPrepared&>(prepared);
-    return Json{{"member", m.member}, {"centre_hz", m.centre}, {"frame_hop_samples", m.grid.hop}, {"frame_origin_samples", m.grid.origin}, {"halo_samples", m.halo}};
-  };
-  return n;
-}
-
 // ── spectral.member_analytic_stored ────────────────────────────────────────────────────────────────────────────────────
-// THE SAME RETIMING READ FROM THE STORED CHUNK FFT (the FFT is always stored; a filter-bank member is a gain on its bins, applied on read): no sample of the recording is read
+// ONE FILTER-BANK MEMBER RETIMED AT THE FRAMES, READ FROM THE STORED CHUNK FFT (the FFT is always stored; a filter-bank member is a gain on its bins, applied on read): no sample of the recording is read
 // (`read: shape`) and no transform is computed. At prepare, each stored chunk's bins of the member (memberBins on the stored transform's grid) are taken, the projector the run chose
 // (operators.projector) and the kernel's channels composed into one map of the channels [kept x stored] and applied to those bins only: [member bins x kept] a chunk. Per block, the
 // member is evaluated at the frames inside the block (wtFromBins: frames x member bins x kept channels). The context each side of a frame is the stored FFT's OVERLAP: refused when the
@@ -315,7 +205,7 @@ ng::NodeSpec member_analytic_stored() {
   n.traits = ng::node_traits(ng::TimeBehaviour::windowed, ng::Precision::float64, ng::OutputPrecision::follows_input,
                              "the member's bins of the stored float32 coefficients evaluated in double at the frames' instants (nxr::spectral::wtFromBins); the frames handed on in float32",
                              "none from the input: the stored FFT's overlap is the context (refused when the member's reach to `tolerance` is longer); at the recording's ends the overlap is the recording reflected");
-  n.matches = "spectral.member_analytic (Rheome @timefilterbank wt evaluated at the frames' instants) on the stored transform; compute nxr::spectral::wtFromBins, memberBins";
+  n.matches = "Rheome @timefilterbank wt (the member's full-rate coefficients) evaluated at the frames' instants, on the stored transform; compute nxr::spectral::wtFromBins, memberBins";
   n.description = "one filter-bank member's analytic signal of the recording's channels at the frames of a frame grid, read from the stored chunk FFT (no sample read, no transform computed), a retiming node";
   n.plan = [](const ng::Types& in, const Json& p) {
     const ng::PortType& x = need_port(in, "x", who);
@@ -449,7 +339,7 @@ ng::NodeSpec activation() {
   n.name = "optimisation.optical_flow_activation";
   n.kind = ng::Kind::chunk;
   n.linear_map = false;
-  n.inputs = {{"z", "the member's coefficients on the kernel's channels (spectral.member_analytic), frames", false}, {"kernel", "the inverse kernel: a stored operator, sources x channels (3 rows a source: free orientation)", false}};
+  n.inputs = {{"z", "the member's coefficients on the kernel's channels (spectral.member_analytic_stored), frames", false}, {"kernel", "the inverse kernel: a stored operator, sources x channels (3 rows a source: free orientation)", false}};
   n.outputs = {{"a", "the activation map of each frame: one non-negative number a source (amplitude |J|), or the signed value for a fixed kernel with input signed", false}};
   n.parameters = {{"input", Json("amplitude"), "amplitude = |J| of the kernel applied to the complex coefficients | signed = the real part (fixed-orientation kernels only)", "-", {"amplitude", "signed"}, false}};
   n.traits = ng::node_traits(ng::TimeBehaviour::pointwise, ng::Precision::float64, ng::OutputPrecision::follows_input, "the kernel is applied in double to each frame on its own, then the amplitude; handed on in float32");
@@ -457,7 +347,7 @@ ng::NodeSpec activation() {
   n.description = "J = K z (the linear map before the non-linear step) then the amplitude per source: the map the flow is computed on";
   n.plan = [](const ng::Types& in, const Json& p) {
     const ng::PortType& z = need_port(in, "z", "optimisation.optical_flow_activation");
-    if (z.axis != ng::Axis::frames || z.value != ng::ValueType::complex) ng::refuse("optimisation.optical_flow_activation: z is the member's coefficients on frames (complex): `spectral.member_analytic` first");
+    if (z.axis != ng::Axis::frames || z.value != ng::ValueType::complex) ng::refuse("optimisation.optical_flow_activation: z is the member's coefficients on frames (complex): `spectral.member_analytic_stored` first");
     if (!in.count("kernel")) ng::refuse("optimisation.optical_flow_activation: kernel is not given");
     if (p["input"] != "amplitude" && p["input"] != "signed") ng::refuse("optimisation.optical_flow_activation: input is amplitude or signed");
     ng::Planned out;
@@ -762,7 +652,7 @@ ng::NodeSpec series() {
 
 void register_flow_nodes() {
   ng::Registry& r = ng::registry();
-  for (ng::NodeSpec n : {member_analytic(), member_analytic_stored(), activation(), max_amplitude(), velocity(), hodge_modes(), series()})
+  for (ng::NodeSpec n : {member_analytic_stored(), activation(), max_amplitude(), velocity(), hodge_modes(), series()})
     if (!r.find(n.name)) r.add(std::move(n));
 }
 

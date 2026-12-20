@@ -79,7 +79,7 @@ signal.gabor	spectral.gabor	2026-12-11
 signal.gradient_power	spectral.gradient_power	2026-12-11
 signal.hilbert	spectral.hilbert	2026-12-11
 signal.linear_map	operators.linear_map	2026-12-11
-signal.member_analytic	spectral.member_analytic	2026-12-11
+signal.member_analytic	spectral.member_analytic_stored	2026-12-11
 signal.member_analytic_stored	spectral.member_analytic_stored	2026-12-11
 signal.mode_analysis	spectral.mode_analysis	2026-12-11
 signal.mode_cross_spectra	spectral.mode_cross_spectra	2026-12-11
