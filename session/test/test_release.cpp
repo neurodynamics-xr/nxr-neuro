@@ -83,6 +83,13 @@ int main() {
   nxr::session::Composition composition{{x}, {{mix, {{"x", x->id()}}, "y", ""}, {relu, {{"x", "y"}}, "z", ""}}, {"z"}};
   const Json d = nxr::session::describe(composition).document;
   CHECK(d["bytes"]["arrays"] == 24 && d["bytes"]["inputs"] == 48 && d["bytes"]["held"] == 32 && d["bytes"]["workspace"] == 32 && d["bytes"]["peak"] == 136);
+  {   // the same run in float64 (the made fields follow the input's precision): 8 bytes a value, twice every count (#463)
+    const auto x64 = cl::Field::made(points, cl::memory_source(std::vector<double>(12, 0.0), {4, 3}), "x64");
+    const auto mix64 = cl::Operator::function("dense", points, points, {{"over", "channels"}}, {{"values", cl::memory_source(std::vector<double>(6, 0.0), {2, 3})}}, "mix64");
+    nxr::session::Composition double_run{{x64}, {{mix64, {{"x", x64->id()}}, "y", ""}, {relu, {{"x", "y"}}, "z", ""}}, {"z"}};
+    const Json d64 = nxr::session::describe(double_run).document;
+    CHECK(d64["bytes"]["arrays"] == 48 && d64["bytes"]["inputs"] == 96 && d64["bytes"]["held"] == 64 && d64["bytes"]["workspace"] == 64 && d64["bytes"]["peak"] == 272);
+  }
   s.set_device_budget("webgpu", 100);
   bool over = false;
   try { s.admit_run("webgpu", d); } catch (const std::invalid_argument& e) { over = std::string(e.what()).find("over budget") != std::string::npos; }

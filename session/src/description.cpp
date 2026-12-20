@@ -751,20 +751,31 @@ Json check(const Written& w) {
   return out;
 }
 
-// THE BYTES (4 a value: float32 and int32): the arrays, the input fields, the held fields, and the WORKSPACE, the most intermediate fields alive at once
-// (each from the operator that makes it to the last that reads it; an upper bound of an engine's pool); peak their sum
+// the bytes of one value of a data type (float64, int64 and complex64: 8; complex128: 16; float32 and int32: 4; 16-bit: 2; 8-bit: 1); a type not named is
+// refused, never guessed
+std::int64_t bytes_per_value(const std::string& data_type) {
+  if (data_type == "float64" || data_type == "int64" || data_type == "uint64" || data_type == "complex64") return 8;
+  if (data_type == "complex128") return 16;
+  if (data_type == "float32" || data_type == "int32" || data_type == "uint32") return 4;
+  if (data_type == "float16" || data_type == "int16" || data_type == "uint16") return 2;
+  if (data_type == "int8" || data_type == "uint8" || data_type == "bool") return 1;
+  throw std::invalid_argument("the bytes of a value of data type '" + data_type + "' are not known");
+}
+
+// THE BYTES (each value by its data type: an array's dtype, a field's data_type): the arrays, the input fields, the held fields, and the WORKSPACE, the most
+// intermediate fields alive at once (each from the operator that makes it to the last that reads it; an upper bound of an engine's pool); peak their sum
 Json bytes_of(const Written& w, const Json& fields) {
   std::map<std::string, std::int64_t> size, last;
   std::map<std::string, bool> is_held, made_here;
   for (const auto& h : w.held) is_held[h.get<std::string>()] = true;
-  for (const auto& f : fields) size[f.at("id").get<std::string>()] = size_of(f);
+  for (const auto& f : fields) size[f.at("id").get<std::string>()] = size_of(f) * bytes_per_value(f.at("data_type").get<std::string>());   // bytes
   for (const auto& n : w.operators) made_here[n.at("output").get<std::string>()] = true;
   std::int64_t arrays = 0, inputs = 0, held = 0;
-  for (const auto& a : w.arrays) arrays += 4 * product(a.at("shape"));
+  for (const auto& a : w.arrays) arrays += bytes_per_value(a.at("dtype").get<std::string>()) * product(a.at("shape"));
   for (const auto& f : fields) {
     const std::string id = f.at("id");
-    if (!made_here.count(id)) inputs += 4 * size[id];
-    else if (is_held.count(id)) held += 4 * size[id];
+    if (!made_here.count(id)) inputs += size[id];
+    else if (is_held.count(id)) held += size[id];
   }
   for (std::size_t i = 0; i < w.operators.size(); ++i) {
     const Json reads = w.operators[i].at("inputs");   // a copy: items() of a temporary would dangle
@@ -775,11 +786,11 @@ Json bytes_of(const Written& w, const Json& fields) {
   std::map<std::string, bool> alive;
   for (std::size_t i = 0; i < w.operators.size(); ++i) {
     const std::string out = w.operators[i].at("output");
-    if (!is_held.count(out)) { alive[out] = true; live += 4 * size[out]; }
+    if (!is_held.count(out)) { alive[out] = true; live += size[out]; }
     workspace = std::max(workspace, live);
     for (auto it = alive.begin(); it != alive.end();) {   // a field no later operator reads leaves the workspace
       const auto l = last.find(it->first);
-      if (l == last.end() || l->second <= static_cast<std::int64_t>(i)) { live -= 4 * size[it->first]; it = alive.erase(it); } else ++it;
+      if (l == last.end() || l->second <= static_cast<std::int64_t>(i)) { live -= size[it->first]; it = alive.erase(it); } else ++it;
     }
   }
   return Json{{"arrays", arrays}, {"inputs", inputs}, {"held", held}, {"workspace", workspace}, {"peak", arrays + inputs + held + workspace}};

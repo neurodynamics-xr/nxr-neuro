@@ -3,6 +3,8 @@
 ## Unreleased (0.5.26 to 0.5.39)
 
 ### Added
+- THE DESCRIPTION'S BYTES BY DATA TYPE (#463): arrays, inputs, held, workspace and peak count each array by its dtype and each field by its data_type (8 bytes a
+  float64 value, 4 a float32 or int32); a data type with no known width is refused. Test: `test_release` (a float64 run counts twice the float32 one).
 - THE GRID'S NEAR FIELD (#464): `volume_biot_savart` and the magnetic `volume_streamlines` with `field: grid` take `grid_exact_within` (lattice spacings, default 0:
   the grid alone): the tetrahedra whose centroid is within it of a read point are summed in closed form and their share of the grid removed
   (particle-particle particle-mesh; `latticeShareOfElements` gives the grid's share by its stencils, exact to rounding against the transform). Inside a 40 mm
