@@ -33,6 +33,11 @@ class FactoredSource : public io::classes::ArraySource {
   std::int64_t n_, m_;
 };
 
+/** THE FACTORED FIELD BEHIND A FACTORED LAYOUT'S VALUES (`values->parts()`: `draws` [T x n] or [T x F x n], `right_draws`, `weights` [T]): one rest cell a bin
+ *  (draw t of bin f is column t F + f, its rest cell f, its weight w_t), no dense values read. Null for values that name no parts; std::invalid_argument
+ *  with the reason for parts that do not fit */
+std::shared_ptr<const geometry::product::ProductField> factored_field_of(const io::classes::ArraySource& values);
+
 /** whether `name` is a product make: cross_spectrum, product_swap, diagonal_pullback, phase_current */
 bool is_product_make(const std::string& name);
 /** every make of this file, by name (the check that the type schema lists them all) */

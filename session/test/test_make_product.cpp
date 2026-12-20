@@ -7,12 +7,20 @@
 //   a general pair   `right_draws` draws make a non-Hermitian field: its diagonal complex, its swap not the conjugate
 //   ids              the same inputs make the same objects (held, not made twice)
 //   refusals         draws that are not complex, a manifold that names no edges, a spectrum not held factored, `right_draws` on another manifold
+#include <unistd.h>
+
 #include <cmath>
 #include <complex>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <stdexcept>
 
+#include "makes_product.h"
+#include "nxr/exterior_calculus/product_fields.h"
 #include "nxr/io/classes/classes.h"
+#include "nxr/io/classes/object_file.h"
 #include "nxr/session/session.h"
 
 namespace cl = nxr::io::classes;
@@ -278,6 +286,84 @@ int main() {
     }
   }
   CHECK(!session.run("diagonal_pullback", {{"spectrum", draws->id()}}).applied());   // a field on M, not on M x M
+
+  // THE FACTORED LAYOUT WITH A BINS AXIS: one cross-spectrum a frequency bin, draws [T x F x n] (chunk slowest, cell fastest) with a weight a chunk, carried by an
+  // object file as its parts; read back, a bin's read equals the dense reference sum_t w_t z_t z_t^H, and a band (a weighting g of the bins) read as
+  // sum_f g_f^2 C_f equals the weighted sum of the dense references; no dense K x K x F is formed
+  {
+    const std::int64_t T = 3, F = 4;
+    std::vector<cd> chunk_draws(static_cast<std::size_t>(T * F * n));
+    for (std::int64_t t = 0; t < T; ++t)
+      for (std::int64_t f = 0; f < F; ++f)
+        for (std::int64_t x = 0; x < n; ++x)
+          chunk_draws[static_cast<std::size_t>((t * F + f) * n + x)] = (1.0 + 0.3 * double(t) + 0.1 * double(f)) * std::exp(cd(0, 0.4 * double(x) * double(f + 1) + 0.9 * double(t)));
+    const std::vector<double> chunk_weights{0.5, 1.0, 2.0};
+    const auto reference = [&](std::int64_t f, std::int64_t x, std::int64_t y) {
+      cd v = 0;
+      for (std::int64_t t = 0; t < T; ++t)
+        v += chunk_weights[static_cast<std::size_t>(t)] * chunk_draws[static_cast<std::size_t>((t * F + f) * n + x)] * std::conj(chunk_draws[static_cast<std::size_t>((t * F + f) * n + y)]);
+      return v;
+    };
+    struct BinnedDraws final : cl::ArraySource {
+      std::shared_ptr<const cl::ArraySource> draws, weights;
+      std::int64_t cells;
+      std::vector<std::int64_t> shape() const override { return {cells}; }
+      std::string dtype() const override { return "complex128"; }
+      std::vector<std::uint8_t> read(const std::vector<std::int64_t>&, const std::vector<std::int64_t>&) const override { throw std::logic_error("read through its parts"); }
+      bool in_memory() const override { return false; }
+      std::vector<std::pair<std::string, std::shared_ptr<const cl::ArraySource>>> parts() const override { return {{"draws", draws}, {"weights", weights}}; }
+    };
+    auto source = std::make_shared<BinnedDraws>();
+    source->draws = complex_source(chunk_draws, {T, F, n});
+    source->weights = cl::memory_source(std::vector<double>(chunk_weights), {T});
+    source->cells = n * n * F;
+    const auto bins_line = cl::Manifold::line(F, 0.25, "Hz", 0, "bins", "frequency");
+    const auto binned = cl::Field::made(cl::product({patch, patch, bins_line}), source, "binned spectrum", "complex", "a.u.^2");
+    const char* tmp = std::getenv("TMPDIR");
+    const std::filesystem::path file = std::filesystem::path(tmp ? tmp : std::filesystem::temp_directory_path().string()) / ("nxr_binned_" + std::to_string(::getpid()) + ".field.zarr");
+    std::filesystem::remove_all(file);
+    cl::save_object(*binned, file);
+    CHECK(!std::filesystem::exists(file / "values") && std::filesystem::exists(file / "draws"));
+    const auto opened = std::dynamic_pointer_cast<cl::Field>(cl::open_object(file));
+    CHECK(opened && opened->array("values")->shape() == std::vector<std::int64_t>({n * n * F}));
+    if (opened) {
+      // a bin's read (the value reader: the region of bin 2) against the dense reference
+      const std::int64_t bin = 2;
+      const auto bytes = opened->array("values")->read({n * n * bin}, {n * n * (bin + 1)});
+      std::vector<cd> read(static_cast<std::size_t>(n * n));
+      std::memcpy(read.data(), bytes.data(), bytes.size());
+      double worst_read = 0;
+      for (std::int64_t x = 0; x < n; ++x)
+        for (std::int64_t y = 0; y < n; ++y) worst_read = std::max(worst_read, std::abs(read[static_cast<std::size_t>(x + n * y)] - reference(bin, x, y)));
+      // the factored field behind it: one rest cell a bin; every bin against the reference, and a band g as sum_f g_f^2 C_f
+      const auto field = nxr::session::makes::factored_field_of(*opened->array("values"));
+      CHECK(field && field->rest == F && field->draws() == T * F);
+      double worst_bins = 0, worst_band = 0;
+      if (field) {
+        const auto per_bin = nxr::geometry::product::denseValues(*field);
+        for (std::int64_t f = 0; f < F; ++f)
+          for (std::int64_t x = 0; x < n; ++x)
+            for (std::int64_t y = 0; y < n; ++y) worst_bins = std::max(worst_bins, std::abs(per_bin[static_cast<std::size_t>(f)](x, y) - reference(f, x, y)));
+        Eigen::MatrixXd band(1, F);
+        band << 0.0, 0.5, 1.0, 0.5;
+        const auto banded = nxr::geometry::product::denseValues(nxr::geometry::product::reduceRest(*field, band));
+        for (std::int64_t x = 0; x < n; ++x)
+          for (std::int64_t y = 0; y < n; ++y) {
+            cd expected = 0;
+            for (std::int64_t f = 0; f < F; ++f) expected += band(0, f) * band(0, f) * reference(f, x, y);
+            worst_band = std::max(worst_band, std::abs(banded.front()(x, y) - expected));
+          }
+      }
+      std::printf("  bins axis: a bin's read %.2e, every bin %.2e, a band %.2e from the references\n", worst_read, worst_bins, worst_band);
+      CHECK(worst_read < 1e-12 && worst_bins < 1e-12 && worst_band < 1e-12);
+      // an operation that reads one cross-spectrum refuses several bins, with the reason
+      session.put_made(opened);
+      const Operation one = session.run("diagonal_pullback", {{"spectrum", opened->id()}});
+      std::printf("  refused: %s\n", one.result.c_str());
+      CHECK(!one.applied() && one.result.find("frequency bin") != std::string::npos);
+    }
+    std::filesystem::remove_all(file);
+  }
   std::printf(failures ? "FAIL test_make_product (%d)\n" : "PASS test_make_product\n", failures);
   return failures ? 1 : 0;
 }

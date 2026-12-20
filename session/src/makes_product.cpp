@@ -74,39 +74,14 @@ std::shared_ptr<const pr::ProductField> product_field_of(const std::shared_ptr<c
   const auto values = field->array("values");
   if (const auto source = std::dynamic_pointer_cast<const FactoredSource>(values)) return std::shared_ptr<const pr::ProductField>(source, &source->field());
   if (values) {
-    // READ BACK FROM THE STORE AS ITS FACTORED LAYOUT (its draws, right draws, weights): the factored field again, no dense values read
-    const auto parts = values->parts();
-    if (!parts.empty()) {
-      MatrixXcd left, right;
-      Eigen::VectorXd weights;
-      const auto as_matrix = [&](const cl::ArraySource& a) {   // [D x n] complex (or its two parts) -> [n x D]
-        const auto shape = a.shape();
-        const auto bytes = a.read();
-        const std::string dt = a.dtype();
-        const bool wide = dt == "complex128" || dt == "float64";
-        if (shape.size() < 2 || !(wide || dt == "complex64" || dt == "float32"))
-          refuse(operation, std::string("`") + role + "` (" + field->name() + ") has draws that are not [draws x cells] complex");
-        MatrixXcd out(shape[1], shape[0]);
-        for (Eigen::Index k = 0; k < out.size(); ++k) {
-          if (wide) std::memcpy(&out.data()[k], bytes.data() + 16 * static_cast<std::size_t>(k), 16);
-          else { std::complex<float> c; std::memcpy(&c, bytes.data() + 8 * static_cast<std::size_t>(k), 8); out.data()[k] = std::complex<double>(c); }
-        }
-        return out;
-      };
-      for (const auto& [part, source] : parts) {
-        if (part == "draws") left = as_matrix(*source);
-        else if (part == "right_draws") right = as_matrix(*source);
-        else if (part == "weights") {
-          const auto bytes = source->read();
-          weights.resize(static_cast<Eigen::Index>(bytes.size() / 8));
-          std::memcpy(weights.data(), bytes.data(), bytes.size());
-        }
-      }
-      try {
-        return std::make_shared<const pr::ProductField>(pr::factoredField(std::move(left), std::move(right), std::move(weights), {}, 1));
-      } catch (const std::invalid_argument& e) {
-        refuse(operation, std::string("`") + role + "` (" + field->name() + "): " + e.what());
-      }
+    // READ BACK (a store, an object file) AS ITS FACTORED LAYOUT (its draws, right draws, weights): the factored field again, no dense values read
+    std::shared_ptr<const pr::ProductField> factored;
+    try { factored = factored_field_of(*values); } catch (const std::invalid_argument& e) { refuse(operation, std::string("`") + role + "` (" + field->name() + "): " + e.what()); }
+    if (factored) {
+      if (factored->rest != 1)
+        refuse(operation, std::string("`") + role + "` (" + field->name() + ") holds one cross-spectrum a frequency bin (" + std::to_string(factored->rest) +
+                              "): this operation reads one; a bin or a band of them is read first");
+      return factored;
     }
   }
   const Json cells = factor->property("n_vertices");
@@ -132,6 +107,8 @@ std::shared_ptr<cl::Field> on_product(const std::shared_ptr<cl::Field>& spectrum
   const auto on = manifold_under(spectrum);
   if (!on || !on->made_by()) refuse(operation, "`spectrum` (" + spectrum->name() + ") is not a field on a product");
   const auto factors = cl::factor(on);
+  if (factors.size() == 3 && factors[0]->id() == factors[1]->id())
+    refuse(operation, "`spectrum` (" + spectrum->name() + ") is on M x M x " + factors[2]->name() + ", one cross-spectrum a frequency bin: this operation reads one on M x M; a bin or a band of them is read first");
   if (factors.size() != 2 || factors[0]->id() != factors[1]->id()) refuse(operation, "`spectrum` lies on a product of two different manifolds: a cross-spectrum is on M x M");
   *factor = factors[0];
   return spectrum;
@@ -216,6 +193,53 @@ std::shared_ptr<const cl::ArraySource> draws_source(const MatrixXcd& m) {
   return cl::memory_source(std::shared_ptr<const void>(held, held.get()), data, "complex128", {static_cast<std::int64_t>(m.cols()), static_cast<std::int64_t>(m.rows())});
 }
 }  // namespace
+
+std::shared_ptr<const pr::ProductField> factored_field_of(const io::classes::ArraySource& values) {
+  const auto parts = values.parts();
+  if (parts.empty()) return nullptr;
+  std::shared_ptr<const cl::ArraySource> draws, right, weights;
+  for (const auto& [part, source] : parts) {
+    if (part == "draws") draws = source;
+    else if (part == "right_draws") right = source;
+    else if (part == "weights") weights = source;
+  }
+  if (!draws) throw std::invalid_argument("a factored layout without its draws");
+  // [T x F x n] (or [T x n]) complex, or with a last axis of two parts, as [n x T F]: column t F + f
+  std::int64_t chunks = 0, bins = 1;
+  const auto as_columns = [&](const cl::ArraySource& a, const char* what) {
+    auto shape = a.shape();
+    const std::string dt = a.dtype();
+    const bool parts_axis = (dt == "float64" || dt == "float32") && !shape.empty() && shape.back() == 2;
+    if (parts_axis) shape.pop_back();
+    const bool wide = dt == "complex128" || dt == "float64";
+    if ((shape.size() != 2 && shape.size() != 3) || !(wide || dt == "complex64" || dt == "float32"))
+      throw std::invalid_argument(std::string("its ") + what + " are not [draws x cells] or [draws x bins x cells] complex");
+    const std::int64_t t = shape[0], f = shape.size() == 3 ? shape[1] : 1, n = shape.back();
+    if (chunks == 0) { chunks = t; bins = f; }
+    else if (t != chunks || f != bins) throw std::invalid_argument(std::string("its ") + what + " have other draws or bins than the draws");
+    const auto bytes = a.read();
+    MatrixXcd out(n, t * f);   // column-major: a column's n cells contiguous, as [T x F x n] with the cells fastest
+    for (Eigen::Index k = 0; k < out.size(); ++k) {
+      if (wide) std::memcpy(&out.data()[k], bytes.data() + 16 * static_cast<std::size_t>(k), 16);
+      else { std::complex<float> c; std::memcpy(&c, bytes.data() + 8 * static_cast<std::size_t>(k), 8); out.data()[k] = std::complex<double>(c); }
+    }
+    return out;
+  };
+  MatrixXcd left = as_columns(*draws, "draws"), r;
+  if (right) r = as_columns(*right, "right draws");
+  Eigen::VectorXd w = Eigen::VectorXd::Ones(chunks * bins);
+  if (weights) {
+    if (weights->shape() != std::vector<std::int64_t>{chunks} || weights->dtype() != "float64") throw std::invalid_argument("its weights are float64, one a draw");
+    const auto bytes = weights->read();
+    std::vector<double> per_chunk(static_cast<std::size_t>(chunks));
+    std::memcpy(per_chunk.data(), bytes.data(), bytes.size());
+    for (std::int64_t t = 0; t < chunks; ++t)
+      for (std::int64_t f = 0; f < bins; ++f) w(t * bins + f) = per_chunk[static_cast<std::size_t>(t)];
+  }
+  std::vector<std::int64_t> rest_of(static_cast<std::size_t>(chunks * bins));
+  for (std::int64_t c = 0; c < chunks * bins; ++c) rest_of[static_cast<std::size_t>(c)] = c % bins;
+  return std::make_shared<const pr::ProductField>(pr::factoredField(std::move(left), std::move(r), std::move(w), std::move(rest_of), bins));
+}
 
 std::vector<std::pair<std::string, std::shared_ptr<const io::classes::ArraySource>>> FactoredSource::parts() const {
   if (field_.storage != pr::ProductField::Storage::factored) return {};

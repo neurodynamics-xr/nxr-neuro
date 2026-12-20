@@ -567,30 +567,34 @@ class ComplexView final : public ArraySource {
   mutable bool fits_ = false;
 };
 
-// A FACTORED LAYOUT'S VALUES (a cross-spectrum kept as its draws): C(x, y) = sum over the draws s of w_s l_s(x) conj(r_s(y)), the product's cells in the first
-// factor's fastest order (C(x, y) at x + n y), [n m] complex128. `draws` [D x n] complex (n fastest), `right` the same [D x m] or null (Hermitian: right =
-// draws), `weights` [D] float64 or null (1 each). A read of a region sums the draws for that region's cells alone; no dense array is held.
+// A FACTORED LAYOUT'S VALUES (a cross-spectrum kept as its draws): one cross-spectrum a rest cell (a frequency bin), each the sum over the draws (the chunks)
+// C(x, y, f) = sum_t w_t l_t(x, f) conj(r_t(y, f)), the product's cells in the first factor's fastest order (C(x, y, f) at x + n y + n m f), [n m F] complex128.
+// `draws` [T x n] (one rest cell) or [T x F x n] (F bins, the chunk spectra's order: chunk slowest, cell fastest), complex or its two parts; `right` the same
+// with m cells or null (Hermitian: right = draws); `weights` [T] float64 or null (1 each). A read of a region sums the draws for that region's cells alone;
+// no dense array is held. A band (a weighting of the bins) is a sum of these reads, never a dense field of its own.
 class FactoredValues final : public ArraySource {
  public:
   FactoredValues(std::shared_ptr<const ArraySource> draws, std::shared_ptr<const ArraySource> right, std::shared_ptr<const ArraySource> weights)
       : draws_(std::move(draws)), right_(std::move(right)), weights_(std::move(weights)) {
-    const auto ls = draws_->shape();
-    if (ls.size() != 2 && !(ls.size() == 3 && ls[2] == 2)) throw Error(code::invalid_argument, "a factored layout's draws are [draws x cells] (complex, or its two parts)");
+    const auto ls = cells_shape(*draws_);
+    if (ls.size() != 2 && ls.size() != 3) throw Error(code::invalid_argument, "a factored layout's draws are [draws x cells] or [draws x bins x cells] (complex, or its two parts)");
     d_ = ls[0];
-    n_ = ls[1];
+    f_ = ls.size() == 3 ? ls[1] : 1;
+    n_ = ls.back();
     m_ = n_;
     if (right_) {
-      const auto rs = right_->shape();
-      if (rs.size() < 2 || rs[0] != d_) throw Error(code::invalid_argument, "a factored layout's right draws are [draws x cells], as many draws as the draws");
-      m_ = rs[1];
+      const auto rs = cells_shape(*right_);
+      if (rs.size() != ls.size() || rs[0] != d_ || (rs.size() == 3 && rs[1] != f_))
+        throw Error(code::invalid_argument, "a factored layout's right draws have as many draws (and bins) as the draws");
+      m_ = rs.back();
     }
     if (weights_ && (weights_->shape() != std::vector<std::int64_t>{d_} || weights_->dtype() != "float64"))
       throw Error(code::invalid_argument, "a factored layout's weights are float64, one a draw");
   }
-  std::vector<std::int64_t> shape() const override { return {n_ * m_}; }
+  std::vector<std::int64_t> shape() const override { return {n_ * m_ * f_}; }
   std::string dtype() const override { return "complex128"; }
   std::vector<std::uint8_t> read(const std::vector<std::int64_t>& start, const std::vector<std::int64_t>& stop) const override {
-    if (start.size() != 1 || stop.size() != 1 || start[0] < 0 || stop[0] > n_ * m_ || stop[0] < start[0])
+    if (start.size() != 1 || stop.size() != 1 || start[0] < 0 || stop[0] > n_ * m_ * f_ || stop[0] < start[0])
       throw Error(code::invalid_argument, "a region of a factored layout's values is a range of the product's cells");
     const std::vector<std::complex<double>> l = complex_of(*draws_), r = right_ ? complex_of(*right_) : std::vector<std::complex<double>>();
     const std::vector<std::complex<double>>& rr = right_ ? r : l;
@@ -601,9 +605,10 @@ class FactoredValues final : public ArraySource {
     }
     std::vector<std::uint8_t> out(static_cast<std::size_t>(16 * (stop[0] - start[0])));
     for (std::int64_t k = start[0]; k < stop[0]; ++k) {
-      const std::int64_t x = k % n_, y = k / n_;
+      const std::int64_t x = k % n_, y = (k / n_) % m_, f = k / (n_ * m_);
       std::complex<double> v = 0;
-      for (std::int64_t s = 0; s < d_; ++s) v += w[static_cast<std::size_t>(s)] * l[static_cast<std::size_t>(s * n_ + x)] * std::conj(rr[static_cast<std::size_t>(s * m_ + y)]);
+      for (std::int64_t t = 0; t < d_; ++t)
+        v += w[static_cast<std::size_t>(t)] * l[static_cast<std::size_t>((t * f_ + f) * n_ + x)] * std::conj(rr[static_cast<std::size_t>((t * f_ + f) * m_ + y)]);
       std::memcpy(out.data() + 16 * static_cast<std::size_t>(k - start[0]), &v, 16);
     }
     return out;
@@ -638,8 +643,15 @@ class FactoredValues final : public ArraySource {
     }
     return out;
   }
+  // the shape in complex values: a complex array's own, or its two parts' without the last axis
+  static std::vector<std::int64_t> cells_shape(const ArraySource& a) {
+    auto s = a.shape();
+    const std::string dt = a.dtype();
+    if ((dt == "float64" || dt == "float32") && !s.empty() && s.back() == 2) s.pop_back();
+    return s;
+  }
   std::shared_ptr<const ArraySource> draws_, right_, weights_;
-  std::int64_t d_ = 0, n_ = 0, m_ = 0;
+  std::int64_t d_ = 0, f_ = 1, n_ = 0, m_ = 0;
 };
 
 std::shared_ptr<const ArraySource> factored_values(std::shared_ptr<const ArraySource> draws, std::shared_ptr<const ArraySource> right, std::shared_ptr<const ArraySource> weights) {

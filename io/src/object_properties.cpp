@@ -283,7 +283,15 @@ Json field_properties(const Database& db, const std::string& id) {
       const Json other = right ? Json::parse(right->shape) : left;
       p["layout"] = "factored";
       p["data_type"] = "complex128";
-      if (left.is_array() && left.size() >= 2 && other.is_array() && other.size() >= 2) p["shape"] = Json::array({left[1].get<std::int64_t>() * other[1].get<std::int64_t>()});
+      // draws [D x n] or [D x F x n] (complex, or with a last axis of two parts): the values are [n m F]
+      const auto cells_of = [](const Json& shape, const std::string& dtype) {
+        std::vector<std::int64_t> s;
+        if (shape.is_array()) for (const auto& v : shape) s.push_back(v.get<std::int64_t>());
+        if ((dtype == "float64" || dtype == "float32") && !s.empty() && s.back() == 2) s.pop_back();
+        return s;
+      };
+      const auto l = cells_of(left, draws->dtype.value_or(std::string())), r = right ? cells_of(other, right->dtype.value_or(std::string())) : l;
+      if ((l.size() == 2 || l.size() == 3) && r.size() == l.size()) p["shape"] = Json::array({l.back() * r.back() * (l.size() == 3 ? l[1] : 1)});
     }
   p["rate"] = rate;
   p["n_samples"] = n_samples;
