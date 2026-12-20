@@ -1108,6 +1108,19 @@ void map_56(const Database& db, const fs::path& folder, Known& known) {
     if (!placed && degree != 0) rec.factors[0]["degree"] = degree;
     if (t["n_components"].get<std::int64_t>() > 1) shape.push_back(t["n_components"].get<std::int64_t>());
     const std::string layout = opt_text(r, "layout").value_or("dense");
+    if (layout == "factored") {   // a cross-spectrum kept as its draws, right draws and weights: one array row a part, each at the path `parts_json` names
+      const Json paths = parsed(r, "parts_json");
+      const FolderStore store(folder);
+      if (!paths.is_object() || paths.empty()) { out.notes.push_back(text(r, "path") + ": a factored field with no parts_json; left out"); continue; }
+      for (auto it = paths.begin(); it != paths.end(); ++it) {
+        const std::string part_path = it.value().get<std::string>();
+        rec.arrays.push_back(Json{{"part", it.key()}, {"layout", "factored"}, {"dtype", zarr_dtype(folder, part_path)}, {"shape", ArrayReader::open(store, part_path).shape()}, {"path", part_path}});
+      }
+      if (rec.source) rec.source->row_id = text(r, "id");
+      const std::string id = out.ids[text(r, "id")] = known.push(rec);
+      ref(r, id);
+      continue;
+    }
     // the array row states what the file holds (its zarr.json); a field on a product written flat keeps its flat shape, noted for the converter
     if (layout == "dense") {
       const FolderStore store(folder);
