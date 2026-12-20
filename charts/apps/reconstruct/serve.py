@@ -23,7 +23,7 @@ Routes (JSON unless stated):
     GET  /api/array?id=I&name=N[&start=a&stop=b]   the array's bytes (its own dtype, C order); headers X-Shape, X-Dtype
     POST /api/do         {operation, arguments}                         a session operation: propose, resolve, apply (the first applied, or the refusal),
                                                                          with the objects it made described
-    POST /api/pipeline   {subject, pipeline, parameters, references}    a named pipeline run by the session on an open subject; its outputs described
+    POST /api/pipeline   {subject, pipeline, parameters, references, store, missing}    a named pipeline run by the session on an open subject; its outputs described
     POST /api/surface    {name, positions, start, stop, faces, coordinate_system}   a MADE surface: the rows [start, stop) of the field `positions` (a region read) as the
                                                                          positions of the faces of the surface `faces` (object construction, nothing computed);
                                                                          its id derived from those arguments, so the same rows of the same field are the surface
@@ -339,7 +339,7 @@ class Handler(BaseHTTPRequestHandler):
                 elif url.path == "/api/pipeline":
                     subject = self.app.session.subject(body["subject"])
                     references = [self.app.session.subject(r) for r in body.get("references") or []]
-                    outputs, computed, found = operations.run_pipeline(subject, body["pipeline"], body.get("parameters") or {}, references, body.get("store"), self.app.session)
+                    outputs, computed, found = operations.run_pipeline(subject, body["pipeline"], body.get("parameters") or {}, references, body.get("store"), self.app.session, body.get("missing") or "recompute")
                     for obj in outputs.values():
                         self.app.session.put_made(obj) if self.app.session.object(obj.id) is None else None
                     out = {"outputs": {k: self.app.describe(v) for k, v in outputs.items()}, "computed": computed, "found": found}
