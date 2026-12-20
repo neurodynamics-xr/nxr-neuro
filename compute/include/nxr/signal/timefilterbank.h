@@ -41,6 +41,9 @@
 #include <complex>
 #include <functional>
 #include <limits>
+#include <map>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <utility>
@@ -155,6 +158,26 @@ Gain1 bandGain(const BandShape& shape);
 
 /** Build the bank on a grid of `nfft` samples at `fs`. Throws on an unsatisfiable design (no member fits; gain <= 0; missing centres). */
 TimeFilterbank timeBank(const Design& d, std::size_t nfft, double fs);
+
+/** ONE DESIGN, ITS BANKS DESIGNED ONCE PER GRID: a step that transforms block after block (a chunk with its overlap, a window) states its design once, in preparation,
+ *  and reads its bank here for each block's grid: timeBank(design, nfft, fs) runs the first time a grid is asked for and the bank is reused for every later block of
+ *  that grid (blocks of a run have one width but at a recording's ends). Safe to read from several blocks at once. */
+class BanksOnGrids {
+ public:
+  BanksOnGrids(Design design, double fs) : design_(std::move(design)), fs_(fs) {}
+  /** The design's bank on a grid of `nfft` samples, designed once. */
+  const TimeFilterbank& on(std::size_t nfft) const;
+  const Design& design() const { return design_; }
+  double rate() const { return fs_; }
+  /** How many grids have been designed (a check that a bank is not designed again). */
+  std::size_t designed() const;
+
+ private:
+  Design design_;
+  double fs_;
+  mutable std::mutex mutex_;
+  mutable std::map<std::size_t, std::unique_ptr<const TimeFilterbank>> banks_;
+};
 
 /** The grid's frequencies: rfftfreq(nfft, 1/fs) (Analytic) or fftfreq(nfft, 1/fs) (TwoSided). */
 Eigen::VectorXd bins(const TimeFilterbank& bank);

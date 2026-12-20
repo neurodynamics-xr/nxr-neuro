@@ -51,6 +51,9 @@ Eigen::MatrixXcd iwtComplex(const timefilterbank::TimeFilterbank& bank, const ti
 /** THE ANALYTIC SIGNAL OF BANDS (the transform of the spectral.analytic and spectral.envelope nodes, the Studio's band of the Signal chain): one member per band [lo, hi] Hz of `shape`
  *  (Morlet: a Gaussian of full width at half maximum hi − lo; Meyer: Meyer edges, `halfWidth` octaves; PowerPartition: squared gains adding to 1), gain 2 (the one-sided analytic signal), DC and Nyquist
  *  dropped, designed on x's OWN length: x is the window the caller hands in (periodic on it; the caller's overlap holds the edge effect). x [n × C] real → one [n × C] complex block per band. */
+/** The DESIGN bandAnalytic transforms with (a step that transforms block after block states it once and reads its banks through timefilterbank::BanksOnGrids on each
+ *  block's own length): one member per band, `shape`, gain 2, analytic, DC and Nyquist dropped. */
+timefilterbank::Design bandAnalyticDesign(const std::vector<std::pair<double, double>>& bands, timefilterbank::Family shape, double halfWidth = 1.0 / 3.0);
 timefilterbank::Coefficients bandAnalytic(const Eigen::MatrixXd& x, double fs, const std::vector<std::pair<double, double>>& bands, timefilterbank::Family shape, double halfWidth = 1.0 / 3.0);
 /** The bands' ENVELOPES: |bandAnalytic(x, ...)|, one [n × C] real block per band. */
 std::vector<Eigen::MatrixXd> bandEnvelope(const Eigen::MatrixXd& x, double fs, const std::vector<std::pair<double, double>>& bands, timefilterbank::Family shape, double halfWidth = 1.0 / 3.0);

@@ -256,7 +256,8 @@ Json where_range(const Json& range, const std::string& m) {
   need(range[0].is_null() || range[1].is_null() || range[0].get<double>() <= range[1].get<double>(), "keep_where: where." + m + ": lo is at most hi");
   return range;
 }
-struct BandAnalytic { std::vector<std::int32_t> channels; double sfreq = 0; nxr::spectral::timefilterbank::Family shape = nxr::spectral::timefilterbank::Family::Morlet; std::vector<std::pair<double, double>> bank; std::int64_t overlap = 0; };
+// the band analytic signal's state: the bands' design stated once in preparation, its bank designed once per block grid (timefilterbank::BanksOnGrids) and reused by every chunk
+struct BandAnalytic { std::vector<std::int32_t> channels; double sfreq = 0; std::size_t bands = 0; std::shared_ptr<const nxr::spectral::timefilterbank::BanksOnGrids> banks; std::int64_t overlap = 0; };
 std::vector<StepSpec> build() {
   std::vector<StepSpec> r;
   r.push_back({"spectral.band_filter", "chunk", {"x"}, {}, {"y"}, Json{{"band", nullptr}, {"shape", "morlet"}, {"half_width", 1.0 / 3.0}, {"ladder_min", 1.0}, {"ladder_max", 64.0}, {"voices", 8}},
@@ -899,8 +900,10 @@ void bind_execution(std::vector<StepSpec>& r) {
     if (ins.count("bands")) {
       BandAnalytic a;
       a.sfreq = ins.at("x").rate;
-      a.bank = band_set_of(ins.at("bands"), c.bound, "analytic");
-      a.shape = nxr::spectral::timefilterbank::bandFamilyOf(p["shape"].get<std::string>());
+      const auto bands = band_set_of(ins.at("bands"), c.bound, "analytic");
+      a.bands = bands.size();
+      a.banks = std::make_shared<const nxr::spectral::timefilterbank::BanksOnGrids>(
+          nxr::spectral::bandAnalyticDesign(bands, nxr::spectral::timefilterbank::bandFamilyOf(p["shape"].get<std::string>())), a.sfreq);
       a.channels = channels_for(ins, c);
       a.overlap = static_cast<std::int64_t>(std::ceil(p["overlap_seconds"].get<double>() * a.sfreq));
       return std::any(std::move(a));
@@ -923,17 +926,18 @@ void bind_execution(std::vector<StepSpec>& r) {
       if (st.type() == typeid(BandAnalytic)) {
         // ONE transform of the block (the chunk with its overlap; circular, the overlap holds the edge effect) shared by every band: each band's gain on its spectrum, positive frequencies doubled, back
         const BandAnalytic& a = std::any_cast<const BandAnalytic&>(st);
-        const std::int64_t M = static_cast<std::int64_t>(a.channels.size()), NB = static_cast<std::int64_t>(a.bank.size());
+        const std::int64_t M = static_cast<std::int64_t>(a.channels.size()), NB = static_cast<std::int64_t>(a.bands);
         Eigen::MatrixXd block(b.width, M);                                   // [samples x channels]
         for (std::int64_t i = 0; i < M; ++i) {
           const std::int32_t ch = a.channels[static_cast<std::size_t>(i)];
           if (ch < 0 || ch >= b.rows) refuse("analytic: a channel (" + std::to_string(ch) + ") is outside the recording's " + std::to_string(b.rows) + " rows");
           for (std::int64_t t = 0; t < b.width; ++t) block(t, i) = b.re[static_cast<std::size_t>(ch * b.width + t)];
         }
-        // the block's analytic bank (the wavelet filterbank, analytic, gain 2, DC and Nyquist dropped as the band analytic signal always did), one transform of the block shared by all its members
+        // the block's analytic bank (the wavelet filterbank, analytic, gain 2, DC and Nyquist dropped as the band analytic signal always did), designed once for the block's
+        // grid and reused by every chunk of that width; one transform of the block shared by all its members
         namespace tb = nxr::spectral::timefilterbank;
         if (block.rows() < 2) refuse("analytic: a block holds at least 2 samples");
-        const tb::Coefficients coefficients = nxr::spectral::bandAnalytic(block, a.sfreq, a.bank, a.shape);   // per band: [samples x channels]
+        const tb::Coefficients coefficients = nxr::spectral::wt(a.banks->on(static_cast<std::size_t>(block.rows())), block);   // per band: [samples x channels]
         const std::int64_t kl = std::min(keep, b.left), kr = std::min(keep, b.right), w = b.own() + kl + kr, c0 = b.left - kl;
         Block y{NB * M, w, kl, kr, std::vector<float>(static_cast<std::size_t>(NB * M * w)), std::vector<float>(static_cast<std::size_t>(NB * M * w))};
         for (std::int64_t bi = 0; bi < NB; ++bi) {

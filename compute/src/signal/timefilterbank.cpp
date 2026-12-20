@@ -177,6 +177,18 @@ std::vector<double> windowEdges(std::size_t nfft, double fs, const std::optional
     return edges;
 }
 
+const TimeFilterbank& BanksOnGrids::on(std::size_t nfft) const {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    auto it = banks_.find(nfft);
+    if (it == banks_.end()) it = banks_.emplace(nfft, std::make_unique<const TimeFilterbank>(timeBank(design_, nfft, fs_))).first;
+    return *it->second;
+}
+
+std::size_t BanksOnGrids::designed() const {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    return banks_.size();
+}
+
 TimeFilterbank timeBank(const Design& d, std::size_t nfft, double fs) {
     if (nfft < 2 || !(fs > 0)) throw std::invalid_argument("timebank::design: nfft >= 2 and fs > 0");
     if (!(d.gain > 0) || !std::isfinite(d.gain)) throw std::invalid_argument("timebank::design: the gain is the peak in-band response, a positive number");
