@@ -313,6 +313,9 @@ OneFormRemainderSplit::OneFormRemainderSplit(const IntrinsicComplex& c) : comple
   for (int f = 0; f < c.nF; ++f) faceLaplacian.coeffRef(f, f) += faceRidge;
   faceLaplacian_.compute(faceLaplacian);
   if (faceLaplacian_.info() != Eigen::Success) throw std::runtime_error("OneFormRemainderSplit: the face Laplacian could not be factored");
+  // open: some edge has one face (a column of d1 with one entry), counted as one sparse reduction
+  const Eigen::RowVectorXd facesAnEdge = Eigen::RowVectorXd::Ones(c.nF) * c.d1.cwiseAbs();
+  open_ = (facesAnEdge.array() == 1.0).any();
 }
 
 OneFormRemainderSplit::Parts OneFormRemainderSplit::split(const Eigen::VectorXd& remainder) const {
@@ -326,7 +329,7 @@ OneFormRemainderSplit::Parts OneFormRemainderSplit::split(const Eigen::VectorXd&
   const Eigen::VectorXd starredBeta = faceLaplacian_.solve(c.d1 * remainder);
   const Eigen::VectorXd beta = starredBeta.cwiseQuotient(c.star2);
   const Eigen::VectorXd stream = vertexDensity(c, beta);
-  parts.stream = stream.array() - stream.dot(c.star0) / c.star0.sum();
+  parts.stream = open_ ? stream : Eigen::VectorXd(stream.array() - stream.dot(c.star0) / c.star0.sum());
   return parts;
 }
 

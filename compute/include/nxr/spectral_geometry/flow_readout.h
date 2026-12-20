@@ -34,8 +34,9 @@
 
 namespace nxr::spectral {
 
-/** The remainder's split, the two sparse systems factored once. `split` takes a 1-form remainder [E] and returns its potential and stream at the vertices, each with its
- *  mass-weighted mean removed. */
+/** The remainder's split, the two sparse systems factored once. `split` takes a 1-form remainder [E] and returns its potential and stream at the vertices. The potential
+ *  (Neumann: defined up to a constant) has its mass-weighted mean removed; so has the stream on a closed surface (defined up to a constant there). On an open surface
+ *  (an edge with one face) the stream is Dirichlet, zero beyond the rim, and its values are kept as solved: removing a mean would move its rim off zero. */
 class OneFormRemainderSplit {
 public:
   explicit OneFormRemainderSplit(const IntrinsicComplex& complex);
@@ -43,6 +44,7 @@ public:
   Parts split(const Eigen::VectorXd& remainder) const;
 private:
   const IntrinsicComplex* complex_;
+  bool open_ = false;   // an edge with one face: the stream is Dirichlet, its values kept
   Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>> vertexLaplacian_, faceLaplacian_;
 };
 
