@@ -17,6 +17,6 @@ const merged = mergeConfig(gpu, defineConfig({
   server: { proxy: { '/api': `http://127.0.0.1:${process.env.NXR_SESSION_PORT ?? '8799'}` } },
   worker: { format: 'es' },
 }))
-merged.test!.include = ['apps/reconstruct/reconstruct.gpu.test.ts']
+merged.test!.include = ['apps/reconstruct/reconstruct.gpu.test.ts', 'apps/reconstruct/barrier.gpu.test.ts']
 if (process.env.NXR_PYTHON) merged.test!.globalSetup = [path.resolve(__dirname, 'native.setup.ts')]
 export default merged
