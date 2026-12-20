@@ -329,6 +329,10 @@ export declare class Session {
   /** a bin or a band of a cross-spectrum on M x M x F, sum_f g(f)^2 C(f), read from its draws (L-E15, a weighting of the bins): exactly one of `bin`, `gains` (one a bin) or
    *  `shape` with `parameters` (a shape of the gain library at each bin's frequency); `arguments.made`: band */
   cross_spectrum_band(spectrum: Field | string, band: { bin: number } | { gains: number[] } | { shape: string; parameters?: Record<string, number> }): Applied;
+  /** THE POWER OF A CROSS-SPECTRUM ON A SURFACE'S MODES (L-ME06, the spatial spectrum): p_k = (A C A^H)_kk, A = R T composed once [K' x n], T `interpolation` (a dense operator from the
+   *  spectrum's factor to the surface: interpolate_sensors makes one), R the analysis rows of the constant and the exact modes of the surface's solve at unit mass norm (`mass`: the vertex
+   *  mass); with every mode kept, sum_k p_k = tr(T C T^H M). `arguments.made`: modes (a line of the kept modes, mu: the constant at 0, then the exact modes), eigenvalues, power */
+  mode_power(spectrum: Field | string, interpolation: Operator | string, eigenvalues: Field | string, kinds: Field | string, eigenvectors: Operator | string, mass: Operator | string): Applied;
   sheet_position(even: Field | string, odd_0: Field | string, odd_1: Field | string, odd_2: Field | string, noise_volume: Manifold | string, members: Array<{ shape: string; parameters?: Record<string, number>; multiplier: number }>,
                  numbers: { noise_sigma: number; noise_multiple: number; regularisation: number; energy_tie_break: number; structure_sigma: number; suppression_step: number; congruency_threshold: number }): Applied;
   sheet_width(position: Field | string, normal_0: Field | string, normal_1: Field | string, normal_2: Field | string, largest: Field | string, lowpass: Field | string,
