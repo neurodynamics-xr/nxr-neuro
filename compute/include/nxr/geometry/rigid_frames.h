@@ -20,5 +20,7 @@ Matrix4 neuromag_head_from_landmarks(const Point& nas, const Point& lpa, const P
 Matrix4 scs_from_landmarks(const Point& nas, const Point& lpa, const Point& rpa);
 // the rigid transform taking `from` onto `to` in the least-squares sense (Horn); at least three matched points
 Matrix4 fit_rigid(const std::vector<Point>& from, const std::vector<Point>& to);
+// the point at `radius` from the origin, `polar_degrees` from the z axis and `azimuth_degrees` from the x axis about it: (r sin t cos p, r sin t sin p, r cos t)
+Point spherical_to_cartesian(double radius, double polar_degrees, double azimuth_degrees);
 
 }  // namespace nxr::geometry::rigid

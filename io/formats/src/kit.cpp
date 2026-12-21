@@ -1,5 +1,6 @@
 // KIT / Yokogawa recordings. Ported from MNE-Python's mne/io/kit/{kit,constants}.py (BSD-3-Clause, Copyright the MNE-Python contributors; see
 // THIRD_PARTY_NOTICES.md).
+#include "nxr/geometry/rigid_frames.h"
 #include "nxr/formats/kit.h"
 
 #include <algorithm>
@@ -288,11 +289,7 @@ std::unique_ptr<Reader> open(std::shared_ptr<const ByteSource> file) {
       ch.unit = ch.file_unit = "T";
       ch.location = std::array<double, 3>{kc.loc[0], kc.loc[1], kc.loc[2]};
       ch.position_frame = "device";
-      const double th = kc.loc[3] * 3.14159265358979323846 / 180.0, ph = kc.loc[4] * 3.14159265358979323846 / 180.0;
-      std::array<double, 3> z{std::sin(th) * std::cos(ph), std::sin(th) * std::sin(ph), std::cos(th)};
-      const double n = std::sqrt(z[0] * z[0] + z[1] * z[1] + z[2] * z[2]);
-      for (double& x : z) x /= n;
-      ch.orientation = z;
+      ch.orientation = nxr::geometry::rigid::spherical_to_cartesian(1.0, kc.loc[3], kc.loc[4]);   // a unit vector: compute's (geometry/rigid_frames.h)
       if (kc.type == channel_type::kMagnetometerReference) ch.coil_type = "KIT_REF_MAG";
       else if (kc.type == channel_type::kAxialGradiometer) ch.coil_type = "KIT_GRAD";
     } else {

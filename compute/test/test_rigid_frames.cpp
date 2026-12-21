@@ -58,6 +58,14 @@ int main() {
   EXPECT(refused([&] { rg::scs_from_landmarks(nas, nas, nas); }));
   EXPECT(refused([&] { rg::neuromag_head_from_landmarks(lpa, lpa, lpa); }));
 
+  // spherical angles in degrees: the poles, the equator at azimuth 0 and 90, and a point at polar 60 and azimuth 30 of radius 2
+  const Point pole = rg::spherical_to_cartesian(3, 0, 123), x_axis = rg::spherical_to_cartesian(1, 90, 0), y_axis = rg::spherical_to_cartesian(1, 90, 90);
+  EXPECT(near(pole[0], 0) && near(pole[1], 0) && near(pole[2], 3));
+  EXPECT(near(x_axis[0], 1) && near(x_axis[1], 0) && near(x_axis[2], 0));
+  EXPECT(near(y_axis[0], 0) && near(y_axis[1], 1) && near(y_axis[2], 0));
+  const Point q = rg::spherical_to_cartesian(2, 60, 30);   // 2 sin 60 cos 30 = 1.5, 2 sin 60 sin 30 = sqrt(3) / 2, 2 cos 60 = 1
+  EXPECT(near(q[0], 1.5) && near(q[1], std::sqrt(3.0) / 2) && near(q[2], 1));
+
   if (failures == 0) std::printf("OK test_rigid_frames\n");
   return failures == 0 ? 0 : 1;
 }

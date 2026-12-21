@@ -144,4 +144,9 @@ Matrix4 scs_from_landmarks(const Point& nas, const Point& lpa, const Point& rpa)
   return m;
 }
 
+Point spherical_to_cartesian(double radius, double polar_degrees, double azimuth_degrees) {
+  const double th = polar_degrees * 3.14159265358979323846 / 180.0, ph = azimuth_degrees * 3.14159265358979323846 / 180.0;
+  return Point{radius * std::sin(th) * std::cos(ph), radius * std::sin(th) * std::sin(ph), radius * std::cos(th)};
+}
+
 }  // namespace nxr::geometry::rigid
