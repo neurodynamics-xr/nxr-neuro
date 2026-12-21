@@ -283,6 +283,13 @@ back as made objects. The result is a field whose array is held where the engine
 route is deprecated and warns: the expression checker and executor (`pipelines/expression`), and `Operator.apply` (computed on the CPU outside the
 description). A layering test (`layering_expression_users`) refuses new users of `pipelines/expression`.
 
+A MEASUREMENT IS AN OPERATION, NOT A PIPELINE (2026-12-21). Reducing a field over the members of a selection (L-ME01: a sum, mean or other merge
+rule per member, and the roll-up of those values across a grid's levels or onto the whole) is one Operator of the form `reduce`, applied in a
+composition like any other. The definition `measure` bundles that operation with jobs that are not the measurement: making the selection it is over,
+running a chain in front of it, a pointwise form, the roll-up and summaries. It is not extended or repaired as a pipeline. Each of those jobs becomes
+its own object or Operator in the session: the selection an object made from its attributes (including "the whole" a roll-up targets), the chain a
+composition, the roll-up the same operation onto the coarser selection, and storing the result the io option every object has.
+
 ## Decided structure (2026-12-16): the operations library is declared in code
 
 Every operation of the library that this repository realises is DECLARED with the operator attributes (`compute/include/nxr/core/operation.h`,
