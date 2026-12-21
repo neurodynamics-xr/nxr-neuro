@@ -77,7 +77,9 @@ struct OperationRealisation {
 };
 
 /** A PARAMETER an implementation run as a step reads (the step's `params`): its name, its kind (number, whole, flag, text, texts, numbers, named: names to
- *  numbers), its fallback as JSON text ("": none, the step states it) and its meaning. The session states every parameter in the description. */
+ *  numbers; flags: a list of flags; formulas: texts, each a formula, stated in its canonical text; frame: a coordinate system, its name or {name, unit};
+ *  label: a text that names what is made, never part of how it is made), its fallback as JSON text ("": none, the step states it; "null": not stated, the
+ *  implementation's own rule, and a count of cells in it known only when the step runs) and its meaning. The session states every parameter in the description. */
 struct OperationParameter {
   std::string name;
   std::string kind;
@@ -98,8 +100,19 @@ struct OperationParameter {
  *    kind, cells      a made manifold's kind (surface, points) and its counts of cells of rank 0, 1, 2, ...: formulas in the step's number parameters and its
  *                     inputs' counts ("10 * 4 ^ subdivisions + 2", "surface_cells1"; a read object R offers R_cells0.., R_shape0.., R_channels, R_rows,
  *                     R_columns)
- *    frame            a made manifold's coordinate system: a read role's ("surface"), a name ("=eigenvalue") or a text parameter's ("@coordinate_system")
- *    intrinsic        a made surface: "parameter=value" when it is an intrinsic triangulation for that value */
+ *    frame            a made manifold's coordinate system: a read role's ("surface"), a name ("=eigenvalue": the name and the made id; "=eigenvalue:{surface}": the
+ *                     name as written, with the substitutions of `name`) or a frame parameter's ("@coordinate_system")
+ *    intrinsic        a made surface: "parameter=value" when it is an intrinsic triangulation for that value
+ *    optional         a read object: it may be left out; a made object: made when the step names its id, or, when a read object has the same role, when that
+ *                     read object is left out (the implementation then makes it, and every object that names the role names the made one)
+ *    name             a made object's name ("": the step's name, or the function, then the role): "{role}" is the name of the object of that role, "{role.unit}"
+ *                     its unit (a field's; a manifold's coordinate system's), "{parameter}" a text parameter's value
+ *    unit             a made field's unit, with the substitutions of `name`; empty when a substitution in it is empty (no unit stated, none made up)
+ *    dtype            a made field's or operator's number type: "@parameter" (a text parameter's value); empty: float64 (int32 for a labelling)
+ *    record           a made object's record of how it was made, from arrays the implementation gives: "key=array" (the array's values, one number or a list)
+ *                     or "key{a,b,c[3]}=array" (an object of the named entries in order, c three numbers); a made surface's "sphere" is its round sphere.
+ *                     An array not given leaves its key out.
+ *    homology         a made manifold: the array the implementation gives with its Betti numbers, kept as its homology */
 struct OperationObject {
   std::string role;
   std::string object;
@@ -116,6 +129,11 @@ struct OperationObject {
   std::string intrinsic;
   std::vector<std::string> labels;
   bool optional = false;
+  std::string name;
+  std::string unit;
+  std::string dtype;
+  std::vector<std::string> record;
+  std::string homology;
 };
 
 /** AN IMPLEMENTATION RUN AS A STEP of a composition: the function (one of the entry's C++ implementations, whose callable is an ArrayCallable), the objects it
@@ -177,6 +195,9 @@ const std::string& textOf(const OperationParameters& parameters, const std::stri
 const std::vector<double>& numbersOf(const OperationParameters& parameters, const std::string& name);
 const std::vector<std::string>& textsOf(const OperationParameters& parameters, const std::string& name);
 const std::map<std::string, double>& namedOf(const OperationParameters& parameters, const std::string& name);
+bool flagOf(const OperationParameters& parameters, const std::string& name);
+/** whether the step states the parameter (a parameter whose fallback is "null" and that the step leaves out is not handed to the implementation) */
+bool hasParameter(const OperationParameters& parameters, const std::string& name);
 
 /** every declared operation, in the library's order */
 const std::vector<OperationDeclaration>& operationLibrary();

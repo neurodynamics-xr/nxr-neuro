@@ -2521,5 +2521,7 @@ const std::string& textOf(const OperationParameters& p, const std::string& name)
 const std::vector<double>& numbersOf(const OperationParameters& p, const std::string& name) { return parameterOf<std::vector<double>>(p, name, "a list of numbers"); }
 const std::vector<std::string>& textsOf(const OperationParameters& p, const std::string& name) { return parameterOf<std::vector<std::string>>(p, name, "a list of texts"); }
 const std::map<std::string, double>& namedOf(const OperationParameters& p, const std::string& name) { return parameterOf<std::map<std::string, double>>(p, name, "numbers by name"); }
+bool flagOf(const OperationParameters& p, const std::string& name) { return parameterOf<bool>(p, name, "a flag"); }
+bool hasParameter(const OperationParameters& p, const std::string& name) { return p.count(name) != 0; }
 
 }  // namespace nxr::operators

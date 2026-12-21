@@ -7,6 +7,8 @@
 #include <string>
 #include <unordered_map>
 
+#include "nxr/linear_algebra/expression.h"
+
 namespace nxr::geometry::domain {
 
 TriangulatedDomain icosahedral_subdivision(int subdivisions) {
@@ -75,6 +77,36 @@ TriangulatedDomain triangulated_lattice(std::int64_t vertices_u, std::int64_t ve
     for (std::int64_t i = 0; i < squares_u; ++i)
       for (const std::int32_t v : {at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j), at(i + 1, j + 1), at(i, j + 1)}) m.faces.push_back(v);
   return m;
+}
+
+std::vector<double> positions_by_formulas(const TriangulatedDomain& cells, const std::vector<std::string>& formulas, const std::string& domain) {
+  if (formulas.size() != 3)
+    throw std::invalid_argument("positions is three formulas, one each of x, y and z of the coordinate system (" + std::to_string(formulas.size()) + " given)");
+  const std::size_t n = static_cast<std::size_t>(cells.n_points()), dimensions = cells.coordinates.size();
+  std::vector<std::vector<double>> columns(dimensions, std::vector<double>(n));
+  for (std::size_t v = 0; v < n; ++v)
+    for (std::size_t c = 0; c < dimensions; ++c) columns[c][v] = cells.points[v * dimensions + c];
+  std::string offered;
+  for (const auto& name : cells.coordinates) offered += std::string(offered.empty() ? "[" : ",") + "\"" + name + "\"";
+  offered += "]";
+  std::vector<double> positions(3 * n), values(n);
+  for (std::size_t axis = 0; axis < 3; ++axis) {
+    const auto formula = operators::Expression::parse(formulas[axis]);
+    std::vector<const double*> read;
+    for (const auto& variable : formula.variables()) {
+      const auto at = std::find(cells.coordinates.begin(), cells.coordinates.end(), variable);
+      if (at == cells.coordinates.end())
+        throw std::invalid_argument("the formula '" + formulas[axis] + "' reads '" + variable + "', which the " + domain + " domain does not offer (it offers " + offered + ")");
+      read.push_back(columns[static_cast<std::size_t>(at - cells.coordinates.begin())].data());
+    }
+    formula.evaluate(read, n, values.data());
+    for (std::size_t v = 0; v < n; ++v) {
+      if (!std::isfinite(values[v]))
+        throw std::invalid_argument("the formula '" + formulas[axis] + "' is not finite at vertex " + std::to_string(v) + " (" + std::to_string(values[v]) + ")");
+      positions[3 * v + axis] = values[v];
+    }
+  }
+  return positions;
 }
 
 }  // namespace nxr::geometry::domain

@@ -1,5 +1,5 @@
 // nxr::geometry — the geometry toolbox's implementations run as steps (nxr/geometry/operation_implementations.h). Each wraps the toolbox's own function
-// (cell_domains.h, lattice_spectrum.h) between the arrays its signature declares; nothing here is a second implementation of them.
+// (cell_domains.h, homology.h, mesh_checks.h, lattice_spectrum.h) between the arrays its signature declares; nothing here is a second implementation of them.
 #include "nxr/geometry/operation_implementations.h"
 
 #include <cmath>
@@ -11,8 +11,9 @@
 
 #include "nxr/core/operation.h"
 #include "nxr/geometry/cell_domains.h"
+#include "nxr/geometry/homology.h"
 #include "nxr/geometry/lattice_spectrum.h"
-#include "nxr/linear_algebra/expression.h"
+#include "nxr/geometry/mesh_checks.h"
 
 namespace nxr::geometry {
 
@@ -21,40 +22,40 @@ namespace {
 namespace ops = nxr::operators;
 namespace ls = lattice_spectrum;
 
-// L-M27: the cells of the icosahedral subdivision, each vertex placed at the three formulas of its point (x y z) on the unit sphere. Cost: one pass a formula
-// over the vertices (Expression evaluates a column at a time).
-ops::OperationArrays icosahedralSubdivision(const ops::OperationArrays&, const ops::OperationParameters& parameters) {
-  const double subdivisions = ops::numberOf(parameters, "subdivisions");
-  if (subdivisions < 0 || subdivisions > domain::kMaxIcosahedralSubdivisions)
-    throw std::invalid_argument("icosahedral_subdivision: subdivisions is a whole number from 0 to " + std::to_string(domain::kMaxIcosahedralSubdivisions));
-  const auto& formulas = ops::textsOf(parameters, "positions");
-  if (formulas.size() != 3) throw std::invalid_argument("icosahedral_subdivision: positions is three formulas (x, y and z), not " + std::to_string(formulas.size()));
-  domain::TriangulatedDomain cells = domain::icosahedral_subdivision(static_cast<int>(subdivisions));
-  const std::size_t n = static_cast<std::size_t>(cells.n_points()), dimensions = cells.coordinates.size();
-  std::vector<std::vector<double>> columns(dimensions, std::vector<double>(n));
-  for (std::size_t v = 0; v < n; ++v)
-    for (std::size_t c = 0; c < dimensions; ++c) columns[c][v] = cells.points[v * dimensions + c];
-  std::vector<double> positions(3 * n), values(n);
-  for (std::size_t axis = 0; axis < 3; ++axis) {
-    const auto formula = operators::Expression::parse(formulas[axis]);
-    std::vector<const double*> read;
-    for (const auto& variable : formula.variables()) {
-      std::size_t at = 0;
-      while (at < dimensions && cells.coordinates[at] != variable) ++at;
-      if (at == dimensions) throw std::invalid_argument("icosahedral_subdivision: the formula '" + formulas[axis] + "' reads '" + variable + "'; the domain offers x, y and z");
-      read.push_back(columns[at].data());
-    }
-    formula.evaluate(read, n, values.data());
-    for (std::size_t v = 0; v < n; ++v) {
-      if (!std::isfinite(values[v])) throw std::invalid_argument("icosahedral_subdivision: the formula '" + formulas[axis] + "' is not finite at vertex " + std::to_string(v));
-      positions[3 * v + axis] = values[v];
-    }
-  }
-  const auto vertices = static_cast<std::int64_t>(n), faces = cells.n_faces();
+// THE SURFACE OF A PARAMETRIC MANIFOLD as its implementations give it: the domain's cells, the positions by the three formulas (positions_by_formulas), the
+// Betti numbers of its cells (homology.h, the triangle mesh's fast path) and, on the sphere, its round sphere when it is one (mesh_checks.h). Cost: one pass a
+// formula over the vertices, one over the faces for the homology and the sphere.
+ops::OperationArrays parametricSurface(domain::TriangulatedDomain cells, const ops::OperationParameters& parameters, const std::string& domain_name) {
+  std::vector<double> positions = domain::positions_by_formulas(cells, ops::textsOf(parameters, "positions"), domain_name);
+  const auto vertices = cells.n_points(), faces = cells.n_faces();
   ops::OperationArrays out;
+  out["surface/betti"] = ops::OperationArray::of(homology::bettiOfTriangleMesh(cells.faces, vertices).betti, {3});
+  if (domain_name == "icosahedral")
+    if (const auto sphere = round_sphere(positions, cells.faces)) out["surface/sphere"] = ops::OperationArray::of(std::vector<double>(sphere->begin(), sphere->end()), {4});
   out["surface/positions"] = ops::OperationArray::of(std::move(positions), {vertices, 3});
   out["surface/faces"] = ops::OperationArray::of(std::move(cells.faces), {faces, 3});
   return out;
+}
+
+// L-M27: the cells of the icosahedral subdivision, each vertex placed at the three formulas of its point (x y z) on the unit sphere.
+ops::OperationArrays icosahedralSubdivision(const ops::OperationArrays&, const ops::OperationParameters& parameters) {
+  const double subdivisions = ops::numberOf(parameters, "subdivisions");
+  if (subdivisions < 0 || subdivisions > domain::kMaxIcosahedralSubdivisions)
+    throw std::invalid_argument("icosahedral_subdivision: the icosahedral domain's subdivisions is a whole number from 0 to " + std::to_string(domain::kMaxIcosahedralSubdivisions));
+  return parametricSurface(domain::icosahedral_subdivision(static_cast<int>(subdivisions)), parameters, "icosahedral");
+}
+
+// L-M26: the cells of the triangulated lattice, each vertex placed at the three formulas of its coordinates u v.
+ops::OperationArrays triangulatedLattice(const ops::OperationArrays&, const ops::OperationParameters& parameters) {
+  const auto& vertices = ops::numbersOf(parameters, "vertices");
+  const auto& origin = ops::numbersOf(parameters, "origin");
+  const auto& spacing = ops::numbersOf(parameters, "spacing");
+  const auto& periodic = ops::numbersOf(parameters, "periodic");
+  for (const double n : vertices)
+    if (n != std::floor(n) || std::abs(n) > 1e9) throw std::invalid_argument("triangulated_lattice: the lattice's `vertices` is [vertices along u, vertices along v], two whole numbers");
+  return parametricSurface(domain::triangulated_lattice(static_cast<std::int64_t>(vertices[0]), static_cast<std::int64_t>(vertices[1]), origin[0], origin[1], spacing[0], spacing[1],
+                                                        periodic[0] != 0, periodic[1] != 0),
+                           parameters, "lattice");
 }
 
 // a lattice's counts and spacing, as the dispatch states a read lattice's attributes (`<role>_shape`, `<role>_spacing`)
@@ -119,6 +120,7 @@ void bindOne(const char* id, const char* function, ops::OperationArrays (*call)(
 void bindGeometryImplementations() {
   static std::once_flag once;
   std::call_once(once, [] {
+    bindOne("L-M26", "triangulated_lattice", triangulatedLattice);
     bindOne("L-M27", "icosahedral_subdivision", icosahedralSubdivision);
     bindOne("L-B01", "forward", latticeForward);
     bindOne("L-B01", "inverse", latticeInverse);
