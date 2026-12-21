@@ -1,5 +1,6 @@
 // nxr::geometry::heat_distance — the heat method on any cell complex (nxr/geometry/heat_distance.h; L-ME13).
 #include "nxr/geometry/heat_distance.h"
+#include "nxr/core/disjoint_sets.h"
 
 #include <algorithm>
 #include <cmath>
@@ -83,20 +84,13 @@ std::array<double, 3> cotangents(double la, double lb, double lc, double area) {
 
 std::vector<std::int32_t> components(const Sparse& stiffness) {   // connected pieces of the 0-cells (union-find over the stiffness' pattern)
   const auto n = static_cast<std::int32_t>(stiffness.rows());
-  std::vector<std::int32_t> parent(static_cast<std::size_t>(n));
-  std::iota(parent.begin(), parent.end(), 0);
-  auto find = [&](std::int32_t x) {
-    while (parent[static_cast<std::size_t>(x)] != x) x = parent[static_cast<std::size_t>(x)] = parent[static_cast<std::size_t>(parent[static_cast<std::size_t>(x)])];
-    return x;
-  };
+  nxr::core::DisjointSets sets(n);
   for (int k = 0; k < stiffness.outerSize(); ++k)
     for (Sparse::InnerIterator it(stiffness, k); it; ++it)
-      if (it.value() != 0) {
-        const auto a = find(static_cast<std::int32_t>(it.row())), b = find(static_cast<std::int32_t>(it.col()));
-        if (a != b) parent[static_cast<std::size_t>(std::max(a, b))] = std::min(a, b);
-      }
-  for (std::int32_t i = 0; i < n; ++i) parent[static_cast<std::size_t>(i)] = find(i);
-  return parent;
+      if (it.value() != 0) sets.join(it.row(), it.col());
+  std::vector<std::int32_t> root(static_cast<std::size_t>(n));   // each 0-cell's piece: its lowest member
+  for (std::int32_t i = 0; i < n; ++i) root[static_cast<std::size_t>(i)] = static_cast<std::int32_t>(sets.find(i));
+  return root;
 }
 
 }  // namespace

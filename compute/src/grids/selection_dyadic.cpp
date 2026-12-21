@@ -18,17 +18,6 @@ constexpr double kInf = std::numeric_limits<double>::infinity();
 constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
 }  // namespace
 
-std::vector<int> pieces(const int32_t* F, int nF, int nV) {
-    std::vector<int> par(static_cast<size_t>(nV));
-    std::iota(par.begin(), par.end(), 0);
-    auto find = [&](int x) { while (par[x] != x) { par[x] = par[par[x]]; x = par[x]; } return x; };
-    for (int f = 0; f < nF; ++f) { par[find(F[3 * f])] = find(F[3 * f + 1]); par[find(F[3 * f + 1])] = find(F[3 * f + 2]); }
-    std::vector<int> id(static_cast<size_t>(nV), -1), out(static_cast<size_t>(nV));
-    int k = 0;
-    for (int i = 0; i < nV; ++i) { const int r = find(i); if (id[r] < 0) id[r] = k++; out[i] = id[r]; }
-    return out;
-}
-
 double weylLambda(double modes, double area) { return (4 * M_PI * modes) / area; }
 double weylModes(double lambda, double area) { return (area * lambda) / (4 * M_PI); }
 double wavelengthOf(double lambda) { return lambda > 0 ? (2 * M_PI) / std::sqrt(lambda) : kInf; }
@@ -293,7 +282,7 @@ std::vector<int32_t> Tree::at(int level) const {
 }
 
 std::vector<std::pair<int, int>> pieceRuns(const int32_t* faces, int nF, int nV) {
-    const std::vector<int> piece = pieces(faces, nF, nV);
+    const std::vector<int> piece = geometry::pieces(faces, nF, nV);
     std::vector<std::pair<int, int>> runs;
     if (piece.empty()) { runs.push_back({0, nV}); return runs; }
     const int np = *std::max_element(piece.begin(), piece.end()) + 1;

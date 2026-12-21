@@ -1,4 +1,5 @@
 #include "nxr/anatomy/resample.h"
+#include "nxr/core/disjoint_sets.h"
 
 #include <algorithm>
 #include <array>
@@ -133,25 +134,20 @@ Method parse_method(const std::string& name) {
 std::string method_name(Method m) { return m == Method::Shepard ? "shepard" : m == Method::Nearest ? "nearest" : "barycentric"; }
 
 std::vector<Piece> contiguous_pieces(const std::vector<std::int32_t>& faces, std::int64_t n) {
-  std::vector<std::int64_t> parent(static_cast<std::size_t>(n));
-  std::iota(parent.begin(), parent.end(), 0);
-  auto find = [&](std::int64_t x) {
-    while (parent[static_cast<std::size_t>(x)] != x) x = parent[static_cast<std::size_t>(x)] = parent[static_cast<std::size_t>(parent[static_cast<std::size_t>(x)])];
-    return x;
-  };
+  nxr::core::DisjointSets sets(n);
   std::vector<std::uint8_t> used(static_cast<std::size_t>(n), 0);
   for (std::size_t f = 0; f + 2 < faces.size(); f += 3) {
     for (int k = 0; k < 3; ++k) {
       if (faces[f + static_cast<std::size_t>(k)] < 0 || faces[f + static_cast<std::size_t>(k)] >= n) throw std::invalid_argument("a face names a vertex outside the surface");
       used[static_cast<std::size_t>(faces[f + static_cast<std::size_t>(k)])] = 1;
     }
-    for (int k = 1; k < 3; ++k) parent[static_cast<std::size_t>(find(faces[f]))] = find(faces[f + static_cast<std::size_t>(k)]);
+    for (int k = 1; k < 3; ++k) sets.join(faces[f], faces[f + static_cast<std::size_t>(k)]);
   }
   std::vector<Piece> out;
   std::vector<std::int64_t> roots;
   for (std::int64_t v = 0; v < n; ++v) {
     if (!used[static_cast<std::size_t>(v)]) throw std::invalid_argument("vertex " + std::to_string(v) + " is on no face: the sphere's pieces cannot be found");
-    const std::int64_t r = find(v);
+    const std::int64_t r = sets.find(v);
     if (!roots.empty() && roots.back() == r) { ++out.back().count; continue; }
     if (std::find(roots.begin(), roots.end(), r) != roots.end()) throw std::invalid_argument("a piece of the sphere is not one run of vertices (vertex " + std::to_string(v) + ")");
     roots.push_back(r);

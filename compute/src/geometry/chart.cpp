@@ -5,6 +5,7 @@
 #include <map>
 #include <numeric>
 
+#include "nxr/core/disjoint_sets.h"
 #include "nxr/core/errors.h"
 #include "nxr/geometry/heat_distance.h"
 
@@ -45,20 +46,18 @@ ChartKit::ChartKit(const double* positions, int nV, const int32_t* faces, int nF
     s.P.assign(positions, positions + 3 * static_cast<size_t>(nV));
     s.F.assign(faces, faces + 3 * static_cast<size_t>(nF));
     // connected pieces of the faces
-    std::vector<int> parent(static_cast<size_t>(nV));
-    std::iota(parent.begin(), parent.end(), 0);
-    auto find = [&](int x) { while (parent[static_cast<size_t>(x)] != x) { parent[static_cast<size_t>(x)] = parent[static_cast<size_t>(parent[static_cast<size_t>(x)])]; x = parent[static_cast<size_t>(x)]; } return x; };
+    nxr::core::DisjointSets sets(nV);
     std::vector<char> inFace(static_cast<size_t>(nV), 0);
     for (int f = 0; f < nF; ++f) {
         const int a = faces[3 * f], b = faces[3 * f + 1], c = faces[3 * f + 2];
         inFace[static_cast<size_t>(a)] = inFace[static_cast<size_t>(b)] = inFace[static_cast<size_t>(c)] = 1;
-        parent[static_cast<size_t>(find(a))] = find(b); parent[static_cast<size_t>(find(b))] = find(c);
+        sets.join(a, b); sets.join(b, c);
     }
     s.compOf.assign(static_cast<size_t>(nV), -1); s.local.assign(static_cast<size_t>(nV), 0);
     std::vector<int> rootComp(static_cast<size_t>(nV), -1);
     for (int v = 0; v < nV; ++v) {
         if (!inFace[static_cast<size_t>(v)]) continue;
-        const int r = find(v);
+        const int r = static_cast<int>(sets.find(v));
         if (rootComp[static_cast<size_t>(r)] < 0) { rootComp[static_cast<size_t>(r)] = static_cast<int>(s.comps.size()); s.comps.emplace_back(); }
         Impl::Comp& c = s.comps[static_cast<size_t>(rootComp[static_cast<size_t>(r)])];
         s.compOf[static_cast<size_t>(v)] = rootComp[static_cast<size_t>(r)];

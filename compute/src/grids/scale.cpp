@@ -1,5 +1,6 @@
 // nxr::grid::scale_selection — see scale.h. Pure functions of arrays.
 #include "nxr/grids/scale_selection.h"
+#include "nxr/core/disjoint_sets.h"
 
 #include <algorithm>
 #include <cmath>
@@ -23,12 +24,6 @@ std::vector<std::vector<Cell>> cellsOf(const Pair& p) {
     }
   return out;
 }
-struct Dsu {
-  std::vector<int> p;
-  explicit Dsu(int n) : p(static_cast<std::size_t>(n)) { std::iota(p.begin(), p.end(), 0); }
-  int find(int x) { while (p[static_cast<std::size_t>(x)] != x) { p[static_cast<std::size_t>(x)] = p[static_cast<std::size_t>(p[static_cast<std::size_t>(x)])]; x = p[static_cast<std::size_t>(x)]; } return x; }
-  void unite(int a, int b) { a = find(a); b = find(b); if (a != b) p[static_cast<std::size_t>(std::max(a, b))] = std::min(a, b); }   // the lowest index is the root
-};
 }  // namespace
 
 Response parseResponse(const std::string& name) {
@@ -93,7 +88,7 @@ Selection selectScale(const std::vector<Pair>& pairs, Response response, int min
     offset[static_cast<std::size_t>(a) + 1] = offset[static_cast<std::size_t>(a)] + pairs[static_cast<std::size_t>(a)].events;
   }
   const int N = offset.back();
-  Dsu dsu(N);
+  nxr::core::DisjointSets dsu(N);
   // the links: an event of one pair with an event of a LATER pair (the relation is symmetric); the sample bounds first (cheap), then the cells that nest and overlap, counted up to minLink
   for (int a = 0; a < P; ++a)
     for (int b = a + 1; b < P; ++b) {
@@ -111,7 +106,7 @@ Selection selectScale(const std::vector<Pair>& pairs, Response response, int min
               if (nests(ca.tile, A.level, cb.tile, B.level) && overlaps(ca.frame, A.window, A.origin, cb.frame, B.window, B.origin) && ++count >= minLink) break;
             if (count >= minLink) break;
           }
-          if (count >= minLink) dsu.unite(offset[static_cast<std::size_t>(a)] + ea, offset[static_cast<std::size_t>(b)] + eb);
+          if (count >= minLink) dsu.join(offset[static_cast<std::size_t>(a)] + ea, offset[static_cast<std::size_t>(b)] + eb);
         }
       }
     }
@@ -120,7 +115,7 @@ Selection selectScale(const std::vector<Pair>& pairs, Response response, int min
   std::vector<std::pair<int, int>> owner(static_cast<std::size_t>(N));
   for (int a = 0; a < P; ++a)
     for (int e = 0; e < pairs[static_cast<std::size_t>(a)].events; ++e) {
-      const int id = offset[static_cast<std::size_t>(a)] + e, r = dsu.find(id);
+      const int id = offset[static_cast<std::size_t>(a)] + e, r = static_cast<int>(dsu.find(id));
       owner[static_cast<std::size_t>(id)] = {a, e};
       const EventFacts& f = facts[static_cast<std::size_t>(a)][static_cast<std::size_t>(e)];
       if (f.cells == 0) continue;

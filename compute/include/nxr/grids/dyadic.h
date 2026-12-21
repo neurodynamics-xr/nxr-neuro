@@ -102,9 +102,6 @@ Tree subjectTree(const double* positions, int nV, const int32_t* faces, int nF, 
 Tree groupTreeFor(const double* tplSphere, const int32_t* tplCodes, const std::vector<std::pair<int, int>>& tplRuns, int finest,
                   const double* subSphere, int nV, const std::vector<std::pair<int, int>>& subRuns, int depth, double* matchMedian = nullptr, double* matchMax = nullptr);
 
-/** The connected pieces of a mesh: a piece number per vertex, numbered in order of their lowest vertex. */
-std::vector<int> pieces(const int32_t* faces, int nF, int nV);
-
 }  // namespace nxr::grid::bisection
 
 // nxr::grid — the dyadic TILE LADDER of a surface and the tile summaries (Step 3 of the cortical coordinate system, docs/audits/2026-11-11-cortical-coordinates.md).
@@ -143,7 +140,6 @@ using bisection::groupTreeFor;
 using bisection::jsHypot;
 using bisection::onePiece;
 using bisection::pieceRuns;
-using bisection::pieces;
 using bisection::subjectTree;
 using bisection::surfaceLadder;
 using bisection::vertexAreas;

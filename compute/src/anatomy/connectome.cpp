@@ -1,5 +1,6 @@
 // nxr::geometry — the structural connectome's pure functions (connectome.h).
 #include "nxr/anatomy/connectome.h"
+#include "nxr/core/disjoint_sets.h"
 
 #include <algorithm>
 #include <cmath>
@@ -260,26 +261,13 @@ template <class Scalar>
 std::vector<std::int32_t> componentsOf(const Sparse<Scalar>& m) {
   if (m.rows() != m.cols()) refuse("the connection weights are square");
   const std::int32_t n = static_cast<std::int32_t>(m.rows());
-  std::vector<std::int32_t> parent(static_cast<std::size_t>(n));
-  std::iota(parent.begin(), parent.end(), 0);
-  auto find = [&](std::int32_t x) {
-    while (parent[static_cast<std::size_t>(x)] != x) { parent[static_cast<std::size_t>(x)] = parent[static_cast<std::size_t>(parent[static_cast<std::size_t>(x)])]; x = parent[static_cast<std::size_t>(x)]; }
-    return x;
-  };
+  nxr::core::DisjointSets sets(n);
   for (int k = 0; k < m.outerSize(); ++k)
     for (typename Sparse<Scalar>::InnerIterator it(m, k); it; ++it) {
       if (it.value() == Scalar(0)) continue;
-      const std::int32_t a = find(static_cast<std::int32_t>(it.row())), b = find(static_cast<std::int32_t>(it.col()));
-      if (a != b) parent[static_cast<std::size_t>(std::max(a, b))] = std::min(a, b);   // the root is the component's lowest vertex
+      sets.join(it.row(), it.col());
     }
-  std::vector<std::int32_t> label(static_cast<std::size_t>(n)), ordinal(static_cast<std::size_t>(n), -1);
-  std::int32_t next = 0;
-  for (std::int32_t v = 0; v < n; ++v) {
-    const std::int32_t r = find(v);
-    if (ordinal[static_cast<std::size_t>(r)] < 0) ordinal[static_cast<std::size_t>(r)] = next++;
-    label[static_cast<std::size_t>(v)] = ordinal[static_cast<std::size_t>(r)];
-  }
-  return label;
+  return sets.ordinals<std::int32_t>();
 }
 
 std::vector<std::int32_t> largestComponent(const std::vector<std::int32_t>& label, std::vector<std::int64_t>* sizes) {
