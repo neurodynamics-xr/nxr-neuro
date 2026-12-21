@@ -849,10 +849,6 @@ bool Session::dispatch(const Operation& op, State& s) {
     for (auto& m : makes::surface_fit_make(n, [this](const std::string& id) { return object(id); }, a)) put_made(std::move(m));
     return false;
   }
-  if (n == "fit_sphere") {   // L-M23: the sphere the points lie on, the answer in the note (nothing is made)
-    note_ = makes::fit_sphere(manifold(text_of(a, "points"), s), a).dump();
-    return false;
-  }
   if (n == "homology") {   // L-ME19: a manifold's Betti numbers, kept as its rows (nothing is made); a mask field's, made as a record (makes.h)
     const auto say = [&](const std::vector<std::int64_t>& betti) {   // the numbers, beside the result: {"betti": [...], "euler_characteristic": n}
       std::int64_t chi = 0;

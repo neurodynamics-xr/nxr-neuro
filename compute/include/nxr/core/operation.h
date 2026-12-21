@@ -168,7 +168,8 @@ struct OperationFace {
  *  reads and makes, its parameters. The session checks a step on these alone (check_fits) and hands the implementation its arrays (session/src/dispatch.cpp).
  *    answer   AN ANSWER that is no object (a fitted sphere's radius and centre, a count): entries as a made object's `record` ("key=array",
  *             "key{a,b,c[3]}=array"), read from the arrays the implementation gives under the role "answer" ("answer/radius"); the session returns it and
- *             records it in the run's record, and stores nothing
+ *             records it in the run's record, and stores nothing. An entry "key:=text" is a text of the step instead, with a made object's name substitutions
+ *             ("cost:={cost}", "unit:={points.unit}"), left out when a substitution is empty
  *    faces    the faces' names that run it (OperationFace) */
 struct OperationSignature {
   std::string function;

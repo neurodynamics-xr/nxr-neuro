@@ -251,7 +251,11 @@ Json run_operation(const Json& entry, std::map<std::string, std::shared_ptr<cl::
     }
     objects[made_id] = std::move(object);
   }
-  return entry.contains("answer") ? record_of(entry.at("answer"), "answer") : Json();
+  if (!entry.contains("answer")) return Json();
+  Json answer = record_of(entry.at("answer"), "answer");
+  if (entry.contains("answer_text"))
+    for (const auto& [key, text] : entry.at("answer_text").items()) answer[key] = text;
+  return answer;
 }
 
 std::map<std::string, std::shared_ptr<cl::Instance>> execute_staged(const Composition& composition, Json* record) {

@@ -1,12 +1,7 @@
-// nxr::session — THE SPACE-TIME VIEWS (private to the session's sources): a field on a product of a surface (or points) and a line, restricted to a path of the
-// surface, and the row of a cross-spectrum at one seed. Each is a C++ implementation of its library row, run by the session through the callable bound into that
-// row's entry (operation_callables.h): it takes the objects it is given (by id) and the options, and returns the computed objects with the ids the operation's
-// proposal gave them (`arguments.made`, {role: id}).
-//   restrict_to_path  L-DR01 (the geodesic path between two vertices) then L-M14 read at the path's points: a field on M x T restricted to the path, a field on (path points) x T
-//   seed_row          L-P04 on one row of a cross-spectrum: coherence and lag of every vertex with a seed, and the power
-//   edge_vectors      L-R02: an edge 1-form to a tangent vector per vertex
-//   log_map           L-M21: the local chart about a vertex
-//   restrict_to_mesh  L-M14 as a restriction to a block of rows: a surface placed from a positions field's rows (the block the package states for a mesh) on that mesh's faces
+// nxr::session — A SURFACE PLACED FROM A POSITIONS FIELD (private to the session's sources): `restrict_to_mesh`, L-M14 as a restriction to a block of rows: a
+// surface placed from a positions field's rows (the block the package states for a mesh) on that mesh's faces. It is the one operation of the space-time views that
+// is not yet an array function on the generic route: the block is read from the package's description of the positions' manifold (io::vertex_blocks_of), which an
+// implementation on arrays is not handed. The other views (restrict_to_path L-DR01, seed_row L-P04, edge_vectors L-R02, log_map L-M21) run by the generic route.
 #pragma once
 #include <string>
 #include <vector>

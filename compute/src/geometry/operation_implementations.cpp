@@ -16,6 +16,7 @@
 #include "nxr/geometry/homology.h"
 #include "nxr/geometry/lattice_spectrum.h"
 #include "nxr/geometry/mesh_checks.h"
+#include "nxr/geometry/space_time_views.h"
 #include "nxr/optimisation/sphere_fit.h"
 
 namespace nxr::geometry {
@@ -135,6 +136,71 @@ ops::OperationArrays sphereThroughPoints(const ops::OperationArrays& reads, cons
   return out;
 }
 
+// the faces of a surface as the int32 array the geometry functions read
+std::vector<std::int32_t> faceIndices(const ops::OperationArray& faces, const std::string& what) {
+  std::vector<std::int32_t> out;
+  for (const auto i : ops::integersOf(faces, what)) out.push_back(static_cast<std::int32_t>(i));
+  return out;
+}
+
+// L-DR01 restrictToGeodesicPath (with L-M14's read at the path's points): the field on the product of a surface and a line, restricted to the geodesic path
+// between two vertices, and the speed of the pattern along it (space_time_views.h). `field/values` [n x T] the surface fastest, real or complex; `surface` the
+// field's first factor, `line_cells`, `line_spacing` its second. Gives the path's points [N x 3], their arc length [N], the restricted field [N x T] (the path
+// points fastest) and a record of one point with the speed. Cost: one read of the field (n T values), O(N T) for the restriction and the speed.
+ops::OperationArrays restrictToPath(const ops::OperationArrays& reads, const ops::OperationParameters& parameters) {
+  const std::string op = "restrict_to_path: ";
+  const std::vector<double> positions = ops::realsOf(reads.at("surface/positions"), "the surface's positions");
+  const std::vector<std::int32_t> faces = faceIndices(reads.at("surface/faces"), "the surface's faces");
+  const auto vertices = static_cast<std::int64_t>(positions.size() / 3);
+  const auto& line_cells = ops::numbersOf(parameters, "line_cells");
+  const auto& line_spacing = ops::numbersOf(parameters, "line_spacing");
+  if (line_cells.empty() || !(line_cells[0] >= 1) || line_spacing.size() != 1)
+    throw std::invalid_argument(op + "`field` lies on a product of a surface and a line (the line's count of points and its spacing are stated)");
+  const auto count = static_cast<std::int64_t>(line_cells[0]);
+  const ops::OperationArray& values = reads.at("field/values");
+  if (values.size() != vertices * count)
+    throw std::invalid_argument(op + "`field` holds " + std::to_string(values.size()) + " values; [" + std::to_string(vertices) + " x " + std::to_string(count) + "] are read, the surface fastest");
+  const bool complex = values.dtype == "complex128" || values.dtype == "complex64";
+  std::vector<std::complex<double>> converted;   // a complex128 field is read in place
+  const std::complex<double>* read_values = static_cast<const std::complex<double>*>(values.data);
+  if (values.dtype != "complex128") {
+    converted.resize(static_cast<std::size_t>(values.size()));
+    if (values.dtype == "complex64") {
+      const auto* narrow = static_cast<const std::complex<float>*>(values.data);
+      for (std::size_t k = 0; k < converted.size(); ++k) converted[k] = std::complex<double>(narrow[k]);
+    } else {
+      const std::vector<double> real = ops::realsOf(values, "the field");
+      for (std::size_t k = 0; k < converted.size(); ++k) converted[k] = real[k];
+    }
+    read_values = converted.data();
+  }
+  const PathRestriction path = restrictToGeodesicPath(positions.data(), static_cast<int>(vertices), faces.data(), static_cast<int>(faces.size() / 3), static_cast<std::int64_t>(ops::numberOf(parameters, "from")),
+                                                      static_cast<std::int64_t>(ops::numberOf(parameters, "to")), ops::numberOf(parameters, "spacing"), read_values, complex, count, line_spacing[0],
+                                                      ops::textOf(parameters, "part"));
+  const auto points = static_cast<std::int64_t>(path.arclength.size());
+  ops::OperationArrays out;
+  out["path/positions"] = ops::OperationArray::of(std::vector<double>(path.positions), {points, 3});
+  out["arclength/values"] = ops::OperationArray::of(std::vector<double>(path.arclength), {points});
+  out["restricted/values"] = ops::OperationArray::of(std::vector<double>(path.shown), {points * count});
+  out["record/positions"] = ops::OperationArray::of(std::vector<double>{0, 0, 0}, {1, 3});
+  out["speed/values"] = ops::OperationArray::of(std::vector<double>{path.speed}, {1});
+  return out;
+}
+
+// L-M21 logMapChart: the local chart of a surface about a vertex, (r cos theta, r sin theta) of each vertex's geodesic polar coordinates [n x 2] (space_time_views.h)
+ops::OperationArrays logMapAbout(const ops::OperationArrays& reads, const ops::OperationParameters& parameters) {
+  const std::vector<double> positions = ops::realsOf(reads.at("surface/positions"), "the surface's positions");
+  const std::vector<std::int32_t> faces = faceIndices(reads.at("surface/faces"), "the surface's faces");
+  const std::string& mesh = ops::textOf(parameters, "mesh");
+  if (mesh != "intrinsic" && mesh != "embedded") throw std::invalid_argument("log_map: `mesh` is intrinsic or embedded (it has no default)");
+  const auto vertices = static_cast<std::int64_t>(positions.size() / 3);
+  ops::OperationArrays out;
+  out["chart/values"] = ops::OperationArray::of(logMapChart(positions.data(), static_cast<int>(vertices), faces.data(), static_cast<int>(faces.size() / 3),
+                                                               static_cast<std::int64_t>(ops::numberOf(parameters, "centre")), mesh == "intrinsic"),
+                                                  {vertices, 2});
+  return out;
+}
+
 void bindOne(const char* id, const char* function, ops::OperationArrays (*call)(const ops::OperationArrays&, const ops::OperationParameters&)) {
   auto callable = std::make_shared<ops::ArrayCallable>();
   callable->call = call;
@@ -151,6 +217,8 @@ void bindGeometryImplementations() {
     bindOne("L-B01", "forward", latticeForward);
     bindOne("L-B01", "inverse", latticeInverse);
     bindOne("L-M23", "sphereThroughPoints", sphereThroughPoints);
+    bindOne("L-DR01", "restrictToGeodesicPath", restrictToPath);
+    bindOne("L-M21", "logMapChart", logMapAbout);
   });
 }
 
