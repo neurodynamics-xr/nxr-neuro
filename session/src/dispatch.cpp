@@ -18,6 +18,7 @@
 #include "nxr/io/uuid.h"
 #include "nxr/signal/operation_implementations.h"
 #include "nxr/spectral_geometry/operation_implementations.h"
+#include "nxr/statistics/operation_implementations.h"
 
 namespace nxr::session::dispatch {
 
@@ -25,15 +26,15 @@ namespace cl = nxr::io::classes;
 namespace ops = nxr::operators;
 using io::Json;
 
-namespace {
-
-// every toolbox's implementations run as steps, bound into the library once
 void bind_implementations() {
   nxr::geometry::bindGeometryImplementations();
   nxr::geometry::bindExteriorCalculusImplementations();
   nxr::spectral::bindSpectralGeometryImplementations();
   nxr::spectral::bindSignalImplementations();
+  nxr::statistics::bindStatisticsImplementations();
 }
+
+namespace {
 
 // an array source as the implementation reads it: in place when it is in memory, else read once whole
 ops::OperationArray array_of(const std::shared_ptr<const cl::ArraySource>& src) {
@@ -108,7 +109,13 @@ void run_operation(const Json& entry, std::map<std::string, std::shared_ptr<cl::
     const std::string role = key.substr(0, key.find('/')), name = key.substr(key.find('/') + 1);
     const auto object = std::dynamic_pointer_cast<cl::Node>(objects.at(entry.at("reads").at(role).get<std::string>()));
     if (!object) throw std::invalid_argument(where + "its '" + role + "' is no manifold, field or operator");
-    const auto src = std::dynamic_pointer_cast<cl::Field>(object) ? object->array("values") : object->array(name);
+    std::shared_ptr<const cl::ArraySource> src;
+    if (const auto field = std::dynamic_pointer_cast<cl::Field>(object); field && name != "values") {   // a part of values kept as their parts (the plan listed it)
+      for (const auto& [part, source] : field->array("values")->parts())
+        if (part == name) src = source;
+    } else {
+      src = std::dynamic_pointer_cast<cl::Field>(object) ? object->array("values") : object->array(name);
+    }
     if (!src) throw std::invalid_argument(where + "its '" + role + "' holds no array '" + name + "'");
     read_sources[key] = src;
     reads[key] = array_of(src);
@@ -144,12 +151,26 @@ void run_operation(const Json& entry, std::map<std::string, std::shared_ptr<cl::
         throw std::invalid_argument(where + "a manifold of kind '" + made.at("kind").get<std::string>() + "' is not built yet");
       }
     } else if (kind == "field") {
+      if (!objects.count(made.at("on").get<std::string>()) && made.contains("on_factors")) {   // a product the plan named: made again from its factors (the same factors, the same product)
+        std::vector<std::shared_ptr<cl::Manifold>> factors;
+        for (const auto& f : made.at("on_factors")) factors.push_back(as<cl::Manifold>(objects, f.get<std::string>(), "manifold"));
+        objects[made.at("on").get<std::string>()] = cl::product(factors);
+      }
       const auto on = as<cl::Manifold>(objects, made.at("on"), "manifold");
       const std::vector<int> ranks = ranks_in_key(made.at("cell"));
-      const auto values = given(role, "values");
+      std::shared_ptr<const cl::ArraySource> values;
+      const Json declared = made.value("arrays", Json::array({"values"}));
+      if (declared.size() == 1 && declared[0] == "values") {
+        values = given(role, "values");
+      } else {   // VALUES KEPT AS THEIR PARTS (a factored layout: draws, and right draws and weights when given; "name?": when the implementation gave it)
+        const auto part = [&](const std::string& name) -> std::shared_ptr<const cl::ArraySource> {
+          return gives.count(role + "/" + name) ? source_of(gives.at(role + "/" + name)) : nullptr;
+        };
+        values = cl::factored_source(given(role, "draws"), part("right_draws"), part("weights"));
+      }
       if (made.at("value") == "labelling") object = cl::Field::labelling(on, values, made.at("labels").get<std::vector<std::string>>(), ranks.at(0), name, made_id);
       else if (ranks.size() > 1) object = cl::Field::stacked(on, values, ranks, name, "scalar", "", made_id);
-      else object = cl::Field::made(on, values, name, "scalar", "", made_id, ranks.at(0));
+      else object = cl::Field::made(on, values, name, made.at("value").get<std::string>(), "", made_id, ranks.at(0));
     } else {
       const auto from = as<cl::Manifold>(objects, made.at("from"), "manifold"), to = as<cl::Manifold>(objects, made.at("to"), "manifold");
       const std::string from_cell = made.at("from_cell"), to_cell = made.at("to_cell");
@@ -186,6 +207,8 @@ std::map<std::string, std::shared_ptr<cl::Instance>> execute_staged(const Compos
   for (const auto& f : c.fields) {
     const auto m = std::get<std::shared_ptr<cl::Manifold>>(f->relation("manifold"));
     objects.emplace(m->id(), m);
+    if (m->made_by())   // a product: its factors too (a step reads or makes on a factor)
+      for (const auto& factor : cl::factor(m)) objects.emplace(factor->id(), factor);
   }
   std::map<std::size_t, Json> operation_of;
   for (const auto& entry : document.at("operations")) operation_of[entry.at("step").get<std::size_t>()] = entry;

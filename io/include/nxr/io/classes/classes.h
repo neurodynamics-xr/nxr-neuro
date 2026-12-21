@@ -131,6 +131,9 @@ std::shared_ptr<const ArraySource> memory_source(std::shared_ptr<const void> own
 // A memory source owning `buffer` (moved in): float, double, int32 or int64 values.
 template <class T>
 std::shared_ptr<const ArraySource> memory_source(std::vector<T> buffer, std::vector<std::int64_t> shape);
+// A FACTORED LAYOUT'S VALUES over its parts (a cross-spectrum kept as its draws: `draws` [draws x cells] or [draws x bins x cells] complex, `right_draws` the
+// same or null (Hermitian), `weights` [draws] float64 or null): what a made field whose values are kept as their parts is given; `parts()` names them.
+std::shared_ptr<const ArraySource> factored_source(std::shared_ptr<const ArraySource> draws, std::shared_ptr<const ArraySource> right_draws, std::shared_ptr<const ArraySource> weights);
 
 // What every instance has: its class, its row, its properties and relations by name.
 class Instance {

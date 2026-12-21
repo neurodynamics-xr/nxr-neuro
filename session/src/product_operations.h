@@ -2,9 +2,10 @@
 // (its draws; the dense values are formed only for the region a read asks for), and the operators that read it without forming it: the swap of the factors, the pullback to the
 // diagonal (the power) and the phase current on the factor's named edges (compute's nxr/exterior_calculus/product_fields.h; library rows L-M40, L-E14, L-M41, L-D12).
 // Each is a C++ implementation of its library row, run by the session through the callable bound into that row's entry (operation_callables.h): it takes the objects it is
-// given (by id) and the options, and returns the computed objects with the ids the operation's proposal gave them (`arguments.made`, {role: id}). The functions: cross_spectrum
-// L-M40, product_swap L-E14, diagonal_pullback L-M41, phase_current L-D12, near_diagonal L-M42, product_gain L-E15, product_laplacian L-E13, product_complex L-M40,
-// cross_spectrum_band L-ME04, mode_power L-ME06, flow_split L-E10, standing_patterns L-M04.
+// given (by id) and the options, and returns the computed objects with the ids the operation's proposal gave them (`arguments.made`, {role: id}). The functions:
+// near_diagonal L-M42, product_complex L-M40,
+// cross_spectrum_band L-ME04, mode_power L-ME06, standing_patterns L-M04 (cross_spectrum, product_swap, diagonal_pullback, phase_current, product_gain and product_laplacian
+// run as steps from compute's exterior calculus toolbox, flow_split from its spectral geometry toolbox).
 #pragma once
 #include <functional>
 #include <memory>

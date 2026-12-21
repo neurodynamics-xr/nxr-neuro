@@ -15,6 +15,8 @@ target_sources(nxr_compute PRIVATE
   src/statistics/measurement_summarize.cpp
   src/statistics/network_flip.cpp
   src/statistics/nulltest.cpp
+  src/statistics/operation_implementations.cpp
+  src/statistics/seeded_values.cpp
   src/statistics/sign_flip.cpp
   src/statistics/summary.cpp
 )

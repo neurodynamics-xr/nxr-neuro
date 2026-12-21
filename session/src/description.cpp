@@ -1003,7 +1003,38 @@ void know_step_outputs(Planned& p) {
 }
 
 // a manifold a signature names: a role's manifold, or an end of a role's operator ("role.from", "role.to"), or the manifold a role's field lies on ("role.on")
-std::string manifold_named(const Planned& p, const std::map<std::string, std::string>& roles, const std::string& spec, const std::string& where) {
+std::string manifold_named(Planned& p, const std::map<std::string, std::string>& roles, const std::string& spec, const std::string& where) {
+  if (const auto bar = spec.find('|'); bar != std::string::npos) {   // alternatives: the first whose role the step reads or makes
+    std::size_t at = 0;
+    while (true) {
+      const std::size_t next = spec.find('|', at);
+      const std::string part = spec.substr(at, next == std::string::npos ? std::string::npos : next - at);
+      if (roles.count(part.substr(0, part.find('.'))) || next == std::string::npos) return manifold_named(p, roles, part, where);
+      at = next + 1;
+    }
+  }
+  if (const auto times = spec.find('*'); times != std::string::npos) {   // the product of manifolds ("a.on*a.on"), each a factor of no product
+    std::vector<std::shared_ptr<cl::Manifold>> factors;
+    std::size_t at = 0;
+    while (true) {
+      const std::size_t next = spec.find('*', at);
+      const std::string id = manifold_named(p, roles, spec.substr(at, next == std::string::npos ? std::string::npos : next - at), where);
+      const auto g = p.given.find(id);
+      const auto m = g == p.given.end() ? nullptr : std::dynamic_pointer_cast<cl::Manifold>(g->second);
+      if (!m) throw std::invalid_argument(where + "the factor '" + id + "' of the product '" + spec + "' is made in the composition: a product of made manifolds is not planned yet");
+      factors.push_back(m);
+      if (next == std::string::npos) break;
+      at = next + 1;
+    }
+    std::shared_ptr<cl::Manifold> product;
+    try {
+      product = cl::product(factors);
+    } catch (const std::exception& e) {
+      throw std::invalid_argument(where + e.what());
+    }
+    know_manifold(p, product);
+    return product->id();
+  }
   const auto dot = spec.find('.');
   const std::string role = spec.substr(0, dot);
   const auto it = roles.find(role);
@@ -1013,6 +1044,16 @@ std::string manifold_named(const Planned& p, const std::map<std::string, std::st
   if (dot == std::string::npos && kind == "manifold") return it->second;
   const std::string end = dot == std::string::npos ? std::string() : spec.substr(dot + 1);
   if (end == "on" && kind == "field") return o.at("doc").at("manifold").at("id");
+  if (end.rfind("on.", 0) == 0 && kind == "field") {   // "role.on.N": the factor N of the product the field lies on
+    const std::string on = o.at("doc").at("manifold").at("id");
+    const auto g = p.given.find(on);
+    const auto m = g == p.given.end() ? nullptr : std::dynamic_pointer_cast<cl::Manifold>(g->second);
+    const auto factors = m && m->made_by() ? cl::factor(m) : std::vector<std::shared_ptr<cl::Manifold>>{};
+    const std::size_t n = static_cast<std::size_t>(std::stoul(end.substr(3)));
+    if (n >= factors.size()) throw std::invalid_argument(where + "its '" + role + "' does not lie on a product of more than " + std::to_string(n) + " factors (" + spec + ")");
+    know_manifold(p, factors[n]);
+    return factors[n]->id();
+  }
   if ((end == "from" || end == "to") && kind == "operator") return o.at("doc").at(end);
   throw std::invalid_argument(where + "its signature names '" + spec + "', which is no manifold of its " + kind + " '" + role + "'");
 }
@@ -1103,7 +1144,9 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
     if (!declared) fail("it reads no '" + role + "'");
   }
   Json reads = Json::object(), arrays_read = Json::object();
+  const auto derived = [](const nxr::operators::OperationObject& r) { return r.object == "manifold" && !r.on.empty(); };
   for (const auto& r : sig->reads) {
+    if (derived(r)) continue;
     const auto given = s.inputs.find(r.role);
     if (given == s.inputs.end()) {
       if (r.optional) continue;
@@ -1115,6 +1158,14 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
     if (kind != r.object) fail("its '" + r.role + "' is a " + kind + ", not a " + r.object);
     roles[r.role] = given->second;
     reads[r.role] = given->second;
+  }
+  // A DERIVED READ: a manifold the step is not given but reads through another object it reads (`on`: "role.on", "role.from", "role.to"), e.g. the manifold a field lies on
+  for (const auto& r : sig->reads) {
+    if (!derived(r)) continue;
+    if (s.inputs.count(r.role)) fail("its '" + r.role + "' is the manifold " + r.on + ", not given");
+    const std::string id = manifold_named(p, roles, r.on, where);
+    roles[r.role] = id;
+    reads[r.role] = id;
   }
   for (const auto& r : sig->reads) {
     if (!roles.count(r.role)) continue;
@@ -1133,20 +1184,41 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
       if (!r.to_cell.empty() && doc.at("to_cells") != ranks_of_key(key_with(r.to_cell, params, where), where))
         fail("its '" + r.role + "' acts to cells of rank " + doc.at("to_cells").dump() + "; it reads one to the cells " + r.to_cell);
     }
-    for (const auto& name : r.arrays) {   // each array it reads, listed once by id (a field's values: the field's own id)
+    for (const auto& declared : r.arrays) {   // each array it reads, listed once by id (a field's values: the field's own id; "name?": read when the object holds it)
+      const bool optional_array = !declared.empty() && declared.back() == '?';
+      const std::string name = optional_array ? declared.substr(0, declared.size() - 1) : declared;
       std::string array_id;
-      if (r.object == "field") {
+      if (r.object == "field" && name == "values") {
         array_id = id;
+      } else if (r.object == "field") {   // a part of a field's values kept as their parts (a factored layout's draws, right draws, weights)
+        const auto g = p.given.find(id);
+        const auto field = g == p.given.end() ? nullptr : std::dynamic_pointer_cast<cl::Field>(g->second);
+        std::shared_ptr<const cl::ArraySource> src;
+        if (field)
+          for (const auto& [part, source] : field->array("values")->parts())
+            if (part == name) src = source;
+        if (!src) {
+          if (optional_array) continue;
+          fail("its '" + r.role + "' is not held as its parts: it holds no part '" + name + "'");
+        }
+        array_id = id + "/" + name;
+        list_array(p.w, array_id, src);
       } else if (const auto g = p.given.find(id); g != p.given.end()) {
         const auto node = std::dynamic_pointer_cast<cl::Node>(g->second);
         const auto names = node ? node->array_names() : std::vector<std::string>();
-        if (std::find(names.begin(), names.end(), name) == names.end()) fail("its '" + r.role + "' holds no array '" + name + "'");
+        if (std::find(names.begin(), names.end(), name) == names.end()) {
+          if (optional_array) continue;
+          fail("its '" + r.role + "' holds no array '" + name + "'");
+        }
         const auto src = node->array(name);
         array_id = id + "/" + name;
         list_array(p.w, array_id, src);
       } else {
         const Json& arrays = r.object == "operator" ? doc.at("arrays") : o.at("arrays");
-        if (!arrays.contains(name)) fail("its '" + r.role + "' holds no array '" + name + "'");
+        if (!arrays.contains(name)) {
+          if (optional_array) continue;
+          fail("its '" + r.role + "' holds no array '" + name + "'");
+        }
         array_id = arrays[name];
       }
       arrays_read[r.role + "/" + name] = array_id;
@@ -1254,13 +1326,21 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
       } catch (const std::invalid_argument& e) {
         fail(std::string("its ") + g.role + ": " + e.what());
       }
-      const std::string value_type = g.value == "labelling" ? "integer" : g.value;
-      Json doc = made_field_on(id, name, manifold, 1, value_type, ranks);
+      // its value type: as declared, or "complex?role/array": complex when the step reads that array (a field of two draws, not Hermitian), real otherwise
+      std::string value = g.value;
+      if (const auto q = value.find('?'); q != std::string::npos) value = arrays_read.contains(value.substr(q + 1)) ? value.substr(0, q) : "scalar";
+      const std::string value_type = value == "labelling" ? "integer" : value;
+      Json doc = made_field_on(id, name, manifold, g.value == "vector3" ? 3 : 1, value_type, ranks);
       doc["unit"] = "";
-      doc["data_type"] = g.value == "labelling" ? "int32" : g.value == "complex" ? "complex128" : "float64";
+      doc["data_type"] = value == "labelling" ? "int32" : value == "complex" ? "complex128" : "float64";
       doc["made_by"] = index;
       (void)rows;
-      entry.update(Json{{"on", on}, {"cell", key}, {"value", g.value}, {"labels", g.labels}});
+      entry.update(Json{{"on", on}, {"cell", key}, {"value", value}, {"labels", g.labels}, {"arrays", g.arrays}});
+      if (const auto m = p.given.count(on) ? std::dynamic_pointer_cast<cl::Manifold>(p.given.at(on)) : nullptr; m && m->made_by()) {   // a product: the run makes it again from its factors
+        Json factors = Json::array();
+        for (const auto& f : cl::factor(m)) factors.push_back(f->id());
+        entry["on_factors"] = factors;
+      }
       p.objects[id] = Json{{"class", "field"}, {"doc", doc}, {"name", name}};
       p.w.fields.push_back(doc);
     } else {

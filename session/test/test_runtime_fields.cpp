@@ -402,7 +402,7 @@ int main() {
         std::printf("phase_current through the identity onto the cap: largest difference %.2e (largest %.3g)\n", worst, top);
         CHECK(static_cast<std::int64_t>(j.size()) == Ec && worst < 1e-12 * top);
       } else std::printf("  %s\n", carried.result.c_str());
-      CHECK(refused(s, "phase_current", {{"spectrum", cross.arguments["made"]["spectrum"]}, {"interpolation", onto->id()}}, "`triangulation`"));
+      CHECK(refused(s, "phase_current", {{"spectrum", cross.arguments["made"]["spectrum"]}, {"interpolation", onto->id()}}, "count of cells of rank 1"));   // planned: without `triangulation` the current lies on the sensors' edges, which they do not name
     }
   }
 

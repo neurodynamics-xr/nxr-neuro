@@ -105,7 +105,7 @@ std::vector<OperationDeclaration> kLibrary = {
     {"C++", "lattice_bank", "session/src/lattice_operations.cpp"},
     {"C++", "applyGain", "compute/include/nxr/geometry/lattice_spectrum.h"},
     {"C++", "lattice_gain", "session/src/lattice_operations.cpp"},
-    {"C++", "eigenmode_gain", "session/src/runtime_fields.cpp"},
+    {"C++", "eigenmode_gain", "compute/src/spectral_geometry/operation_implementations.cpp"},
     {"WebGPU", "LiveEffects", ""},
     {"TS CPU", "waveField / deviceWave", ""},
     {"C++", "chebyshev", "compute/include/nxr/signal/graphtransforms.h"},
@@ -631,7 +631,7 @@ std::vector<OperationDeclaration> kLibrary = {
    {"surface", "1", "any"}, {"surface", "1", "any"}, true, "L-F02",
    {{"cells", "exact on the whole complex", {{"hodge", "compute/include/nxr/exterior_calculus/hodge_split.h"}}},
     {"spectral", "exact within the stored modes (needs the Hodge-Dirac solve stored); truncation smooths near a delta; the tail beyond the kept modes is a solve (GN-12)", {{"splitPhase", "compute/include/nxr/spectral_geometry/intrinsic_forms.h"}}}},
-   {{"C++", "flow_split", "session/src/product_operations.cpp"},
+   {{"C++", "flow_split", "compute/src/spectral_geometry/operation_implementations.cpp"},
     {"C++", "hodge", "compute/include/nxr/exterior_calculus/hodge_split.h"},
     {"C++", "splitPhase", "compute/include/nxr/spectral_geometry/intrinsic_forms.h"},
     {"C++", "splitPhases", "compute/include/nxr/spectral_geometry/intrinsic_forms.h"},
@@ -2013,9 +2013,12 @@ std::vector<OperationDeclaration> kLibrary = {
   {"L-C04", "synthetic data: deltas, random forms, planted patterns and recordings, sphere fields, brushes", "composite", 3, "validations",
    {"synthetic"},
    {"any", "any", "manifold"}, {"any", "any", "real"}, false, "",
-   {{"cells", "exact: one value a cell of the stated rank, from a stated seed and distribution (random) or one amplitude at one stated cell (a delta)", {{"noise_field", "session/src/runtime_fields.cpp"}, {"delta_field", "session/src/runtime_fields.cpp"}}}},
-   {{"C++", "noise_field", "session/src/runtime_fields.cpp"},
-    {"C++", "delta_field", "session/src/runtime_fields.cpp"}}},
+   {{"cells", "exact: one value a cell of the stated rank, from a stated seed and distribution (random) or one amplitude at one stated cell (a delta)", {{"noise_field", "compute/src/statistics/operation_implementations.cpp"}, {"delta_field", "compute/src/statistics/operation_implementations.cpp"}, {"seededNormal", "compute/include/nxr/statistics/seeded_values.h"}, {"seededUniform", "compute/include/nxr/statistics/seeded_values.h"}, {"delta", "compute/include/nxr/statistics/seeded_values.h"}}}},
+   {{"C++", "noise_field", "compute/src/statistics/operation_implementations.cpp"},
+    {"C++", "delta_field", "compute/src/statistics/operation_implementations.cpp"},
+    {"C++", "seededNormal", "compute/include/nxr/statistics/seeded_values.h"},
+    {"C++", "seededUniform", "compute/include/nxr/statistics/seeded_values.h"},
+    {"C++", "delta", "compute/include/nxr/statistics/seeded_values.h"}}},
   // ── THE PRODUCT OF MANIFOLDS AS A COMPLEX and its operators (issue #388; proposals of 2026-12-18 until the library's owner agrees) ──
   {"L-M40", "product complex: the cells of M x N are products of cells (a vertex x an edge an edge, an edge x an edge a square, a triangle x an edge a prism, a triangle x a triangle a 4-cell), ranks add (the bidegree (p, q)), the boundary by the Leibniz rule, the Betti numbers by Kunneth (proposal 2026-12-18)", "manifold-op", 1, "exterior calculus",
    {"geometry", "spectral geometry"},
@@ -2023,7 +2026,7 @@ std::vector<OperationDeclaration> kLibrary = {
    {{"cells", "exact: counts by the product of the factors' f-vectors (any rank), d by the Leibniz rule (d d = 0), the Betti numbers multiply (Kunneth over a field); assembled only for small products, else block by block",
      {{"productCells", "compute/include/nxr/exterior_calculus/product_complex.h"}, {"productComplex", "compute/include/nxr/exterior_calculus/product_complex.h"}}}},
    {{"C++", "product_complex", "session/src/product_operations.cpp"},
-    {"C++", "cross_spectrum", "session/src/product_operations.cpp"},
+    {"C++", "cross_spectrum", "compute/src/exterior_calculus/operation_implementations.cpp"},
     {"C++", "productCells", "compute/include/nxr/exterior_calculus/product_complex.h"},
     {"C++", "productComplex", "compute/include/nxr/exterior_calculus/product_complex.h"},
     {"C++", "pointsComplex", "compute/include/nxr/exterior_calculus/product_complex.h"},
@@ -2053,7 +2056,7 @@ std::vector<OperationDeclaration> kLibrary = {
    {{"cells", "exact on every block of every degree (the mixed terms cancel by the Leibniz sign)", {{"laplacian", "compute/include/nxr/exterior_calculus/product_complex.h"}}},
     {"spectral", "exact: the gain lambda_a + lambda_b on the product's modes; factored fields stay factored (twice the draws)",
      {{"productEigenvalues", "compute/include/nxr/exterior_calculus/product_fields.h"}, {"productLaplacian", "compute/include/nxr/exterior_calculus/product_fields.h"}}}},
-   {{"C++", "product_laplacian", "session/src/product_operations.cpp"},
+   {{"C++", "product_laplacian", "compute/src/exterior_calculus/operation_implementations.cpp"},
     {"C++", "laplacian", "compute/include/nxr/exterior_calculus/product_complex.h"},
     {"C++", "productEigenvalues", "compute/include/nxr/exterior_calculus/product_fields.h"},
     {"C++", "productLaplacian", "compute/include/nxr/exterior_calculus/product_fields.h"}}},
@@ -2062,7 +2065,7 @@ std::vector<OperationDeclaration> kLibrary = {
    {"product", "0,0", "complex"}, {"product", "0,0", "complex"}, true, "",
    {{"cells", "exact: factored, the draws exchanged and conjugated (a Hermitian field's draws conjugated); in modes, the coefficients transposed; dense, transposed",
      {{"swap", "compute/include/nxr/exterior_calculus/product_fields.h"}, {"isHermitian", "compute/include/nxr/exterior_calculus/product_fields.h"}}}},
-   {{"C++", "product_swap", "session/src/product_operations.cpp"},
+   {{"C++", "product_swap", "compute/src/exterior_calculus/operation_implementations.cpp"},
     {"C++", "swap", "compute/include/nxr/exterior_calculus/product_fields.h"},
     {"C++", "isHermitian", "compute/include/nxr/exterior_calculus/product_fields.h"}}},
   {"L-M41", "pullback to the diagonal of M x M: (iota* C)(x) = C(x, x), the power of a cross-spectrum (proposal 2026-12-18; a restriction, L-M14, read through the diagonal embedding)", "map", 1, "exterior calculus",
@@ -2070,14 +2073,14 @@ std::vector<OperationDeclaration> kLibrary = {
    {"product", "0,0", "complex"}, {"any", "0", "complex"}, true, "L-M14",
    {{"cells", "exact: factored, the readout applied to the draws once, then sum w |z|^2 (O(n K D)); in modes, diag(Phi A Phi^T) (O(n K^2))",
      {{"diagonal", "compute/include/nxr/exterior_calculus/product_fields.h"}}}},
-   {{"C++", "diagonal_pullback", "session/src/product_operations.cpp"},
+   {{"C++", "diagonal_pullback", "compute/src/exterior_calculus/operation_implementations.cpp"},
     {"C++", "diagonal", "compute/include/nxr/exterior_calculus/product_fields.h"}}},
   {"L-D12", "transverse derivative at the diagonal: the phase current of a cross-spectrum, j = Im iota*[(d (x) 1) C], Im C(tip, tail) on each oriented edge = A^2 d theta to first order (proposal 2026-12-18; L-D09 on the product)", "differential", 0, "signal processing",
    {"flow", "exterior calculus"},
    {"product", "0,0", "complex"}, {"any", "1", "real"}, false, "L-D09",
    {{"cells", "exact on the whole complex: factored, sum w Im(conj(z_tail) z_tip) after one readout (O(n K D + E D)); either end of the edge stands for the diagonal (a Hermitian field's diagonal is real)",
      {{"transverseDerivative", "compute/include/nxr/exterior_calculus/product_fields.h"}}}},
-   {{"C++", "phase_current", "session/src/product_operations.cpp"},
+   {{"C++", "phase_current", "compute/src/exterior_calculus/operation_implementations.cpp"},
     {"C++", "transverseDerivative", "compute/include/nxr/exterior_calculus/product_fields.h"}}},
   {"L-M42", "restriction of a field on M x M to the near-diagonal: the pairs within r rings of each other (proposal 2026-12-18; L-M14 on the product)", "map", 1, "grids and selections",
    {"select", "flow"},
@@ -2092,7 +2095,7 @@ std::vector<OperationDeclaration> kLibrary = {
    {"product", "0,0", "complex"}, {"product", "0,0", "complex"}, true, "L-F02",
    {{"spectral", "exact within the stored modes: a separable gain h_M(lambda_a) h_N(lambda_b) scales the draws (stays factored, O(K D)); any other gain forms the modes once (O(K^2 D))",
      {{"separableGain", "compute/include/nxr/exterior_calculus/product_fields.h"}, {"gain", "compute/include/nxr/exterior_calculus/product_fields.h"}}}},
-   {{"C++", "product_gain", "session/src/product_operations.cpp"},
+   {{"C++", "product_gain", "compute/src/exterior_calculus/operation_implementations.cpp"},
     {"C++", "separableGain", "compute/include/nxr/exterior_calculus/product_fields.h"},
     {"C++", "gain", "compute/include/nxr/exterior_calculus/product_fields.h"},
     {"C++", "reduceRest", "compute/include/nxr/exterior_calculus/product_fields.h"}}},
@@ -2295,6 +2298,79 @@ const std::vector<std::pair<std::string, OperationSignature>>& signatureTable() 
                            {},
                            {reads("spectrum", "field", {"values"}, "", "0"), reads("volume", "manifold", {})},
                            {givesField("x", "volume", "0", "scalar")}}});
+    // L-F02: one real gain of lambda applied to a field on the vertices through a surface's stored modes (the constant and the exact modes at unit mass norm)
+    t.push_back({"L-F02", {"eigenmode_gain",
+                           {{"shape", "text", "", "a real shape of lambda of the gain library (nxr/signal/shapes.h): heat, ..."},
+                            {"parameters", "named", "{}", "the shape's parameters by name (heat: t)"}},
+                           {reads("field", "field", {"values"}, "", "0"), reads("eigenvalues", "field", {"values"}, "eigenvectors.from", "0"),
+                            reads("kinds", "field", {"values"}, "eigenvectors.from", "0"), reads("eigenvectors", "operator", {"values"}, "", "0"),
+                            reads("mass", "operator", {"data", "indices", "indptr"}, "", "0", "0")},
+                           {givesField("filtered", "field.on", "0", "scalar")}}});
+    // A FIELD ON A PRODUCT M x M held as its parts: the draws, the right draws when not Hermitian, the weights when not 1 each (read and given as those arrays)
+    {
+      const std::vector<std::string> parts{"draws", "right_draws?", "weights?"};
+      const auto product = [&](const std::string& role) {
+        OperationObject o = givesField(role, "spectrum.on", "0", "complex");
+        o.arrays = parts;
+        return o;
+      };
+      const auto spectrum = [&] { return reads("spectrum", "field", parts); };
+      {
+        OperationObject right = reads("right_draws", "field", {"values"}, "draws.on");
+        right.optional = true;
+        OperationObject made = givesField("spectrum", "draws.on*draws.on", "0", "complex");
+        made.arrays = parts;
+        t.push_back({"L-M40", OperationSignature{"cross_spectrum", {}, {reads("draws", "field", {"values"}), right}, {made}}});
+      }
+      t.push_back({"L-E14", OperationSignature{"product_swap", {}, {spectrum()}, {product("swapped")}}});
+      t.push_back({"L-M41", OperationSignature{"diagonal_pullback", {}, {spectrum()}, {givesField("power", "spectrum.on.0", "0", "complex?spectrum/right_draws")}}});
+      {
+        OperationObject factor = reads("factor", "manifold", {"edges?"});
+        factor.on = "spectrum.on.0";   // derived: the factor of the product
+        OperationObject interpolation = reads("interpolation", "operator", {"values"});
+        interpolation.optional = true;
+        OperationObject triangulation = reads("triangulation", "manifold", {"edges"});
+        triangulation.optional = true;
+        t.push_back({"L-D12", OperationSignature{"phase_current", {}, {spectrum(), factor, interpolation, triangulation}, {givesField("current", "triangulation|spectrum.on.0", "1", "scalar")}}});
+      }
+      t.push_back({"L-E15", OperationSignature{"product_gain", {}, {spectrum(), reads("left_gain", "field", {"values"}, "spectrum.on.0"), reads("right_gain", "field", {"values"}, "spectrum.on.0")},
+                                               {product("gained")}}});
+      t.push_back({"L-E13", OperationSignature{"product_laplacian", {}, {spectrum(), reads("eigenvalues", "field", {"values"}, "spectrum.on.0")}, {product("laplacian")}}});
+    }
+    // L-E10: the Hodge split of an edge current on a surface's stored modes, the part beyond the kept modes by the two Poisson solves
+    {
+      OperationObject triangulation = reads("triangulation", "manifold", {"edges"});
+      triangulation.on = "current.on";   // derived: the surface the current lies on
+      OperationSignature s{"flow_split",
+                           {{"mollify", "number", "1e-6", "the solve's triangulation's mollification margin (as L-M06's)"},
+                            {"flip_eps", "number", "1e-6", "the solve's triangulation's flip tolerance (as L-M06's)"},
+                            {"star1_floor", "number", "0", "the floor of the star of rank 1 the solve was made with (0: none)"}},
+                           {reads("current", "field", {"values"}, "", "1"), reads("surface", "manifold", {"positions", "faces"}), reads("eigenvalues", "field", {"values"}, "eigenvectors.from", "0"),
+                            reads("kinds", "field", {"values"}, "eigenvectors.from", "0"), reads("eigenvectors", "operator", {"values"}, "", "0", "0+1+2"), triangulation},
+                           {givesField("potential", "current.on", "0", "scalar"), givesField("stream", "current.on", "0", "scalar"),
+                            givesField("gradient_part", "current.on", "1", "scalar"), givesField("rotational_part", "current.on", "1", "scalar"),
+                            givesField("vertex_current", "current.on", "0", "vector3"), givesField("magnitude", "current.on", "0", "scalar"),
+                            givesField("coefficients", "eigenvalues.on", "0", "scalar"), givesManifold("parts", "points", {"positions"}, {"4"}, ""),
+                            givesField("energies", "parts", "0", "scalar")}};
+      t.push_back({"L-E10", s});
+    }
+    // L-C04: values from a stated seed and distribution, and a delta, on any manifold's cells of a stated rank
+    t.push_back({"L-C04", {"noise_field",
+                           {{"rank", "whole", "0", "the rank of the cells the values lie on"},
+                            {"seed", "whole", "", "the generator's seed (mt19937_64)"},
+                            {"distribution", "text", "", "normal (mean, standard_deviation) or uniform (low, high)"},
+                            {"mean", "number", "0", "the normal distribution's mean"},
+                            {"standard_deviation", "number", "1", "the normal distribution's standard deviation"},
+                            {"low", "number", "0", "the uniform distribution's lower end (included)"},
+                            {"high", "number", "1", "the uniform distribution's upper end (excluded)"}},
+                           {reads("manifold", "manifold", {})},
+                           {givesField("noise", "manifold", "{rank}", "scalar")}}});
+    t.push_back({"L-C04", {"delta_field",
+                           {{"rank", "whole", "0", "the rank of the cells the values lie on"},
+                            {"cell", "whole", "", "the cell that holds the amplitude"},
+                            {"amplitude", "number", "1", "the value at that cell"}},
+                           {reads("manifold", "manifold", {})},
+                           {givesField("delta", "manifold", "{rank}", "scalar")}}});
     return t;
   }();
   return table;
