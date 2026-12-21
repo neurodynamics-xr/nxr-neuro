@@ -1,5 +1,6 @@
 #include "nxr/geometry/intrinsic_surface.h"
 #include "nxr/geometry/mesh.h"
+#include "nxr/geometry/frames.h"
 #include "nxr/exterior_calculus/dec.h"
 #include "geometrycentral/surface/intrinsic_geometry_interface.h"
 
@@ -49,8 +50,6 @@ ManifoldOperators assembleManifoldOperators(const geometry::SurfaceArrays& surfa
                                     MassMatrixVariant variant) {
     geometry::IntrinsicSurface gs(surface);
     auto& mesh = gs.inputMesh();
-    // embGeom — always the embedded VertexPositionGeometry. Used for vertex normals (extrinsic quantity).
-    auto& embGeom = gs.embedded();
 
     int nV = surface.nV();
     int nE = static_cast<int>(gs.inputMesh().nEdges());
@@ -69,15 +68,7 @@ ManifoldOperators assembleManifoldOperators(const geometry::SurfaceArrays& surfa
 
     // Vertex normals — extrinsic quantity; sourced from the embedded VertexPositionGeometry. V×3, stored row-major (VertexNormalsMatrix) so the
     // output buffer at the binding edge is a direct memcpy.
-    embGeom.requireVertexNormals();
-    VertexNormalsMatrix vertexNormals(nV, 3);
-    for (Vertex v : mesh.vertices()) {
-        int idx = static_cast<int>(v.getIndex());
-        Vector3 n = embGeom.vertexNormals[v];
-        vertexNormals(idx, 0) = n.x;
-        vertexNormals(idx, 1) = n.y;
-        vertexNormals(idx, 2) = n.z;
-    }
+    VertexNormalsMatrix vertexNormals = nxr::geometry::vertexNormals(gs);
 
     const char* variantName =
         variant == MassMatrixVariant::MixedVoronoi ? "mixedVoronoi" :

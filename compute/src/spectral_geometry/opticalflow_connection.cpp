@@ -2,6 +2,7 @@
 // Studio files: flow/opticalFlow.ts (componentPencil, frameTerms, embed, opticalFlow), differential/intrinsicGauge.ts, differential/faceGradient.ts,
 // differential/connectionLaplacian.ts (tangentBasis' normals, rescaledAngle, coneTarget).
 #include "nxr/spectral_geometry/opticalflow_connection.h"
+#include "nxr/core/disjoint_sets.h"
 
 #include <algorithm>
 #include <cmath>
@@ -246,10 +247,8 @@ ConnectionFlow::ConnectionFlow(const RowMat3& positions, const spectral::FaceMat
     if (!(alpha > 0) || !std::isfinite(alpha)) throw nxr::core::Error(nxr::core::ErrorCode::InvalidInput, "opticalFlow: alpha = " + std::to_string(alpha) + ", the smoothness weight must be positive and finite");
     const Eigen::Index V = s.V;
     // connected components (union-find over the faces); each is solved by its own pencil (its own mesh, intrinsic Delaunay triangulation, C, M and corners)
-    std::vector<int> parent(static_cast<size_t>(V));
-    std::iota(parent.begin(), parent.end(), 0);
-    auto find = [&](int x) { while (parent[static_cast<size_t>(x)] != x) { parent[static_cast<size_t>(x)] = parent[static_cast<size_t>(parent[static_cast<size_t>(x)])]; x = parent[static_cast<size_t>(x)]; } return x; };
-    for (Eigen::Index f = 0; f < faces.rows(); ++f) { const int a = find(faces(f, 0)); parent[static_cast<size_t>(find(faces(f, 1)))] = a; parent[static_cast<size_t>(find(faces(f, 2)))] = find(a); }
+    nxr::core::DisjointSets sets(V);
+    for (Eigen::Index f = 0; f < faces.rows(); ++f) { sets.join(faces(f, 0), faces(f, 1)); sets.join(faces(f, 1), faces(f, 2)); }
     std::vector<int> compOf(static_cast<size_t>(V), -1), localOf(static_cast<size_t>(V), -1);
     std::vector<char> used(static_cast<size_t>(V), 0);
     for (Eigen::Index f = 0; f < faces.rows(); ++f) for (int k = 0; k < 3; ++k) used[static_cast<size_t>(faces(f, k))] = 1;
@@ -257,7 +256,7 @@ ConnectionFlow::ConnectionFlow(const RowMat3& positions, const spectral::FaceMat
     std::vector<int> rootToComp(static_cast<size_t>(V), -1);
     for (Eigen::Index v = 0; v < V; ++v) {
         if (!used[static_cast<size_t>(v)]) continue;
-        const int r = find(static_cast<int>(v));
+        const int r = static_cast<int>(sets.find(v));
         if (rootToComp[static_cast<size_t>(r)] < 0) { rootToComp[static_cast<size_t>(r)] = static_cast<int>(s.comps.size()); s.comps.emplace_back(); }
         Impl::Comp& c = s.comps[static_cast<size_t>(rootToComp[static_cast<size_t>(r)])];
         compOf[static_cast<size_t>(v)] = rootToComp[static_cast<size_t>(r)]; localOf[static_cast<size_t>(v)] = static_cast<int>(c.verts.size());

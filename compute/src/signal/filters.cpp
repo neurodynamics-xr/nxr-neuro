@@ -1,6 +1,8 @@
 // nxr::spectral::filters — see include/nxr/filter.h.
 #include "nxr/signal/filters.h"
 #include "nxr/signal/fourier.h"
+#include "nxr/signal/filters_fir_design.h"
+#include "nxr/signal/filters_iir.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -51,8 +53,6 @@ VectorXd kaiser(std::size_t n, double beta) {
     return w;
 }
 
-static double sinc(double x) { return x == 0 ? 1.0 : std::sin(kPi * x) / (kPi * x); }
-
 std::pair<std::size_t, double> kaiserord(double transitionHz, double sfreq, double ripple) {
     const double A = -20 * std::log10(ripple);
     const double dw = 2 * kPi * transitionHz / sfreq;
@@ -65,17 +65,13 @@ std::pair<std::size_t, double> kaiserord(double transitionHz, double sfreq, doub
 
 // ── FIR designs ─────────────────────────────────────────────────────────────────────────────────────────────────
 
-// MATLAB fir1(N, Wn, type, window, 'noscale'): ideal band-pass kernels (units of Nyquist), windowed.
-static VectorXd fir1(std::size_t order, const std::vector<std::pair<double, double>>& passbands, const VectorXd& win) {
-    const Eigen::Index n = static_cast<Eigen::Index>(order) + 1;
-    VectorXd b(n);
-    for (Eigen::Index i = 0; i < n; ++i) {
-        const double m = static_cast<double>(i) - static_cast<double>(order) / 2;
-        double h = 0;
-        for (const auto& [lo, hi] : passbands) h += (hi >= 1 ? sinc(m) : hi * sinc(hi * m)) - (lo <= 0 ? 0.0 : lo * sinc(lo * m));
-        b[i] = h * win[i];
-    }
-    return b;      // Brainstorm calls fir1 with 'noscale': the gain at the centre of the first passband is not renormalised to 1
+// the filter's taps: nxr::spectral::fir1 (the one window-method design) with 'noscale' (Brainstorm: the gain at the centre of the first passband is not renormalised to 1);
+// the passband in units of Nyquist: {0, hi} low-pass, {lo, 1} high-pass, {lo, hi} band-pass
+static VectorXd fir1(std::size_t order, const std::pair<double, double>& passband, const VectorXd& win) {
+    const int n = static_cast<int>(order);
+    if (passband.first <= 0) return spectral::fir1(n, {passband.second}, Band::Lowpass, win, false);
+    if (passband.second >= 1) return spectral::fir1(n, {passband.first}, Band::Highpass, win, false);
+    return spectral::fir1(n, {passband.first, passband.second}, Band::Bandpass, win, false);
 }
 
 static Design designKaiser(const FilterOptions& o) {
@@ -93,7 +89,7 @@ static Design designKaiser(const FilterOptions& o) {
         // transition (kaiserord), each cut-off at its transition's midpoint (MATLAB kaiserord's Wn)
         double width = std::numeric_limits<double>::infinity();
         double lo = 0, hi = 0;   // the cut-offs, Hz
-        std::vector<std::pair<double, double>> pass;      // in units of Nyquist
+        std::pair<double, double> pass;      // in units of Nyquist
         if (lower > 0) {
             const double stop = (lower <= 5 ? 0.5 : 0.85) * lower;
             width = std::min(width, lower - stop);
@@ -105,9 +101,9 @@ static Design designKaiser(const FilterOptions& o) {
             width = std::min(width, stop - upper);
             hi = (upper + stop) / 2;
         }
-        if (o.kind == Kind::Lowpass) pass = {{0, hi / ny}};
-        else if (o.kind == Kind::Highpass) pass = {{lo / ny, 1}};
-        else if (o.kind == Kind::Bandpass) pass = {{lo / ny, hi / ny}};
+        if (o.kind == Kind::Lowpass) pass = {0, hi / ny};
+        else if (o.kind == Kind::Highpass) pass = {lo / ny, 1};
+        else if (o.kind == Kind::Bandpass) pass = {lo / ny, hi / ny};
         else bad("the Kaiser FIR design makes low-pass, high-pass and band-pass filters");
         auto [n, beta] = kaiserord(width, o.sfreq, o.ripple);
         const std::size_t order = n + (n % 2);
@@ -118,15 +114,15 @@ static Design designKaiser(const FilterOptions& o) {
     const double tb = o.transitionBandwidth ? *o.transitionBandwidth : (o.kind == Kind::Lowpass ? 1.0 : lower <= 5 ? 0.5 : 1.0);
     if (!(tb > 0)) bad("the transition bandwidth must be positive");
     double width = tb;
-    std::vector<std::pair<double, double>> pass;      // in units of Nyquist
+    std::pair<double, double> pass;      // in units of Nyquist
     if (lower > 0) {
         const double stop = std::max(lower - tb, 0.0);
         width = std::min(width, lower - stop);
     }
     if (upper > 0 && upper + tb > ny) bad("the low-pass edge plus its transition band is beyond Nyquist");
-    if (o.kind == Kind::Lowpass) pass = {{0, (2 * upper + tb) / o.sfreq}};
-    else if (o.kind == Kind::Highpass) pass = {{(2 * lower - std::min(tb, lower)) / o.sfreq, 1}};
-    else if (o.kind == Kind::Bandpass) pass = {{(2 * lower - std::min(tb, lower)) / o.sfreq, (2 * upper + tb) / o.sfreq}};
+    if (o.kind == Kind::Lowpass) pass = {0, (2 * upper + tb) / o.sfreq};
+    else if (o.kind == Kind::Highpass) pass = {(2 * lower - std::min(tb, lower)) / o.sfreq, 1};
+    else if (o.kind == Kind::Bandpass) pass = {(2 * lower - std::min(tb, lower)) / o.sfreq, (2 * upper + tb) / o.sfreq};
     else bad("the Kaiser FIR design makes low-pass, high-pass and band-pass filters");
     auto [n, beta] = kaiserord(width, o.sfreq, o.ripple);
     std::size_t order = n + (n % 2);
@@ -157,38 +153,12 @@ static Section notchSection(double f0, double bw, double fs) {
     return {g, -2 * beta * g, g, -beta * (1 + alpha), alpha};
 }
 
-// butter(N, [f1 f2]/(fs/2), 'stop'): the analog low-pass prototype's poles, the band-stop transformation, the bilinear transform; N biquads, unit gain at DC
+// butter(N, [f1 f2]/(fs/2), 'stop'): nxr::spectral::butterSos (the one Butterworth design, scipy.signal.butter's 'sos'), as N biquads; a0 = 1 (the column dropped)
 static std::vector<Section> butterBandstop(int N, double f1, double f2, double fs) {
-    using cd = std::complex<double>;
-    const double u1 = 2 * fs * std::tan(kPi * f1 / fs), u2 = 2 * fs * std::tan(kPi * f2 / fs);     // the pre-warped edges, rad/s
-    const double bw = u2 - u1, w0sq = u1 * u2;
-    const double fs2 = 2 * fs;
-    std::vector<cd> poles;
-    for (int k = 0; k < N; ++k) {
-        const double th = kPi * (2.0 * k + N + 1.0) / (2.0 * N);
-        const cd p(std::cos(th), std::sin(th));                  // a left-half-plane pole of the prototype
-        const cd half = bw / (2.0 * p);
-        const cd root = std::sqrt(half * half - w0sq);
-        for (const cd& s : {half + root, half - root}) poles.push_back((fs2 + s) / (fs2 - s));
-    }
-    const double theta0 = 2 * std::atan(std::sqrt(w0sq) / fs2);
+    const double ny = fs / 2;
+    const MatrixXd sos = butterSos(N, {f1 / ny, f2 / ny}, Band::Bandstop);   // [N x 6]: b0 b1 b2 a0 a1 a2
     std::vector<Section> out;
-    std::vector<bool> used(poles.size(), false);
-    for (std::size_t i = 0; i < poles.size(); ++i) {
-        if (used[i]) continue;
-        used[i] = true;
-        std::size_t best = poles.size();
-        double bd = 1e300;
-        for (std::size_t j = i + 1; j < poles.size(); ++j) {
-            if (used[j]) continue;
-            const double dd = std::abs(poles[j] - std::conj(poles[i]));
-            if (dd < bd) { bd = dd; best = j; }
-        }
-        used[best] = true;
-        const double a1 = -2 * poles[i].real(), a2 = std::norm(poles[i]);
-        const double g = (1 + a1 + a2) / (2 - 2 * std::cos(theta0));
-        out.push_back({g, -2 * std::cos(theta0) * g, g, a1, a2});
-    }
+    for (Eigen::Index i = 0; i < sos.rows(); ++i) out.push_back({sos(i, 0), sos(i, 1), sos(i, 2), sos(i, 4), sos(i, 5)});
     return out;
 }
 

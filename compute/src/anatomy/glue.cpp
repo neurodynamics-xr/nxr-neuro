@@ -1,6 +1,7 @@
 // nxr::geometry::glue — the Studio's glue.ts (glueMesh, sourcesOf), line for line: Map/Set insertion orders, strict-versus-tie comparisons, Math.round and
 // Math.hypot (ladder::jsHypot) as JavaScript evaluates them; except the cut, which removes exactly the medial wall (the reference widens it to one simple loop), and a wall in several
 // pieces, whose rims are joined into one by corridors of cortex faces (their vertices kept).
+#include "nxr/core/disjoint_sets.h"
 #include "nxr/geometry/surface_maps.h"
 
 #include <algorithm>
@@ -25,21 +26,18 @@ double jsRound(double x) { const double r = std::floor(x); return (x - r >= 0.5)
 double dist(const Pt& a, const Pt& b) { const double x = a[0] - b[0], y = a[1] - b[1], z = a[2] - b[2]; return std::sqrt(x * x + y * y + z * z); }
 Pt sub3(const Pt& a, const Pt& b) { return {a[0] - b[0], a[1] - b[1], a[2] - b[2]}; }
 
-// the vertices' components through the faces' edges, among `on` (all when null): a label a vertex (the union-find root), −1 off `on`
+// the vertices' components through the faces' edges, among `on` (all when null): a label a vertex (the component's lowest vertex), −1 off `on`
 std::vector<I> labels(std::size_t n, const std::vector<I>& F, const std::vector<std::uint8_t>* on) {
-  std::vector<I> up(n);
-  for (std::size_t i = 0; i < n; ++i) up[i] = static_cast<I>(i);
-  auto find = [&](I i) { while (up[static_cast<size_t>(i)] != i) { up[static_cast<size_t>(i)] = up[static_cast<size_t>(up[static_cast<size_t>(i)])]; i = up[static_cast<size_t>(i)]; } return i; };
+  nxr::core::DisjointSets sets(static_cast<std::int64_t>(n));
   for (std::size_t f = 0; f < F.size(); f += 3) {
     for (int k = 0; k < 3; ++k) {
       const I a = F[f + static_cast<size_t>(k)], b = F[f + static_cast<size_t>((k + 1) % 3)];
       if (on && !((*on)[static_cast<size_t>(a)] && (*on)[static_cast<size_t>(b)])) continue;
-      const I ra = find(a), rb = find(b);
-      if (ra != rb) up[static_cast<size_t>(ra)] = rb;
+      sets.join(a, b);
     }
   }
   std::vector<I> out(n, -1);
-  for (std::size_t i = 0; i < n; ++i) if (!on || (*on)[i]) out[i] = find(static_cast<I>(i));
+  for (std::size_t i = 0; i < n; ++i) if (!on || (*on)[i]) out[i] = static_cast<I>(sets.find(static_cast<std::int64_t>(i)));
   return out;
 }
 

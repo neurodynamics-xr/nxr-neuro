@@ -9,6 +9,7 @@
 #include <string>
 
 #include "nxr/core/parallel.h"
+#include "nxr/linear_algebra/pcg.h"
 #include "nxr/geometry/lattice_spectrum.h"
 
 namespace nxr::geometry::lattice_conduction {
@@ -18,6 +19,8 @@ namespace {
 constexpr double kPi = 3.14159265358979323846;
 constexpr double kMetre = 1e-3;                    // one mm in m
 constexpr double kCubeMeanInverseDistance = 2.3800773;   // the mean of 1 / |r| over a cube of side 1 about its centre, times the side
+// the free-space Green's kernel 1 / (4 pi d) of a point source at distance d (metres); at d = 0 its mean over a cell of side `cell`
+double pointSourceKernel(double d, double cell) { return d > 0 ? 1 / (4 * kPi * d) : kCubeMeanInverseDistance / (4 * kPi * cell); }
 
 void check(const Lattice& g, const char* who) {
   for (int a = 0; a < 3; ++a) {
@@ -386,42 +389,19 @@ ConductionSolution solveConduction(const Lattice& g, const std::vector<double>& 
 
   ConductionSolution out;
   out.conductorPoints = active;
-  std::vector<double> x(static_cast<std::size_t>(n), 0.0), r(b), z(static_cast<std::size_t>(n)), d(static_cast<std::size_t>(n)), q(static_cast<std::size_t>(n));
+  // the conjugate gradients, Jacobi-preconditioned: optimisation::pcgMatrixFree, the one implementation (this file gives the stencil, the diagonal and the slab-ordered dot)
   const auto precondition = [&](const std::vector<double>& from, std::vector<double>& to) {
     core::forRanges(n, threads, [&](std::int64_t begin, std::int64_t end) {
       for (std::int64_t p = begin; p < end; ++p) to[static_cast<std::size_t>(p)] = diag[static_cast<std::size_t>(p)] > 0 ? from[static_cast<std::size_t>(p)] / diag[static_cast<std::size_t>(p)] : 0;
     });
   };
-  const double bnorm = std::sqrt(dot(b, b));
-  if (bnorm == 0) {
-    out.potential = x;
-    return out;
-  }
-  precondition(r, z);
-  d = z;
-  double rz = dot(r, z);
-  int it = 0;
-  double rnorm = bnorm;
-  for (; it < maxIterations && rnorm > tolerance * bnorm; ++it) {
-    apply(d, q);
-    const double alpha = rz / dot(d, q);
-    core::forRanges(n, threads, [&](std::int64_t begin, std::int64_t end) {
-      for (std::int64_t p = begin; p < end; ++p) {
-        x[static_cast<std::size_t>(p)] += alpha * d[static_cast<std::size_t>(p)];
-        r[static_cast<std::size_t>(p)] -= alpha * q[static_cast<std::size_t>(p)];
-      }
-    });
-    precondition(r, z);
-    const double rzNew = dot(r, z);
-    const double beta = rzNew / rz;
-    rz = rzNew;
-    core::forRanges(n, threads, [&](std::int64_t begin, std::int64_t end) {
-      for (std::int64_t p = begin; p < end; ++p) d[static_cast<std::size_t>(p)] = z[static_cast<std::size_t>(p)] + beta * d[static_cast<std::size_t>(p)];
-    });
-    rnorm = std::sqrt(dot(r, r));
-  }
-  out.iterations = it;
-  out.relativeResidual = rnorm / bnorm;
+  optimisation::PcgOptions options;
+  options.tolerance = tolerance;
+  options.maxIterations = maxIterations;
+  optimisation::PcgInfo info;
+  std::vector<double> x = optimisation::pcgMatrixFree({apply, precondition, dot}, b, options, &info);
+  out.iterations = info.iterations;
+  out.relativeResidual = info.residual;
   // the mean over the conductor 0; the points outside it that border it take their conducting neighbours' mean (a read at the boundary is the conductor's)
   double m = 0;
   for (std::int64_t p = 0; p < n; ++p) m += diag[static_cast<std::size_t>(p)] > 0 ? x[static_cast<std::size_t>(p)] : 0;
@@ -463,7 +443,7 @@ std::vector<double> freeSpacePotential(const Lattice& g, const std::vector<doubl
         for (std::int64_t l = 0; l < padded[2]; ++l) {
           const double dl = static_cast<double>(l < g.counts[2] ? l : l - padded[2]) * hm[2];
           const double d = std::sqrt(di * di + dj * dj + dl * dl);
-          k[static_cast<std::size_t>((i * padded[1] + j) * padded[2] + l)] = d > 0 ? 1 / (4 * kPi * d) : kCubeMeanInverseDistance / (4 * kPi * cell);
+          k[static_cast<std::size_t>((i * padded[1] + j) * padded[2] + l)] = pointSourceKernel(d, cell);
         }
       }
     }
@@ -525,7 +505,7 @@ std::vector<double> latticeShareOfElements(const Lattice& g, const std::vector<d
     for (std::int64_t j = -L; j <= L; ++j)
       for (std::int64_t l = -L; l <= L; ++l) {
         const double d = std::sqrt(std::pow(i * hm[0], 2) + std::pow(j * hm[1], 2) + std::pow(l * hm[2], 2));
-        kernel[static_cast<std::size_t>(((i + L) * side + (j + L)) * side + (l + L))] = d > 0 ? 1 / (4 * kPi * d) : kCubeMeanInverseDistance / (4 * kPi * cell);
+        kernel[static_cast<std::size_t>(((i + L) * side + (j + L)) * side + (l + L))] = pointSourceKernel(d, cell);
       }
   const auto K = [&](std::int64_t i, std::int64_t j, std::int64_t l) { return kernel[static_cast<std::size_t>(((i + L) * side + (j + L)) * side + (l + L))]; };
   // composed first: per point, the read stencil of component c and the curl's difference along the third axis are applied to the kernel ONCE over the box of

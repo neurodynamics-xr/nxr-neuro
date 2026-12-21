@@ -1,5 +1,6 @@
 // nxr::selection — regions on a graph (regions.h).
 #include "nxr/geometry/regions.h"
+#include "nxr/core/disjoint_sets.h"
 
 #include <algorithm>
 #include <cmath>
@@ -22,15 +23,6 @@ Eigen::VectorXd applySign(const Eigen::Ref<const Eigen::VectorXd>& x, Sign sign)
   return x.cwiseAbs();
 }
 
-namespace {
-// union-find with the lowest node as the root, so a component is named by its lowest node
-struct Sets {
-  std::vector<std::int32_t> p;
-  explicit Sets(std::size_t n) : p(n) { std::iota(p.begin(), p.end(), 0); }
-  std::int32_t find(std::int32_t a) { while (p[static_cast<std::size_t>(a)] != a) { p[static_cast<std::size_t>(a)] = p[static_cast<std::size_t>(p[static_cast<std::size_t>(a)])]; a = p[static_cast<std::size_t>(a)]; } return a; }
-  void join(std::int32_t a, std::int32_t b) { a = find(a); b = find(b); if (a == b) return; if (a < b) p[static_cast<std::size_t>(b)] = a; else p[static_cast<std::size_t>(a)] = b; }
-};
-}  // namespace
 
 Regions detectRegions(const Eigen::Ref<const Eigen::VectorXd>& values, const std::vector<std::pair<std::int32_t, std::int32_t>>& pairs, const Eigen::Ref<const Eigen::VectorXd>& weights,
                       double enter, double exit, double minWeight, double maxWeight) {
@@ -40,7 +32,7 @@ Regions detectRegions(const Eigen::Ref<const Eigen::VectorXd>& values, const std
   if (!(minWeight <= maxWeight)) throw std::invalid_argument("detectRegions: the smallest weight is at most the largest");
   for (std::int64_t i = 0; i < n; ++i)
     if (!std::isfinite(weights(i)) || weights(i) < 0) throw std::invalid_argument("detectRegions: node " + std::to_string(i) + " has a weight that is negative or not finite");
-  Sets s(static_cast<std::size_t>(n));
+  nxr::core::DisjointSets s(n);
   auto in = [&](std::int32_t a) { return values(a) >= exit; };       // NaN fails the comparison: no value, in no region
   for (const auto& [a, b] : pairs) {
     if (a < 0 || b < 0 || a >= n || b >= n) throw std::invalid_argument("detectRegions: a pair names a node outside 0 … " + std::to_string(n - 1));
@@ -52,7 +44,7 @@ Regions detectRegions(const Eigen::Ref<const Eigen::VectorXd>& values, const std
   std::vector<char> entered(static_cast<std::size_t>(n), 0);
   for (std::int32_t i = 0; i < n; ++i) {
     if (!in(i)) continue;
-    const std::int32_t r = s.find(i);
+    const std::int32_t r = static_cast<std::int32_t>(s.find(i));
     root[static_cast<std::size_t>(i)] = r;
     Region& c = comp[static_cast<std::size_t>(r)];
     c.nodes.push_back(i);

@@ -1,8 +1,10 @@
 // nxr::meeg — see include/nxr/montage.h for the rule and what it cannot resolve.
 #include "nxr/meeg/sensors/montage.h"
+#include "nxr/geometry/surface_measures.h"
 
 #include <Eigen/Dense>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <set>
@@ -114,24 +116,11 @@ struct Chain {
   double total = 0;
 };
 
-V3 closestOnTriangle(const V3& p, const V3& a, const V3& b, const V3& c) {   // Ericson, Real-Time Collision Detection 5.1.5
-  const V3 ab = b - a, ac = c - a, ap = p - a;
-  const double d1 = ab.dot(ap), d2 = ac.dot(ap);
-  if (d1 <= 0 && d2 <= 0) return a;
-  const V3 bp = p - b;
-  const double d3 = ab.dot(bp), d4 = ac.dot(bp);
-  if (d3 >= 0 && d4 <= d3) return b;
-  const double vc = d1 * d4 - d3 * d2;
-  if (vc <= 0 && d1 >= 0 && d3 <= 0) return a + ab * (d1 / (d1 - d3));
-  const V3 cp = p - c;
-  const double d5 = ab.dot(cp), d6 = ac.dot(cp);
-  if (d6 >= 0 && d5 <= d6) return c;
-  const double vb = d5 * d2 - d1 * d6;
-  if (vb <= 0 && d2 >= 0 && d6 <= 0) return a + ac * (d2 / (d2 - d6));
-  const double va = d3 * d6 - d5 * d4;
-  if (va <= 0 && (d4 - d3) >= 0 && (d5 - d6) >= 0) return b + (c - b) * ((d4 - d3) / ((d4 - d3) + (d5 - d6)));
-  const double denom = 1.0 / (va + vb + vc);
-  return a + ab * (vb * denom) + ac * (vc * denom);
+// the closest point on the triangle (a, b, c): geometry::surface_measures' (Ericson 5.1.5), on the Eigen vectors of this file
+V3 closestOnTriangle(const V3& p, const V3& a, const V3& b, const V3& c) {
+  const auto at = [](const V3& v) { return std::array<double, 3>{v[0], v[1], v[2]}; };
+  const auto q = geometry::surface_measures::closestOnTriangle(at(p), at(a), at(b), at(c));
+  return V3(q[0], q[1], q[2]);
 }
 
 class Scalp {

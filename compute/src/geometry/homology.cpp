@@ -1,5 +1,6 @@
 // nxr::geometry::homology: see nxr/geometry/homology.h.
 #include "nxr/geometry/homology.h"
+#include "nxr/core/disjoint_sets.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -11,19 +12,7 @@ namespace nxr::geometry::homology {
 
 namespace {
 
-// a union-find over 0..n-1 with path halving
-struct Pieces {
-  std::vector<std::int64_t> parent;
-  explicit Pieces(std::int64_t n) : parent(static_cast<std::size_t>(n)) { std::iota(parent.begin(), parent.end(), std::int64_t(0)); }
-  std::int64_t find(std::int64_t a) {
-    while (parent[static_cast<std::size_t>(a)] != a) {
-      parent[static_cast<std::size_t>(a)] = parent[static_cast<std::size_t>(parent[static_cast<std::size_t>(a)])];
-      a = parent[static_cast<std::size_t>(a)];
-    }
-    return a;
-  }
-  void join(std::int64_t a, std::int64_t b) { parent[static_cast<std::size_t>(find(a))] = find(b); }
-};
+using Pieces = nxr::core::DisjointSets;   // a union-find over 0..n-1
 
 void check_boundary(const BoundaryMap& d) {
   if (d.indptr.empty() || d.indptr.front() != 0 || d.indptr.back() != static_cast<std::int64_t>(d.indices.size()))

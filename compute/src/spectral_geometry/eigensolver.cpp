@@ -13,6 +13,7 @@
 #include "nxr/spectral_geometry/eigen.h"
 #include "nxr/exterior_calculus/assembled.h"
 #include "nxr/spectral_geometry/fields.h"
+#include "nxr/signal/graphtransforms.h"
 #include "nxr/exterior_calculus/surface_calculus.h"
 
 #include <Spectra/SymGEigsShiftSolver.h>
@@ -280,27 +281,6 @@ EigenResult eigensolve(
 
 namespace {
 
-// Coarse largest-magnitude estimate via Cholesky mode (factors only SPD B).
-// Returns 0 on any failure so the caller falls through to the smallest path.
-double estimateLmax(const Eigen::SparseMatrix<double>& A,
-                    const Eigen::SparseMatrix<double>& B) {
-    try {
-        int n = static_cast<int>(A.rows());
-        int ncv = std::min(std::max(2 * 1 + 1, 20), n);
-        Spectra::SparseSymMatProd<double> opA(A);
-        Spectra::SparseCholesky<double>   opB(B);
-        Spectra::SymGEigsSolver<
-            Spectra::SparseSymMatProd<double>,
-            Spectra::SparseCholesky<double>,
-            Spectra::GEigsMode::Cholesky> est(opA, opB, 1, ncv);
-        est.init();
-        est.compute(Spectra::SortRule::LargestMagn, 300, 1e-2);
-        if (est.info() == Spectra::CompInfo::Successful)
-            return std::abs(est.eigenvalues()(0));
-    } catch (...) { /* fall through */ }
-    return 0.0;
-}
-
 // Last-resort smallest-magnitude solve via Cholesky mode (no A factorization).
 // Mirrors eigensolve()'s sort-ascending + optional M-normalize extraction.
 EigenResult eigenCholesky(const Eigen::SparseMatrix<double>& A,
@@ -362,7 +342,8 @@ EigenResult eigenSmallest(
     Eigen::SparseMatrix<double> A = (A_in + Eigen::SparseMatrix<double>(A_in.transpose())) * 0.5;
     Eigen::SparseMatrix<double> B = (B_in + Eigen::SparseMatrix<double>(B_in.transpose())) * 0.5;
 
-    const double lmax = estimateLmax(A, B);
+    // a coarse scale of the spectrum for the shifts (Lanczos always, tolerance 1e-2): signal's one estimate, asked loosely
+    const double lmax = spectral::graphtransforms::estimateLmax(A, B, {0, 300, 1e-2});
     if (std::isfinite(lmax) && lmax > 0.0) {
         const double sigmas[2] = { -1e-7 * lmax, -1e-4 * lmax };
         for (double sigma : sigmas) {

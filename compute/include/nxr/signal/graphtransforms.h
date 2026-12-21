@@ -70,8 +70,12 @@ private:
 Eigen::MatrixXd chebyshev(const ChebyshevOperator& op, const Gain& g, const Eigen::MatrixXd& X);
 Eigen::MatrixXcd chebyshev(const ChebyshevOperator& op, const Gain& g, const Eigen::MatrixXcd& X);
 
-/** Largest eigenvalue of the pencil (L, M) by Lanczos (Spectra), as MATLAB's eigs(L, M, 1, 'largestabs'); tolerance 1e-4. 0 on failure. */
-double estimateLmax(const Eigen::SparseMatrix<double>& L, const Eigen::SparseMatrix<double>& mass = {});
+/** How `estimateLmax` solves: an operator of at most `exactBelow` rows is solved whole (dense); larger ones by Lanczos with at most `maxIterations` restarts to the relative
+ *  tolerance `tolerance`. The defaults are the filterbank's (a bound the Chebyshev series must not undershoot); the eigensolver asks for a coarse scale of its shift
+ *  ({0, 300, 1e-2}: Lanczos always, a loose tolerance). */
+struct LmaxOptions { Eigen::Index exactBelow = 40; int maxIterations = 500; double tolerance = 1e-4; };
+/** Largest eigenvalue of the pencil (L, M) by Lanczos (Spectra), as MATLAB's eigs(L, M, 1, 'largestabs'); tolerance 1e-4. 0 on failure. THE one estimate: an empty `mass` is the identity. */
+double estimateLmax(const Eigen::SparseMatrix<double>& L, const Eigen::SparseMatrix<double>& mass = {}, const LmaxOptions& options = {});
 
 /** The Chebyshev coefficients of g on [0, lmax] at order+1 Chebyshev nodes (Rheome's graphtransform.chebyshev; c₀ halved). */
 Eigen::VectorXd chebyshevCoefficients(const Gain& g, double lmax, int order);

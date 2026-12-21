@@ -1,6 +1,7 @@
 // nxr::geometry — canonical (north / west) and anatomical (anterior / superior-or-medial) frames. See nxr/geometry/frames.h.
 // Canonical: a line port of Rheome's +rheome/+geom/sphereframe.m (the same names, the same constants: eps floors, condition from the 2x2 Jacobian's singular values).
 #include "nxr/geometry/frames.h"
+#include "nxr/core/disjoint_sets.h"
 
 #include "geometrycentral/surface/vertex_position_geometry.h"
 
@@ -167,10 +168,9 @@ namespace {
 std::vector<int> sides(const double* P, int nV, const int32_t* F, int nF, const AnatomicalOptions& o) {
     std::vector<int> s(static_cast<size_t>(nV), o.side == Side::Right ? -1 : 1);
     if (o.side != Side::Auto) return s;
-    std::vector<int> par(static_cast<size_t>(nV));
-    std::iota(par.begin(), par.end(), 0);
-    auto find = [&](int x) { while (par[x] != x) { par[x] = par[par[x]]; x = par[x]; } return x; };
-    for (int f = 0; f < nF; ++f) { par[find(F[3 * f])] = find(F[3 * f + 1]); par[find(F[3 * f + 1])] = find(F[3 * f + 2]); }
+    nxr::core::DisjointSets sets(nV);
+    for (int f = 0; f < nF; ++f) { sets.join(F[3 * f], F[3 * f + 1]); sets.join(F[3 * f + 1], F[3 * f + 2]); }
+    auto find = [&](int x) { return static_cast<int>(sets.find(x)); };
     const Vector3d L = o.axes.left.normalized();
     std::vector<double> sum(static_cast<size_t>(nV), 0.0), cnt(static_cast<size_t>(nV), 0.0);
     double all = 0;
@@ -226,14 +226,9 @@ Anatomical anatomicalFrame(const double* P, int nV, const int32_t* F, int nF, co
 }
 
 std::vector<int> pieces(const int32_t* F, int nF, int nV) {
-    std::vector<int> par(static_cast<size_t>(nV));
-    std::iota(par.begin(), par.end(), 0);
-    auto find = [&](int x) { while (par[x] != x) { par[x] = par[par[x]]; x = par[x]; } return x; };
-    for (int f = 0; f < nF; ++f) { par[find(F[3 * f])] = find(F[3 * f + 1]); par[find(F[3 * f + 1])] = find(F[3 * f + 2]); }
-    std::vector<int> id(static_cast<size_t>(nV), -1), out(static_cast<size_t>(nV));
-    int k = 0;
-    for (int i = 0; i < nV; ++i) { const int r = find(i); if (id[r] < 0) id[r] = k++; out[i] = id[r]; }
-    return out;
+    nxr::core::DisjointSets sets(nV);
+    for (int f = 0; f < nF; ++f) { sets.join(F[3 * f], F[3 * f + 1]); sets.join(F[3 * f + 1], F[3 * f + 2]); }
+    return sets.ordinals<int>();
 }
 
 namespace {

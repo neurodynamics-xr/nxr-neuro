@@ -1,4 +1,6 @@
 #include "nxr/anatomy/resample.h"
+#include "nxr/core/disjoint_sets.h"
+#include "nxr/geometry/kd_tree.h"
 
 #include <algorithm>
 #include <array>
@@ -19,76 +21,6 @@ P3 unit(const P3& p) {
   if (!(n > 0)) throw std::invalid_argument("a registered sphere has a vertex at its centre");
   return {p[0] / n, p[1] / n, p[2] / n};
 }
-double d2(const P3& a, const P3& b) {
-  const double x = a[0] - b[0], y = a[1] - b[1], z = a[2] - b[2];
-  return x * x + y * y + z * z;
-}
-
-// A k-d tree (Bentley 1975) over the unit points of one piece; ties go to the lowest index.
-class Tree {
- public:
-  explicit Tree(const std::vector<P3>& pts) : pts_(pts), idx_(pts.size()), split_(pts.size(), 0.0), axis_(pts.size(), 0) {
-    std::iota(idx_.begin(), idx_.end(), 0);
-    build(0, static_cast<std::int64_t>(idx_.size()), 0);
-  }
-  // the k nearest as (squared distance, index), nearest first
-  std::vector<std::pair<double, std::int64_t>> knn(const P3& q, std::size_t k) const {
-    std::priority_queue<std::pair<double, std::int64_t>> heap;   // max-heap on (distance, index): the worst on top
-    search(0, static_cast<std::int64_t>(idx_.size()), 0, q, k, heap);
-    std::vector<std::pair<double, std::int64_t>> out;
-    while (!heap.empty()) { out.push_back(heap.top()); heap.pop(); }
-    std::reverse(out.begin(), out.end());
-    return out;
-  }
-
- private:
-  static constexpr std::int64_t kLeaf = 8;
-  const std::vector<P3>& pts_;
-  std::vector<std::int64_t> idx_;
-  std::vector<double> split_;       // its splitting coordinate (the child ranges are reordered afterwards, so it is kept here)
-  std::vector<std::int8_t> axis_;   // the split axis of the internal node whose right child starts at this index (unique per node)
-
-  void build(std::int64_t lo, std::int64_t hi, int) {
-    if (hi - lo <= kLeaf) return;
-    P3 mn = pts_[static_cast<std::size_t>(idx_[static_cast<std::size_t>(lo)])], mx = mn;
-    for (std::int64_t i = lo; i < hi; ++i)
-      for (int a = 0; a < 3; ++a) {
-        mn[static_cast<std::size_t>(a)] = std::min(mn[static_cast<std::size_t>(a)], pts_[static_cast<std::size_t>(idx_[static_cast<std::size_t>(i)])][static_cast<std::size_t>(a)]);
-        mx[static_cast<std::size_t>(a)] = std::max(mx[static_cast<std::size_t>(a)], pts_[static_cast<std::size_t>(idx_[static_cast<std::size_t>(i)])][static_cast<std::size_t>(a)]);
-      }
-    int ax = 0;
-    for (int a = 1; a < 3; ++a) if (mx[static_cast<std::size_t>(a)] - mn[static_cast<std::size_t>(a)] > mx[static_cast<std::size_t>(ax)] - mn[static_cast<std::size_t>(ax)]) ax = a;
-    const std::int64_t mid = (lo + hi) / 2;
-    std::nth_element(idx_.begin() + lo, idx_.begin() + mid, idx_.begin() + hi, [&](std::int64_t a, std::int64_t b) {
-      const double pa = pts_[static_cast<std::size_t>(a)][static_cast<std::size_t>(ax)], pb = pts_[static_cast<std::size_t>(b)][static_cast<std::size_t>(ax)];
-      return pa < pb || (pa == pb && a < b);
-    });
-    axis_[static_cast<std::size_t>(mid)] = static_cast<std::int8_t>(ax);
-    split_[static_cast<std::size_t>(mid)] = pts_[static_cast<std::size_t>(idx_[static_cast<std::size_t>(mid)])][static_cast<std::size_t>(ax)];
-    build(lo, mid, 0);
-    build(mid, hi, 0);
-  }
-  void search(std::int64_t lo, std::int64_t hi, int, const P3& q, std::size_t k, std::priority_queue<std::pair<double, std::int64_t>>& heap) const {
-    if (hi - lo <= kLeaf) {
-      for (std::int64_t i = lo; i < hi; ++i) {
-        const std::int64_t j = idx_[static_cast<std::size_t>(i)];
-        const std::pair<double, std::int64_t> c{d2(q, pts_[static_cast<std::size_t>(j)]), j};
-        if (heap.size() < k) heap.push(c);
-        else if (c < heap.top()) { heap.pop(); heap.push(c); }
-      }
-      return;
-    }
-    const std::int64_t mid = (lo + hi) / 2;
-    const int ax = axis_[static_cast<std::size_t>(mid)];
-    const double split = split_[static_cast<std::size_t>(mid)];
-    const double diff = q[static_cast<std::size_t>(ax)] - split;
-    const bool left_first = diff < 0;
-    if (left_first) search(lo, mid, 0, q, k, heap); else search(mid, hi, 0, q, k, heap);
-    if (heap.size() < k || diff * diff <= heap.top().first) {
-      if (left_first) search(mid, hi, 0, q, k, heap); else search(lo, mid, 0, q, k, heap);
-    }
-  }
-};
 
 std::vector<P3> unit_points(const std::vector<double>& pos, const Piece& piece) {
   std::vector<P3> out(static_cast<std::size_t>(piece.count));
@@ -133,25 +65,20 @@ Method parse_method(const std::string& name) {
 std::string method_name(Method m) { return m == Method::Shepard ? "shepard" : m == Method::Nearest ? "nearest" : "barycentric"; }
 
 std::vector<Piece> contiguous_pieces(const std::vector<std::int32_t>& faces, std::int64_t n) {
-  std::vector<std::int64_t> parent(static_cast<std::size_t>(n));
-  std::iota(parent.begin(), parent.end(), 0);
-  auto find = [&](std::int64_t x) {
-    while (parent[static_cast<std::size_t>(x)] != x) x = parent[static_cast<std::size_t>(x)] = parent[static_cast<std::size_t>(parent[static_cast<std::size_t>(x)])];
-    return x;
-  };
+  nxr::core::DisjointSets sets(n);
   std::vector<std::uint8_t> used(static_cast<std::size_t>(n), 0);
   for (std::size_t f = 0; f + 2 < faces.size(); f += 3) {
     for (int k = 0; k < 3; ++k) {
       if (faces[f + static_cast<std::size_t>(k)] < 0 || faces[f + static_cast<std::size_t>(k)] >= n) throw std::invalid_argument("a face names a vertex outside the surface");
       used[static_cast<std::size_t>(faces[f + static_cast<std::size_t>(k)])] = 1;
     }
-    for (int k = 1; k < 3; ++k) parent[static_cast<std::size_t>(find(faces[f]))] = find(faces[f + static_cast<std::size_t>(k)]);
+    for (int k = 1; k < 3; ++k) sets.join(faces[f], faces[f + static_cast<std::size_t>(k)]);
   }
   std::vector<Piece> out;
   std::vector<std::int64_t> roots;
   for (std::int64_t v = 0; v < n; ++v) {
     if (!used[static_cast<std::size_t>(v)]) throw std::invalid_argument("vertex " + std::to_string(v) + " is on no face: the sphere's pieces cannot be found");
-    const std::int64_t r = find(v);
+    const std::int64_t r = sets.find(v);
     if (!roots.empty() && roots.back() == r) { ++out.back().count; continue; }
     if (std::find(roots.begin(), roots.end(), r) != roots.end()) throw std::invalid_argument("a piece of the sphere is not one run of vertices (vertex " + std::to_string(v) + ")");
     roots.push_back(r);
@@ -195,10 +122,12 @@ Csr<S> resample_operator(const std::vector<S>& from_pos, const std::vector<std::
   for (std::size_t pc = 0; pc < from_pieces.size(); ++pc) {
     const Piece &fpc = from_pieces[pc], &tpc = to_pieces[pc];
     const std::vector<P3> src = unit_points(fp, fpc), dst = unit_points(tp, tpc);
-    const Tree tree(src);
+    std::vector<double> flat(3 * src.size());   // the piece's unit points [n x 3] for geometry::nearest::KdTree (nxr/geometry/kd_tree.h)
+    for (std::size_t i = 0; i < src.size(); ++i) std::copy(src[i].begin(), src[i].end(), flat.begin() + static_cast<std::ptrdiff_t>(3 * i));
+    const nxr::geometry::nearest::KdTree<double> tree(flat);
     const std::size_t K = std::min<std::size_t>(opt.method == Method::Shepard ? static_cast<std::size_t>(opt.neighbours) : (opt.method == Method::Barycentric ? 8 : 1), src.size());
     for (std::size_t i = 0; i < dst.size(); ++i) {
-      const auto nn = tree.knn(dst[i], K);
+      const auto nn = tree.nearest(dst[i].data(), K);
       rep.max_chord = std::max(rep.max_chord, std::sqrt(nn.front().first));
       auto& row = rows[static_cast<std::size_t>(tpc.first) + i];
       const auto global = [&](std::int64_t local) { return static_cast<std::int32_t>(fpc.first + local); };

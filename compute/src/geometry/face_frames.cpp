@@ -1,5 +1,6 @@
 #include "nxr/geometry/intrinsic_surface.h"
 #include "nxr/geometry/mesh.h"
+#include "nxr/geometry/face_basis.h"
 #include "nxr/geometry/frames.h"
 #include "nxr/geometry/geodesics.h"
 #include "nxr/geometry/direction_fields.h"
@@ -39,13 +40,8 @@ FaceFrames frames(const SurfaceArrays& surface) {
     for (Face f : mesh.faces()) {
         int fi = static_cast<int>(f.getIndex());
 
-        Halfedge h = f.halfedge();
-        Vector3 e0 = geom.inputVertexPositions[h.tipVertex()] -
-                     geom.inputVertexPositions[h.tailVertex()];
-        e0 = e0.normalize();
-
-        Vector3 N  = geom.faceNormals[f];
-        Vector3 e1 = cross(N, e0).normalize();
+        const auto [e0, e1] = faceOrthonormalBasis(geom, f);
+        const Vector3 N = geom.faceNormals[f];
 
         out.e1     (fi, 0) = e0.x;  out.e1     (fi, 1) = e0.y;  out.e1     (fi, 2) = e0.z;
         out.e2     (fi, 0) = e1.x;  out.e2     (fi, 1) = e1.y;  out.e2     (fi, 2) = e1.z;
