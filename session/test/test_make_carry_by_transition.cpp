@@ -127,14 +127,14 @@ int main() {
   session.put_made(onOther);
   Json wrongLattice = inputs;
   wrongLattice["field"] = onOther->id();
-  CHECK(refusal(wrongLattice, "not on the transition's from volume"));
-  CHECK(refusal(Json{{"transition", transition->id()}}, "nothing to carry"));
+  CHECK(refusal(wrongLattice, "transition.from"));   // refused at plan time: the field lies on another manifold than the transition's from volume
+  CHECK(refusal(Json{{"transition", transition->id()}}, "nothing to make"));   // (plan time: none of the objects it makes follows an object it is given)
   const auto elsewhere = cl::Manifold::surface(cl::memory_source(std::vector<double>(corners), {4, 3}), cl::memory_source(std::vector<std::int32_t>{0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3}, {4, 3}),
                                                "tetrahedron elsewhere", nullptr, Json(), Json{{"name", "scanner_mm"}, {"unit", "mm"}});
   session.put_made(elsewhere);
   CHECK(refusal(Json{{"transition", transition->id()}, {"surfaces", Json::array({elsewhere->id()})}}, "not in the transition's from system"));
   CHECK(refusal(Json{{"transition", transition->id()}, {"surfaces", Json::array({tetra->id()})}, {"interpolation", "nearest"}}, "reads a field"));
-  CHECK(refusal(Json{{"transition", brain->id()}, {"surfaces", Json::array({tetra->id()})}}, "no operator"));
+  CHECK(refusal(Json{{"transition", brain->id()}, {"surfaces", Json::array({tetra->id()})}}, "not a operator"));   // refused at plan time: `transition` is a field
 
   if (failures == 0) std::printf("PASS test_make_carry_by_transition\n");
   return failures == 0 ? 0 : 1;

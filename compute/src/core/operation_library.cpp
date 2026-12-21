@@ -1249,7 +1249,7 @@ std::vector<OperationDeclaration> kLibrary = {
     {"C++", "rotateValues", "compute/include/nxr/geometry/point_transform.h"},
     {"C++", "geometry.positions_transition", "pipelines/src/partition_steps.cpp"},
     {"C++", "positions_transition", "pipelines/definitions/positions_transition.yaml"},
-    {"C++", "carry_by_transition", "session/src/makes.cpp"},
+    {"C++", "carryByTransition", "compute/src/geometry/operation_implementations.cpp"},
     {"C++", "sphericalSplineMatrix", "compute/include/nxr/meeg/sensors/spherical_spline.h"},
     {"C++", "interpolate_sensors", "session/src/makes.cpp"},
     {"C++", "fitSphere", "compute/include/nxr/optimisation/sphere_fit.h"},
@@ -1285,7 +1285,6 @@ std::vector<OperationDeclaration> kLibrary = {
     {"C++", "sampleMillimetres", "compute/include/nxr/geometry/lattice.h"},
     {"C++", "sampleWithGradient", "compute/include/nxr/geometry/lattice.h"},
     {"C++", "resample", "compute/include/nxr/geometry/lattice.h"},
-    {"C++", "carry_by_transition", "session/src/makes.cpp"},
     {"TSL", "sample_at_points", ""},
     {"torch", "torch.nn.functional.grid_sample (align_corners, border; the reconstruction network)", ""},
     {"WebGPU", "sampleVolume", ""},
@@ -2515,6 +2514,33 @@ const std::vector<std::pair<std::string, OperationSignature>>& signatureTable() 
                            {}};
       s.answer = {"radius=radius", "centre=centre", "rms_distance=rms_distance", "cost:={cost}", "unit:={points.unit}"};
       s.faces = {{"fit_sphere", "", {}}};
+      t.push_back({"L-M23", s});
+    }
+    // L-M23 with L-M25: what lies in a transition's from volume carried into its to volume: a list of surfaces through the affine, a field on the from lattice
+    // read at every voxel of the to lattice
+    {
+      OperationObject transition = reads("transition", "operator", {"values"});
+      OperationObject from = reads("from", "manifold", {}, "transition.from");
+      OperationObject to = reads("to", "manifold", {}, "transition.to");
+      OperationObject surfaces = reads("surfaces", "manifold", {"positions", "faces"});
+      surfaces.count = "*";
+      surfaces.optional = true;
+      OperationObject source = reads("source", "field", {"values"}, "transition.from");
+      source.optional = true;
+      OperationObject carried = givesManifold("surface", "surface", {"positions", "faces=surfaces[]/faces"}, {"surfaces[]_cells0", "surfaces[]_cells1", "surfaces[]_cells2"}, "to");
+      carried.count = "surfaces_count";
+      carried.name = "{surfaces[]} carried";
+      OperationObject field = givesField("field", "to", "0", "scalar");
+      field.when = "source";
+      field.name = "{source} carried";
+      field.unit = "1@level|{source.unit}";
+      OperationSignature s{"carryByTransition",
+                           {{"interpolation", "text", "null", "of a field: nearest or trilinear (it has no default)"},
+                            {"fill", "number", "null", "of a field: the value outside the from lattice (0)"},
+                            {"level", "number", "null", "of a field: when stated, values at or above it are 1 and the others 0 (a mask)"}},
+                           {transition, from, to, surfaces, source},
+                           {carried, field}};
+      s.faces = {{"carry_by_transition", "", {{"field", "source"}}}};
       t.push_back({"L-M23", s});
     }
     // THE SPACE-TIME VIEWS

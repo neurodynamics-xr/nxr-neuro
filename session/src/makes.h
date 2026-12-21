@@ -79,19 +79,6 @@ Made register_affine(const std::shared_ptr<io::classes::Field>& moving, const st
 Json register_affine_parameters(const Json& arguments);
 Json register_affine_ids(const Json& arguments);
 
-/** CARRY_BY_TRANSITION (L-M23 for positions, L-M25 for a field on a lattice): what lies in a transition's FROM volume carried into its TO volume. `transition`: an
- *  operator of layout `transition` (register_affine's: the template volume's millimetres to the moving volume's). `surfaces` (a list of surface manifolds' ids, in
- *  the from volume's millimetres): each vertex through the affine, the faces kept, made in the to volume's coordinate system (roles "surface_0", "surface_1", ...).
- *  `field` (a field on the from volume's lattice, such as a template's brain mask): read at every voxel of the to volume's lattice through one composed affine
- *  (to voxel, to millimetres, the inverse of the transition, from voxel) with `interpolation` ("nearest" or "trilinear": no default) and `fill` (0) outside the
- *  from lattice; with `level`, values at or above it are 1 and the others 0 (a mask). Made in the to volume (role "field"). At least one of `surfaces` and `field`.
- *  The ids derive from the inputs and the options ("carry_by_transition 1"). std::invalid_argument with the reason. */
-Made carry_by_transition(const std::shared_ptr<io::classes::Operator>& transition, const std::vector<std::shared_ptr<io::classes::Manifold>>& surfaces,
-                         const std::shared_ptr<io::classes::Field>& field, const Json& arguments);
-Json carry_by_transition_parameters(const Json& arguments);
-Json carry_by_transition_ids(const Json& arguments);
-std::vector<std::string> carry_by_transition_roles(const Json& arguments);
-
 /** REPAIR_WHITE_PIAL (L-M29, nxr::geometry::surface_repair::repairWhitePial): `white` and `pial`, surface manifolds of one topology (the same faces); `gap` (> 0,
  *  in the positions' unit: it has no default). A pair with nothing to repair is made as it was; otherwise the white is untangled (`max_rounds`, 100, rounds of
  *  averaging; then, when crossings remain, the white's SMOOTHING FALLBACK: `smoothing_times`, above 0 and increasing, default 1 2 4 8 16 32 64, the empty list

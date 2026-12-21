@@ -1200,7 +1200,7 @@ std::string named_by(const std::string& pattern, const Planned& p, const std::ma
 }
 
 // A MADE FIELD'S UNIT: alternatives joined by '|', the first that holds. An alternative may end in "@parameter=value" (it holds only when the text parameter
-// has that value), and holds only when every substitution in it is non-empty ("{field.unit}^2" with no unit stated does not hold). No alternative holds: no unit.
+// has that value; "@parameter": it is stated), and holds only when every substitution in it is non-empty ("{field.unit}^2" with no unit stated does not hold). No alternative holds: no unit.
 std::string unit_by(const std::string& pattern, const Planned& p, const std::map<std::string, std::string>& roles, const Json& params) {
   for (std::size_t at = 0; at <= pattern.size();) {
     const std::size_t bar = std::min(pattern.find('|', at), pattern.size());
@@ -1210,7 +1210,11 @@ std::string unit_by(const std::string& pattern, const Planned& p, const std::map
       const std::string test = alternative.substr(condition + 1);
       alternative.erase(condition);
       const auto eq = test.find('=');
-      if (eq == std::string::npos || !params.contains(test.substr(0, eq)) || params[test.substr(0, eq)] != Json(test.substr(eq + 1))) continue;
+      if (eq == std::string::npos) {   // "@parameter": holds when the parameter is stated
+        if (!params.contains(test) || params[test].is_null()) continue;
+      } else if (!params.contains(test.substr(0, eq)) || params[test.substr(0, eq)] != Json(test.substr(eq + 1))) {
+        continue;
+      }
     }
     bool empty = false;
     const std::string unit = named_by(alternative, p, roles, params, &empty);
@@ -1326,11 +1330,11 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
       if (!r.cell.empty() && ranks_of(doc) != ranks_of_key(key_with(r.cell, params, where), where))
         fail("its '" + key + "' lies on cells of rank " + ranks_of(doc).dump() + "; it reads the cells " + r.cell);
     } else if (r.object == "operator") {
-      if (!doc.contains("from_cells")) fail("its '" + key + "' is no matrix over cells (" + doc.value("form", std::string()) + ")");
-      if (!r.cell.empty() && doc.at("from_cells") != ranks_of_key(key_with(r.cell, params, where), where))
-        fail("its '" + key + "' acts from cells of rank " + doc.at("from_cells").dump() + "; it reads one from the cells " + r.cell);
-      if (!r.to_cell.empty() && doc.at("to_cells") != ranks_of_key(key_with(r.to_cell, params, where), where))
-        fail("its '" + key + "' acts to cells of rank " + doc.at("to_cells").dump() + "; it reads one to the cells " + r.to_cell);
+      if (!doc.contains("from_cells") && (!r.cell.empty() || !r.to_cell.empty())) fail("its '" + key + "' is no matrix over cells (" + doc.value("form", std::string()) + ")");
+      if (!r.cell.empty() && doc.value("from_cells", Json()) != ranks_of_key(key_with(r.cell, params, where), where))
+        fail("its '" + key + "' acts from cells of rank " + doc.value("from_cells", Json()).dump() + "; it reads one from the cells " + r.cell);
+      if (!r.to_cell.empty() && doc.value("to_cells", Json()) != ranks_of_key(key_with(r.to_cell, params, where), where))
+        fail("its '" + key + "' acts to cells of rank " + doc.value("to_cells", Json()).dump() + "; it reads one to the cells " + r.to_cell);
     }
     for (const auto& declared : r.arrays) {   // each array it reads, listed once by id (a field's values: the field's own id; "name?": read when the object holds it)
       const bool optional_array = !declared.empty() && declared.back() == '?';
@@ -1380,18 +1384,24 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
       params[key + "_spacing"] = m.at("spacing");
       params[key + "_voxel_to_mm"] = m.at("voxel_to_mm");
     };
+    const auto frame_name = [&](const std::string& manifold_id) {   // the name of the coordinate system the manifold is in, when it states one
+      const Json frame = p.objects.at(manifold_id).value("frame", Json());
+      if (frame.is_object() && frame.contains("name") && frame["name"].is_string() && !frame["name"].get<std::string>().empty()) params[key + "_frame"] = frame["name"];
+    };
     if (r.object == "manifold") {
       params[key + "_cells"] = counts_of(doc);
       lattice(Json(id));
+      frame_name(id);
     } else if (r.object == "field") {
       params[key + "_cells"] = counts_of(doc.at("manifold"));
       params[key + "_channels"] = doc.at("channels");
       lattice(doc.at("manifold").at("id"));
+      frame_name(doc.at("manifold").at("id").get<std::string>());
     } else {
       params[key + "_from_cells"] = counts_of(p.objects.at(doc.at("from").get<std::string>()).at("doc"));
       params[key + "_to_cells"] = counts_of(p.objects.at(doc.at("to").get<std::string>()).at("doc"));
-      params[key + "_rows"] = doc.at("n_rows");
-      params[key + "_columns"] = doc.at("n_cols");
+      params[key + "_rows"] = doc.value("n_rows", Json());
+      params[key + "_columns"] = doc.value("n_cols", Json());
     }
   }
   // the numbers a count of cells is a formula in: the whole and number parameters, each attribute's entries (surface_cells0, x_shape2, ...)
@@ -1423,11 +1433,18 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
     const auto named = s.outputs.find(role);
     const std::string id = named != s.outputs.end() && !named->second.empty() ? named->second : io::uuid7();
     if (p.objects.count(id)) fail("its '" + role + "' (" + id + ") is already an object of the composition");
-    const std::string name = !g.name.empty() ? named_by(g.name, p, roles, params) : stem + " " + role;
+    // a made list's entry k names the read list's entry k where its texts say "[]"
+    const std::string entry_suffix = g.count.empty() ? std::string() : role.substr(g.role.size());
+    const auto per_entry = [&](std::string text) {
+      for (std::size_t at = text.find("[]"); at != std::string::npos; at = text.find("[]", at)) text.replace(at, 2, entry_suffix);
+      return text;
+    };
+    const std::string name = !g.name.empty() ? named_by(per_entry(g.name), p, roles, params) : stem + " " + role;
     Json entry{{"role", role}, {"class", g.object}, {"id", id}, {"name", name}, {"record", g.record}, {"homology", g.homology}};
     if (g.object == "manifold") {
       Json cells = Json::array();
-      for (const auto& formula : g.cells) {
+      for (const auto& formula_text : g.cells) {
+        const std::string formula = per_entry(formula_text);
         double count = 0;
         bool known = true;
         try {
@@ -1466,7 +1483,8 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
       if (const auto eq = g.intrinsic.find('='); eq != std::string::npos) intrinsic = params.value(g.intrinsic.substr(0, eq), Json()) == Json(g.intrinsic.substr(eq + 1));
       else intrinsic = g.intrinsic == "true";
       Json arrays = Json::object(), sources = Json::object();
-      for (const auto& a : g.arrays) {
+      for (const auto& declared_array : g.arrays) {
+        const std::string a = per_entry(declared_array);
         const auto eq = a.find('=');
         if (eq == std::string::npos) {
           arrays[a] = id + "/" + a;

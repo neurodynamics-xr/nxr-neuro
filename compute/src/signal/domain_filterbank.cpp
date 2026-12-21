@@ -186,4 +186,32 @@ Eigen::MatrixXcd filterbank_synthesis(const Filterbank& bank, const std::vector<
   return C;
 }
 
+FilterDomain domainOfGridStructure(const std::string& kind, const std::string& mode, const std::string& source, const std::vector<GridLevelStated>& levels,
+                                   std::optional<double> measure, std::optional<double> lambdaMax) {
+  if (levels.empty()) throw std::invalid_argument("a grid structure states no level");
+  FilterDomain d;
+  d.kind = kind;
+  d.mode = mode;
+  d.source = source;
+  std::vector<std::pair<double, int>> ascending;   // (scale, level)
+  for (const auto& l : levels) ascending.emplace_back(l.scale, l.level);
+  std::sort(ascending.begin(), ascending.end());
+  for (const auto& [scale, level] : ascending) {
+    d.scales.push_back(scale);
+    d.levels.push_back(level);
+  }
+  if (kind == "line") {
+    if (!measure) throw std::invalid_argument("a line's grid structure states no measure");
+    const double nyquist = levels.back().scale * levels.back().size;
+    d.coordinate = "frequency";
+    d.top = nyquist;
+    d.count = std::llround(*measure * 2 * nyquist);
+  } else {
+    if (!lambdaMax) throw std::invalid_argument("a grid structure of a " + kind + " states no largest eigenvalue");
+    d.coordinate = "eigenvalue";
+    d.top = *lambdaMax;
+  }
+  return d;
+}
+
 }  // namespace nxr::spectral::domainfilterbank

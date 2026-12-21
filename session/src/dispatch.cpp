@@ -278,7 +278,14 @@ std::map<std::string, std::shared_ptr<cl::Instance>> execute_staged(const Compos
 
   std::map<std::string, std::shared_ptr<cl::Instance>> objects;
   for (const auto& f : c.fields) objects[f->id()] = f;
-  for (const auto& o : c.objects) objects[o->id()] = o;
+  for (const auto& o : c.objects) {
+    objects[o->id()] = o;
+    if (const auto op = std::dynamic_pointer_cast<cl::Operator>(o))   // the manifolds an operator acts between: a step reads or makes on them
+      for (const char* end : {"from_manifold", "to_manifold"}) {
+        const cl::Related related = op->relation(end);
+        if (const auto m = std::get_if<std::shared_ptr<cl::Manifold>>(&related); m && *m) objects.emplace((*m)->id(), *m);
+      }
+  }
   for (const auto& s : c.steps)
     if (s.op) objects[s.op->id()] = s.op;
   for (const auto& f : c.fields) {
@@ -346,6 +353,7 @@ std::map<std::string, std::shared_ptr<cl::Instance>> execute_staged(const Compos
 }
 
 bool gives_object(const ops::OperationSignature& signature, const ops::OperationObject& made, const Step& step) {
+  if (!made.when.empty()) return step.inputs.count(made.when) || step.inputs.count(made.when + "_0");   // made when the read it follows is given
   if (!made.count.empty()) return true;   // a list: its entries are made (its count may be 0)
   if (!made.optional) return true;
   if (const auto named = step.outputs.find(made.role); named != step.outputs.end() && !named->second.empty()) return true;
@@ -536,6 +544,8 @@ Json face_ids(const std::string& name, const Json& arguments) {
   for (const auto& r : signature.reads)   // an object it reads and that has no default is named
     if (!r.optional && (r.object != "manifold" || r.on.empty()) && (r.count.empty() ? !step.inputs.count(r.role) : !step.inputs.count(r.role + "_0")))
       throw std::invalid_argument(name + ": `" + r.role + "` names the " + r.object + " it reads (it has no default)");
+  if (signature.answer.empty() && !signature.gives.empty() && made_roles(signature, step).empty())
+    throw std::invalid_argument(name + ": nothing to make: none of the objects it makes follows an object it is given (" + signature.function + ")");
   return made_ids(signature, step);
 }
 

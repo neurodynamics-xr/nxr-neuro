@@ -2,6 +2,7 @@
 // (cell_domains.h, homology.h, mesh_checks.h, lattice_spectrum.h) between the arrays its signature declares; nothing here is a second implementation of them.
 #include "nxr/geometry/operation_implementations.h"
 
+#include <array>
 #include <cmath>
 #include <complex>
 #include <mutex>
@@ -15,7 +16,9 @@
 #include "nxr/geometry/cell_domains.h"
 #include "nxr/geometry/homology.h"
 #include "nxr/geometry/lattice_spectrum.h"
+#include "nxr/geometry/lattice.h"
 #include "nxr/geometry/mesh_checks.h"
+#include "nxr/geometry/point_transform.h"
 #include "nxr/geometry/space_time_views.h"
 #include "nxr/optimisation/sphere_fit.h"
 
@@ -201,6 +204,72 @@ ops::OperationArrays logMapAbout(const ops::OperationArrays& reads, const ops::O
   return out;
 }
 
+// L-M23 carryByTransition (positions) with L-M25 (a field on a lattice): what lies in a transition's FROM volume carried into its TO volume. `transition/values` one
+// affine [3 x 4] (to millimetres = A from millimetres + t). Each surface of the list `surfaces`: its vertices through the affine (transformPoints), the faces kept.
+// The field `source` on the from lattice: read at every voxel of the to lattice through one composed affine (to voxel, to millimetres, the inverse of the affine,
+// from voxel) with `interpolation` ("nearest" or "trilinear": no default) and `fill` (0) outside the from lattice; with `level` the values at or above it are 1, the
+// others 0. The lattices' counts and transforms are the reads' attributes (`source_shape`, `source_voxel_to_mm`, `to_shape`, `to_voxel_to_mm`). Cost: one pass over the
+// vertices; one read of the field at each voxel of the to lattice.
+ops::OperationArrays carryByTransition(const ops::OperationArrays& reads, const ops::OperationParameters& parameters) {
+  const std::string op = "carry_by_transition: ";
+  const std::vector<double> affine = ops::realsOf(reads.at("transition/values"), "the transition");
+  if (affine.size() != 12) throw std::invalid_argument(op + "`transition` holds " + std::to_string(affine.size()) + " values, not one affine [3 x 4]");
+  const auto surfaces = static_cast<std::int64_t>(ops::numberOf(parameters, "surfaces_count"));
+  const bool carries_field = reads.count("source/values") != 0;
+  if (surfaces == 0 && !carries_field) throw std::invalid_argument(op + "nothing to carry: give `surfaces`, `field` or both");
+  if (!carries_field)
+    for (const char* key : {"interpolation", "level", "fill"})
+      if (ops::hasParameter(parameters, key)) throw std::invalid_argument(op + "`" + key + "` reads a field: give `field`, or leave `" + key + "` out");
+  ops::OperationArrays out;
+  const std::string from_frame = ops::hasParameter(parameters, "from_frame") ? ops::textOf(parameters, "from_frame") : std::string();
+  for (std::int64_t k = 0; k < surfaces; ++k) {   // L-M23: each vertex through the affine, the faces kept
+    const std::string role = "surfaces_" + std::to_string(k);
+    const std::string own = ops::hasParameter(parameters, role + "_frame") ? ops::textOf(parameters, role + "_frame") : std::string();
+    if (!own.empty() && !from_frame.empty() && own != from_frame)
+      throw std::invalid_argument(op + "`" + role + "` lies in " + own + ", not in the transition's from system " + from_frame);
+    std::vector<double> carried = transformPoints(ops::realsOf(reads.at(role + "/positions"), "the surface's positions"), affine, 3);
+    const auto vertices = static_cast<std::int64_t>(carried.size() / 3);
+    out["surface_" + std::to_string(k) + "/positions"] = ops::OperationArray::of(std::move(carried), {vertices, 3});
+  }
+  if (!carries_field) return out;
+  if (!ops::hasParameter(parameters, "interpolation") || (ops::textOf(parameters, "interpolation") != "nearest" && ops::textOf(parameters, "interpolation") != "trilinear"))
+    throw std::invalid_argument(op + "`interpolation` is \"nearest\" or \"trilinear\" (it has no default)");
+  const double fill = ops::hasParameter(parameters, "fill") ? ops::numberOf(parameters, "fill") : 0.0;
+  if (!std::isfinite(fill)) throw std::invalid_argument(op + "`fill` is a finite value");
+  const bool leveled = ops::hasParameter(parameters, "level");
+  const double level = leveled ? ops::numberOf(parameters, "level") : 0.0;
+  if (leveled && !std::isfinite(level)) throw std::invalid_argument(op + "`level` is a finite value");
+  const auto counts_of = [&](const std::string& role) {
+    const auto& shape = ops::numbersOf(parameters, role + "_shape");
+    if (shape.size() != 3) throw std::invalid_argument(op + "the volume '" + role + "' states no shape");
+    return std::array<std::int64_t, 3>{static_cast<std::int64_t>(shape[0]), static_cast<std::int64_t>(shape[1]), static_cast<std::int64_t>(shape[2])};
+  };
+  const auto transform_of = [&](const std::string& role) {
+    const auto& flat = ops::numbersOf(parameters, role + "_voxel_to_mm");
+    if (flat.size() != 16) throw std::invalid_argument(op + "the volume '" + role + "' states no voxel_to_mm");
+    Eigen::Matrix4d m;
+    for (int r = 0; r < 4; ++r)
+      for (int c = 0; c < 4; ++c) m(r, c) = flat[static_cast<std::size_t>(4 * r + c)];
+    return m;
+  };
+  const auto source_counts = counts_of("source"), target_counts = counts_of("to");
+  Eigen::Matrix4d to_mm = Eigen::Matrix4d::Identity();
+  for (int r = 0; r < 3; ++r)
+    for (int c = 0; c < 4; ++c) to_mm(r, c) = affine[static_cast<std::size_t>(4 * r + c)];
+  const Eigen::Matrix4d composed = transform_of("source").inverse() * to_mm.inverse() * transform_of("to");
+  std::array<double, 16> target_to_source{};
+  for (int r = 0; r < 4; ++r)
+    for (int c = 0; c < 4; ++c) target_to_source[static_cast<std::size_t>(4 * r + c)] = composed(r, c);
+  const bool nearest = ops::textOf(parameters, "interpolation") == "nearest";
+  std::vector<double> values = lattice::resample(ops::realsOf(reads.at("source/values"), "the field"), source_counts, target_counts, target_to_source,
+                                                 nearest ? lattice::Interpolation::nearest : lattice::Interpolation::trilinear, lattice::Outside::fill, fill);
+  if (leveled)   // at or above the level: 1, else 0 (a mask)
+    for (double& x : values) x = x >= level ? 1.0 : 0.0;
+  const auto cells = static_cast<std::int64_t>(values.size());
+  out["field/values"] = ops::OperationArray::of(std::move(values), {cells});
+  return out;
+}
+
 void bindOne(const char* id, const char* function, ops::OperationArrays (*call)(const ops::OperationArrays&, const ops::OperationParameters&)) {
   auto callable = std::make_shared<ops::ArrayCallable>();
   callable->call = call;
@@ -219,6 +288,7 @@ void bindGeometryImplementations() {
     bindOne("L-M23", "sphereThroughPoints", sphereThroughPoints);
     bindOne("L-DR01", "restrictToGeodesicPath", restrictToPath);
     bindOne("L-M21", "logMapChart", logMapAbout);
+    bindOne("L-M23", "carryByTransition", carryByTransition);
   });
 }
 
