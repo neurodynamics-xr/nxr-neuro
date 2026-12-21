@@ -7,6 +7,8 @@
 #include "geometrycentral/surface/manifold_surface_mesh.h"
 #include "geometrycentral/surface/vertex_position_geometry.h"
 
+#include <stdexcept>
+#include <string>
 #include <vector>
 #include <iostream>
 
@@ -120,6 +122,17 @@ DecMatrices decMatrices(const geometry::SurfaceArrays& surface) {
 DECOperators assembleDECOperators(const geometry::SurfaceArrays& surface) {
     const DecMatrices d = decMatrices(surface);
     return DECOperators(d.d0, d.d1, d.hodge0, d.hodge1, d.hodge2, d.hodge1Inverse);
+}
+
+Eigen::SparseMatrix<double> bendingOperator(const DECOperators& dec) {
+    const Eigen::SparseMatrix<double> stiffness = dec.d0.transpose() * dec.hodge1 * dec.d0;
+    Eigen::VectorXd massInverse(dec.hodge0.rows());
+    for (Eigen::Index v = 0; v < dec.hodge0.rows(); ++v) {
+        const double m = dec.hodge0.coeff(v, v);
+        if (!(m > 0)) throw std::invalid_argument("the bending operator needs every vertex's dual area above 0; vertex " + std::to_string(v) + " has " + std::to_string(m));
+        massInverse[v] = 1.0 / m;
+    }
+    return stiffness * massInverse.asDiagonal() * stiffness;
 }
 
 // The DEC of the INPUT mesh (geometry-central's, embedded): edges and faces are the input's.

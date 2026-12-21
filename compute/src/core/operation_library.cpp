@@ -511,7 +511,7 @@ std::vector<OperationDeclaration> kLibrary = {
     {"C++", "cotanLaplacian", "compute/include/nxr/exterior_calculus/dec.h"},
     {"C++", "laplacian", "compute/include/nxr/exterior_calculus/dec.h"},
     {"C++", "IntrinsicSurface::cotanLaplacian", "compute/include/nxr/geometry/intrinsic_surface.h"},
-    {"C++", "exterior_calculus", "session/src/makes.h"},
+    {"C++", "bendingOperator", "compute/include/nxr/exterior_calculus/dec.h"},
     {"C++", "geometry_assembleManifoldOperators", "bindings/python/src/operators.cpp"},
     {"TS CPU", "cotanLaplacian", ""},
     {"TS CPU", "anisotropicStiffness", ""},
@@ -1294,14 +1294,12 @@ std::vector<OperationDeclaration> kLibrary = {
    {},
    {"any", "any", "any"}, {"surface", "0", "manifold"}, false, "",
    {{"cells", "exact", {{"triangulated_lattice", "compute/include/nxr/geometry/cell_domains.h"}}}},
-   {{"C++", "triangulated_lattice", "compute/include/nxr/geometry/cell_domains.h"},
-    {"C++", "parametric", "session/src/makes.cpp"}}},
+   {{"C++", "triangulated_lattice", "compute/include/nxr/geometry/cell_domains.h"}}},
   {"L-M27", "icosahedral subdivision: the cells of an icosahedron split in four a stated number of times, on the unit sphere, in coordinates x y z; a parametric manifold gives them positions by formulas of x y z", "manifold-op", 1, "geometry",
    {},
    {"any", "any", "any"}, {"surface", "0", "manifold"}, false, "",
    {{"cells", "exact", {{"icosahedral_subdivision", "compute/include/nxr/geometry/cell_domains.h"}}}},
-   {{"C++", "icosahedral_subdivision", "compute/include/nxr/geometry/cell_domains.h"},
-    {"C++", "parametric", "session/src/makes.cpp"}}},
+   {{"C++", "icosahedral_subdivision", "compute/include/nxr/geometry/cell_domains.h"}}},
   {"L-M28", "affine registration of a volume to a template volume (12 parameters; 1 - normalised cross-correlation at the template foreground, coarse-to-fine block means, a search over starts)", "map", 1, "geometry",
    {"anatomy"},
    {"volume", "3", "real"}, {"volume", "3", "operator"}, false, "",
@@ -2238,14 +2236,42 @@ OperationObject givesOperator(const std::string& role, const std::string& layout
 const std::vector<std::pair<std::string, OperationSignature>>& signatureTable() {
   static const std::vector<std::pair<std::string, OperationSignature>> table = [] {
     std::vector<std::pair<std::string, OperationSignature>> t;
-    // L-M27: the icosahedral subdivision, its vertices placed by three formulas of the point on the unit sphere
-    t.push_back({"L-M27", {"icosahedral_subdivision",
-                           {{"subdivisions", "whole", "", "the times every triangle of the icosahedron is split in four (0 to 9)"},
-                            {"positions", "texts", "[\"x\", \"y\", \"z\"]", "three formulas, x y and z of a vertex, in the coordinates x y z of its point on the unit sphere"},
-                            {"coordinate_system", "text", "\"\"", "the name of the frame the positions are in (empty: none)"}},
-                           {},
-                           {givesManifold("surface", "surface", {"positions", "faces"}, {"10 * 4 ^ subdivisions + 2", "30 * 4 ^ subdivisions", "20 * 4 ^ subdivisions"},
-                                          "@coordinate_system")}}});
+    // L-M26 and L-M27: the cells of a domain, its vertices placed by three formulas of the domain's coordinates (a parametric surface): the surface, its Betti
+    // numbers kept as its homology, and on the sphere the round sphere it is when it is one
+    const auto parametric = [] {
+      OperationObject surface = givesManifold("surface", "surface", {"positions", "faces"}, {}, "@coordinate_system");
+      surface.name = "{name}";
+      surface.homology = "betti";
+      surface.record = {"sphere{radius,centre[3]}=sphere"};
+      return surface;
+    };
+    {
+      OperationObject surface = parametric();
+      surface.cells = {"vertices0 * vertices1",
+                       "(vertices0 - 1 + periodic0) * vertices1 + vertices0 * (vertices1 - 1 + periodic1) + (vertices0 - 1 + periodic0) * (vertices1 - 1 + periodic1)",
+                       "2 * (vertices0 - 1 + periodic0) * (vertices1 - 1 + periodic1)"};
+      t.push_back({"L-M26", {"triangulated_lattice",
+                             {{"vertices", "numbers", "", "the lattice's `vertices`: [vertices along u, vertices along v], two whole numbers", 2},
+                              {"origin", "numbers", "[0, 0]", "the coordinates u v of the first vertex", 2},
+                              {"spacing", "numbers", "[1, 1]", "the spacings along u and v, above 0", 2},
+                              {"periodic", "flags", "[false, false]", "along u and along v: the last row of vertices joins the first (a cylinder; both: a torus)", 2},
+                              {"positions", "formulas", "", "three formulas, x y and z of a vertex, in the coordinates u v"},
+                              {"coordinate_system", "frame", "null", "the frame the positions are in: its name, or {name, unit} (none: the surface states none)"},
+                              {"name", "label", "\"lattice\"", "the surface's name"}},
+                             {},
+                             {surface}}});
+    }
+    {
+      OperationObject surface = parametric();
+      surface.cells = {"10 * 4 ^ subdivisions + 2", "30 * 4 ^ subdivisions", "20 * 4 ^ subdivisions"};
+      t.push_back({"L-M27", {"icosahedral_subdivision",
+                             {{"subdivisions", "whole", "", "the times every triangle of the icosahedron is split in four (0 to 9)"},
+                              {"positions", "formulas", "[\"x\", \"y\", \"z\"]", "three formulas, x y and z of a vertex, in the coordinates x y z of its point on the unit sphere"},
+                              {"coordinate_system", "frame", "null", "the frame the positions are in: its name, or {name, unit} (none: the surface states none)"},
+                              {"name", "label", "\"icosahedral\"", "the surface's name"}},
+                             {},
+                             {surface}}});
+    }
     // L-M06: the DEC complex of a surface (its intrinsic Delaunay triangulation, or the surface itself) and its operators
     {
       OperationSignature s{"assembleDECOperators",
@@ -2255,24 +2281,52 @@ const std::vector<std::pair<std::string, OperationSignature>>& signatureTable() 
                            {reads("surface", "manifold", {"positions", "faces"})},
                            {givesManifold("triangulation", "surface", {"positions=surface/positions", "faces", "edges"}, {"surface_cells0", "surface_cells1", "surface_cells2"},
                                           "surface", "mesh=intrinsic")}};
+      s.gives[0].name = "{surface}_{mesh}";
       for (const auto& [role, from, to] : std::vector<std::tuple<std::string, std::string, std::string>>{
-               {"d0", "0", "1"}, {"d1", "1", "2"}, {"hodge0", "0", "0"}, {"hodge1", "1", "1"}, {"hodge2", "2", "2"}, {"hodge1Inverse", "1", "1"}, {"laplacian", "0", "0"}})
+               {"d0", "0", "1"}, {"d1", "1", "2"}, {"hodge0", "0", "0"}, {"hodge1", "1", "1"}, {"hodge2", "2", "2"}, {"hodge1Inverse", "1", "1"}, {"laplacian", "0", "0"},
+               {"bending", "0", "0"}}) {
         s.gives.push_back(givesOperator(role, "csr", "triangulation", from, "triangulation", to));
+        s.gives.back().name = "{surface}_" + role;
+      }
       t.push_back({"L-M06", s});
     }
-    // L-M01: the Hodge-Dirac eigensolve of a surface, its modes on the cells 0+1+2 of its intrinsic triangulation (made by L-M06 with the same options)
-    t.push_back({"L-M01", {"hodgeDiracEigensolve",
-                           {{"count", "whole", "", "the modes the solve is asked for (about half exact, half coexact, under one eigenvalue cut)"},
-                            {"modes", "whole", "", "the lowest modes kept (refused when the solve gives fewer)"},
+    // L-M01: the Hodge-Dirac eigensolve of a surface, its modes on the cells 0+1+2 of its intrinsic triangulation (read, made by L-M06 with the same options, or
+    // made here when none is read). Names as the stored eigenmodes are found (Manifold::eigenmodes): the stem hodgeDirac__<surface>.
+    {
+      OperationSignature s{"hodgeDiracEigensolve",
+                           {{"modes", "whole", "3000", "the modes the solve is asked for: about this many positive modes, half exact and half coexact, under one eigenvalue cut"},
+                            {"keep", "whole", "null", "the lowest modes kept (refused when the solve gives fewer); not stated: every mode under the cut"},
+                            {"shift", "text", "\"absolute\"", "how the shift-invert solve is shifted: absolute (sigma; the reference method) or relative (a ladder scaled to its spectrum)"},
+                            {"sigma", "number", "null", "the absolute shift; not stated: the reference method's -1e-3"},
+                            {"slice", "whole", "0", "spectrum slicing in windows of this many modes; 0: one solve a ladder"},
+                            {"normalize", "flag", "false", "make the modes orthonormal under the mass after the solve (the reference method does not)"},
+                            {"dense_limit", "whole", "3000", "the complete dense solve of a mesh of at most this many vertices and faces asked for every mode; 0: never"},
+                            {"star1_floor", "number", "0", "the floor of the star of rank 1 (0: none)"},
+                            {"precision", "text", "\"float32\"", "the eigenvectors' number type: float32 or float64 (the solve is in float64 either way)"},
                             {"mollify", "number", "1e-6", "the triangulation's mollification margin (as L-M06's)"},
-                            {"flip_eps", "number", "1e-6", "the triangulation's flip tolerance (as L-M06's)"},
-                            {"star1_floor", "number", "0", "the floor of the star of rank 1 (0: none)"}},
+                            {"flip_eps", "number", "1e-6", "the triangulation's flip tolerance (as L-M06's)"}},
                            {reads("surface", "manifold", {"positions", "faces"}), reads("triangulation", "manifold", {"faces", "edges"})},
-                           {givesManifold("line", "points", {"positions"}, {"modes"}, "=eigenvalue"),
+                           {givesManifold("line", "points", {"positions"}, {"keep"}, "=eigenvalue:hodgeDirac__{surface}"),
                             givesField("eigenvalues", "line", "0", "scalar"),
                             givesField("kinds", "line", "0", "labelling", {"exact", "harmonic", "coexact"}),
+                            givesManifold("triangulation", "surface", {"positions=surface/positions", "faces", "edges"}, {"surface_cells0", "surface_cells1", "surface_cells2"},
+                                          "surface", "true"),
                             givesField("stars", "triangulation", "0+1+2", "scalar"),
-                            givesOperator("eigenvectors", "dense", "line", "0", "triangulation", "0+1+2")}}});
+                            givesOperator("eigenvectors", "dense", "line", "0", "triangulation", "0+1+2")}};
+      s.reads[1].optional = true;
+      s.gives[0].name = "hodgeDirac__{surface}";
+      s.gives[1].name = "hodgeDirac__{surface}_eigenvalues";
+      s.gives[1].unit = "1/{surface.unit}^2";
+      s.gives[2].name = "hodgeDirac__{surface}_kinds";
+      s.gives[3].name = "{surface}_intrinsic";
+      s.gives[3].optional = true;
+      s.gives[4].name = "hodgeDirac__{surface}_stars";
+      s.gives[4].optional = true;
+      s.gives[5].name = "hodgeDirac__{surface}_eigenvectors";
+      s.gives[5].dtype = "@precision";
+      s.gives[5].record = {"eigenvalue_range{smallest,largest}=eigenvalue_range"};
+      t.push_back({"L-M01", s});
+    }
     // L-B05: the analysis onto the stored modes, and the synthesis from them, of a field on the cells of one rank
     t.push_back({"L-B05", {"modeAnalysis",
                            {{"rank", "whole", "", "the rank of the cells the field lies on (0, 1 or 2)"}},
@@ -2605,5 +2659,7 @@ const std::string& textOf(const OperationParameters& p, const std::string& name)
 const std::vector<double>& numbersOf(const OperationParameters& p, const std::string& name) { return parameterOf<std::vector<double>>(p, name, "a list of numbers"); }
 const std::vector<std::string>& textsOf(const OperationParameters& p, const std::string& name) { return parameterOf<std::vector<std::string>>(p, name, "a list of texts"); }
 const std::map<std::string, double>& namedOf(const OperationParameters& p, const std::string& name) { return parameterOf<std::map<std::string, double>>(p, name, "numbers by name"); }
+bool flagOf(const OperationParameters& p, const std::string& name) { return parameterOf<bool>(p, name, "a flag"); }
+bool hasParameter(const OperationParameters& p, const std::string& name) { return p.count(name) != 0; }
 
 }  // namespace nxr::operators

@@ -22,6 +22,7 @@
 #include "nxr/geometry/surface_barrier.h"
 #include "nxr/session/describe.h"
 #include "nxr/session/objects.h"
+#include "dispatch.h"
 
 namespace nxr::session {
 
@@ -55,7 +56,7 @@ std::int64_t cells_on(const Json& m, int rank, const Json& bidegree = Json()) {
     if (rank != 0) throw std::invalid_argument("a lattice's cells are its voxels (rank 0), not cells of rank " + std::to_string(rank));
     return product(m.at("shape"));
   }
-  if (rank == 0) return m.at("count").get<std::int64_t>();
+  if (rank == 0 && m.contains("count") && m["count"].is_number_integer()) return m["count"].get<std::int64_t>();
   const Json n = m.contains("cells") && m["cells"].is_array() && static_cast<int>(m["cells"].size()) > rank ? m["cells"][static_cast<std::size_t>(rank)] : Json();
   if (!n.is_number_integer()) throw std::invalid_argument("the manifold '" + m.value("id", std::string()) + "' does not record its count of cells of rank " + std::to_string(rank));
   return n.get<std::int64_t>();
@@ -883,7 +884,11 @@ Json bytes_of(const Written& w, const Json& fields) {
   std::map<std::string, std::int64_t> size, last;
   std::map<std::string, bool> is_held, made_here;
   for (const auto& h : w.held) is_held[h.get<std::string>()] = true;
-  for (const auto& f : fields) size[f.at("id").get<std::string>()] = size_of(f) * bytes_per_value(f.at("data_type").get<std::string>());   // bytes
+  for (const auto& f : fields) {   // bytes; a field whose count of cells only the run knows (a parameter not stated) counts none here, as an array of no shape
+    std::int64_t values = 0;
+    try { values = size_of(f); } catch (const std::invalid_argument&) {}
+    size[f.at("id").get<std::string>()] = values * bytes_per_value(f.at("data_type").get<std::string>());
+  }
   for (const auto& n : w.operators) made_here[n.at("output").get<std::string>()] = true;
   std::int64_t arrays = 0, inputs = 0, held = 0;
   for (const auto& a : w.arrays)
@@ -1080,32 +1085,76 @@ Json counts_of(const Json& manifold) {
   return counts;
 }
 
-// a parameter as stated, or its fallback; refused when absent with no fallback, or of another kind
+// a parameter as stated, or its fallback; refused when absent with no fallback, or of another kind. A fallback "null" left unstated is null (the
+// implementation's own rule); formulas are stated in their canonical text, so a formula written two ways is one parameter
 Json stated(const nxr::operators::OperationParameter& d, const Json& params, const std::string& where) {
   Json v;
-  if (params.contains(d.name)) v = params[d.name];
+  if (params.contains(d.name) && !params[d.name].is_null()) v = params[d.name];   // null: not stated
+  else if (d.fallback == "null") return Json();
   else if (!d.fallback.empty()) v = Json::parse(d.fallback);
-  else throw std::invalid_argument(where + "the parameter '" + d.name + "' (" + d.meaning + ") is not stated");
+  else throw std::invalid_argument(where + "the parameter `" + d.name + "` (" + d.meaning + ") is not stated");
   const auto all = [&](auto test) {
     if (!v.is_array()) return false;
     for (const auto& e : v)
       if (!test(e)) return false;
     return true;
   };
+  const auto whole = [](const Json& e) { return e.is_number_integer() || (e.is_number() && std::floor(e.get<double>()) == e.get<double>()); };
   bool fits = false;
+  std::string kind = d.kind;
   if (d.kind == "number") fits = v.is_number();
-  else if (d.kind == "whole") fits = v.is_number_integer() || (v.is_number() && std::floor(v.get<double>()) == v.get<double>());
+  else if (d.kind == "whole") fits = whole(v), kind = "a whole number";
   else if (d.kind == "flag") fits = v.is_boolean();
-  else if (d.kind == "text") fits = v.is_string();
-  else if (d.kind == "texts") fits = all([](const Json& e) { return e.is_string(); });
+  else if (d.kind == "text" || d.kind == "label") fits = v.is_string();
+  else if (d.kind == "texts" || d.kind == "formulas") fits = all([](const Json& e) { return e.is_string(); });
   else if (d.kind == "numbers") fits = all([](const Json& e) { return e.is_number(); });
-  else if (d.kind == "named") {
+  else if (d.kind == "flags") fits = all([](const Json& e) { return e.is_boolean(); }), kind = "booleans";
+  else if (d.kind == "frame") {
+    fits = v.is_string() || (v.is_object() && v.contains("name") && v["name"].is_string());
+    kind = "a coordinate system (its name, or {name, unit})";
+  } else if (d.kind == "named") {
     fits = v.is_object();
     for (const auto& [k, e] : v.items()) fits = fits && e.is_number();
   }
-  if (!fits) throw std::invalid_argument(where + "the parameter '" + d.name + "' is " + d.kind + ", not " + v.dump());
+  if (!fits) throw std::invalid_argument(where + "the parameter `" + d.name + "` is " + kind + ", not " + v.dump());
+  if (d.count > 0 && v.size() != static_cast<std::size_t>(d.count)) {
+    static const char* words[] = {"no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"};
+    const std::string many = d.count < 10 ? words[d.count] : std::to_string(d.count);
+    const std::string of = d.kind == "flags" ? "booleans" : d.kind == "numbers" ? "numbers" : "texts";
+    throw std::invalid_argument(where + "the parameter `" + d.name + "` (" + d.meaning + ") is " + many + " " + of + ", not " + v.dump());
+  }
   if (d.kind == "whole") v = static_cast<std::int64_t>(v.get<double>());
+  if (d.kind == "frame" && v.is_string()) v = v.get<std::string>().empty() ? Json() : Json{{"name", v}};
+  if (d.kind == "formulas")
+    for (auto& e : v) e = nxr::operators::Expression::parse(e.get<std::string>()).canonical();
   return v;
+}
+
+// A NAME OF A SIGNATURE with its substitutions: "{role}" the name of the object of that role, "{role.unit}" its unit (a field's; a manifold's frame's),
+// "{parameter}" a text parameter's value. `empty` is told when a substitution is empty.
+std::string named_by(const std::string& pattern, const Planned& p, const std::map<std::string, std::string>& roles, const Json& params, bool* empty = nullptr) {
+  std::string out = pattern;
+  for (std::size_t open = out.find('{'); open != std::string::npos; open = out.find('{', open)) {
+    const std::size_t close = out.find('}', open);
+    if (close == std::string::npos) break;
+    const std::string key = out.substr(open + 1, close - open - 1), role = key.substr(0, key.find('.'));
+    std::string value;
+    if (const auto r = roles.find(role); r != roles.end()) {
+      const Json& o = p.objects.at(r->second);
+      if (key.find('.') == std::string::npos) value = o.value("name", r->second);
+      else if (key.substr(key.find('.') + 1) == "unit") {
+        const Json& doc = o.at("doc");
+        if (doc.contains("unit") && doc["unit"].is_string()) value = doc["unit"];
+        else if (o.contains("frame") && o["frame"].is_object() && o["frame"].contains("unit") && o["frame"]["unit"].is_string()) value = o["frame"]["unit"];
+      }
+    } else if (params.contains(key) && params[key].is_string()) {
+      value = params[key];
+    }
+    if (value.empty() && empty) *empty = true;
+    out.replace(open, close - open + 1, value);
+    open += value.size();
+  }
+  return out;
 }
 
 // AN IMPLEMENTATION RUN AS A STEP, planned from its signature and the attributes of what it reads: what it makes, by id, with their attributes
@@ -1245,12 +1294,18 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
     }
   }
   // the numbers a count of cells is a formula in: the whole and number parameters, each attribute's entries (surface_cells0, x_shape2, ...)
+  // (a flag 1 or 0); a parameter not stated, or an attribute not recorded, is unknown: a count read from it is known only when the step runs
   std::map<std::string, double> numbers;
-  for (const auto& [key, value] : params.items()) {
+  std::set<std::string> unknown;
+  const auto number = [&](const std::string& key, const Json& value) {
     if (value.is_number()) numbers[key] = value.get<double>();
+    else if (value.is_boolean()) numbers[key] = value.get<bool>() ? 1 : 0;
+    else if (value.is_null()) unknown.insert(key);
+  };
+  for (const auto& [key, value] : params.items()) {
+    number(key, value);
     if (value.is_array())
-      for (std::size_t k = 0; k < value.size(); ++k)
-        if (value[k].is_number()) numbers[key + std::to_string(k)] = value[k].get<double>();
+      for (std::size_t k = 0; k < value.size(); ++k) number(key + std::to_string(k), value[k]);
   }
   // WHAT IT MAKES, each class with its attributes, by the id the step gives it (or a new one)
   for (const auto& [role, id] : s.outputs) {
@@ -1261,26 +1316,33 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
   const std::string stem = s.name.empty() ? sig->function : s.name;
   Json makes = Json::array(), made_ids = Json::array();
   for (const auto& g : sig->gives) {
+    if (!dispatch::gives_object(*sig, g, s)) continue;
     const auto named = s.outputs.find(g.role);
     const std::string id = named != s.outputs.end() && !named->second.empty() ? named->second : io::uuid7();
     if (p.objects.count(id)) fail("its '" + g.role + "' (" + id + ") is already an object of the composition");
-    const std::string name = stem + " " + g.role;
-    Json entry{{"role", g.role}, {"class", g.object}, {"id", id}, {"name", name}};
+    const std::string name = !g.name.empty() ? named_by(g.name, p, roles, params) : s.name.empty() ? stem + " " + g.role : stem + " " + g.role;
+    Json entry{{"role", g.role}, {"class", g.object}, {"id", id}, {"name", name}, {"record", g.record}, {"homology", g.homology}};
     if (g.object == "manifold") {
       Json cells = Json::array();
       for (const auto& formula : g.cells) {
         double count = 0;
+        bool known = true;
         try {
           const auto e = ops::Expression::parse(formula);
           std::vector<const double*> columns;
           for (const auto& v : e.variables()) {
-            if (!numbers.count(v)) fail("the count of its " + g.role + "'s cells '" + formula + "' reads '" + v + "', which no parameter or attribute states");
-            columns.push_back(&numbers.at(v));
+            if (unknown.count(v)) known = false;
+            else if (!numbers.count(v)) fail("the count of its " + g.role + "'s cells '" + formula + "' reads '" + v + "', which no parameter or attribute states");
+            else columns.push_back(&numbers.at(v));
           }
-          e.evaluate(columns, 1, &count);
+          if (known) e.evaluate(columns, 1, &count);
         } catch (const std::invalid_argument& e) {
           if (std::string(e.what()).rfind(where, 0) == 0) throw;
           fail(e.what());
+        }
+        if (!known) {
+          cells.push_back(nullptr);
+          continue;
         }
         if (!(count >= 0) || std::floor(count) != count) fail("its " + g.role + " would have " + std::to_string(count) + " cells (" + formula + ")");
         cells.push_back(static_cast<std::int64_t>(count));
@@ -1288,16 +1350,18 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
       while (cells.size() < 4) cells.push_back(nullptr);
       Json frame;
       if (!g.frame.empty() && g.frame[0] == '@') {
-        const std::string text = params.at(g.frame.substr(1));
-        if (!text.empty()) frame = Json{{"name", text}};
+        const Json& stated_frame = params.at(g.frame.substr(1));
+        if (stated_frame.is_object()) frame = stated_frame;
+        else if (stated_frame.is_string() && !stated_frame.get<std::string>().empty()) frame = Json{{"name", stated_frame}};
       } else if (!g.frame.empty() && g.frame[0] == '=') {
-        frame = Json{{"name", g.frame.substr(1) + ":" + id}};
+        frame = Json{{"name", g.frame.find(':') != std::string::npos ? named_by(g.frame.substr(1), p, roles, params) : g.frame.substr(1) + ":" + id}};
       } else if (!g.frame.empty()) {
         const Json f = p.objects.at(roles.at(g.frame)).value("frame", Json());
         if (f.is_object() && f.contains("name")) frame = f;
       }
       bool intrinsic = false;
       if (const auto eq = g.intrinsic.find('='); eq != std::string::npos) intrinsic = params.value(g.intrinsic.substr(0, eq), Json()) == Json(g.intrinsic.substr(eq + 1));
+      else intrinsic = g.intrinsic == "true";
       Json arrays = Json::object(), sources = Json::object();
       for (const auto& a : g.arrays) {
         const auto eq = a.find('=');
@@ -1331,11 +1395,16 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
       if (const auto q = value.find('?'); q != std::string::npos) value = arrays_read.contains(value.substr(q + 1)) ? value.substr(0, q) : "scalar";
       const std::string value_type = value == "labelling" ? "integer" : value;
       Json doc = made_field_on(id, name, manifold, g.value == "vector3" ? 3 : 1, value_type, ranks);
-      doc["unit"] = "";
-      doc["data_type"] = value == "labelling" ? "int32" : value == "complex" ? "complex128" : "float64";
+      bool no_unit = false;
+      const std::string unit = g.unit.empty() ? std::string() : named_by(g.unit, p, roles, params, &no_unit);
+      doc["unit"] = no_unit ? std::string() : unit;
+      doc["data_type"] = !g.dtype.empty() && g.dtype[0] == '@' ? params.at(g.dtype.substr(1)).get<std::string>()
+                         : value == "labelling"                ? "int32"
+                         : value == "complex"                  ? "complex128"
+                                                               : "float64";
       doc["made_by"] = index;
       (void)rows;
-      entry.update(Json{{"on", on}, {"cell", key}, {"value", value}, {"labels", g.labels}, {"arrays", g.arrays}});
+      entry.update(Json{{"on", on}, {"cell", key}, {"value", value}, {"labels", g.labels}, {"arrays", g.arrays}, {"unit", doc["unit"]}});
       if (const auto m = p.given.count(on) ? std::dynamic_pointer_cast<cl::Manifold>(p.given.at(on)) : nullptr; m && m->made_by()) {   // a product: the run makes it again from its factors
         Json factors = Json::array();
         for (const auto& f : cl::factor(m)) factors.push_back(f->id());
@@ -1347,19 +1416,25 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
       const std::string from = manifold_named(p, roles, g.on, where), to = manifold_named(p, roles, g.to, where);
       const std::string from_key = key_with(g.cell, params, where), to_key = key_with(g.to_cell, params, where);
       const Json from_ranks = ranks_of_key(from_key, where), to_ranks = ranks_of_key(to_key, where);
-      std::int64_t rows = 0, cols = 0;
-      try {
-        cols = cells_on_ranks(p.objects.at(from).at("doc"), from_ranks);
-        rows = cells_on_ranks(p.objects.at(to).at("doc"), to_ranks);
-      } catch (const std::invalid_argument& e) {
-        fail(std::string("its ") + g.role + ": " + e.what());
-      }
+      // a count of cells known only when the step runs (a parameter not stated) leaves the matrix's size to the run
+      const auto count_on = [&](const std::string& manifold_id, const Json& ranks) {
+        try {
+          return Json(cells_on_ranks(p.objects.at(manifold_id).at("doc"), ranks));
+        } catch (const std::invalid_argument& e) {
+          if (std::find(made_ids.begin(), made_ids.end(), Json(manifold_id)) == made_ids.end()) fail(std::string("its ") + g.role + ": " + e.what());
+          return Json();   // a manifold this step makes, its count known when it runs
+        }
+      };
+      const Json cols = count_on(from, from_ranks), rows = count_on(to, to_ranks);
       const std::string form = g.layout == "dense" ? "dense" : "sparse";
       Json doc{{"id", id}, {"name", name}, {"form", form}, {"from", from}, {"to", to}, {"linear", true}, {"n_rows", rows}, {"n_cols", cols}, {"from_cells", from_ranks},
                {"to_cells", to_ranks}, {"to_value_type", "scalar"}, {"arrays", Json::object()}};
+      const std::string value_dtype = !g.dtype.empty() && g.dtype[0] == '@' ? params.at(g.dtype.substr(1)).get<std::string>() : "float64";
       for (const auto& a : g.arrays) {
-        const Json shape = a == "values" ? Json::array({rows, cols}) : a == "indptr" ? Json::array({rows + 1}) : Json();
-        const Json dtype = a == "values" || a == "data" ? Json("float64") : Json("int64");
+        const Json shape = a == "values" && rows.is_number() && cols.is_number() ? Json::array({rows, cols})
+                           : a == "indptr" && rows.is_number()                   ? Json::array({rows.get<std::int64_t>() + 1})
+                                                                                 : Json();
+        const Json dtype = a == "values" || a == "data" ? Json(value_dtype) : Json("int64");
         doc["arrays"][a] = id + "/" + a;
         p.w.arrays.push_back(Json{{"id", id + "/" + a}, {"dtype", dtype}, {"shape", shape}, {"made_by", index}});
       }
@@ -1584,6 +1659,14 @@ std::shared_ptr<const cl::ArraySource> source_of(const Eigen::MatrixXcd& m, bool
 }
 
 }  // namespace
+
+namespace dispatch {
+Json stated_parameters(const nxr::operators::OperationSignature& signature, const Json& params, const std::string& where) {
+  Json out = Json::object();
+  for (const auto& q : signature.parameters) out[q.name] = stated(q, params.is_object() ? params : Json::object(), where);
+  return out;
+}
+}  // namespace dispatch
 
 bool gives_objects(const Composition& composition) {
   for (const auto& s : composition.steps)

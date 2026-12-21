@@ -1874,7 +1874,10 @@ std::optional<std::int64_t> Manifold::cells(int rank) const {
   if (rank < 0 || rank > 3) throw Error(code::invalid_argument, "a cell's rank is 0, 1, 2 or 3 (got " + std::to_string(rank) + ")");
   // find, never operator[]: on a const Json a key that is absent (a surface records no n_volumes) is undefined behaviour (it read past the row's last member)
   const auto it = row().find(columns[rank]);
-  return it != row().end() && it->is_number_integer() ? std::optional<std::int64_t>(it->get<std::int64_t>()) : std::nullopt;
+  if (it != row().end() && it->is_number_integer()) return it->get<std::int64_t>();
+  // a stored object whose row holds only its id and name: its counts from its attributes (as property() answers them)
+  if (const Json* a = attributes(); a && a->contains(columns[rank]) && (*a)[columns[rank]].is_number_integer()) return (*a)[columns[rank]].get<std::int64_t>();
+  return std::nullopt;
 }
 
 std::optional<MadeBy<Selection>> Selection::made_by() const {

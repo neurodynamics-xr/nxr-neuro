@@ -8,6 +8,7 @@
 #include "product_operations.h"
 #include "operation_callables.h"
 #include "makes_surface_fit.h"
+#include "dispatch.h"
 
 #include <set>
 #include <algorithm>
@@ -159,6 +160,17 @@ Operation Session::propose(std::string name, Json arguments) const {
     }
     return op;
   }
+  // an operation a face calls by an older name, run as its library row (dispatch.h): its objects' ids from the derivation; arguments that do not fit get
+  // none and are refused when applied, with the reason
+  if (dispatch::is_face_name(op.name)) {
+    if (!op.arguments.contains("made")) try { op.arguments["made"] = dispatch::face_ids(op.name, op.arguments); } catch (const std::invalid_argument&) {}
+    return op;
+  }
+  // a stored composition run by name (stored_composition.h): its held outputs' ids from the derivation, the same in every copy
+  if (op.name == "run_stored_composition") {
+    if (!op.arguments.contains("made")) try { op.arguments["made"] = stored_run_ids(op.arguments); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
+    return op;
+  }
   // an operation that makes operators (makes.h): its made objects' ids, made here so every copy uses the same ones
   if (const auto roles = makes::roles(op.name, op.arguments, [this](const std::string& id) { return object(id); }); !roles.empty() && !op.arguments.contains("made")) {
     op.arguments["made"] = Json::object();
@@ -172,9 +184,6 @@ Operation Session::propose(std::string name, Json arguments) const {
     }
     if (op.name == "carry_by_transition") {
       try { op.arguments["made"] = makes::carry_by_transition_ids(op.arguments); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
-    }
-    if (op.name == "run_stored_composition") {
-      try { op.arguments["made"] = makes::run_stored_composition_ids(op.arguments); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
     }
     if (op.name == "repair_white_pial") {
       try { op.arguments["made"] = makes::repair_white_pial_ids(op.arguments); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
@@ -199,9 +208,6 @@ Operation Session::propose(std::string name, Json arguments) const {
     }
     if (op.name == "homology") {   // the same field and threshold make the same record
       try { op.arguments["made"] = makes::homology_ids(op.arguments); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
-    }
-    if (op.name == "parametric") {   // no inputs: the same domain and formulas make the same surface, with the same id in every copy and run
-      try { op.arguments["made"]["surface"] = makes::parametric_id(op.arguments); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
     }
   }
   return op;
@@ -289,7 +295,7 @@ Operation Session::apply(Operation op) {
     state_ = std::move(next);
     // the made objects an operation that makes operators made here: listed (needs first) and kept, so the echo carries each once under its id
     // (the ids held in a named Json: a range-for over items() of the temporary value() returns reads freed memory, as C++17 ends the temporary before the loop)
-    if (const Json made = op.arguments.value("made", Json::object()); !following() && !makes::roles(op.name, op.arguments).empty())
+    if (const Json made = op.arguments.value("made", Json::object()); !following() && (dispatch::is_face_name(op.name) || op.name == "run_stored_composition" || !makes::roles(op.name, op.arguments).empty()))
       for (const auto& [role, id] : made.items())
         if (const auto it = made_objects_.find(id.get<std::string>()); it != made_objects_.end())
           for (auto& k : keep_made(it->second))
@@ -679,28 +685,21 @@ bool Session::dispatch(const Operation& op, State& s) {
     return false;
   }
 
-  // ── operations that make operators (makes.h): the made objects are held by this copy (put_made), never in the undo state; storing them is `store` ──
-  if (n == "eigensolve") {
+  // ── an operation a face calls by an older name (dispatch.h): its library row run as a one-step composition; the made objects held by this copy ──
+  if (dispatch::is_face_name(n)) {
     const Json ids = a.value("made", Json::object());
-    if (ids.empty()) throw Refused("eigensolve: its made objects have no ids (propose it first)");
-    bool held = true;   // a copy told by its sequencer: the made objects arrived before the echo, nothing is computed again
+    if (ids.empty()) {
+      (void)dispatch::face_ids(n, a);   // arguments that do not fit are refused here with their reason (std::invalid_argument)
+      throw Refused(n + ": its made objects have no ids (propose it)");
+    }
+    bool held = true;   // the same inputs made them before, or the sequencer's echo brought them
     for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
     if (held) return false;
-    const auto surface = manifold(text_of(a, "surface"), s);
-    const auto intrinsic = a.contains("intrinsic") && a["intrinsic"].is_string() ? manifold(a["intrinsic"].get<std::string>(), s) : nullptr;
-    for (auto& m : makes::eigensolve(surface, intrinsic, a)) put_made(std::move(m));
+    for (auto& m : dispatch::run_face(n, a, [this](const std::string& id) { return object(id); })) put_made(std::move(m));
     return false;
   }
 
-  if (n == "parametric") {
-    const Json ids = a.value("made", Json::object());
-    if (ids.empty()) throw Refused("parametric: its made objects have no ids (propose it)");
-    bool held = true;   // the same domain and formulas made it before, or the sequencer's echo brought it
-    for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
-    if (held) return false;
-    for (auto& m : makes::parametric(a)) put_made(std::move(m));
-    return false;
-  }
+  // ── operations that make operators (makes.h): the made objects are held by this copy (put_made), never in the undo state; storing them is `store` ──
   if (n == "slice") {
     const Json ids = a.value("made", Json::object());
     if (ids.empty()) throw Refused("slice: its made objects have no ids (propose it)");
@@ -909,15 +908,6 @@ bool Session::dispatch(const Operation& op, State& s) {
     } catch (const std::invalid_argument& e) {
       throw Refused(e.what());
     }
-    return false;
-  }
-  if (n == "exterior_calculus") {
-    const Json ids = a.value("made", Json::object());
-    if (ids.empty()) throw Refused("exterior_calculus: its made objects have no ids (propose it)");
-    bool held = true;
-    for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
-    if (held) return false;
-    for (auto& m : makes::exterior_calculus(manifold(text_of(a, "surface"), s), a)) put_made(std::move(m));
     return false;
   }
   if (n == "filterbank_design") {

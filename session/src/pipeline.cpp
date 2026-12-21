@@ -13,6 +13,7 @@
 #include <cstring>
 
 #include "makes.h"
+#include "dispatch.h"
 #include "nxr/session/stored_composition.h"
 #include "nxr/session/session.h"
 #include "operation_callables.h"
@@ -317,27 +318,36 @@ Realisation run_stored_composition_node() {
 const std::map<std::string, Realisation>& realisations() {
   static const std::map<std::string, Realisation> r = {
       {"geometry.intrinsic", {"L-M05", intrinsic}},
-      // the Hodge-Dirac eigensolve of a surface on its intrinsic triangulation: the session's make (L-M01)
+      // the Hodge-Dirac eigensolve of a surface on its intrinsic triangulation: the library's L-M01, run as a one-step composition (dispatch.h)
       {"geometry.hodge_dirac_eigensolve",
        {"L-M01",
         [](const PortObjects& in, const Json& with, const std::map<std::string, std::string>& ids) {
           const auto surface = as<cl::Manifold>(in, "surface");
           const auto intrinsic = as<cl::Manifold>(in, "intrinsic", false);
           Json a = with;
+          a["surface"] = surface->id();
           a["intrinsic"] = intrinsic ? Json(intrinsic->id()) : Json();
-          // the make's roles and the node's output ports: the eigenvalue line is the port `modes`
+          if (intrinsic) {   // the triangulation's construction options, as its record states them (the node `intrinsic` records them)
+            Json record = intrinsic->row().value("producer_json", Json());
+            if (record.is_string()) record = Json::parse(record.get<std::string>(), nullptr, false);
+            if (record.is_object() && record.contains("delaunay"))
+              for (const char* option : {"mollify", "flip_eps"})
+                if (record["delaunay"].contains(option)) a[option] = record["delaunay"][option];
+          }
+          // the row's made objects and the node's output ports: the eigenvalue line is the port `modes`
           const std::map<std::string, std::string> port_of_role = {{"line", "modes"}, {"eigenvalues", "eigenvalues"}, {"kinds", "kinds"},
                                                                     {"eigenvectors", "eigenvectors"}, {"triangulation", "triangulation"}};
-          Json made = Json::object();
-          const auto roles = makes::roles("eigensolve", a);
-          for (const auto& role : roles) {
-            const auto port = ids.find(port_of_role.at(role));
-            made[role] = port != ids.end() ? port->second : io::uuid7();
-          }
+          Json made = dispatch::face_ids("eigensolve", a);
+          for (auto& [role, id] : made.items())
+            if (const auto port = ids.find(port_of_role.at(role)); port != ids.end()) id = port->second;
           a["made"] = made;
-          const makes::Made objects = makes::eigensolve(surface, intrinsic, a);
+          std::map<std::string, std::shared_ptr<cl::Instance>> objects;
+          objects[surface->id()] = surface;
+          if (intrinsic) objects[intrinsic->id()] = intrinsic;
           PortObjects out;
-          for (std::size_t k = 0; k < roles.size() && k < objects.size(); ++k) out[port_of_role.at(roles[k])] = objects[k];
+          for (auto& o : dispatch::run_face("eigensolve", a, [&](const std::string& id) { return objects.count(id) ? objects.at(id) : nullptr; }))
+            for (const auto& [role, id] : made.items())
+              if (id == o->id()) out[port_of_role.at(role)] = o;
           return out;
         }}},
       {"geometry.register_affine", register_affine_node()},

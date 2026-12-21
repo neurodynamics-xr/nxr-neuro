@@ -32,7 +32,8 @@ void csrOf(const Eigen::SparseMatrix<double>& matrix, const std::string& role, o
 }
 
 // L-M06: the operator mesh (intrinsic: the mollified Delaunay triangulation, its edge e the halfedge pair 2e, 2e + 1, tail to tip as d0 orients it; embedded: the
-// input's faces, each edge's ends read from d0's row) and the DEC matrices on it. Cost: the triangulation (flips) and one sparse assembly.
+// input's faces, each edge's ends read from d0's row) and the DEC matrices on it, with the cotangent stiffness and the bending operator. Cost: the triangulation
+// (flips), one sparse assembly and two sparse products.
 ops::OperationArrays assembleDEC(const ops::OperationArrays& reads, const ops::OperationParameters& parameters) {
   const std::string& mesh = ops::textOf(parameters, "mesh");
   if (mesh != "intrinsic" && mesh != "embedded") throw std::invalid_argument("assembleDECOperators: mesh is intrinsic or embedded, not '" + mesh + "'");
@@ -76,6 +77,11 @@ ops::OperationArrays assembleDEC(const ops::OperationArrays& reads, const ops::O
   csrOf(dec.hodge2, "hodge2", out);
   csrOf(dec.hodge1Inverse, "hodge1Inverse", out);
   csrOf(Eigen::SparseMatrix<double>(dec.d0.transpose() * dec.hodge1 * dec.d0), "laplacian", out);
+  try {
+    csrOf(bendingOperator(dec), "bending", out);
+  } catch (const std::invalid_argument& e) {
+    throw std::invalid_argument(std::string("assembleDECOperators: ") + e.what());
+  }
   return out;
 }
 

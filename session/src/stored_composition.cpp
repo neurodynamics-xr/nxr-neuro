@@ -9,6 +9,7 @@
 #include <stdexcept>
 
 #include "nxr/io/errors.h"
+#include "nxr/io/identity.h"
 
 namespace nxr::session {
 
@@ -216,6 +217,31 @@ StoredDescription describe_stored_composition(const std::shared_ptr<cl::Subject>
   for (const auto& f : out.composition.fields)
     if (!made.count(f->id())) out.inputs[f->id()] = f->array("values");
   return out;
+}
+
+std::vector<std::string> stored_run_roles(const io::Json& a) {
+  std::vector<std::string> roles;
+  if (a.contains("outputs") && a["outputs"].is_array())
+    for (const auto& o : a["outputs"]) roles.push_back(o.get<std::string>());
+  else
+    for (int k = 0; k < a.value("count", 0); ++k) roles.push_back("held_" + std::to_string(k));
+  return roles;
+}
+
+io::Json stored_run_ids(const io::Json& a) {
+  const std::string op = "run_stored_composition";
+  const auto text = [&](const char* key) {
+    if (!a.contains(key) || !a[key].is_string()) throw std::invalid_argument(op + ": `" + key + "` is the id of an object");
+    return a[key].get<std::string>();
+  };
+  io::Inputs inputs{{"transition", {text("transition")}}};
+  if (!a.contains("inputs") || !a["inputs"].is_object()) throw std::invalid_argument(op + ": `inputs` names the fields a run gives (name: field id)");
+  for (const auto& [name, id] : a["inputs"].items()) inputs["input " + name] = {id.get<std::string>()};
+  const io::Json parameters{{"subject", text("subject")}, {"composition", a.value("composition", std::string("composition"))}, {"moving", text("moving")}};
+  const std::string derivation = io::derivation_id("run_stored_composition", inputs, parameters, "run_stored_composition 1");
+  io::Json made = io::Json::object();
+  for (const auto& role : stored_run_roles(a)) made[role] = io::made_id(derivation, role);
+  return made;
 }
 
 }  // namespace nxr::session

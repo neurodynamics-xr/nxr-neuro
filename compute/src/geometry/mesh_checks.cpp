@@ -158,4 +158,32 @@ std::vector<std::int64_t> separate_coincident_vertices(std::vector<double>& posi
   return coincident;
 }
 
+std::optional<std::array<double, 4>> round_sphere(const std::vector<double>& positions, const std::vector<std::int32_t>& faces) {
+  const std::size_t n = positions.size() / 3;
+  if (n < 4) return std::nullopt;
+  std::array<double, 3> centre{0, 0, 0};
+  for (std::size_t v = 0; v < n; ++v)
+    for (int c = 0; c < 3; ++c) centre[c] += positions[3 * v + c] / static_cast<double>(n);
+  const auto distance = [&](std::size_t v) {
+    double s = 0;
+    for (int c = 0; c < 3; ++c) s += (positions[3 * v + c] - centre[c]) * (positions[3 * v + c] - centre[c]);
+    return std::sqrt(s);
+  };
+  const double radius = distance(0);
+  if (!(radius > 0)) return std::nullopt;
+  for (std::size_t v = 1; v < n; ++v)
+    if (std::abs(distance(v) - radius) > 1e-9 * radius) return std::nullopt;
+  for (std::size_t f = 0; f + 2 < faces.size(); f += 3) {
+    const double* a = &positions[3 * static_cast<std::size_t>(faces[f])];
+    const double* b = &positions[3 * static_cast<std::size_t>(faces[f + 1])];
+    const double* c = &positions[3 * static_cast<std::size_t>(faces[f + 2])];
+    const double u[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]}, w[3] = {c[0] - a[0], c[1] - a[1], c[2] - a[2]};
+    const double normal[3] = {u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]};
+    double outward = 0;
+    for (int k = 0; k < 3; ++k) outward += normal[k] * ((a[k] + b[k] + c[k]) / 3.0 - centre[k]);
+    if (!(outward > 0)) return std::nullopt;
+  }
+  return std::array<double, 4>{radius, centre[0], centre[1], centre[2]};
+}
+
 }  // namespace nxr::geometry

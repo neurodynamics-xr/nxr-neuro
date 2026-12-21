@@ -42,19 +42,12 @@ std::string unit_of(const std::shared_ptr<io::classes::Manifold>& surface);
 Json frame_of(const std::shared_ptr<io::classes::Manifold>& surface);
 
 /** the made objects' roles of an operation that makes operators, in the order they are made (empty: not such an operation). `arguments` decides the optional
- *  ones (eigensolve: the triangulation when no stored one is named; filterbank_design: one filter a member, every member of the manifold's bank when none
+ *  ones (filterbank_design: one filter a member, every member of the manifold's bank when none
  *  is named, its size read from the manifold `find` gives, attributes only) */
 using Find = std::function<std::shared_ptr<io::classes::Instance>(const std::string& id)>;
 std::vector<std::string> roles(const std::string& operation, const Json& arguments, const Find& find = {});
 /** EVERY OPERATION THAT MAKES OBJECTS, by name (the check that the type schema's operation list holds each one the session applies) */
 std::vector<std::string> make_names();
-
-/** THE HODGE-DIRAC EIGENSOLVE of a surface of one closed piece (nxr::pipelines::solve_hodge_dirac, the step geometry.hodge_dirac_eigensolve's
- *  computation) on its intrinsic triangulation: `intrinsic` the stored one (its recorded construction options; refused when the solve's is another), or
- *  null (made here, with `mollify` and `flip_eps`). Made, as the stored solve's: the eigenvalue line (points, mu ascending), the eigenvalues field on it
- *  (lambda = mu^2), the kinds labelling (0 exact, 1 harmonic, 2 coexact), the triangulation (when none was given) and the eigenvectors operator, the
- *  line (cell 0) -> the triangulation (cells 0+1+2), each mode's mixed form. std::invalid_argument with the reason for inputs or options that do not fit. */
-Made eigensolve(const std::shared_ptr<io::classes::Manifold>& surface, const std::shared_ptr<io::classes::Manifold>& intrinsic, const Json& arguments);
 
 /** THE FILTERBANK DESIGN of a manifold (nxr::session::filterbank_of: the graph, time or joint filterbank on its own domain, from its grid's structure) and
  *  each member's GAINS on its spectral points (filterbank_gains), made as a DIAGONAL operator on them: `lines`, one a factor of the manifold in its order,
@@ -62,26 +55,6 @@ Made eigensolve(const std::shared_ptr<io::classes::Manifold>& surface, const std
  *  product's gains on the product of those lines (the first factor fastest). Options: `members` (default every one), the grid mode (`mode` dyadic |
  *  uniform, `ratio`, `grid_cell_vertices`, `grid_cell_samples`) and `half_width` (octaves; no default: the bank refuses without it). std::invalid_argument with the reason. */
 Made filterbank_design(const std::shared_ptr<io::classes::Manifold>& manifold, const std::vector<std::shared_ptr<io::classes::Instance>>& lines, const Json& arguments);
-
-/** THE EXTERIOR CALCULUS of a surface (nxr::geometry::assembleDECOperators on its operator mesh: the intrinsic Delaunay triangulation by default, the
- *  input itself with `mesh` "embedded"; `mollify`, `flip_eps` as the construction takes them). Made: the triangulation (the surface's positions, the operator
- *  mesh's faces and edges) and on it, as sparse operators, d0 (cells 0 -> 1), d1 (1 -> 2), the Hodge stars hodge0, hodge1, hodge2 (diagonal, on their
- *  cells; hodge1 the raw cotan weight, not floored), hodge1Inverse, `laplacian` (the cotangent stiffness d0^T hodge1 d0, cells 0 -> 0) and `bending` (the bending
- *  operator laplacian hodge0^-1 laplacian, cells 0 -> 0; refused when a vertex's dual area is not above 0). std::invalid_argument with the reason. */
-Made exterior_calculus(const std::shared_ptr<io::classes::Manifold>& surface, const Json& arguments);
-
-/** A PARAMETRIC MANIFOLD: the cells of a domain, with positions given by formulas of the domain's coordinates, evaluated once on the CPU (geometry before
- *  a compile). `domain` is one of {"lattice": {"vertices": [nu, nv], "origin": [u0, v0] (default [0, 0]), "spacing": [du, dv] (default [1, 1])}}, a triangulated
- *  lattice in coordinates u v (L-M26), or {"icosahedral": {"subdivisions": k}}, an icosahedral subdivision of the unit sphere in coordinates x y z (L-M27);
- *  `positions` three formulas, one each of x, y and z of the coordinate system; `coordinate_system` (optional: its name, or {name, unit}); an optional `name`
- *  (default the domain's). Made: the one surface manifold (role "surface"), with no inputs: the same domain and formulas always make the same surface and the
- *  same id (`parametric_id`). std::invalid_argument with the reason: a formula that reads a coordinate the domain lacks, not three formulas, a domain's
- *  parameter that makes no cells, a position that is not finite. */
-Made parametric(const Json& arguments);
-/** the parameters that make the surface, with the domain's defaults stated and the formulas in their canonical text (the name is not one): std::invalid_argument with the reason */
-Json parametric_parameters(const Json& arguments);
-/** the id of the surface those parameters make: made_id(derivation_id(the domain's library row, no inputs, the parameters)), the same in every copy and run */
-std::string parametric_id(const Json& arguments);
 
 /** A SLICE OF A VOLUME: `volume` a volume manifold, `axis` the name of one of its axes, `index` the voxel along it (whole voxel steps: moving a slice is a new
  *  index). Made, needs first: the slice's two factor lines (roles "first_line", "second_line": the later remaining axis, then the earlier, a product's first
@@ -118,9 +91,6 @@ Made carry_by_transition(const std::shared_ptr<io::classes::Operator>& transitio
 Json carry_by_transition_parameters(const Json& arguments);
 Json carry_by_transition_ids(const Json& arguments);
 std::vector<std::string> carry_by_transition_roles(const Json& arguments);
-/** the ids `run_stored_composition` makes its held outputs under (by role: `outputs`, else held_0 ... of `count`): derived from the subject, the composition, the
- *  registration's transition and the fields the run gives, so the same run has the same ids in every copy */
-Json run_stored_composition_ids(const Json& arguments);
 
 /** REPAIR_WHITE_PIAL (L-M29, nxr::geometry::surface_repair::repairWhitePial): `white` and `pial`, surface manifolds of one topology (the same faces); `gap` (> 0,
  *  in the positions' unit: it has no default). A pair with nothing to repair is made as it was; otherwise the white is untangled (`max_rounds`, 100, rounds of

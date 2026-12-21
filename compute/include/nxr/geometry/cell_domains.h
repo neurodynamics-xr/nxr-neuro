@@ -1,6 +1,7 @@
 // nxr::geometry::domain — THE CELLS A PARAMETRIC MANIFOLD IS MADE ON, on the CPU: a triangulated lattice and an icosahedral subdivision of the unit sphere.
 // Pure arrays in, arrays out (no file, no mesh object). A domain is cells and the coordinates of their vertices; a parametric manifold keeps the cells and
-// gives its vertices positions by formulas of the coordinates (nxr/session/makes.h `parametric`).
+// gives its vertices positions by formulas of the coordinates (positions_by_formulas; the library rows L-M26 and L-M27, their implementations in
+// nxr/geometry/operation_implementations.h).
 //   triangulated lattice      a rectangle of `vertices_u` by `vertices_v` vertices in coordinates u v (vertex (i, j) at origin + (i spacing_u, j spacing_v), i
 //                             fastest); every grid square is split by its diagonal from its (i, j) corner to its (i + 1, j + 1) corner into two triangles that
 //                             face +z when the positions are (u, v, 0) and the spacings are positive. 2 (vertices_u - 1)(vertices_v - 1) triangles, Euler
@@ -35,5 +36,10 @@ TriangulatedDomain icosahedral_subdivision(int subdivisions);
  *  `vertices` DISTINCT vertices (at least three), the last square of the axis wraps to vertex 0 (so the period in coordinates is vertices * spacing), and no edge
  *  of that axis's ends is a boundary: periodic in both axes is a closed torus (Euler characteristic 0), in one a cylinder (two boundary loops). */
 TriangulatedDomain triangulated_lattice(std::int64_t vertices_u, std::int64_t vertices_v, double origin_u, double origin_v, double spacing_u, double spacing_v, bool periodic_u = false, bool periodic_v = false);
+
+/** THE POSITIONS OF A PARAMETRIC MANIFOLD: three formulas (x, y and z of the coordinate system) of the domain's coordinates, each evaluated once over every
+ *  vertex (one column of the domain's points at a time), [n_points x 3] row-major. `domain` names the domain in a refusal ("lattice", "icosahedral").
+ *  std::invalid_argument with the reason: not three formulas, a formula that does not parse, one that reads a coordinate the domain lacks, a value that is not finite. */
+std::vector<double> positions_by_formulas(const TriangulatedDomain& cells, const std::vector<std::string>& formulas, const std::string& domain);
 
 }  // namespace nxr::geometry::domain

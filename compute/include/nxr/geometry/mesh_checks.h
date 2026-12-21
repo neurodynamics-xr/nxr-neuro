@@ -10,9 +10,13 @@
 //                                       in no face
 //   distinct_edges(faces)               the distinct vertex pairs the faces span [e x 2], each from its lower vertex to its higher, in lexicographic order
 //   face_connected_pieces(faces, n)     the pieces of the faces joined through shared vertices (a vertex in no face is no piece)
+//   round_sphere(positions, faces)      the round sphere the mesh is, {radius, centre x, y, z}: every vertex at one distance from the vertices' mean (within 1e-9
+//                                       of it, relative) and every face wound outward from it; empty otherwise (fewer than four vertices, a fold, not round)
 //   separate_coincident_vertices(...)   every vertex at exactly the position of an earlier one moved to the mean of its other face neighbours' first positions (the
 //                                       neighbours at its own position left out; no such neighbour: it stays); returns the moved vertices, ascending
+#include <array>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace nxr::geometry {
@@ -29,6 +33,8 @@ MeshDefects mesh_defects(const std::vector<double>& positions, const std::vector
 std::vector<std::int32_t> distinct_edges(const std::vector<std::int32_t>& faces);
 
 int face_connected_pieces(const std::vector<std::int32_t>& faces, std::int64_t vertices);
+
+std::optional<std::array<double, 4>> round_sphere(const std::vector<double>& positions, const std::vector<std::int32_t>& faces);
 
 std::vector<std::int64_t> separate_coincident_vertices(std::vector<double>& positions, const std::vector<std::int32_t>& faces);
 

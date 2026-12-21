@@ -3,6 +3,7 @@
 // made from the library's signatures and the objects' attributes).
 #include "dispatch.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -15,6 +16,7 @@
 #include "nxr/core/operation.h"
 #include "nxr/exterior_calculus/operation_implementations.h"
 #include "nxr/geometry/operation_implementations.h"
+#include "nxr/io/identity.h"
 #include "nxr/io/uuid.h"
 #include "nxr/signal/operation_implementations.h"
 #include "nxr/spectral_geometry/operation_implementations.h"
@@ -59,8 +61,14 @@ std::shared_ptr<const cl::ArraySource> source_of(const ops::OperationArray& a) {
 // a parameter of the description as the implementation reads it, by its declared kind (an attribute the plan stated: numbers, a missing count NaN)
 ops::OperationValue value_of(const Json& v, const std::string& kind) {
   if (kind == "flag") return v.get<bool>();
-  if (kind == "text") return v.get<std::string>();
-  if (kind == "texts") return v.get<std::vector<std::string>>();
+  if (kind == "text" || kind == "label") return v.get<std::string>();
+  if (kind == "texts" || kind == "formulas") return v.get<std::vector<std::string>>();
+  if (kind == "frame") return v.is_object() ? v.value("name", std::string()) : v.get<std::string>();
+  if (kind == "flags") {
+    std::vector<double> flags;
+    for (const auto& e : v) flags.push_back(e.get<bool>() ? 1.0 : 0.0);
+    return flags;
+  }
   if (kind == "named") return v.get<std::map<std::string, double>>();
   if (v.is_number()) return v.get<double>();
   if (v.is_boolean()) return v.get<bool>();
@@ -122,6 +130,7 @@ void run_operation(const Json& entry, std::map<std::string, std::shared_ptr<cl::
   }
   ops::OperationParameters parameters;
   for (const auto& [name, value] : entry.at("params").items()) {
+    if (value.is_null()) continue;   // not stated: the implementation's own rule
     std::string kind;
     for (const auto& q : signature->parameters)
       if (q.name == name) kind = q.kind;
@@ -133,9 +142,43 @@ void run_operation(const Json& entry, std::map<std::string, std::shared_ptr<cl::
     if (it == gives.end()) throw std::invalid_argument(where + "the implementation gave no array '" + role + "/" + name + "'");
     return source_of(it->second);
   };
+  // a made object's record, from the arrays the implementation gave ("key=array", "key{a,b,c[3]}=array"); an array not given leaves its key out
+  const auto record_of = [&](const Json& made) {
+    Json record = Json::object();
+    for (const auto& entry_text : made.value("record", Json::array())) {
+      const std::string text = entry_text.get<std::string>();
+      const auto eq = text.find('='), brace = text.find('{');
+      const std::string key = text.substr(0, std::min(eq, brace)), array = made.at("role").get<std::string>() + "/" + text.substr(eq + 1);
+      const auto it = gives.find(array);
+      if (it == gives.end()) continue;
+      const std::vector<double> values = ops::realsOf(it->second, array);
+      if (brace == std::string::npos || brace > eq) {
+        record[key] = values.size() == 1 ? Json(values[0]) : Json(values);
+        continue;
+      }
+      Json object = Json::object();
+      std::size_t at = 0;
+      const std::string inner = text.substr(brace + 1, text.find('}') - brace - 1);
+      for (std::size_t from = 0; from <= inner.size();) {
+        const std::size_t comma = std::min(inner.find(',', from), inner.size());
+        std::string part = inner.substr(from, comma - from);
+        const auto open = part.find('[');
+        const std::size_t width = open == std::string::npos ? 1 : static_cast<std::size_t>(std::stoi(part.substr(open + 1)));
+        if (open != std::string::npos) part = part.substr(0, open);
+        if (at + width > values.size()) throw std::invalid_argument(where + "the array '" + array + "' holds " + std::to_string(values.size()) + " values; its record reads more");
+        object[part] = open == std::string::npos ? Json(values[at])
+                                                 : Json(std::vector<double>(values.begin() + static_cast<std::ptrdiff_t>(at), values.begin() + static_cast<std::ptrdiff_t>(at + width)));
+        at += width;
+        from = comma + 1;
+      }
+      record[key] = object;
+    }
+    return record;
+  };
   // WHAT IT GIVES, in the signature's order, by the ids and attributes the plan gave them
   for (const auto& made : entry.at("gives")) {
     const std::string role = made.at("role"), kind = made.at("class"), made_id = made.at("id"), name = made.at("name");
+    const Json record = record_of(made);
     std::shared_ptr<cl::Instance> object;
     if (kind == "manifold") {
       std::map<std::string, std::shared_ptr<const cl::ArraySource>> arrays;
@@ -143,13 +186,16 @@ void run_operation(const Json& entry, std::map<std::string, std::shared_ptr<cl::
         arrays[array_name] = from.contains("read") ? read_sources.at(from.at("read").get<std::string>()) : given(role, array_name);
       const Json frame = made.at("frame");
       if (made.at("kind") == "surface") {
-        object = cl::Manifold::surface(arrays.at("positions"), arrays.at("faces"), name, nullptr, Json(), frame, made_id, arrays.count("edges") ? arrays.at("edges") : nullptr, Json(),
-                                       made.at("intrinsic").get<bool>());
+        object = cl::Manifold::surface(arrays.at("positions"), arrays.at("faces"), name, nullptr, Json(), frame, made_id, arrays.count("edges") ? arrays.at("edges") : nullptr,
+                                       record.value("sphere", Json()), made.at("intrinsic").get<bool>());
       } else if (made.at("kind") == "points") {
         object = cl::Manifold::points(arrays.at("positions"), name, frame, made_id);
       } else {
         throw std::invalid_argument(where + "a manifold of kind '" + made.at("kind").get<std::string>() + "' is not built yet");
       }
+      if (const std::string homology = made.value("homology", std::string()); !homology.empty())   // its Betti numbers, as the implementation gave them
+        if (const auto it = gives.find(role + "/" + homology); it != gives.end())
+          std::static_pointer_cast<cl::Manifold>(object)->keep_homology(ops::integersOf(it->second, role + "/" + homology));
     } else if (kind == "field") {
       if (!objects.count(made.at("on").get<std::string>()) && made.contains("on_factors")) {   // a product the plan named: made again from its factors (the same factors, the same product)
         std::vector<std::shared_ptr<cl::Manifold>> factors;
@@ -158,6 +204,7 @@ void run_operation(const Json& entry, std::map<std::string, std::shared_ptr<cl::
       }
       const auto on = as<cl::Manifold>(objects, made.at("on"), "manifold");
       const std::vector<int> ranks = ranks_in_key(made.at("cell"));
+      const std::string unit = made.value("unit", std::string());
       std::shared_ptr<const cl::ArraySource> values;
       const Json declared = made.value("arrays", Json::array({"values"}));
       if (declared.size() == 1 && declared[0] == "values") {
@@ -169,12 +216,12 @@ void run_operation(const Json& entry, std::map<std::string, std::shared_ptr<cl::
         values = cl::factored_source(given(role, "draws"), part("right_draws"), part("weights"));
       }
       if (made.at("value") == "labelling") object = cl::Field::labelling(on, values, made.at("labels").get<std::vector<std::string>>(), ranks.at(0), name, made_id);
-      else if (ranks.size() > 1) object = cl::Field::stacked(on, values, ranks, name, "scalar", "", made_id);
-      else object = cl::Field::made(on, values, name, made.at("value").get<std::string>(), "", made_id, ranks.at(0));
+      else if (ranks.size() > 1) object = cl::Field::stacked(on, values, ranks, name, "scalar", unit, made_id);
+      else object = cl::Field::made(on, values, name, made.at("value").get<std::string>(), unit, made_id, ranks.at(0));
     } else {
       const auto from = as<cl::Manifold>(objects, made.at("from"), "manifold"), to = as<cl::Manifold>(objects, made.at("to"), "manifold");
       const std::string from_cell = made.at("from_cell"), to_cell = made.at("to_cell");
-      if (made.at("layout") == "dense") object = cl::Operator::made(from, to, given(role, "values"), name, from_cell, to_cell, "scalar", made_id);
+      if (made.at("layout") == "dense") object = cl::Operator::made(from, to, given(role, "values"), name, from_cell, to_cell, "scalar", made_id, record.empty() ? Json() : record);
       else object = cl::Operator::csr(from, to, given(role, "data"), given(role, "indices"), given(role, "indptr"), name, from_cell, to_cell, "scalar", made_id);
     }
     objects[made_id] = std::move(object);
@@ -194,7 +241,7 @@ std::map<std::string, std::shared_ptr<cl::Instance>> execute_staged(const Compos
     const ops::OperationSignature* signature = !d ? nullptr : !s.function.empty() ? ops::findSignature(s.operation, s.function) : d->signatures.size() == 1 ? &d->signatures[0] : nullptr;
     if (signature)
       for (const auto& g : signature->gives)
-        if (s.outputs[g.role].empty()) s.outputs[g.role] = io::uuid7();
+        if (gives_object(*signature, g, s) && s.outputs[g.role].empty()) s.outputs[g.role] = io::uuid7();
   }
   const Description description = describe(c);   // the plan: refused here, before anything runs, when a step does not fit
   const Json& document = description.document;
@@ -264,6 +311,128 @@ std::map<std::string, std::shared_ptr<cl::Instance>> execute_staged(const Compos
   std::map<std::string, std::shared_ptr<cl::Instance>> out;
   for (const auto& id : held) out[id] = objects.at(id);
   return out;
+}
+
+bool gives_object(const ops::OperationSignature& signature, const ops::OperationObject& made, const Step& step) {
+  if (!made.optional) return true;
+  if (const auto named = step.outputs.find(made.role); named != step.outputs.end() && !named->second.empty()) return true;
+  for (const auto& r : signature.reads)
+    if (r.role == made.role) return !step.inputs.count(made.role);
+  return false;
+}
+
+namespace {
+
+// THE FACES' NAMES: one row each, the older name, the library row and implementation it runs, the arguments that name objects (argument -> role)
+struct FaceName {
+  std::string name;
+  std::vector<std::pair<std::string, std::string>> reads;
+  std::string selector;                                                    // an argument whose one key picks the row (empty: one row)
+  std::vector<std::pair<std::string, std::pair<std::string, std::string>>> rows;   // the selector's key ("" when none) -> (library id, implementation)
+};
+
+const std::vector<FaceName>& face_names() {
+  static const std::vector<FaceName> names{
+      {"eigensolve", {{"surface", "surface"}, {"intrinsic", "triangulation"}}, "", {{"", {"L-M01", "hodgeDiracEigensolve"}}}},
+      {"exterior_calculus", {{"surface", "surface"}}, "", {{"", {"L-M06", "assembleDECOperators"}}}},
+      {"parametric", {}, "domain", {{"lattice", {"L-M26", "triangulated_lattice"}}, {"icosahedral", {"L-M27", "icosahedral_subdivision"}}}},
+  };
+  return names;
+}
+
+const FaceName* face_named(const std::string& name) {
+  for (const auto& f : face_names())
+    if (f.name == name) return &f;
+  return nullptr;
+}
+
+const ops::OperationSignature& signature_of(const Step& step) {
+  bind_implementations();
+  const auto* signature = ops::findSignature(step.operation, step.function);
+  if (!signature) throw std::invalid_argument(step.operation + " " + step.function + ": no implementation of the library runs as a step");
+  return *signature;
+}
+
+}  // namespace
+
+bool is_face_name(const std::string& name) { return face_named(name) != nullptr; }
+
+Step face_step(const std::string& name, const Json& arguments) {
+  const FaceName* face = face_named(name);
+  if (!face) throw std::invalid_argument(name + ": no library row runs under this name");
+  Step step;
+  Json params = Json::object();
+  std::string key;
+  for (const auto& [argument, value] : arguments.items()) {
+    if (argument == "made") continue;
+    if (!face->selector.empty() && argument == face->selector) continue;
+    const auto read = std::find_if(face->reads.begin(), face->reads.end(), [&](const auto& r) { return r.first == argument; });
+    if (read == face->reads.end()) params[argument] = value;
+    else if (!value.is_null()) {
+      if (!value.is_string()) throw std::invalid_argument(name + ": `" + argument + "` is an object's id, not " + value.dump());
+      step.inputs[read->second] = value.get<std::string>();
+    }
+  }
+  if (!face->selector.empty()) {
+    std::string keys;
+    for (const auto& [k, row] : face->rows) keys += (keys.empty() ? "" : " or ") + k;
+    const Json selected = arguments.value(face->selector, Json());
+    if (!selected.is_object() || selected.size() != 1)
+      throw std::invalid_argument(name + ": `" + face->selector + "` is one of " + keys + ", as {\"<key>\": {its parameters}}");
+    key = selected.begin().key();
+    if (std::none_of(face->rows.begin(), face->rows.end(), [&](const auto& r) { return r.first == key; })) throw std::invalid_argument(name + ": `" + face->selector + "` is " + keys + ", not '" + key + "'");
+    if (!selected.begin().value().is_object()) throw std::invalid_argument(name + ": the " + face->selector + " '" + key + "' takes its parameters as an object");
+    for (const auto& [k, v] : selected.begin().value().items()) params[k] = v;
+  }
+  const auto& row = std::find_if(face->rows.begin(), face->rows.end(), [&](const auto& r) { return r.first == key; })->second;
+  step.operation = row.first;
+  step.function = row.second;
+  step.params = params;
+  if (arguments.contains("made") && arguments["made"].is_object())
+    for (const auto& [role, id] : arguments["made"].items())
+      if (id.is_string()) step.outputs[role] = id.get<std::string>();
+  return step;
+}
+
+Json face_ids(const std::string& name, const Json& arguments) {
+  Json given = arguments;
+  given.erase("made");
+  const Step step = face_step(name, given);
+  const auto& signature = signature_of(step);
+  const std::string where = name + " (" + step.operation + " " + step.function + "): ";
+  for (const auto& [key, value] : step.params.items()) {
+    bool declared = false;
+    for (const auto& q : signature.parameters) declared = declared || q.name == key;
+    if (!declared) throw std::invalid_argument(where + "it takes no parameter '" + key + "'");
+  }
+  Json stated = stated_parameters(signature, step.params, where);
+  for (const auto& q : signature.parameters)
+    if (q.kind == "label") stated.erase(q.name);   // what names a made object, never how it is made
+  io::Inputs inputs;
+  for (const auto& [role, id] : step.inputs) inputs[role] = {id};
+  const std::string derivation = io::derivation_id(step.operation, inputs, stated, step.function + " 1");
+  Json ids = Json::object();
+  for (const auto& g : signature.gives)
+    if (gives_object(signature, g, step)) ids[g.role] = io::made_id(derivation, g.role);
+  return ids;
+}
+
+std::vector<std::shared_ptr<cl::Instance>> run_face(const std::string& name, const Json& arguments,
+                                                    const std::function<std::shared_ptr<cl::Instance>(const std::string&)>& object) {
+  Json named = arguments;
+  if (!named.contains("made") || !named["made"].is_object() || named["made"].empty()) named["made"] = face_ids(name, arguments);
+  const Step step = face_step(name, named);
+  Composition c;
+  for (const auto& [role, id] : step.inputs) {
+    auto o = object(id);
+    if (!o) throw std::invalid_argument(name + ": no object " + id + " (its " + role + ") in this copy");
+    c.objects.push_back(std::move(o));
+  }
+  c.steps.push_back(step);
+  for (const auto& [role, id] : step.outputs) c.held.push_back(id);
+  std::vector<std::shared_ptr<cl::Instance>> made;
+  for (auto& [id, o] : execute_staged(c, nullptr)) made.push_back(std::move(o));
+  return made;
 }
 
 }  // namespace nxr::session::dispatch

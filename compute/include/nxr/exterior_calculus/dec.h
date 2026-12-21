@@ -133,6 +133,11 @@ DECOperators embeddedDEC(const geometry::SurfaceArrays& surface);
 // the flips), vertices are the input's. What is indexed by the INPUT's edges and faces uses `embeddedDEC(m)`.
 DECOperators assembleDECOperators(const geometry::SurfaceArrays& surface);
 
+/** THE BENDING OPERATOR of a DEC: B = L hodge0^-1 L with L = d0^T hodge1 d0 the cotangent stiffness (the thin-plate, biharmonic form: x^T B x is the squared norm
+ *  of the mass-normalised Laplacian of x), vertices to vertices, symmetric positive semidefinite, the constants in its null space. std::invalid_argument naming
+ *  the vertex when a vertex's dual area (hodge0) is not above 0. */
+Eigen::SparseMatrix<double> bendingOperator(const DECOperators& dec);
+
 // The operator mesh's DEC matrices one at a time, by value (each call assembles; hold the result, or the bundle from assembleDECOperators).
 Eigen::SparseMatrix<double> d0(const geometry::SurfaceArrays& surface);
 Eigen::SparseMatrix<double> d1(const geometry::SurfaceArrays& surface);
