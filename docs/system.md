@@ -15,13 +15,13 @@ nxr-neuro is a general, domain-agnostic mathematics engine built on four classes
    separate category for building objects by computation (the word "make" is retired). Engines differ in which forms they implement; that is an
    implementation gap, never a kind of function outside the system. Internal helpers (a factorisation, a k-d tree) are not operations and are
    never exposed. Linear Operators also compose algebraically (one Operator before applying; the adjoint).
-3. **The operations library is the catalogue.** It lists every operation (id, family, layer, home toolbox, ends, linearity, forms, realisations)
+3. **The operations library is the catalogue.** It lists every operation (id, family, layer, home toolbox, ends, linearity, forms, implementations)
    and holds no mathematics (`io/schema/operations.csv`; `compute/src/core/operation_library.cpp`). Each library (mathematics, each toolbox)
    declares its own operations beside its code. Layers: 0 mathematics (linear algebra, signal processing, statistics, optimisation); 1 spaces
    (geometry, exterior calculus, spectral geometry, grids and selections); 2 domain compositions, built from layers 0 and 1 with no maths of their
    own; 3 analyses. Execution (runners, plans, device moves) and rendering are not operations.
 4. **Classify before naming.** Before naming, designing, porting or reporting any operation, find its library row (layer, toolbox, id) and say
-   which of four it is: a realisation of an existing operation on another engine; an existing operation on a new manifold; a new operation (a
+   which of four it is: a implementation of an existing operation on another engine; an existing operation on a new manifold; a new operation (a
    proposal until agreed); or execution or rendering. Never group operations by code package or file.
 5. **Compiled from attributes alone.** Operators connected into a computation are checked from attributes before any array is read
    (`check_fits`); a connection that does not fit is refused; the output's attributes are known then.
