@@ -343,6 +343,16 @@ int main() {
   CHECK(point.cells(0) == 1 && point.cellOf(0, 0) == 0 && refused([&] { point.cellOf(0, 1); }, "element 0 only"));
   CHECK(point.order().identity() && point.range(0, 0) == std::make_pair(std::int64_t(0), std::int64_t(1)) && (point.levels(ratio4) == std::vector<int>{0}));
 
+  // ---- the positions of a parametric surface: three formulas of the domain's coordinates, each vertex exact; refusals with the reason ----
+  {
+    const auto lattice = nxr::geometry::domain::triangulated_lattice(3, 2, -1, 0, 1, 0.5);
+    const auto p = nxr::geometry::domain::positions_by_formulas(lattice, {"u", "2*v", "u*v + 1"}, "lattice");
+    CHECK(p.size() == 18 && p[0] == -1 && p[1] == 0 && p[2] == 1 && p[3 * 5] == 1 && p[3 * 5 + 1] == 1 && p[3 * 5 + 2] == 1.5);
+    CHECK(refused([&] { nxr::geometry::domain::positions_by_formulas(lattice, {"x", "v", "0"}, "lattice"); }, "reads 'x', which the lattice domain does not offer (it offers [\"u\",\"v\"])"));
+    CHECK(refused([&] { nxr::geometry::domain::positions_by_formulas(lattice, {"u", "v"}, "lattice"); }, "three formulas"));
+    CHECK(refused([&] { nxr::geometry::domain::positions_by_formulas(lattice, {"u", "v", "1/(u - u)"}, "lattice"); }, "not finite"));
+  }
+
   std::printf(failures ? "FAIL test_grid (%d)\n" : "PASS test_grid\n", failures);
   return failures ? 1 : 0;
 }

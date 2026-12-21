@@ -1,4 +1,5 @@
-// wound_outward, mesh_defects, distinct_edges, face_connected_pieces and separate_coincident_vertices (geometry/mesh_checks.h) on small synthetic meshes with exact answers.
+// wound_outward, mesh_defects, distinct_edges, face_connected_pieces, round_sphere and separate_coincident_vertices (geometry/mesh_checks.h) on small synthetic meshes with exact answers.
+#include <array>
 #include <iostream>
 #include <vector>
 
@@ -35,6 +36,20 @@ int main() {
 
   EXPECT((distinct_edges(outward) == std::vector<std::int32_t>{0, 1, 0, 2, 0, 3, 1, 2, 1, 3, 2, 3}), "a tetrahedron's six edges, lower vertex first, in order");
   EXPECT(face_connected_pieces(both, 9) == 2 && face_connected_pieces(open, 9) == 1 && face_connected_pieces({}, 9) == 0, "pieces: two tetrahedra, one sheet, none");
+
+  // a regular octahedron of radius 2 about (1, 2, 3), wound outward: its round sphere exactly; one face reversed, or a tetrahedron (not round): none
+  std::vector<double> octahedron;
+  for (int axis = 0; axis < 3; ++axis)
+    for (const double sign : {1.0, -1.0}) {
+      const double centre[3] = {1, 2, 3};
+      for (int c = 0; c < 3; ++c) octahedron.push_back(centre[c] + (c == axis ? 2 * sign : 0.0));
+    }
+  std::vector<std::int32_t> eight = {0, 2, 4, 2, 1, 4, 1, 3, 4, 3, 0, 4, 2, 0, 5, 1, 2, 5, 3, 1, 5, 0, 3, 5};
+  const auto sphere = round_sphere(octahedron, eight);
+  EXPECT(sphere && (*sphere == std::array<double, 4>{2, 1, 2, 3}), "an outward octahedron: radius 2 about (1, 2, 3)");
+  std::swap(eight[1], eight[2]);
+  EXPECT(!round_sphere(octahedron, eight), "one face reversed: no round sphere");
+  EXPECT(!round_sphere(std::vector<double>(positions.begin(), positions.begin() + 12), outward), "a tetrahedron (its corners at unequal distances from their mean): none");
 
   // a square of two faces and a vertex 4 at vertex 0's position in a third face (4, 2, 3): moved to the mean of 2 and 3
   std::vector<double> square = {0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 0};

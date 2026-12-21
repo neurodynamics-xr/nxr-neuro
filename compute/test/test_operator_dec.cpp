@@ -7,6 +7,8 @@
 #include "nxr/exterior_calculus/factorization.h"
 
 #include <iostream>
+#include <stdexcept>
+#include <string>
 #include <memory>
 
 using namespace nxr;
@@ -41,6 +43,26 @@ int main() {
     const spectral::HodgeResult h = spectral::hodge(s, op, *exact, *coexact, omega);
     CHECK((h.dAlpha + h.deltaBeta + h.gamma - omega).norm() < 1e-8 * omega.norm(), "hodge parts sum to omega");
     CHECK(h.dAlpha.size() == op.d0.rows(), "the 1-form is indexed by the operator mesh's edges");
+
+    // the bending operator L hodge0^-1 L of a path of three vertices (d0 its two edges, hodge1 = I, hodge0 = diag(1, 2, 4)): exact, and refused at a vertex of
+    // dual area 0
+    {
+        Eigen::SparseMatrix<double> path(2, 3), identity(2, 2), mass(3, 3), empty1(0, 2);
+        path.insert(0, 0) = -1; path.insert(0, 1) = 1; path.insert(1, 1) = -1; path.insert(1, 2) = 1;
+        identity.setIdentity();
+        mass.insert(0, 0) = 1; mass.insert(1, 1) = 2; mass.insert(2, 2) = 4;
+        const geometry::DECOperators dec(path, empty1, mass, identity, Eigen::SparseMatrix<double>(0, 0), identity);
+        const Eigen::MatrixXd bending = Eigen::MatrixXd(geometry::bendingOperator(dec));
+        Eigen::MatrixXd expected(3, 3);
+        expected << 1.5, -2, 0.5, -2, 3.25, -1.25, 0.5, -1.25, 0.75;
+        CHECK(bending == expected, "the bending operator of a path: L hodge0^-1 L exactly");
+        Eigen::SparseMatrix<double> flat = mass;
+        flat.coeffRef(1, 1) = 0;
+        bool refused = false;
+        try { geometry::bendingOperator(geometry::DECOperators(path, empty1, flat, identity, Eigen::SparseMatrix<double>(0, 0), identity)); }
+        catch (const std::invalid_argument& e) { refused = std::string(e.what()).find("vertex 1 has 0") != std::string::npos; }
+        CHECK(refused, "the bending operator refuses a vertex of dual area 0");
+    }
 
     std::cout << (failures ? "FAIL" : "PASS") << " test_operator_dec (" << failures << " failures)\n";
     return failures ? 1 : 0;
