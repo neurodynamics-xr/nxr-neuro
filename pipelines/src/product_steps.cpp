@@ -1,5 +1,5 @@
 // nxr-pipelines — THE STEPS OF A FIELD ON A PRODUCT M x M AS REGISTERED NODES: a cross-spectrum held as its draws and what is read from it without forming it. Each is a node the SESSION runs
-// (session/src/pipeline.cpp realises it through the make of the same operation, session/src/makes_product.cpp); the runner of a recording has no use for them, so `run` says so.
+// (session/src/pipeline.cpp realises it through the library row's callable, session/src/product_operations.cpp); the runner of a recording has no use for them, so `run` says so.
 //
 //   geometry.product_cross_spectrum   draws [, right_draws] -> spectrum     L-M40   a field on M x M held as its draws (Hermitian without `right_draws`)
 //   geometry.product_swap             spectrum -> swapped                    L-E14   (swap C)(x, y) = C(y, x)
@@ -38,7 +38,7 @@ StepSpec step_of(const Node& n) {
   s.outputs = n.outputs;
   s.many = n.many;
   s.parameters = n.parameters;
-  s.matches = "nxr::geometry::product (compute: nxr/exterior_calculus/product_fields.h); the session's makes (session/src/makes_product.cpp)";
+  s.matches = "nxr::geometry::product (compute: nxr/exterior_calculus/product_fields.h); the session's implementation (session/src/product_operations.cpp)";
   s.description = n.description;
   s.traits = nxr::expression::node_traits(nxr::expression::TimeBehaviour::pointwise, nxr::expression::Precision::float64, nxr::expression::OutputPrecision::float64,
                                           "draws and values in double: precision follows the stored field");

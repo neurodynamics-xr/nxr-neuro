@@ -1,10 +1,10 @@
-// THE MAKES OF THE SPACE-TIME VIEWS (session/src/makes_views.h; L-DR01, L-M14, L-P04). Synthetic only.
+// THE SPACE-TIME VIEWS (session/src/view_fields.h; L-DR01, L-M14, L-P04). Synthetic only.
 //   restrict_to_path  a plane wave on a flat patch of 21 x 9 vertices: along the row it travels on, the restricted field is the wave sampled along the path, and its measured speed
 //                     equals the wave's (omega / k) for the real wave and for the phase of the complex one; along a path at an angle the speed is omega / (k . u); a wave travelling
 //                     backwards gives the speed's negative; a standing wave is refused no speed (it has one of 0 by symmetry: not tested), a field that does not vary is refused
 //   seed_row          draws whose vertices lead by a known lag: coherence 1 everywhere and the lag the known one, from the draws (the adapter) and from a field on M x M
 //   edge_vectors      the sharp of the wave's phase advance along every edge is the wave vector (kx, ky) at every vertex
-//   log_map           the local chart about the patch's middle vertex: the make returns geometry::logMap's (r, theta) as (r cos theta, r sin theta), and on a flat patch
+//   log_map           the local chart about the patch's middle vertex: the operation returns geometry::logMap's (r, theta) as (r cos theta, r sin theta), and on a flat patch
 //                     its radius is near the Euclidean distance (the vector heat method on this coarse, one-diagonal grid: within 25 percent two steps out)
 //   refusals          a part missing on a complex field, a path of one vertex, a field not on a surface x line, `draws` and `spectrum` both
 #include <algorithm>

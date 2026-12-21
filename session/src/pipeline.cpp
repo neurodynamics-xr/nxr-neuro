@@ -16,7 +16,7 @@
 #include "makes_lattice.h"
 #include "nxr/session/stored_composition.h"
 #include "nxr/session/session.h"
-#include "makes_product.h"
+#include "operation_callables.h"
 #include "makes_surface_fit.h"
 #include "nxr/geometry/surface_arrays.h"
 #include "nxr/pipelines/input.h"
@@ -35,7 +35,7 @@ namespace nxr::session {
 namespace cl = io::classes;
 namespace ex = pipelines::expression;
 using io::Json;
-using Objects = std::map<std::string, std::shared_ptr<cl::Instance>>;
+using PortObjects = std::map<std::string, std::shared_ptr<cl::Instance>>;
 
 namespace {
 
@@ -43,13 +43,13 @@ namespace {
 // the ids its outputs are made under (by output port)
 struct Realisation {
   std::string library_id;
-  std::function<Objects(const Objects& in, const Json& with, const std::map<std::string, std::string>& ids)> run;
+  std::function<PortObjects(const PortObjects& in, const Json& with, const std::map<std::string, std::string>& ids)> run;
   // a node whose outputs are its make's roles in order, named by the use's `out` list (positional): (inputs, parameters, [out name, id] in order) -> objects by out name
-  std::function<Objects(const Objects& in, const Json& with, const std::vector<std::pair<std::string, std::string>>& outs)> run_ordered;
+  std::function<PortObjects(const PortObjects& in, const Json& with, const std::vector<std::pair<std::string, std::string>>& outs)> run_ordered;
 };
 
 template <class T>
-std::shared_ptr<T> as(const Objects& in, const std::string& port, bool required = true) {
+std::shared_ptr<T> as(const PortObjects& in, const std::string& port, bool required = true) {
   const auto it = in.find(port);
   if (it == in.end() || !it->second) {
     if (required) throw std::invalid_argument("the port '" + port + "' is not given");
@@ -86,7 +86,7 @@ using makes::ints_of;
 
 // THE INTRINSIC DELAUNAY TRIANGULATION of a surface of one closed piece (L-M05), with its exterior calculus on the CPU: the one construction the
 // Hodge-Dirac solve is built on (hodgedirac::assemble, as pipelines::intrinsic_triangulation and solve_hodge_dirac call it), so its cells are the solve's
-Objects intrinsic(const Objects& in, const Json& with, const std::map<std::string, std::string>& ids) {
+PortObjects intrinsic(const PortObjects& in, const Json& with, const std::map<std::string, std::string>& ids) {
   const auto surface = as<cl::Manifold>(in, "surface");
   if (surface->kind() != std::optional<std::string>("surface")) throw std::invalid_argument("geometry.intrinsic: `surface` is a surface manifold");
   const double mollify = with.value("mollify", 1e-6), flip_eps = with.value("flip_eps", 1e-6);
@@ -109,7 +109,7 @@ Objects intrinsic(const Objects& in, const Json& with, const std::map<std::strin
   const std::string unit = cs.is_object() && cs.contains("unit") && cs["unit"].is_string() ? cs["unit"].get<std::string>() : std::string();
   const std::string name = surface->name() + "_intrinsic";
 
-  Objects out;
+  PortObjects out;
   const auto triangulation = cl::Manifold::surface(positions, cl::memory_source(cx.faces, {nF, 3}), name, nullptr, Json(),
                                                    cs.is_object() && cs.contains("name") ? cs : Json(), ids.at("triangulation"), cl::memory_source(cx.edges, {nE, 2}), Json(), true);
   out["triangulation"] = triangulation;
@@ -139,7 +139,7 @@ Objects intrinsic(const Objects& in, const Json& with, const std::map<std::strin
 Realisation lattice_node(const std::string& library_id, const std::string& make, const Json& fixed) {
   Realisation r;
   r.library_id = library_id;
-  r.run_ordered = [make, fixed](const Objects& in, const Json& with, const std::vector<std::pair<std::string, std::string>>& outs) {
+  r.run_ordered = [make, fixed](const PortObjects& in, const Json& with, const std::vector<std::pair<std::string, std::string>>& outs) {
     Json a = with.is_object() ? with : Json::object();
     for (const auto& [key, value] : fixed.items()) a[key] = value;
     std::map<std::string, std::shared_ptr<cl::Instance>> by_id;
@@ -154,7 +154,7 @@ Realisation lattice_node(const std::string& library_id, const std::string& make,
     for (std::size_t k = 0; k < roles.size(); ++k) made[roles[k]] = k < outs.size() ? outs[k].second : io::uuid7();
     a["made"] = made;
     const makes::Made objects = makes::lattice_make(make, [&](const std::string& id) { return by_id.at(id); }, a);
-    Objects out;
+    PortObjects out;
     for (std::size_t k = 0; k < roles.size() && k < objects.size(); ++k) out[k < outs.size() ? outs[k].first : roles[k]] = objects[k];
     return out;
   };
@@ -166,7 +166,7 @@ Realisation lattice_node(const std::string& library_id, const std::string& make,
 Realisation surface_fit_node(const std::string& library_id, const std::string& make) {
   Realisation r;
   r.library_id = library_id;
-  r.run_ordered = [make](const Objects& in, const Json& with, const std::vector<std::pair<std::string, std::string>>& outs) {
+  r.run_ordered = [make](const PortObjects& in, const Json& with, const std::vector<std::pair<std::string, std::string>>& outs) {
     Json a = with.is_object() ? with : Json::object();
     std::map<std::string, std::shared_ptr<cl::Instance>> by_id;
     std::map<int, std::string> whites, pials;
@@ -189,18 +189,18 @@ Realisation surface_fit_node(const std::string& library_id, const std::string& m
     for (std::size_t k = 0; k < roles.size(); ++k) made[roles[k]] = k < outs.size() ? outs[k].second : io::uuid7();
     a["made"] = made;
     const makes::Made objects = makes::surface_fit_make(make, [&](const std::string& id) { return by_id.at(id); }, a);
-    Objects out;
+    PortObjects out;
     for (std::size_t k = 0; k < roles.size() && k < objects.size(); ++k) out[k < outs.size() ? outs[k].first : roles[k]] = objects[k];
     return out;
   };
   return r;
 }
 
-// A NODE THAT IS A PRODUCT MAKE (makes_product.h): as a lattice node, through the product makes
+// A NODE THAT IS A PRODUCT MAKE (the library row's callable, operation_callables.h)
 Realisation product_node(const std::string& library_id, const std::string& make) {
   Realisation r;
   r.library_id = library_id;
-  r.run_ordered = [make](const Objects& in, const Json& with, const std::vector<std::pair<std::string, std::string>>& outs) {
+  r.run_ordered = [make](const PortObjects& in, const Json& with, const std::vector<std::pair<std::string, std::string>>& outs) {
     Json a = with.is_object() ? with : Json::object();
     std::map<std::string, std::shared_ptr<cl::Instance>> by_id;
     std::map<std::string, std::map<std::size_t, std::string>> listed;   // a list port's elements, wired `<port>.<index>`, by index
@@ -218,12 +218,14 @@ Realisation product_node(const std::string& library_id, const std::string& make)
       for (const auto& [index, id] : elements) ids.push_back(id);
       a[port] = std::move(ids);
     }
-    const std::vector<std::string> roles = makes::product_roles(make, a);
+    const auto run = library_callable(make);
+    if (!run) throw std::invalid_argument(make + ": the library binds no callable for it");
+    const std::vector<std::string> roles = run.callable->roles(a);
     Json made = Json::object();
     for (std::size_t k = 0; k < roles.size(); ++k) made[roles[k]] = k < outs.size() ? outs[k].second : io::uuid7();
     a["made"] = made;
-    const makes::Made objects = makes::product_make(make, [&](const std::string& id) { return by_id.at(id); }, a);
-    Objects out;
+    const auto objects = run.callable->call([&](const std::string& id) { return by_id.at(id); }, a);
+    PortObjects out;
     for (std::size_t k = 0; k < roles.size() && k < objects.size(); ++k) out[k < outs.size() ? outs[k].first : roles[k]] = objects[k];
     return out;
   };
@@ -234,7 +236,7 @@ Realisation product_node(const std::string& library_id, const std::string& make)
 Realisation register_affine_node() {
   Realisation r;
   r.library_id = "L-M28";
-  r.run_ordered = [](const Objects& in, const Json& with, const std::vector<std::pair<std::string, std::string>>& outs) {
+  r.run_ordered = [](const PortObjects& in, const Json& with, const std::vector<std::pair<std::string, std::string>>& outs) {
     Json a = with.is_object() ? with : Json::object();
     const auto moving = detached_field(as<cl::Field>(in, "moving"));
     a["moving"] = as<cl::Field>(in, "moving")->id();   // the ids the make derives are the stored image's
@@ -245,7 +247,7 @@ Realisation register_affine_node() {
     for (std::size_t k = 0; k < roles.size(); ++k) made[roles[k]] = k < outs.size() ? outs[k].second : io::uuid7();
     a["made"] = made;
     const makes::Made objects = makes::register_affine(moving, as<cl::Field>(in, "template"), as<cl::Field>(in, "brain"), a);
-    Objects out;
+    PortObjects out;
     for (std::size_t k = 0; k < roles.size() && k < objects.size(); ++k) out[k < outs.size() ? outs[k].first : roles[k]] = objects[k];
     return out;
   };
@@ -256,7 +258,7 @@ Realisation register_affine_node() {
 Realisation sample_at_points_node() {
   Realisation r;
   r.library_id = "L-M25";
-  r.run = [](const Objects& in, const Json& with, const std::map<std::string, std::string>& ids) {
+  r.run = [](const PortObjects& in, const Json& with, const std::map<std::string, std::string>& ids) {
     const auto field = as<cl::Field>(in, "field");
     const auto target = as<cl::Manifold>(in, "target");
     const auto from = std::get<std::shared_ptr<cl::Manifold>>(field->relation("manifold"));
@@ -275,7 +277,7 @@ Realisation sample_at_points_node() {
     check_fits(c);
     const auto made = execute(c);
     const auto out = std::dynamic_pointer_cast<cl::Field>(made.at(step.output));
-    Objects result;
+    PortObjects result;
     result["sampled"] = cl::Field::made(target, out->array("values"), step.name, out->property("value_type").get<std::string>(), "", ids.at("sampled"));
     return result;
   };
@@ -287,7 +289,7 @@ Realisation sample_at_points_node() {
 Realisation run_stored_composition_node() {
   Realisation r;
   r.library_id = "L-C05";
-  r.run_ordered = [](const Objects& in, const Json& with, const std::vector<std::pair<std::string, std::string>>& outs) {
+  r.run_ordered = [](const PortObjects& in, const Json& with, const std::vector<std::pair<std::string, std::string>>& outs) {
     const auto definition = as<cl::Field>(in, "composition");
     const auto moving = as<cl::Field>(in, "moving");
     const auto transition = as<cl::Operator>(in, "transition");
@@ -301,7 +303,7 @@ Realisation run_stored_composition_node() {
     const StoredRun run = run_stored_composition(package, definition->name(), {{input, moving}}, input, affine);
     if (run.composition.held.size() != outs.size())
       throw std::invalid_argument("operators.run_stored_composition: the composition holds " + std::to_string(run.composition.held.size()) + " outputs, the step names " + std::to_string(outs.size()));
-    Objects out;
+    PortObjects out;
     for (std::size_t k = 0; k < outs.size(); ++k) {
       const auto f = std::dynamic_pointer_cast<cl::Field>(run.outputs.at(run.composition.held[k]));
       out[outs[k].first] = cl::Field::made(std::get<std::shared_ptr<cl::Manifold>>(f->relation("manifold")), f->array("values"), outs[k].first, f->property("value_type").get<std::string>(), "", outs[k].second);
@@ -317,7 +319,7 @@ const std::map<std::string, Realisation>& realisations() {
       // the Hodge-Dirac eigensolve of a surface on its intrinsic triangulation: the session's make (L-M01)
       {"geometry.hodge_dirac_eigensolve",
        {"L-M01",
-        [](const Objects& in, const Json& with, const std::map<std::string, std::string>& ids) {
+        [](const PortObjects& in, const Json& with, const std::map<std::string, std::string>& ids) {
           const auto surface = as<cl::Manifold>(in, "surface");
           const auto intrinsic = as<cl::Manifold>(in, "intrinsic", false);
           Json a = with;
@@ -333,7 +335,7 @@ const std::map<std::string, Realisation>& realisations() {
           }
           a["made"] = made;
           const makes::Made objects = makes::eigensolve(surface, intrinsic, a);
-          Objects out;
+          PortObjects out;
           for (std::size_t k = 0; k < roles.size() && k < objects.size(); ++k) out[port_of_role.at(roles[k])] = objects[k];
           return out;
         }}},
@@ -623,7 +625,7 @@ std::shared_ptr<cl::Instance> remake_recipe(const std::shared_ptr<cl::Subject>& 
                                 std::string(!recorded.empty() ? " (its node " + recorded + " makes several outputs and the pipeline " + (pipeline_name.empty() ? code : pipeline_name) + " is not found by name)" : "") +
                                 " (its recipe: " + recipe + ")");
   // its inputs: written ones read, recipes made again (recursively); a stored volume named in the parameters read as itself
-  Objects in;
+  PortObjects in;
   for (const auto& [slot, ids] : der->inputs) {
     if (ids.empty()) continue;
     const auto c = input_class.find(ids.front());
@@ -638,7 +640,7 @@ std::shared_ptr<cl::Instance> remake_recipe(const std::shared_ptr<cl::Subject>& 
   }
   const Realisation& r = realisations().at(maker_use->step);
   const std::string did = der->id();
-  Objects outs;
+  PortObjects outs;
   if (r.run_ordered) {
     std::vector<std::pair<std::string, std::string>> named_outs;
     for (const auto& port : maker_use->outs) named_outs.emplace_back(port, io::made_id(did, port));
@@ -725,7 +727,7 @@ PipelineRun run_pipeline(const std::shared_ptr<cl::Subject>& subject, const std:
   };
 
   // the inputs, found through the subject's objects
-  Objects things;
+  PortObjects things;
   for (const auto& item : d.inputs.items()) {
     const std::string name = item.key();
     const Json& spec = item.value();
@@ -791,7 +793,7 @@ PipelineRun run_pipeline(const std::shared_ptr<cl::Subject>& subject, const std:
     store.close();
     return held;
   };
-  struct Derived { io::Derivation der; Json run_with; std::string did; Objects in; };
+  struct Derived { io::Derivation der; Json run_with; std::string did; PortObjects in; };
   std::map<std::size_t, std::string> planned_did;          // a step not yet run -> the derivation id its inputs' ids give (for the look up only)
   std::function<std::optional<std::string>(const std::string&)> id_of_thing;
   // a step's derivation from its inputs: the objects where this run holds them, else (a step not yet run) the id its own derivation gives them
@@ -852,7 +854,7 @@ PipelineRun run_pipeline(const std::shared_ptr<cl::Subject>& subject, const std:
     visited[step_index] = true;
     const ex::StepUse& u = uses[step_index];
     const Realisation& r = realisations().at(u.step);
-    Objects outs;
+    PortObjects outs;
     // LOOKED UP by the ids its derivation gives: the session's objects in play, then the subject's store (a recipe is never a hit)
     bool all_found = !u.outs.empty();
     {

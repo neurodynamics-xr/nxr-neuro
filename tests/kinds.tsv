@@ -441,7 +441,8 @@ test_pipeline_sheet	unit
 test_model_package	unit
 test_add_recording_layout	unit
 test_open_release	unit
-test_make_views	unit
+test_view_fields	unit
+test_restrict_to_mesh	unit
 test_stored_forward_forms	unit
 test_lattice_conduction	unit
 test_make_lattice_conduction	unit	slow
@@ -451,7 +452,7 @@ test_product_complex	unit
 test_product_fields	unit
 test_volume_complex	unit
 test_lattice_tetrahedra	unit
-test_make_product	unit
+test_product_operations	unit
 test_make_volume	unit
 test_pipeline_surface_fit	unit
 test_nonuniform_fourier	golden

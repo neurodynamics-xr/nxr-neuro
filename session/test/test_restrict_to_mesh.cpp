@@ -1,7 +1,7 @@
-// A SURFACE PLACED FROM A POSITIONS FIELD (session/src/makes_views.h, `restrict_to_mesh`; L-M14, a restriction to a block of rows). Synthetic only.
+// A SURFACE PLACED FROM A POSITIONS FIELD (session/src/view_fields.h, `restrict_to_mesh`; L-M14, a restriction to a block of rows). Synthetic only.
 // A package holds four meshes of four vertices each and one manifold of their sixteen vertices, whose blocks the package states OUT OF the meshes' name order
 // (mesh_d, mesh_b, mesh_a, mesh_c), and a positions field [16 x 3] in mm on that manifold, each block's rows its mesh's positions moved by a known offset. For every
-// mesh the make gives a surface whose positions are exactly the field's rows of its block, whose faces are the mesh's own, whose frame is the manifold's and whose unit
+// mesh the operation gives a surface whose positions are exactly the field's rows of its block, whose faces are the mesh's own, whose frame is the manifold's and whose unit
 // is the field's. Refused: a mesh the package states no block for, a field with no unit, a field that is not [vertices x 3], an object that is not a surface.
 #include <unistd.h>
 
@@ -107,7 +107,7 @@ fs::path make_package(const fs::path& at) {
 
 int main() {
   const char* tmp = std::getenv("TMPDIR");
-  const fs::path root = fs::path(tmp ? tmp : fs::temp_directory_path().string()) / ("nxr_test_make_restrict_to_mesh_" + std::to_string(::getpid()));
+  const fs::path root = fs::path(tmp ? tmp : fs::temp_directory_path().string()) / ("nxr_test_restrict_to_mesh_" + std::to_string(::getpid()));
   fs::remove_all(root);
   fs::create_directories(root);
   struct Cleanup { fs::path p; ~Cleanup() { fs::remove_all(p); } } cleanup{root};
@@ -140,7 +140,7 @@ int main() {
     const Json frame = mesh->property("coordinate_system");
     CHECK(cs.is_object() && cs.value("unit", "") == "mm" && frame.is_object() && cs.value("name", "") == frame.value("name", "?"));
     if (k == 0) std::printf("  placed %s from block %lld: frame %s\n", kMeshes[k], static_cast<long long>(block), cs.dump().c_str());
-    // the same make again: the same id (the derivation of the same inputs)
+    // the same operation again: the same id (the derivation of the same inputs)
     const Operation again = session.run("restrict_to_mesh", {{"positions", placed->id()}, {"mesh", mesh->id()}});
     CHECK(again.applied() && again.arguments["made"]["surface"] == op.arguments["made"]["surface"]);
   }

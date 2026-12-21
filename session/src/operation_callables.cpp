@@ -4,14 +4,20 @@
 #include <map>
 #include <mutex>
 
+#include "product_operations.h"
 #include "runtime_fields.h"
+#include "view_fields.h"
 
 namespace nxr::session {
 
 namespace {
 
 // every family of implementations the session runs by the library binds its callables here, once
-void bind_every_family() { runtime_fields::bind_implementations(); }
+void bind_every_family() {
+  runtime_fields::bind_implementations();
+  view_fields::bind_implementations();
+  product_operations::bind_implementations();
+}
 
 // the bound callables by function name, read from the library's entries after binding
 const std::map<std::string, LibraryCallable>& by_name() {

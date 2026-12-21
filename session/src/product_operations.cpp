@@ -1,5 +1,7 @@
-// nxr::session — the makes of a field on a product M x M (makes_product.h).
-#include "makes_product.h"
+// nxr::session — the operations on a field on a product M x M (product_operations.h).
+#include "product_operations.h"
+#include "array_values.h"
+#include "operation_callables.h"
 #include "runtime_fields.h"
 
 #include <algorithm>
@@ -19,7 +21,7 @@
 #include "nxr/spectral_geometry/flow_readout.h"
 #include "nxr/spectral_geometry/intrinsic_forms.h"
 
-namespace nxr::session::makes {
+namespace nxr::session::product_operations {
 
 // the stored modes, the kept bindings and a recording spectrum's chunking, shared with the runtime fields (runtime_fields.h)
 using runtime_fields::kept_binding;
@@ -29,7 +31,8 @@ using runtime_fields::SurfaceModes;
 
 namespace cl = io::classes;
 namespace pr = geometry::product;
-using Object = std::function<std::shared_ptr<cl::Instance>(const std::string&)>;
+using Object = ObjectFinder;
+using Made = Objects;
 using Eigen::MatrixXcd;
 
 namespace {
@@ -134,9 +137,9 @@ std::shared_ptr<cl::Field> on_product(const std::shared_ptr<cl::Field>& spectrum
 Json derived(const std::string& name, const Json& a, const std::vector<const char*>& input_keys, const Json& parameters = Json::object()) {
   io::Inputs inputs;
   for (const char* k : input_keys) inputs[k] = {text_of(a, k, name)};
-  const std::string derivation = io::derivation_id(product_library_row(name), inputs, parameters, name + " 1");
+  const std::string derivation = io::derivation_id(library_row(name), inputs, parameters, name + " 1");
   Json made = Json::object();
-  for (const auto& role : product_roles(name, a)) made[role] = io::made_id(derivation, role);
+  for (const auto& role : roles_of(name, a)) made[role] = io::made_id(derivation, role);
   return made;
 }
 
@@ -298,13 +301,7 @@ std::vector<std::pair<std::string, std::shared_ptr<const io::classes::ArraySourc
   return out;
 }
 
-bool is_product_make(const std::string& name) {
-  return name == kCross || name == kSwap || name == kDiagonal || name == kCurrent || name == kNear || name == kGain || name == kLaplacian || name == kComplex || name == kBand || name == kModePower || name == kSplit || name == kStanding;
-}
-
-std::vector<std::string> product_make_names() { return {kCross, kSwap, kDiagonal, kCurrent, kNear, kGain, kLaplacian, kComplex, kBand, kModePower, kSplit, kStanding}; }
-
-std::string product_library_row(const std::string& name) {
+std::string library_row(const std::string& name) {
   if (name == kCross) return "L-M40";
   if (name == kSwap) return "L-E14";
   if (name == kDiagonal) return "L-M41";
@@ -317,10 +314,10 @@ std::string product_library_row(const std::string& name) {
   if (name == kSplit) return "L-E10";   // the Hodge split of an edge current: the coefficients on the stored edge rows (L-B05), the remainder by the two Poisson solves (L-E09)
   if (name == kStanding) return "L-M04";   // the leading eigenvectors of the standing part Re C of a cross-spectrum (its eigensolve), with the standing and travelling parts' energies
   if (name == kBand) return "L-ME04";   // a cross-spectrum summed over a cell (a band is a cell in frequency): coarser reads are sums of the stored draws
-  throw std::invalid_argument(name + " is no product make");
+  throw std::invalid_argument(name + " is no product operation");
 }
 
-std::vector<std::string> product_roles(const std::string& name, const Json& a) {
+std::vector<std::string> roles_of(const std::string& name, const Json& a) {
   if (name == kCross) return {"spectrum"};
   if (name == kSwap) return {"swapped"};
   if (name == kDiagonal) return {"power"};
@@ -418,7 +415,7 @@ Json split_parameters(const Json& a) {
 }
 }  // namespace
 
-Json product_ids(const std::string& name, const Json& a) {
+Json ids_of(const std::string& name, const Json& a) {
   Json from_inputs;
   if (name == kCross) from_inputs = has(a, "right_draws") ? derived(name, a, {"draws", "right_draws"}) : derived(name, a, {"draws"});
   else if (name == kSwap || name == kDiagonal) from_inputs = derived(name, a, {"spectrum"});
@@ -443,11 +440,11 @@ Json product_ids(const std::string& name, const Json& a) {
   else if (name == kComplex) {
     io::Inputs inputs;
     inputs["factors"] = factor_ids_of(a);
-    const std::string derivation = io::derivation_id(product_library_row(name), inputs, Json::object(), name + " 1");
+    const std::string derivation = io::derivation_id(library_row(name), inputs, Json::object(), name + " 1");
     from_inputs = Json::object();
-    for (const auto& role : product_roles(name, a)) from_inputs[role] = io::made_id(derivation, role);
+    for (const auto& role : roles_of(name, a)) from_inputs[role] = io::made_id(derivation, role);
   }
-  else throw std::invalid_argument(name + " is no product make");
+  else throw std::invalid_argument(name + " is no product operation");
   if (a.contains("made") && a["made"].is_object()) {   // a pipeline names the ids itself
     bool every = true;
     for (const auto& [role, id] : from_inputs.items()) every = every && a["made"].contains(role) && a["made"][role].is_string();
@@ -459,8 +456,8 @@ Json product_ids(const std::string& name, const Json& a) {
 // ── cross_spectrum ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 // `draws`: a complex field on M, [cells x draws]; the cross-spectrum C(x, y) = sum over the draws of z(x) conj(z(y)), HERMITIAN by construction, as a field on M x M held factored (L-M40).
 // `right_draws` (optional): a second field of draws of the same shape, C(x, y) = sum l(x) conj(r(y)) (not Hermitian)
-Made cross_make(const Object& object, const Json& a) {
-  const Json ids = product_ids(kCross, a);
+Made cross_fields(const Object& object, const Json& a) {
+  const Json ids = ids_of(kCross, a);
   const auto draws = field_of(object(text_of(a, "draws", kCross)), kCross, "draws");
   const auto on = manifold_under(draws);
   if (!on) refuse(kCross, "`draws` (" + draws->name() + ") lies on no manifold");
@@ -484,8 +481,8 @@ Made cross_make(const Object& object, const Json& a) {
   return made;
 }
 
-Made swap_make(const Object& object, const Json& a) {
-  const Json ids = product_ids(kSwap, a);
+Made swap_fields(const Object& object, const Json& a) {
+  const Json ids = ids_of(kSwap, a);
   const auto spectrum = field_of(object(text_of(a, "spectrum", kSwap)), kSwap, "spectrum");
   std::shared_ptr<cl::Manifold> factor;
   on_product(spectrum, kSwap, &factor);
@@ -496,8 +493,8 @@ Made swap_make(const Object& object, const Json& a) {
 }
 
 // the pullback to the diagonal, C(x, x): the power of a cross-spectrum, a field on M (real when the draws are Hermitian)
-Made diagonal_make(const Object& object, const Json& a) {
-  const Json ids = product_ids(kDiagonal, a);
+Made diagonal_fields(const Object& object, const Json& a) {
+  const Json ids = ids_of(kDiagonal, a);
   const auto spectrum = field_of(object(text_of(a, "spectrum", kDiagonal)), kDiagonal, "spectrum");
   std::shared_ptr<cl::Manifold> factor;
   on_product(spectrum, kDiagonal, &factor);
@@ -526,8 +523,8 @@ Made diagonal_make(const Object& object, const Json& a) {
 // CARRIED TO ANOTHER SURFACE: with `interpolation` (a dense operator T [V x n] from the factor to a surface) and `triangulation` (a surface of those V vertices that names its edges,
 // e.g. the one a solve is on), the current is read on the triangulation's edges: j_e = Im (T C T^T)(tip, tail) (L-M18 then L-D12; T is real). COMPOSE FIRST: T is applied to the draws
 // (or the dense C read through T once, [V x n]) and only the E edge pairs are read, as batched row reductions (geometry::product::readPairs); T C T^T [V x V] is never formed.
-Made current_make(const Object& object, const Json& a) {
-  const Json ids = product_ids(kCurrent, a);
+Made current_fields(const Object& object, const Json& a) {
+  const Json ids = ids_of(kCurrent, a);
   const auto spectrum = field_of(object(text_of(a, "spectrum", kCurrent)), kCurrent, "spectrum");
   std::shared_ptr<cl::Manifold> factor;
   on_product(spectrum, kCurrent, &factor);
@@ -582,8 +579,8 @@ Made current_make(const Object& object, const Json& a) {
 // ── near_diagonal (L-M42) ──────────────────────────────────────────────────────────────────────────────────────────────────────
 // the pairs (x, y) within `rings` edges of each other (both orders, the diagonal included; the factor's named edges): `pairs` a points manifold of them (positions (x, y, 0): the two
 // cells' indices) and `values` the cross-spectrum's complex values there, read from the draws for those pairs alone
-Made near_make(const Object& object, const Json& a) {
-  const Json ids = product_ids(kNear, a);
+Made near_fields(const Object& object, const Json& a) {
+  const Json ids = ids_of(kNear, a);
   const auto spectrum = field_of(object(text_of(a, "spectrum", kNear)), kNear, "spectrum");
   std::shared_ptr<cl::Manifold> factor;
   on_product(spectrum, kNear, &factor);
@@ -613,8 +610,8 @@ Made near_make(const Object& object, const Json& a) {
 }
 
 // ── product_gain (L-E15): a separable gain h_left(x) h_right(y) on the cells (the coefficients of the factors: the cells are modes when the spectrum is on a line of modes), the draws scaled
-Made gain_make(const Object& object, const Json& a) {
-  const Json ids = product_ids(kGain, a);
+Made gain_fields(const Object& object, const Json& a) {
+  const Json ids = ids_of(kGain, a);
   const auto spectrum = field_of(object(text_of(a, "spectrum", kGain)), kGain, "spectrum");
   std::shared_ptr<cl::Manifold> factor;
   on_product(spectrum, kGain, &factor);
@@ -629,8 +626,8 @@ Made gain_make(const Object& object, const Json& a) {
 }
 
 // ── product_laplacian (L-E13): on a spectrum on a line of eigenmodes, the gain lambda_a + lambda_b: (Lambda l) r^H + l (Lambda r)^H, twice the draws, never the dense field
-Made laplacian_make(const Object& object, const Json& a) {
-  const Json ids = product_ids(kLaplacian, a);
+Made laplacian_fields(const Object& object, const Json& a) {
+  const Json ids = ids_of(kLaplacian, a);
   const auto spectrum = field_of(object(text_of(a, "spectrum", kLaplacian)), kLaplacian, "spectrum");
   std::shared_ptr<cl::Manifold> factor;
   on_product(spectrum, kLaplacian, &factor);
@@ -669,8 +666,8 @@ pr::CellComplex complex_of(const std::shared_ptr<cl::Manifold>& m) {
   refuse(kComplex, "'" + m->name() + "' is a points, line or surface manifold: the factors of a product complex");
 }
 
-Made complex_make(const Object& object, const Json& a) {
-  const Json ids = product_ids(kComplex, a);
+Made complex_fields(const Object& object, const Json& a) {
+  const Json ids = ids_of(kComplex, a);
   std::vector<pr::CellComplex> factors;
   for (const auto& id : factor_ids_of(a)) {
     const auto m = std::dynamic_pointer_cast<cl::Manifold>(object(id));
@@ -725,8 +722,8 @@ std::int64_t cross_spectrum_band_bytes_read() { return band_bytes_read.load(); }
 // sums the cells whose time lies in the span e, so an event is resolved at the band's own time cells, whatever the chunks of the transform were. Each event's cells are one run of the
 // sorted grid, found from its span by arithmetic (no events x cells comparison or gain matrix); the member's column is read by region and the event's cells are gathered once
 // into the draws of a factored field on M x M x members (the sums are formed where it is read, one product a member). A cell in no event is not kept; an event holding no cell is refused.
-Made band_cells_make(const Object& object, const Json& a) {
-  const Json ids = product_ids(kBand, a);
+Made band_cells_fields(const Object& object, const Json& a) {
+  const Json ids = ids_of(kBand, a);
   const std::int64_t m = a["member"].get<std::int64_t>();
   const auto coefficients = field_of(object(text_of(a, "coefficients", kBand)), kBand, "coefficients");
   const auto on = manifold_under(coefficients);
@@ -793,9 +790,9 @@ Made band_cells_make(const Object& object, const Json& a) {
   return made;
 }
 
-Made band_make(const Object& object, const Json& a) {
-  if (a.contains("coefficients")) return band_cells_make(object, a);
-  const Json ids = product_ids(kBand, a), parameters = band_parameters(a);
+Made band_fields(const Object& object, const Json& a) {
+  if (a.contains("coefficients")) return band_cells_fields(object, a);
+  const Json ids = ids_of(kBand, a), parameters = band_parameters(a);
   const auto spectrum = field_of(object(text_of(a, "spectrum", kBand)), kBand, "spectrum");
   const auto on = manifold_under(spectrum);
   if (!on || !on->made_by()) refuse(kBand, "`spectrum` (" + spectrum->name() + ") is not a field on a product");
@@ -954,8 +951,8 @@ Made band_make(const Object& object, const Json& a) {
 // COMPOSE FIRST: A = R T is formed once at its smallest size [K' x n] (O(K' V n)); C is read through it on the diagonal only (geometry::product::readPairs: A on the draws, O(K' n D), or the
 // dense C once when the draws outnumber half the cells; a spectrum read back dense: spectral::modePower); C never reaches the vertices, and no [V x V] array is formed. Made: `modes`, a line of the K' kept modes (its coordinate mu: the
 // constant at 0 first, then the exact modes' mu = sqrt(lambda)), `eigenvalues` (lambda on it, the solve's unit) and `power` (p on it, the spectrum's unit).
-Made mode_power_make(const Object& object, const Json& a) {
-  const Json ids = product_ids(kModePower, a);
+Made mode_power_fields(const Object& object, const Json& a) {
+  const Json ids = ids_of(kModePower, a);
   const auto spectrum = field_of(object(text_of(a, "spectrum", kModePower)), kModePower, "spectrum");
   std::shared_ptr<cl::Manifold> factor;
   on_product(spectrum, kModePower, &factor);
@@ -1080,8 +1077,8 @@ std::shared_ptr<const BoundSplit> bound_split(const Object& object, const Json& 
 // `stream` psi at the vertices; `gradient_part` = d0 alpha and `rotational_part` = j - d0 alpha on the edges (no harmonic part: the solve refuses a surface that has one);
 // `vertex_current` the current at the vertices (the sharp, L-R02) and its `magnitude` |P|; `coefficients` on the solve's line; `parts` (a line of four points) and `energies` on it,
 // the star1 energies of the current, its gradient part, its rotational part and its part beyond the kept modes (the first is the sum of the next two).
-Made split_make(const Object& object, const Json& a) {
-  const Json ids = product_ids(kSplit, a), p = split_parameters(a);
+Made split_fields(const Object& object, const Json& a) {
+  const Json ids = ids_of(kSplit, a), p = split_parameters(a);
   const auto current = field_of(object(text_of(a, "current", kSplit)), kSplit, "current");
   const auto on = manifold_under(current);
   if (!on || on->kind() != std::optional<std::string>("surface")) refuse(kSplit, "`current` (" + current->name() + ") lies on the edges of a surface");
@@ -1135,8 +1132,8 @@ Made split_make(const Object& object, const Json& a) {
 // M x M x members (cross_spectrum_band's `events`: C_e the sum of the event's chunks); the patterns and `parts` are then of C = sum_e C_e, and per member: `events` (a line of the
 // members) with `event_energies` and `event_balance` on parts x events; `sums` (a line: summed, net) with `travelling_energies` sum_e ||Im C_e||_F^2 and ||Im C||_F^2. With one member
 // (the whole run) summed = net.
-Made standing_make(const Object& object, const Json& a) {
-  const Json ids = product_ids(kStanding, a);
+Made standing_fields(const Object& object, const Json& a) {
+  const Json ids = ids_of(kStanding, a);
   const std::int64_t count = standing_count(a);
   const auto spectrum = field_of(object(text_of(a, "spectrum", kStanding)), kStanding, "spectrum");
   std::shared_ptr<cl::Manifold> factor;
@@ -1235,20 +1232,38 @@ Made standing_make(const Object& object, const Json& a) {
   return made;
 }
 
-Made product_make(const std::string& name, const Object& object, const Json& a) {
-  if (name == kCross) return cross_make(object, a);
-  if (name == kSwap) return swap_make(object, a);
-  if (name == kDiagonal) return diagonal_make(object, a);
-  if (name == kCurrent) return current_make(object, a);
-  if (name == kNear) return near_make(object, a);
-  if (name == kGain) return gain_make(object, a);
-  if (name == kLaplacian) return laplacian_make(object, a);
-  if (name == kComplex) return complex_make(object, a);
-  if (name == kBand) return band_make(object, a);
-  if (name == kModePower) return mode_power_make(object, a);
-  if (name == kSplit) return split_make(object, a);
-  if (name == kStanding) return standing_make(object, a);
-  throw std::invalid_argument(name + " is no product make");
+Made product_call(const std::string& name, const Object& object, const Json& a) {
+  if (name == kCross) return cross_fields(object, a);
+  if (name == kSwap) return swap_fields(object, a);
+  if (name == kDiagonal) return diagonal_fields(object, a);
+  if (name == kCurrent) return current_fields(object, a);
+  if (name == kNear) return near_fields(object, a);
+  if (name == kGain) return gain_fields(object, a);
+  if (name == kLaplacian) return laplacian_fields(object, a);
+  if (name == kComplex) return complex_fields(object, a);
+  if (name == kBand) return band_fields(object, a);
+  if (name == kModePower) return mode_power_fields(object, a);
+  if (name == kSplit) return split_fields(object, a);
+  if (name == kStanding) return standing_fields(object, a);
+  throw std::invalid_argument(name + " is no product operation");
 }
 
-}  // namespace nxr::session::makes
+bool is_unlisted_operation(const std::string& name) { return name == kBand; }
+std::vector<std::string> unlisted_operation_names() { return {kBand}; }
+Made unlisted_call(const std::string& name, const Object& object, const Json& a) {
+  if (!is_unlisted_operation(name)) throw std::invalid_argument(name + " is not run by this route");
+  return product_call(name, object, a);
+}
+
+void bind_implementations() {
+  for (const char* function : {kCross, kSwap, kDiagonal, kCurrent, kNear, kGain, kLaplacian, kComplex, kModePower, kSplit, kStanding}) {   // kBand: no library row declares it yet
+    const std::string name = function;
+    ObjectCallable callable;
+    callable.roles = [name](const Json& a) { return roles_of(name, a); };
+    callable.ids = [name](const Json& a) { return ids_of(name, a); };
+    callable.call = [name](const Object& object, const Json& a) { return product_call(name, object, a); };
+    bind_object_callable(library_row(name), name, std::move(callable));
+  }
+}
+
+}  // namespace nxr::session::product_operations
