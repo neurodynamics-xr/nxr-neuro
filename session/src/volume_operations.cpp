@@ -1,5 +1,6 @@
 // nxr::session — the operations on a volume cell complex (volume_operations.h).
 #include "volume_operations.h"
+#include "array_values.h"
 #include "operation_callables.h"
 
 #include <algorithm>
@@ -14,12 +15,15 @@
 #include "nxr/exterior_calculus/volume_complex.h"
 #include "nxr/exterior_calculus/volume_conduction.h"
 #include "nxr/exterior_calculus/volume_field_lines.h"
+#include "nxr/exterior_calculus/volume_magnetic.h"
+#include "nxr/grids/levels.h"
 #include "nxr/io/classes/made_objects.h"
 #include "nxr/io/identity.h"
 
 namespace nxr::session::volume_operations {
 
 using Made = Objects;
+using nxr::session::doubles_of;
 
 namespace cl = io::classes;
 namespace vc = geometry::volume;
@@ -42,24 +46,6 @@ std::string metric_of(const Json& a) {
   const std::string m = a["metric"].get<std::string>();
   if (m != "circumcentric" && m != "barycentric" && m != "whitney") refuse(kCalculus, "`metric` is circumcentric, barycentric or whitney, not " + m);
   return m;
-}
-
-// an array's values as doubles (float32, float64, int32, int64)
-std::vector<double> doubles(const cl::ArraySource& a) {
-  const auto bytes = a.read();
-  const std::string dt = a.dtype();
-  const auto n = static_cast<std::size_t>(a.size());
-  std::vector<double> out(n);
-  auto from = [&](auto zero) {
-    using S = decltype(zero);
-    for (std::size_t k = 0; k < n; ++k) { S v; std::memcpy(&v, bytes.data() + k * sizeof(S), sizeof(S)); out[k] = static_cast<double>(v); }
-  };
-  if (dt == "float64") from(double{});
-  else if (dt == "float32") from(float{});
-  else if (dt == "int32") from(std::int32_t{});
-  else if (dt == "int64") from(std::int64_t{});
-  else throw std::invalid_argument("an array of " + dt + " where numbers are read");
-  return out;
 }
 
 // ── the volume conductor on a tetrahedral mesh (compute's nxr/exterior_calculus/volume_conduction.h)
@@ -118,8 +104,8 @@ Tetrahedra tetrahedra_of(const std::shared_ptr<cl::Instance>& object, const std:
     refuse(operation, std::string("`") + role + "` is a tetrahedral mesh (a volume of topology simplicial)");
   const auto positions = t.manifold->array("positions"), tetrahedra = t.manifold->array("volumes");
   if (!positions || !tetrahedra) refuse(operation, "`" + std::string(role) + "` (" + t.manifold->name() + ") holds no positions or tetrahedra");
-  t.positions = doubles(*positions);
-  const std::vector<double> T = doubles(*tetrahedra);
+  t.positions = doubles_of(*positions);
+  const std::vector<double> T = doubles_of(*tetrahedra);
   t.tetrahedra.assign(T.begin(), T.end());
   return t;
 }
@@ -196,13 +182,12 @@ Made expand_run(const Object& object, const Json& a, const Json& ids) {
   const auto labelling = field_of(object, a, "labelling", kExpand);
   const auto on = manifold_under(labelling);
   if (!on) refuse(kExpand, "`labelling` lies on no manifold");
-  const std::vector<double> codes = doubles(*labelling->array("values"));
-  const auto values = p["values"].get<std::vector<double>>();
-  std::vector<double> out(codes.size());
-  for (std::size_t k = 0; k < codes.size(); ++k) {
-    const auto c = static_cast<std::int64_t>(codes[k]);
-    if (c >= static_cast<std::int64_t>(values.size())) refuse(kExpand, "`values` has " + std::to_string(values.size()) + " values; the labelling has the code " + std::to_string(c));
-    out[k] = c < 0 ? std::numeric_limits<double>::quiet_NaN() : values[static_cast<std::size_t>(c)];
+  const std::vector<double> codes = doubles_of(*labelling->array("values"));
+  std::vector<double> out;
+  try {
+    out = grid::expandByCode(codes, p["values"].get<std::vector<double>>());
+  } catch (const std::invalid_argument& e) {
+    refuse(kExpand, e.what());
   }
   const auto n = static_cast<std::int64_t>(out.size());
   return {cl::Field::made(on, cl::memory_source(std::move(out), {n}), labelling->name() + " expanded", "scalar", p["unit"].get<std::string>(), ids["values"].get<std::string>(),
@@ -214,7 +199,7 @@ std::vector<double> conductivity_of(const Object& object, const Json& a, const s
   const auto field = field_of(object, a, "conductivity", operation);
   const auto on = manifold_under(field);
   if (!on || on->id() != mesh.manifold->id()) refuse(operation, "`conductivity` (" + field->name() + ") lies on another manifold than the mesh");
-  std::vector<double> sigma = doubles(*field->array("values"));
+  std::vector<double> sigma = doubles_of(*field->array("values"));
   if (sigma.size() != mesh.tetrahedra.size() / 4) refuse(operation, "`conductivity` has one value a tetrahedron (" + std::to_string(mesh.tetrahedra.size() / 4) + ")");
   for (auto& x : sigma) if (std::isnan(x)) x = 0;
   return sigma;
@@ -226,54 +211,35 @@ Made conduction_run(const Object& object, const Json& a, const Json& ids) {
   const std::vector<double> sigma = conductivity_of(object, a, kConduction, mesh);
   const auto n0 = static_cast<std::int64_t>(mesh.positions.size() / 3), n3 = static_cast<std::int64_t>(mesh.tetrahedra.size() / 4);
   const auto position = p["dipole_position"].get<std::vector<double>>(), moment = p["dipole_moment"].get<std::vector<double>>();
-  const vcd::Source source = vcd::sourceOf(p["source"].get<std::string>());
-  const vcd::Triple r0{position[0], position[1], position[2]}, Q{moment[0], moment[1], moment[2]};
-  std::vector<double> rhs, current, gradient_integrals;
-  vcd::ConductionSolution solved;
-  double unbounded_conductivity = 0;
+  vcd::ConductionOptions options;
+  options.source = vcd::sourceOf(p["source"].get<std::string>());
+  options.tolerance = p["tolerance"].get<double>();
+  options.maxIterations = p["max_iterations"].get<int>();
+  if (p.contains("reference_length")) {
+    options.venant.referenceLength = p["reference_length"].get<double>();
+    options.venant.weightingExponent = p["weighting_exponent"].get<int>();
+    options.venant.relaxation = p["relaxation"].get<double>();
+    options.venant.restrict = p["restrict"].get<bool>();
+    if (p.contains("moments")) { options.venant.moments = p["moments"].get<int>(); options.venant.mixedMoments = p["mixed_moments"].get<bool>(); }
+  }
+  if (p.contains("boundary_quadrature")) options.boundaryQuadrature = p["boundary_quadrature"].get<int>();
+  vcd::Conduction solved;
   try {
-    const Eigen::SparseMatrix<double> K = vcd::stiffness(mesh.positions, mesh.tetrahedra, sigma);
-    const vcd::Locator locator(mesh.positions, mesh.tetrahedra);
-    if (source == vcd::Source::partial_integration) {
-      rhs = vcd::dipoleSource(locator, mesh.tetrahedra, n0, r0, Q);
-    } else if (source == vcd::Source::subtraction) {
-      const vcd::VertexStar star = vcd::vertexStar(mesh.tetrahedra, n0);
-      vcd::SubtractionSource made = vcd::subtractionSource(locator, mesh.positions, mesh.tetrahedra, sigma, star, r0, Q, p["boundary_quadrature"].get<int>());
-      rhs = std::move(made.rhs);
-      gradient_integrals = std::move(made.gradientIntegrals);
-      unbounded_conductivity = made.conductivity;
-    } else {
-      vcd::VenantOptions o;
-      o.referenceLength = p["reference_length"].get<double>();
-      o.weightingExponent = p["weighting_exponent"].get<int>();
-      o.relaxation = p["relaxation"].get<double>();
-      o.restrict = p["restrict"].get<bool>();
-      if (p.contains("moments")) { o.moments = p["moments"].get<int>(); o.mixedMoments = p["mixed_moments"].get<bool>(); }
-      const vcd::VertexStar star = vcd::vertexStar(mesh.tetrahedra, n0);
-      rhs = vcd::venantSource(locator, mesh.positions, mesh.tetrahedra, sigma, star, r0, Q, source == vcd::Source::multipolar_venant, o);
-    }
-    solved = vcd::solveStiffness(K, rhs, p["tolerance"].get<double>(), p["max_iterations"].get<int>());
+    solved = vcd::conduct(mesh.positions, mesh.tetrahedra, sigma, {position[0], position[1], position[2]}, {moment[0], moment[1], moment[2]}, options);
   } catch (const std::invalid_argument& e) {
     refuse(kConduction, e.what());
   }
-  current = vcd::cellCurrents(mesh.positions, mesh.tetrahedra, sigma, solved.potential, gradient_integrals);
-  std::vector<double> correction;   // the subtraction's correction current -sigma grad w, before u_inf is added
-  if (source == vcd::Source::subtraction) correction = vcd::cellCurrents(mesh.positions, mesh.tetrahedra, sigma, solved.potential);
-  if (source == vcd::Source::subtraction) {   // phi = u_inf + w on the conductor's vertices
-    const std::vector<double> unbounded = vcd::unboundedPotential(mesh.positions, r0, Q, unbounded_conductivity);
-    for (std::size_t v = 0; v < unbounded.size(); ++v)
-      if (!std::isnan(solved.potential[v])) solved.potential[v] += unbounded[v];
-  }
+  const vcd::Source source = options.source;
   char solve[240];
   std::snprintf(solve, sizeof solve, "potential (source %s; conjugate gradients: %d iterations, relative residual %.2e, %lld conductor vertices)", vcd::sourceName(source),
                 solved.iterations, solved.relativeResidual, static_cast<long long>(solved.conductorVertices));
   const auto& on = mesh.manifold;
   Made made;
-  made.push_back(cl::Field::made(on, cl::memory_source(std::move(rhs), {n0}), "source density", "scalar", "A", ids["source_density"].get<std::string>(), 0));
+  made.push_back(cl::Field::made(on, cl::memory_source(std::move(solved.sourceDensity), {n0}), "source density", "scalar", "A", ids["source_density"].get<std::string>(), 0));
   made.push_back(cl::Field::made(on, cl::memory_source(std::move(solved.potential), {n0}), solve, "scalar", "V", ids["potential"].get<std::string>(), 0));
-  made.push_back(cl::Field::made(on, cl::memory_source(std::move(current), {n3, 3}), "volume current", "vector3", "A/m^2", ids["volume_current"].get<std::string>(), 3));
+  made.push_back(cl::Field::made(on, cl::memory_source(std::move(solved.current), {n3, 3}), "volume current", "vector3", "A/m^2", ids["volume_current"].get<std::string>(), 3));
   if (source == vcd::Source::subtraction)
-    made.push_back(cl::Field::made(on, cl::memory_source(std::move(correction), {n3, 3}), "correction current (subtraction: -sigma grad w)", "vector3", "A/m^2",
+    made.push_back(cl::Field::made(on, cl::memory_source(std::move(solved.correction), {n3, 3}), "correction current (subtraction: -sigma grad w)", "vector3", "A/m^2",
                                    ids["correction_current"].get<std::string>(), 3));
   return made;
 }
@@ -281,14 +247,14 @@ Made conduction_run(const Object& object, const Json& a, const Json& ids) {
 std::vector<double> positions_of(const std::shared_ptr<cl::Instance>& object, const std::string& operation, const char* role) {
   const auto m = std::dynamic_pointer_cast<cl::Manifold>(object);
   if (!m || !m->array("positions")) refuse(operation, std::string("`") + role + "` is a manifold with positions");
-  return doubles(*m->array("positions"));
+  return doubles_of(*m->array("positions"));
 }
 
 Made read_points_run(const Object& object, const Json& a, const Json& ids) {
   const auto field = field_of(object, a, "field", kReadPoints);
   const Tetrahedra mesh = tetrahedra_of(manifold_under(field), kReadPoints, "field's manifold");
   if (rank_of(field) != 0) refuse(kReadPoints, "`field` lies on the mesh's vertices (a 0-form)");
-  const std::vector<double> values = doubles(*field->array("values"));
+  const std::vector<double> values = doubles_of(*field->array("values"));
   if (values.size() != mesh.positions.size() / 3) refuse(kReadPoints, "`field` has one value a vertex of the mesh");
   const auto target = std::dynamic_pointer_cast<cl::Manifold>(object(text_of(a, "points", kReadPoints)));
   const std::vector<double> at = positions_of(target, kReadPoints, "points");
@@ -304,127 +270,22 @@ Made read_points_run(const Object& object, const Json& a, const Json& ids) {
   return made;
 }
 
-// the magnetic field of a current on the mesh, read at any points: the tetrahedra's current elements (made once), the primary dipole's own element when it is given,
-// and for the subtraction (a `conductivity` is given) the unbounded dipole's currents through the interfaces, as elements too (made once). Two ways to sum the
-// elements (L-M33): DIRECT, the Biot-Savart sum over every element at every point (O(E) a point); GRID, the elements deposited once on a lattice of `spacing`
-// mm round them and the points (lattice_conduction::depositElements: O(E)), A = mu_0 G * J by the FFT on twice the lattice, B = dA on its faces (O(N log N) for N lattice
-// cells), then a trilinear read a point (O(1)). The lattice is built once a call and covers the elements, the dipole and the points given to `use_grid`, with `padding` mm more;
-// a point beyond it (less than one cell in from its border) has NO value: it is reported undefined, never summed directly (the sum is O(E) a point: 2 ms a point on a
-// head of 10^6 tetrahedra). The primary dipole's field is exact either way.
-namespace lcd = geometry::lattice_conduction;
-struct Magnetic {
-  vcd::CurrentElements elements;
-  double permeability = 0;
-  double exact_within = 0;   // the direct sum: tetrahedra within this many of their longest edges of a point in closed form (vcd::fieldOfElements)
-  bool dipole = false;
-  vcd::Triple position{}, moment{};
-  bool grid = false;
-  lcd::Lattice lattice;
-  std::vector<double> flux;   // B through the lattice's faces, Wb
-  double low[3]{}, high[3]{};  // where the grid is read
-  // the field on the lattice, once: the elements' box (and `also`, mm [P x 3]: the seeds) with `padding` mm more each side
-  double grid_exact_within = 0;   // the grid: tetrahedra within this many spacings of a point read in closed form, their share of the grid removed (#464)
-  void use_grid(double spacing, double padding, const std::vector<double>& also, double exact_cells = 0) {
-    grid_exact_within = exact_cells;
-    vcd::Triple lo{1e300, 1e300, 1e300}, hi{-1e300, -1e300, -1e300};
-    const auto take = [&](const double* x, double scale) {
-      for (int a = 0; a < 3; ++a) { lo[a] = std::min(lo[a], x[a] * scale); hi[a] = std::max(hi[a], x[a] * scale); }
-    };
-    for (std::size_t e = 0; e < elements.centre.size() / 3; ++e) take(&elements.centre[3 * e], 1e3);
-    for (std::size_t q = 0; q < also.size() / 3; ++q) take(&also[3 * q], 1);
-    if (dipole) take(position.data(), 1);
-    if (!(hi[0] >= lo[0])) return;   // nothing to hold: no element and no point
-    lattice = lcd::latticeAround(lo, hi, spacing, padding + spacing);   // one cell more, so the box's own points are read in the lattice
-    flux = lcd::d1(lattice, lcd::freeSpacePotential(lattice, lcd::depositElements(lattice, elements.element, elements.centre), permeability));
-    for (int a = 0; a < 3; ++a) {
-      low[a] = lattice.origin[a] + lattice.spacing[a];
-      high[a] = lattice.origin[a] + static_cast<double>(lattice.counts[a] - 2) * lattice.spacing[a];
-    }
-    grid = true;
-  }
-  // B at `points` (mm [P x 3]). With the grid, a point outside it is not summed: `defined` (when given) is 0 there and its B 0; without `defined` such a point is refused.
-  std::vector<double> at(const std::vector<double>& points, std::vector<std::uint8_t>* defined = nullptr) const {
-    std::vector<double> B;
-    const std::size_t count = points.size() / 3;
-    if (defined) defined->assign(count, 1);
-    if (!grid) {
-      B = vcd::fieldOfElements(elements, points, permeability, exact_within);
-    } else {
-      std::vector<double> in;
-      std::vector<std::size_t> in_at;
-      for (std::size_t q = 0; q < count; ++q) {
-        const double* x = &points[3 * q];
-        const bool inside = x[0] >= low[0] && x[0] <= high[0] && x[1] >= low[1] && x[1] <= high[1] && x[2] >= low[2] && x[2] <= high[2];
-        if (inside) {
-          in.insert(in.end(), {x[0], x[1], x[2]});
-          in_at.push_back(q);
-        } else if (defined) {
-          (*defined)[q] = 0;
-        } else {
-          throw std::invalid_argument("a point lies outside the lattice the field was summed on");
-        }
-      }
-      B.assign(points.size(), 0.0);
-      const std::vector<double> read = in.empty() ? std::vector<double>{} : lcd::readAtPoints(lattice, flux, lcd::Measure::Face, in);
-      std::vector<double> near_exact, near_share;
-      if (grid_exact_within > 0 && !in.empty() && !elements.size.empty()) {
-        // the near field (particle-particle particle-mesh): the tetrahedra within grid_exact_within spacings, in closed form, less what the grid made of them
-        const double reach = grid_exact_within * std::min({lattice.spacing[0], lattice.spacing[1], lattice.spacing[2]}) * 1e-3;
-        const vcd::NearLists near = vcd::nearTetrahedra(elements, in, reach);
-        near_exact = vcd::fieldOfListedTetrahedra(elements, in, near, permeability);
-        near_share = lcd::latticeShareOfElements(lattice, elements.element, elements.centre, in, near.start, near.items, permeability);
-      }
-      for (std::size_t k = 0; k < in_at.size(); ++k)
-        for (int c = 0; c < 3; ++c) {
-          const std::size_t i = 3 * k + static_cast<std::size_t>(c);
-          B[3 * in_at[k] + static_cast<std::size_t>(c)] = read[i] + (near_exact.empty() ? 0.0 : near_exact[i] - near_share[i]);
-        }
-    }
-    if (dipole) {   // the primary dipole: a current element Q at its position (L-M30's free-space field)
-      const double scale = permeability / (4 * 3.14159265358979323846);
-      for (std::size_t q = 0; q < points.size() / 3; ++q) {
-        if (defined && !(*defined)[q]) continue;
-        const double d[3] = {(points[3 * q] - position[0]) * 1e-3, (points[3 * q + 1] - position[1]) * 1e-3, (points[3 * q + 2] - position[2]) * 1e-3};
-        const double n2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2], inv3 = scale / (n2 * std::sqrt(n2));
-        B[3 * q] += (moment[1] * d[2] - moment[2] * d[1]) * inv3;
-        B[3 * q + 1] += (moment[2] * d[0] - moment[0] * d[2]) * inv3;
-        B[3 * q + 2] += (moment[0] * d[1] - moment[1] * d[0]) * inv3;
-      }
-    }
-    return B;
-  }
-};
-// the reader of the magnetic field from the arguments of volume_biot_savart (`current`, `permeability`, the dipole and `conductivity` when given); `operation` names the operation
-Magnetic magnetic_of(const Object& object, const Json& a, const std::string& operation, const Tetrahedra& mesh, const std::vector<double>& current) {
+// the magnetic field of a current on the mesh, read at any points (compute's volume_magnetic.h: the tetrahedra's current elements, the primary dipole's own element when
+// it is given, and for the subtraction (a `conductivity` is given) the unbounded dipole's currents through the interfaces); `operation` names the operation
+namespace mag = geometry::volume_conduction;
+mag::MagneticField magnetic_of(const Object& object, const Json& a, const std::string& operation, const Tetrahedra& mesh, const std::vector<double>& current) {
   const Json p = biot_savart_parameters(a);
-  Magnetic m;
-  m.permeability = p["permeability"].get<double>();
   try {
-    m.elements = vcd::currentElements(mesh.positions, mesh.tetrahedra, current);
+    mag::MagneticField field(mesh.positions, mesh.tetrahedra, current, p["permeability"].get<double>());
+    if (p.contains("dipole_position")) {
+      const auto r0 = p["dipole_position"].get<std::vector<double>>(), Q = p["dipole_moment"].get<std::vector<double>>();
+      field.addDipole({r0[0], r0[1], r0[2]}, {Q[0], Q[1], Q[2]});
+    }
+    if (a.contains("conductivity")) field.addUnboundedCurrents(mesh.positions, mesh.tetrahedra, conductivity_of(object, a, operation, mesh), p["boundary_quadrature"].get<int>());   // Geselowitz's surface form, L-M34
+    return field;
   } catch (const std::invalid_argument& e) {
     refuse(operation, e.what());
   }
-  if (p.contains("dipole_position")) {
-    const auto r0 = p["dipole_position"].get<std::vector<double>>(), Q = p["dipole_moment"].get<std::vector<double>>();
-    m.dipole = true;
-    m.position = {r0[0], r0[1], r0[2]};
-    m.moment = {Q[0], Q[1], Q[2]};
-  }
-  if (a.contains("conductivity")) {   // + the currents -sigma grad u_inf of every tetrahedron, as elements on the interfaces (Geselowitz's surface form, L-M34)
-    const std::vector<double> sigma = conductivity_of(object, a, operation, mesh);
-    const vcd::Locator locator(mesh.positions, mesh.tetrahedra);
-    const vcd::Locator::Found f = locator.locate(m.position);
-    if (f.tetrahedron < 0 || f.least < -1e-9) refuse(operation, "no tetrahedron holds the dipole's position");
-    try {
-      const vcd::CurrentElements unbounded = vcd::unboundedCurrentElements(mesh.positions, mesh.tetrahedra, sigma, vcd::vertexStar(mesh.tetrahedra, static_cast<std::int64_t>(mesh.positions.size() / 3)),
-                                                                           m.position, m.moment, sigma[static_cast<std::size_t>(f.tetrahedron)], p["boundary_quadrature"].get<int>());
-      m.elements.element.insert(m.elements.element.end(), unbounded.element.begin(), unbounded.element.end());
-      m.elements.centre.insert(m.elements.centre.end(), unbounded.centre.begin(), unbounded.centre.end());
-    } catch (const std::invalid_argument& e) {
-      refuse(operation, e.what());
-    }
-  }
-  return m;
 }
 
 // HOW B IS SUMMED over the current's elements (`field`): grid (B once on a lattice of `grid_spacing` mm, `grid_padding` mm round the current and the points, by
@@ -452,28 +313,32 @@ Json sum_parameters(const Json& a, const char* operation, const char* fallback) 
 Made biot_savart_run(const Object& object, const Json& a, const Json& ids) {
   const auto current = field_of(object, a, "current", kBiotSavart);
   const Tetrahedra mesh = tetrahedra_of(manifold_under(current), kBiotSavart, "current's manifold");
-  const std::vector<double> values = doubles(*current->array("values"));
+  const std::vector<double> values = doubles_of(*current->array("values"));
   if (rank_of(current) != 3 || values.size() != 3 * (mesh.tetrahedra.size() / 4)) refuse(kBiotSavart, "`current` is a current density on the mesh's tetrahedra ([m x 3], A/m^2)");
   const auto target = std::dynamic_pointer_cast<cl::Manifold>(object(text_of(a, "points", kBiotSavart)));
   const std::vector<double> at = positions_of(target, kBiotSavart, "points");
-  Magnetic magnetic = magnetic_of(object, a, kBiotSavart, mesh, values);
+  mag::MagneticField magnetic = magnetic_of(object, a, kBiotSavart, mesh, values);
   const Json sum = sum_parameters(a, kBiotSavart, "direct");   // a sensor's reading: the direct sum by default
-  if (sum["field"] == "grid") magnetic.use_grid(sum["grid_spacing"].get<double>(), sum["grid_padding"].get<double>(), at, sum["grid_exact_within"].get<double>());
-  else magnetic.exact_within = sum["exact_within"].get<double>();
-  std::vector<double> B = magnetic.at(at);
+  std::vector<double> B;
+  try {
+    if (sum["field"] == "grid") magnetic.useGrid(sum["grid_spacing"].get<double>(), sum["grid_padding"].get<double>(), at, sum["grid_exact_within"].get<double>());
+    else magnetic.useDirect(sum["exact_within"].get<double>());
+    B = magnetic.at(at);
+  } catch (const std::invalid_argument& e) {
+    refuse(kBiotSavart, e.what());
+  }
   const auto n = static_cast<std::int64_t>(at.size() / 3);
   std::vector<double> along;   // the component of B along each point's direction (a coil's normal): B . n / |n|
   if (a.contains("normals")) {
     const auto normals = field_of(object, a, "normals", kBiotSavart);
     const auto on = manifold_under(normals);
     if (!on || on->id() != target->id()) refuse(kBiotSavart, "`normals` (" + normals->name() + ") lies on another manifold than `points`");
-    const std::vector<double> d = doubles(*normals->array("values"));
+    const std::vector<double> d = doubles_of(*normals->array("values"));
     if (d.size() != 3 * static_cast<std::size_t>(n)) refuse(kBiotSavart, "`normals` is a vector [P x 3], one a point");
-    along.resize(static_cast<std::size_t>(n));
-    for (std::size_t q = 0; q < along.size(); ++q) {
-      const double length = std::sqrt(d[3 * q] * d[3 * q] + d[3 * q + 1] * d[3 * q + 1] + d[3 * q + 2] * d[3 * q + 2]);
-      if (!(length > 0)) refuse(kBiotSavart, "`normals` holds a direction of length 0 at point " + std::to_string(q));
-      along[q] = (B[3 * q] * d[3 * q] + B[3 * q + 1] * d[3 * q + 1] + B[3 * q + 2] * d[3 * q + 2]) / length;
+    try {
+      along = mag::componentAlongDirections(B, d);
+    } catch (const std::invalid_argument& e) {
+      refuse(kBiotSavart, std::string("`normals` ") + e.what());
     }
   }
   Made made;
@@ -546,7 +411,7 @@ Made streamlines_run(const Object& object, const Json& a, const Json& ids) {
   const std::string kind = p["kind"].get<std::string>();
   const auto field = field_of(object, a, kind == "current" ? "field" : "current", kStreamlines);
   const Tetrahedra mesh = tetrahedra_of(manifold_under(field), kStreamlines, kind == "current" ? "field's manifold" : "current's manifold");
-  std::vector<double> values = doubles(*field->array("values"));
+  std::vector<double> values = doubles_of(*field->array("values"));
   if (rank_of(field) != 3 || values.size() != 3 * (mesh.tetrahedra.size() / 4)) refuse(kStreamlines, "the field is a vector on the mesh's tetrahedra ([m x 3])");
   const auto seed_manifold = seeds_manifold(object(text_of(a, "seeds", kStreamlines)), kStreamlines);
   const std::vector<double> seeds = positions_of(seed_manifold, kStreamlines, "seeds");
@@ -561,10 +426,10 @@ Made streamlines_run(const Object& object, const Json& a, const Json& ids) {
       const vfl::CellVectorField reader(mesh.positions, mesh.tetrahedra, std::move(values), vfl::interpolationOf(p["interpolation"].get<std::string>()), regions);
       lines = vfl::trace(reader.reader(), seeds, options);
     } else {
-      Magnetic magnetic = magnetic_of(object, a, kStreamlines, mesh, values);
+      mag::MagneticField magnetic = magnetic_of(object, a, kStreamlines, mesh, values);
       // the lattice covers the elements and the seeds and, round them, what a line can reach: at most `max_length` mm of arc from its seed (the padding, no more)
-      if (p["field"] == "grid") magnetic.use_grid(p["grid_spacing"].get<double>(), std::min(p["grid_padding"].get<double>(), options.maxLength), seeds, p["grid_exact_within"].get<double>());
-      else magnetic.exact_within = p["exact_within"].get<double>();
+      if (p["field"] == "grid") magnetic.useGrid(p["grid_spacing"].get<double>(), std::min(p["grid_padding"].get<double>(), options.maxLength), seeds, p["grid_exact_within"].get<double>());
+      else magnetic.useDirect(p["exact_within"].get<double>());
       const vfl::Reader reader = [&magnetic](const std::vector<double>& points, std::vector<double>& vectors, std::vector<std::uint8_t>& defined) { vectors = magnetic.at(points, &defined); };
       lines = vfl::trace(reader, seeds, options);
     }
@@ -597,7 +462,7 @@ Made seeds_run(const Object& object, const Json& a, const Json& ids) {
     if (p["kind"] == "source_sphere") {
       const auto field = field_of(object, a, "field", kSeeds);
       const Tetrahedra mesh = tetrahedra_of(manifold_under(field), kSeeds, "field's manifold");
-      std::vector<double> values = doubles(*field->array("values"));
+      std::vector<double> values = doubles_of(*field->array("values"));
       if (rank_of(field) != 3 || values.size() != 3 * (mesh.tetrahedra.size() / 4)) refuse(kSeeds, "`field` is a vector on the mesh's tetrahedra ([m x 3])");
       coordinate_system = mesh.manifold->property("coordinate_system");
       const std::vector<double> regions = has(a, "conductivity") ? conductivity_of(object, a, kSeeds, mesh) : std::vector<double>{};
@@ -709,14 +574,11 @@ Made call(const std::string& name, const Object& object, const Json& a) {
     refuse(name, "`manifold` is a tetrahedral mesh (a volume of topology simplicial)");
   const auto positions = mesh->array("positions"), tetrahedra = mesh->array("volumes");
   if (!positions || !tetrahedra) refuse(name, "`manifold` (" + mesh->name() + ") holds no positions or tetrahedra");
-  const std::vector<double> P = doubles(*positions), T = doubles(*tetrahedra);
+  const std::vector<double> P = doubles_of(*positions), T = doubles_of(*tetrahedra);
   vc::Positions placed(static_cast<Eigen::Index>(P.size() / 3), 3);
   for (std::size_t k = 0; k < P.size(); ++k) placed(static_cast<Eigen::Index>(k / 3), static_cast<Eigen::Index>(k % 3)) = P[k];
   std::vector<std::int32_t> cells(T.size());
   for (std::size_t k = 0; k < T.size(); ++k) cells[k] = static_cast<std::int32_t>(T[k]);
-  const vc::VolumeComplex complex = vc::tetrahedralComplex(placed, cells);
-  if (complex.count(1) != mesh->cells(1).value_or(-1) || complex.count(2) != mesh->cells(2).value_or(-1))
-    refuse(name, "`manifold` (" + mesh->name() + ") states counts of edges and faces its tetrahedra do not have");
   // the conductivity: a field on the tetrahedra, a scalar or a symmetric tensor a cell
   vc::Conductivity sigma;
   if (has(a, "conductivity")) {
@@ -727,35 +589,33 @@ Made call(const std::string& name, const Object& object, const Json& a) {
     if (!on || !*on || (*on)->id() != mesh->id()) refuse(name, "`conductivity` (" + field->name() + ") lies on another manifold than the mesh");
     const auto values = field->array("values");
     const auto shape = values->shape();
-    const std::int64_t n3 = complex.count(3);
+    const std::int64_t n3 = static_cast<std::int64_t>(cells.size() / 4);
     if (shape.empty() || shape[0] != n3) refuse(name, "`conductivity` has a value for each of the " + std::to_string(n3) + " tetrahedra");
     const std::int64_t components = shape.size() == 1 ? 1 : shape[1];
     if (components != 1 && components != 6) refuse(name, "`conductivity` is a scalar [n_3] or a symmetric tensor [n_3 x 6] (xx, xy, xz, yy, yz, zz)");
     // the tetrahedra are the complex's in their given order (tetrahedralComplex keeps the order; it only reorders each one's vertices)
-    sigma = components == 1 ? vc::Conductivity::scalar(doubles(*values)) : vc::Conductivity::tensor(doubles(*values));
+    sigma = components == 1 ? vc::Conductivity::scalar(doubles_of(*values)) : vc::Conductivity::tensor(doubles_of(*values));
   }
-  std::vector<vc::Sparse> metrics;
-  if (metric == "whitney") {
-    for (int k = 0; k <= 3; ++k) metrics.push_back(vc::whitneyMass(complex, k, k == 1 ? sigma : vc::Conductivity::none()));
-  } else {
-    metrics = vc::diagonalMasses(vc::diagonalStars(complex, vc::dualOf(metric), sigma));
+  vc::TetrahedralCalculus calculus;
+  try {
+    calculus = vc::tetrahedralCalculus(placed, cells, metric, sigma);
+  } catch (const std::invalid_argument& e) {
+    refuse(name, e.what());
   }
+  if (calculus.complex.count(1) != mesh->cells(1).value_or(-1) || calculus.complex.count(2) != mesh->cells(2).value_or(-1))
+    refuse(name, "`manifold` (" + mesh->name() + ") states counts of edges and faces its tetrahedra do not have");
   Made made;
   auto sparse = [&](const vc::Sparse& m, const std::string& role, const char* from_cell, const char* to_cell) {
-    Eigen::SparseMatrix<double, Eigen::RowMajor> r = m;   // [to cells x from cells], CSR
-    r.makeCompressed();
-    const auto nnz = static_cast<std::int64_t>(r.nonZeros());
-    std::vector<double> data(r.valuePtr(), r.valuePtr() + nnz);
-    std::vector<std::int64_t> indices(r.innerIndexPtr(), r.innerIndexPtr() + nnz), pointer(r.outerIndexPtr(), r.outerIndexPtr() + r.rows() + 1);
-    made.push_back(cl::Operator::csr(mesh, mesh, cl::memory_source(std::move(data), {nnz}), cl::memory_source(std::move(indices), {nnz}),
-                                     cl::memory_source(std::move(pointer), {static_cast<std::int64_t>(r.rows()) + 1}), mesh->name() + "_" + role, from_cell, to_cell, "scalar",
-                                     ids[role].get<std::string>()));
+    vc::CompressedRows r = vc::compressedRows(m);   // [to cells x from cells], CSR
+    const auto nnz = static_cast<std::int64_t>(r.data.size()), rows = static_cast<std::int64_t>(r.indptr.size());
+    made.push_back(cl::Operator::csr(mesh, mesh, cl::memory_source(std::move(r.data), {nnz}), cl::memory_source(std::move(r.indices), {nnz}), cl::memory_source(std::move(r.indptr), {rows}),
+                                     mesh->name() + "_" + role, from_cell, to_cell, "scalar", ids[role].get<std::string>()));
   };
-  sparse(complex.complex.d[0], "d0", "0", "1");
-  sparse(complex.complex.d[1], "d1", "1", "2");
-  sparse(complex.complex.d[2], "d2", "2", "3");
+  sparse(calculus.derivatives[0], "d0", "0", "1");
+  sparse(calculus.derivatives[1], "d1", "1", "2");
+  sparse(calculus.derivatives[2], "d2", "2", "3");
   const char* cell[] = {"0", "1", "2", "3"};
-  for (int k = 0; k <= 3; ++k) sparse(metrics[static_cast<std::size_t>(k)], "metric" + std::to_string(k), cell[k], cell[k]);
+  for (int k = 0; k <= 3; ++k) sparse(calculus.metrics[static_cast<std::size_t>(k)], "metric" + std::to_string(k), cell[k], cell[k]);
   return made;
 }
 

@@ -122,6 +122,12 @@ int main() {
   }
   std::printf("  conservation: max |d0^T J| %.2e against max |d0^T J_p| %.2e\n", leakMax, sourceMax);
   CHECK(leakMax < 1e-8 * sourceMax);
+  // conduct gives every form of that solve in one call: the same primary current, source density, potential and total current, the total conserved, J = J_p + star E
+  const lc::Conduction whole = lc::conduct(g, star, at, moment, 1e-10, 5000);
+  CHECK(whole.primary == primary && whole.sourceDensity == rhs && whole.potential == solved.potential && whole.iterations == solved.iterations);
+  for (std::size_t e = 0; e < total.size(); ++e) CHECK(std::abs(whole.current[e] - total[e]) <= 1e-12 * (std::abs(total[e]) + 1e-30));   // the same sum (a fused multiply-add may differ in the last bit)
+  for (std::size_t e = 0; e < field.size(); ++e) CHECK(whole.electric[e] == -field[e] && whole.current[e] == whole.primary[e] + whole.volumeCurrent[e]);
+  CHECK(whole.relativeResidual < 1e-10 && whole.conductorPoints == solved.conductorPoints);
 
   // 4. Biot-Savart of the primary current alone: B0 at points 16 and 24 mm from the dipole, inside the lattice
   const double mu0 = 1.2566370614359173e-6;
@@ -183,6 +189,28 @@ int main() {
     }
     std::printf("  the lattice's share of listed elements against the transform: %.2e of the largest component\n", worst / largest);
     CHECK(worst < 1e-12 * largest);
+  }
+  // 6. streamlines of a uniform flux along axis 0 are straight lines along x, from border to border (one tracer: volume_field_lines::trace); a seed with no flux has no line
+  {
+    lc::Lattice box;
+    box.counts = {11, 7, 7};
+    box.spacing = {1, 1, 1};
+    box.origin = {0, 0, 0};
+    std::vector<double> flux(static_cast<std::size_t>(lc::edges(box)), 0.0);
+    for (std::int64_t e = 0; e < 10 * 7 * 7; ++e) flux[static_cast<std::size_t>(e)] = 1.0;   // the edges along axis 0 come first
+    const std::vector<double> seeds{5.3, 2.2, 3.1};
+    const lc::Streamlines lines = lc::streamlines(box, flux, lc::Measure::Edge, seeds, 0.5, 100, 1e-4);
+    CHECK(!lines.line.empty());
+    double lowest = 1e9, highest = -1e9, drift = 0;
+    for (std::size_t k = 0; k < lines.line.size(); ++k) {
+      CHECK_EQ(lines.line[k], 0);
+      lowest = std::min(lowest, lines.positions[3 * k]);
+      highest = std::max(highest, lines.positions[3 * k]);
+      drift = std::max(drift, std::abs(lines.positions[3 * k + 1] - 2.2) + std::abs(lines.positions[3 * k + 2] - 3.1));
+    }
+    CHECK(lowest <= 0.5 && highest >= 9.5 && drift < 1e-9);
+    const lc::Streamlines none = lc::streamlines(box, std::vector<double>(flux.size(), 0.0), lc::Measure::Edge, seeds, 0.5, 100, 1e-4);
+    CHECK(none.line.empty());
   }
   return nxrtest::finish("test_lattice_conduction");
 }

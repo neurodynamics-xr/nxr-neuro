@@ -85,6 +85,22 @@ struct ConductionSolution {
  *  (relative residual) or `maxIterations`. std::invalid_argument for sizes that disagree, or a right-hand side that is not zero on the points outside the conductor */
 ConductionSolution solveConduction(const Lattice& g, const std::vector<double>& star, const std::vector<double>& rhs, double tolerance, int maxIterations);
 
+/** THE CONDUCTION OF A CURRENT DIPOLE ON THE LATTICE, every form of it: the primary current J_p = dipoleCurrent(position, moment); the source density d0^T J_p; the
+ *  potential solving d0^T star d0 phi = d0^T J_p (solveConduction); the electric field E = -d0 phi; the volume current J_v = star E; the total current J = J_p + J_v
+ *  (conserved on the conductor: d0^T J = 0). `star` per edge (S: edgeStar, or any other star of the lattice's edges). Cost: one solve. */
+struct Conduction {
+  std::vector<double> primary;        // per edge, A
+  std::vector<double> sourceDensity;  // per point, A
+  std::vector<double> potential;      // per point, V
+  std::vector<double> electric;       // per edge, V
+  std::vector<double> volumeCurrent;  // per edge, A
+  std::vector<double> current;        // per edge, A
+  int iterations = 0;
+  double relativeResidual = 0;
+  std::int64_t conductorPoints = 0;
+};
+Conduction conduct(const Lattice& g, const std::vector<double>& star, const Triple& position, const Triple& moment, double tolerance, int maxIterations);
+
 /** the free-space Green's convolution of an edge 1-form's or 2-form's values, each axis' block on its own staggered sub-lattice: out_e = sum_e' K(r_e - r_e')
  *  in_e' with K(d) = scale h_a^2 / (4 pi |d|) (d and h in metres), K(0) = scale h_a^2 2.38008 / (4 pi h) with h the cube root of the cell's volume. With scale
  *  mu_0 and the current's fluxes it is the vector potential's circulation along each edge (Wb). Spectral: one forward transform of the kernel, and one forward

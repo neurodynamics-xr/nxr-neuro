@@ -59,6 +59,8 @@ std::vector<cd> embed(const std::vector<cd>& spectrum, const Counts& counts, con
 
 std::vector<double> frequencyAxes(const Counts& counts, const Spacing& spacing, int axis);
 std::vector<double> frequencyRadius(const Counts& counts, const Spacing& spacing);
+/** the signed frequency of each bin of the half spectrum along the three axes (cycles per length), [bins x 3] row-major in the bins' order (axis 0 slowest) */
+std::vector<double> frequencyPositions(const Counts& counts, const Spacing& spacing);
 
 struct BankMember {
   std::string shape;                       // a shape of the gain library, real, one coordinate

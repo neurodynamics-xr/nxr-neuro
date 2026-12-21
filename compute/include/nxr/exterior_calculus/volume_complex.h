@@ -137,4 +137,21 @@ Pencil laplacianPencil(const VolumeComplex& complex, int k, const std::vector<Sp
 /** diagonal stars as the masses laplacianPencil takes */
 std::vector<Sparse> diagonalMasses(const std::vector<Eigen::VectorXd>& stars);
 
+/** THE CALCULUS OF A TETRAHEDRAL MESH (L-M43, L-D13, L-H04): its complex, the signed derivatives d0, d1, d2 and the metrics metric0 .. metric3 (cells k to k). `metric` is one
+ *  of "circumcentric" or "barycentric" (the diagonal stars of that dual, diagonalStars; star_1 weighted by `conductivity` when given) or "whitney" (the Whitney mass matrices,
+ *  M_1 weighted by `conductivity`): std::invalid_argument for another, or a conductivity that does not fit the tetrahedra. */
+struct TetrahedralCalculus {
+  VolumeComplex complex;
+  std::vector<Sparse> derivatives;   // d0 (0 to 1), d1 (1 to 2), d2 (2 to 3)
+  std::vector<Sparse> metrics;       // metric0 .. metric3
+};
+TetrahedralCalculus tetrahedralCalculus(const Positions& positions, const std::vector<std::int32_t>& tetrahedra, const std::string& metric, const Conductivity& conductivity = Conductivity::none());
+
+/** a sparse matrix as the arrays of its compressed rows ([rows x columns], CSR): `data` and `indices` [nonzeros], `indptr` [rows + 1] */
+struct CompressedRows {
+  std::vector<double> data;
+  std::vector<std::int64_t> indices, indptr;
+};
+CompressedRows compressedRows(const Sparse& matrix);
+
 }  // namespace nxr::geometry::volume

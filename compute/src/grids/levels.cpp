@@ -467,4 +467,14 @@ ProductOperators productOperators(const ProductLevel& p) {
   return o;
 }
 
+std::vector<double> expandByCode(const std::vector<double>& codes, const std::vector<double>& values) {
+  std::vector<double> out(codes.size());
+  for (std::size_t k = 0; k < codes.size(); ++k) {
+    const auto code = static_cast<std::int64_t>(codes[k]);
+    if (code >= static_cast<std::int64_t>(values.size())) throw std::invalid_argument("expandByCode: " + std::to_string(values.size()) + " values; the labelling has the code " + std::to_string(code));
+    out[k] = code < 0 ? std::numeric_limits<double>::quiet_NaN() : values[static_cast<std::size_t>(code)];
+  }
+  return out;
+}
+
 }  // namespace nxr::grid

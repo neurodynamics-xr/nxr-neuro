@@ -236,6 +236,7 @@ void walk(const Reader& field, const std::vector<double>& seeds, const std::vect
     std::vector<std::size_t> running;
     for (std::size_t i = 0; i < n; ++i) {
       const std::size_t w = active[i];
+      if (ok[i] && it > 0 && o.stopFraction > 0 && magnitude[i] <= o.stopFraction * seedMagnitude[w]) ok[i] = 0;   // too weak: the way ends, not undefined
       if (!ok[i]) {   // the field is undefined or 0 here: the way ended; the point it was just given (outside) is dropped
         if (!defined[i]) ways[w].undefined = true;
         if (it > 0) { ways[w].points.resize(ways[w].points.size() - 3); ways[w].magnitude.pop_back(); }

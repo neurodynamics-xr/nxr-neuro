@@ -837,4 +837,37 @@ std::vector<double> unboundedCurrentField(const std::vector<double>& positions, 
   return fieldOfElements(unboundedCurrentElements(positions, tetrahedra, conductivity, star, position, moment, sigma, quadrature), points, permeability, 0);   // points: interface elements
 }
 
+Conduction conduct(const std::vector<double>& positions, const std::vector<std::int32_t>& tetrahedra, const std::vector<double>& conductivity, const Triple& position, const Triple& moment,
+                   const ConductionOptions& options) {
+  const auto vertices = static_cast<std::int64_t>(positions.size() / 3);
+  const Eigen::SparseMatrix<double> K = stiffness(positions, tetrahedra, conductivity);
+  const Locator locator(positions, tetrahedra);
+  Conduction out;
+  std::vector<double> gradientIntegrals;
+  double unboundedConductivity = 0;
+  if (options.source == Source::partial_integration) {
+    out.sourceDensity = dipoleSource(locator, tetrahedra, vertices, position, moment);
+  } else if (options.source == Source::subtraction) {
+    SubtractionSource made = subtractionSource(locator, positions, tetrahedra, conductivity, vertexStar(tetrahedra, vertices), position, moment, options.boundaryQuadrature);
+    out.sourceDensity = std::move(made.rhs);
+    gradientIntegrals = std::move(made.gradientIntegrals);
+    unboundedConductivity = made.conductivity;
+  } else {
+    out.sourceDensity = venantSource(locator, positions, tetrahedra, conductivity, vertexStar(tetrahedra, vertices), position, moment, options.source == Source::multipolar_venant, options.venant);
+  }
+  ConductionSolution solved = solveStiffness(K, out.sourceDensity, options.tolerance, options.maxIterations);
+  out.current = cellCurrents(positions, tetrahedra, conductivity, solved.potential, gradientIntegrals);
+  if (options.source == Source::subtraction) {
+    out.correction = cellCurrents(positions, tetrahedra, conductivity, solved.potential);
+    const std::vector<double> unbounded = unboundedPotential(positions, position, moment, unboundedConductivity);   // phi = u_inf + w on the conductor's vertices
+    for (std::size_t v = 0; v < unbounded.size(); ++v)
+      if (!std::isnan(solved.potential[v])) solved.potential[v] += unbounded[v];
+  }
+  out.potential = std::move(solved.potential);
+  out.iterations = solved.iterations;
+  out.relativeResidual = solved.relativeResidual;
+  out.conductorVertices = solved.conductorVertices;
+  return out;
+}
+
 }  // namespace nxr::geometry::volume_conduction

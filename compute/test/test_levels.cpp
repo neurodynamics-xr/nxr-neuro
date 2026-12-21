@@ -276,6 +276,12 @@ int main() {
     Coupling c; c.kind = Coupling::Kind::dispersion; c.speed = 3;
     EXPECT(throws([&] { productLevel(Ls, Lt, c); }, "dispersion") && throws([&] { productLevel(Lt, Ls); }, "first factor"), "refused: a dispersion coupling (not built yet), the factors swapped");
   }
+  std::cout << "expansion by code\n";
+  {
+    const std::vector<double> e = expandByCode({0, 2, 1, -1, 2}, {10.5, -3, 7});
+    EXPECT(e.size() == 5 && e[0] == 10.5 && e[1] == 7 && e[2] == -3 && std::isnan(e[3]) && e[4] == 7, "a value a cell from its code (code -1: NaN)");
+    EXPECT(throws([&] { expandByCode({0, 3}, {1, 2, 3}); }, "code 3"), "refused: a code the values do not reach, naming it");
+  }
   std::cout << (failures ? "FAILED: " : "all passed") << (failures ? std::to_string(failures) : "") << "\n";
   return failures ? 1 : 0;
 }

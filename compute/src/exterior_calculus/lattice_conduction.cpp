@@ -10,6 +10,7 @@
 
 #include "nxr/core/parallel.h"
 #include "nxr/linear_algebra/pcg.h"
+#include "nxr/exterior_calculus/volume_field_lines.h"
 #include "nxr/geometry/lattice_spectrum.h"
 
 namespace nxr::geometry::lattice_conduction {
@@ -312,6 +313,26 @@ Lattice latticeAround(const Triple& low, const Triple& high, double spacing, dou
     g.origin[a] = 0.5 * (low[a] + high[a]) - 0.5 * static_cast<double>(g.counts[a] - 1) * spacing;   // centred on the box
   }
   return g;
+}
+
+Conduction conduct(const Lattice& g, const std::vector<double>& star, const Triple& position, const Triple& moment, double tolerance, int maxIterations) {
+  Conduction out;
+  out.primary = dipoleCurrent(g, position, moment);
+  out.sourceDensity = coboundary0(g, out.primary);
+  ConductionSolution solved = solveConduction(g, star, out.sourceDensity, tolerance, maxIterations);
+  out.electric = d0(g, solved.potential);
+  for (auto& v : out.electric) v = -v;
+  out.volumeCurrent.resize(out.electric.size());
+  out.current.resize(out.electric.size());
+  for (std::size_t e = 0; e < out.electric.size(); ++e) {
+    out.volumeCurrent[e] = star[e] * out.electric[e];
+    out.current[e] = out.primary[e] + out.volumeCurrent[e];
+  }
+  out.potential = std::move(solved.potential);
+  out.iterations = solved.iterations;
+  out.relativeResidual = solved.relativeResidual;
+  out.conductorPoints = solved.conductorPoints;
+  return out;
 }
 
 ConductionSolution solveConduction(const Lattice& g, const std::vector<double>& star, const std::vector<double>& rhs, double tolerance, int maxIterations) {
@@ -639,62 +660,34 @@ Streamlines streamlines(const Lattice& g, const std::vector<double>& values, Mea
   checkSize(values.size(), m == Measure::Face ? faces(g) : edges(g), "streamlines", "form");
   if (seeds.size() % 3 != 0 || !(step > 0) || maxSteps < 1 || !(stopFraction >= 0))
     throw std::invalid_argument("streamlines: seeds [S x 3], a step above 0, at least one step, a stop fraction at least 0");
+  // THE ONE TRACER (volume_field_lines::trace, batched Runge-Kutta over every seed's ways): the field is the form's density read on the lattice, defined inside it
   const double lo[3] = {g.origin[0], g.origin[1], g.origin[2]};
   const double hi[3] = {g.origin[0] + (g.counts[0] - 1) * g.spacing[0], g.origin[1] + (g.counts[1] - 1) * g.spacing[1], g.origin[2] + (g.counts[2] - 1) * g.spacing[2]};
-  const auto inside = [&](const double* x) { return x[0] >= lo[0] && x[0] <= hi[0] && x[1] >= lo[1] && x[1] <= hi[1] && x[2] >= lo[2] && x[2] <= hi[2]; };
-  const auto field = [&](const double* x, double* v) { densityAt(g, values, m, x, v); return std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]); };
-  Streamlines out;
-  const std::size_t ns = seeds.size() / 3;
-  for (std::size_t s = 0; s < ns; ++s) {
-    const double* seed = &seeds[3 * s];
-    double v[3];
-    const double start = field(seed, v);
-    if (!(start > 0) || !inside(seed)) continue;
-    std::vector<double> half[2];
-    std::vector<double> mags[2];
-    bool closed = false;
-    for (int way = 0; way < 2 && !closed; ++way) {
-      const double sense = way == 0 ? 1 : -1;
-      double x[3] = {seed[0], seed[1], seed[2]};
-      for (int n = 0; n < maxSteps; ++n) {
-        double a[3];
-        const double ma = field(x, a);
-        if (!(ma > stopFraction * start) || ma == 0) break;
-        double mid[3];
-        for (int c = 0; c < 3; ++c) mid[c] = x[c] + sense * 0.5 * step * a[c] / ma;
-        double bvec[3];
-        const double mb = field(mid, bvec);
-        if (mb == 0) break;
-        for (int c = 0; c < 3; ++c) x[c] += sense * step * bvec[c] / mb;
-        if (!inside(x)) break;
-        double here[3];
-        const double mh = field(x, here);
-        half[way].insert(half[way].end(), {x[0], x[1], x[2]});
-        mags[way].push_back(mh);
-        const double back = std::sqrt((x[0] - seed[0]) * (x[0] - seed[0]) + (x[1] - seed[1]) * (x[1] - seed[1]) + (x[2] - seed[2]) * (x[2] - seed[2]));
-        if (n > 8 && back < step) { closed = true; break; }
+  const volume_field_lines::Reader reader = [&](const std::vector<double>& points, std::vector<double>& vectors, std::vector<std::uint8_t>& defined) {
+    vectors = readAtPoints(g, values, m, points);
+    defined.assign(points.size() / 3, 1);
+    for (std::size_t q = 0; q < defined.size(); ++q)
+      for (int a = 0; a < 3; ++a) {
+        const double x = points[3 * q + static_cast<std::size_t>(a)];
+        if (x < lo[a] || x > hi[a]) defined[q] = 0;
       }
-    }
-    // the backward half reversed, the seed, the forward half: one line
-    const std::int32_t id = static_cast<std::int32_t>(s);
-    for (std::size_t k = mags[1].size(); k-- > 0;) {
-      out.positions.insert(out.positions.end(), {half[1][3 * k], half[1][3 * k + 1], half[1][3 * k + 2]});
-      out.magnitude.push_back(mags[1][k]);
-      out.line.push_back(id);
-    }
-    out.positions.insert(out.positions.end(), {seed[0], seed[1], seed[2]});
-    out.magnitude.push_back(start);
-    out.line.push_back(id);
-    for (std::size_t k = 0; k < mags[0].size(); ++k) {
-      out.positions.insert(out.positions.end(), {half[0][3 * k], half[0][3 * k + 1], half[0][3 * k + 2]});
-      out.magnitude.push_back(mags[0][k]);
-      out.line.push_back(id);
-    }
-    if (closed) {   // the loop closed on itself: end at the seed
-      out.positions.insert(out.positions.end(), {seed[0], seed[1], seed[2]});
-      out.magnitude.push_back(start);
-      out.line.push_back(id);
-    }
+  };
+  volume_field_lines::TraceOptions options;
+  options.step = step;
+  options.maxLength = step * maxSteps;
+  options.closing = true;
+  options.stopFraction = stopFraction;
+  const volume_field_lines::Lines traced = volume_field_lines::trace(reader, seeds, options);
+  // a seed where the density is 0 or that lies outside the lattice has no line (its line is the seed alone, of magnitude 0)
+  std::vector<std::uint8_t> kept(traced.length.size(), 0);
+  for (std::size_t k = 0; k < traced.line.size(); ++k)
+    if (traced.magnitude[k] > 0) kept[static_cast<std::size_t>(traced.line[k])] = 1;
+  Streamlines out;
+  for (std::size_t k = 0; k < traced.line.size(); ++k) {
+    if (!kept[static_cast<std::size_t>(traced.line[k])]) continue;
+    out.positions.insert(out.positions.end(), traced.positions.begin() + static_cast<std::ptrdiff_t>(3 * k), traced.positions.begin() + static_cast<std::ptrdiff_t>(3 * k + 3));
+    out.magnitude.push_back(traced.magnitude[k]);
+    out.line.push_back(traced.line[k]);
   }
   return out;
 }
