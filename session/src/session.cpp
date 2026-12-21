@@ -674,6 +674,10 @@ bool Session::dispatch(const Operation& op, State& s) {
   //    objects it computes are held by this copy (put_made), never in the undo state; storing them is `store` ──
   if (const auto run = library_callable(n)) {
     const Json ids = a.value("made", Json::object());
+    if (ids.empty() && run.callable->answer && run.callable->roles(a).empty()) {   // an answer, no object (a note)
+      note_ = run.callable->answer([this](const std::string& id) { return object(id); }, a).dump();
+      return false;
+    }
     if (ids.empty()) {
       (void)run.callable->ids(a);   // arguments that do not fit are refused here with their reason (std::invalid_argument)
       throw Refused(n + ": its computed objects have no ids (propose it)");
@@ -695,7 +699,7 @@ bool Session::dispatch(const Operation& op, State& s) {
     bool held = true;   // the same inputs made them before, or the sequencer's echo brought them
     for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
     if (held) return false;
-    for (auto& m : dispatch::run_face(n, a, [this](const std::string& id) { return object(id); })) put_made(std::move(m));
+    for (auto& m : dispatch::run_face(n, a, [this](const std::string& id) { return object(id); }).made) put_made(std::move(m));
     return false;
   }
 

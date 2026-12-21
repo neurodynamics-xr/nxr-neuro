@@ -2,6 +2,7 @@
 // (dirac.h, eigen.h) and analysis (mode_spectrum.h) between the arrays their signatures declare.
 #include "nxr/spectral_geometry/operation_implementations.h"
 
+#include <algorithm>
 #include <cmath>
 #include <memory>
 #include <mutex>
@@ -12,6 +13,8 @@
 #include <Eigen/Dense>
 
 #include "nxr/core/operation.h"
+#include "nxr/exterior_calculus/operation_implementations.h"
+#include "nxr/exterior_calculus/product_fields.h"
 #include "nxr/geometry/mesh_checks.h"
 #include "nxr/geometry/surface_arrays.h"
 #include "nxr/signal/shapes.h"
@@ -166,6 +169,42 @@ ops::OperationArrays synthesis(const ops::OperationArrays& reads, const ops::Ope
   return out;
 }
 
+// THE ANALYSIS OF A SURFACE'S STORED MODES at unit mass norm, the constant then the exact modes (modeAnalysis, exact_and_constant): read from `mass` (a diagonal CSR
+// operator, one entry a vertex), `eigenvectors` [(V + E + F) x K] (their first V rows), `eigenvalues` and `kinds` (one a mode). What eigenmode_gain and the power
+// on modes read. std::invalid_argument naming `operation` for arrays that do not fit.
+struct SurfaceAnalysis {
+  ModeAnalysis read;
+  std::vector<double> lambda;
+  Eigen::Index vertices = 0;
+};
+SurfaceAnalysis surfaceAnalysisOf(const ops::OperationArrays& reads, const std::string& operation) {
+  const std::vector<double> mass = ops::realsOf(reads.at("mass/data"), "the mass");
+  const std::vector<std::int64_t> mass_columns = ops::integersOf(reads.at("mass/indices"), "the mass's indices"), mass_rows = ops::integersOf(reads.at("mass/indptr"), "the mass's row pointers");
+  SurfaceAnalysis out;
+  out.vertices = static_cast<Eigen::Index>(mass.size());
+  const Eigen::Index vertices = out.vertices;
+  if (static_cast<Eigen::Index>(mass_rows.size()) != vertices + 1) throw std::invalid_argument(operation + ": `mass` is not diagonal: one entry a vertex");
+  for (Eigen::Index v = 0; v < vertices; ++v)
+    if (mass_rows[static_cast<std::size_t>(v)] != v || mass_columns[static_cast<std::size_t>(v)] != v) throw std::invalid_argument(operation + ": `mass` is not diagonal: one entry a vertex");
+  const auto& modes = reads.at("eigenvectors/values");
+  if (modes.shape.size() != 2 || modes.shape[0] < vertices)
+    throw std::invalid_argument(operation + ": `eigenvectors` is [(V + E + F) x K] mixed forms with V = " + std::to_string(vertices));
+  const Eigen::Index count_of_modes = modes.shape[1];
+  out.lambda = ops::realsOf(reads.at("eigenvalues/values"), "the eigenvalues");
+  const std::vector<std::int64_t> kind_values = ops::integersOf(reads.at("kinds/values"), "the kinds");
+  if (static_cast<Eigen::Index>(out.lambda.size()) != count_of_modes || static_cast<Eigen::Index>(kind_values.size()) != count_of_modes)
+    throw std::invalid_argument(operation + ": the eigenvalues and the kinds are one value a mode (" + std::to_string(count_of_modes) + " modes)");
+  const std::vector<double> stacked = ops::realsOf(modes, "the eigenvectors");
+  const std::vector<int> kind(kind_values.begin(), kind_values.end());
+  try {
+    out.read = modeAnalysis(Eigen::Map<const RowMajor>(stacked.data(), modes.shape[0], count_of_modes).topRows(vertices), Eigen::Map<const Eigen::VectorXd>(mass.data(), vertices), kind,
+                            ModeKinds::exact_and_constant, ModeNormalisation::unit_mass);
+  } catch (const std::invalid_argument& e) {
+    throw std::invalid_argument(operation + ": " + e.what());
+  }
+  return out;
+}
+
 // L-F02 eigenmode_gain: one gain of the gain library (a real shape of lambda, the Laplacian's eigenvalue) applied to a field on the vertices through the stored modes
 // (L-B05): the exact modes' 0-form parts (the first V rows of the stored mixed forms [(V + E + F) x K]) at unit mass norm with the constant added (modeAnalysis,
 // exact_and_constant, unit_mass), so the analysis rows R [K' x V] and the synthesis S [V x K'] have S^T M S = I; the result S diag(g(lambda)) R f (the constant's
@@ -185,30 +224,10 @@ ops::OperationArrays eigenmodeGain(const ops::OperationArrays& reads, const ops:
                                 ", not of lambda: the stored eigenvalues are the Laplacian's lambda = mu^2 (the unsigned mu of a mode cannot say a Dirac mode's sign)");
   const auto& named = ops::namedOf(parameters, "parameters");
   const shapes::Parameters stated(named.begin(), named.end());
-  // the vertex mass: a diagonal CSR operator, one entry a vertex
-  const std::vector<double> mass = ops::realsOf(reads.at("mass/data"), "the mass");
-  const std::vector<std::int64_t> mass_columns = ops::integersOf(reads.at("mass/indices"), "the mass's indices"), mass_rows = ops::integersOf(reads.at("mass/indptr"), "the mass's row pointers");
-  const auto vertices = static_cast<Eigen::Index>(mass.size());
-  if (static_cast<Eigen::Index>(mass_rows.size()) != vertices + 1) throw std::invalid_argument("eigenmode_gain: `mass` is not diagonal: one entry a vertex");
-  for (Eigen::Index v = 0; v < vertices; ++v)
-    if (mass_rows[static_cast<std::size_t>(v)] != v || mass_columns[static_cast<std::size_t>(v)] != v) throw std::invalid_argument("eigenmode_gain: `mass` is not diagonal: one entry a vertex");
-  const auto& modes = reads.at("eigenvectors/values");
-  if (modes.shape.size() != 2 || modes.shape[0] < vertices)
-    throw std::invalid_argument("eigenmode_gain: `eigenvectors` is [(V + E + F) x K] mixed forms with V = " + std::to_string(vertices));
-  const Eigen::Index count_of_modes = modes.shape[1];
-  const std::vector<double> lambda = ops::realsOf(reads.at("eigenvalues/values"), "the eigenvalues");
-  const std::vector<std::int64_t> kind_values = ops::integersOf(reads.at("kinds/values"), "the kinds");
-  if (static_cast<Eigen::Index>(lambda.size()) != count_of_modes || static_cast<Eigen::Index>(kind_values.size()) != count_of_modes)
-    throw std::invalid_argument("eigenmode_gain: the eigenvalues and the kinds are one value a mode (" + std::to_string(count_of_modes) + " modes)");
-  const std::vector<double> stacked = ops::realsOf(modes, "the eigenvectors");
-  const std::vector<int> kind(kind_values.begin(), kind_values.end());
-  ModeAnalysis read;
-  try {
-    read = modeAnalysis(Eigen::Map<const RowMajor>(stacked.data(), modes.shape[0], count_of_modes).topRows(vertices), Eigen::Map<const Eigen::VectorXd>(mass.data(), vertices), kind,
-                        ModeKinds::exact_and_constant, ModeNormalisation::unit_mass);
-  } catch (const std::invalid_argument& e) {
-    throw std::invalid_argument(std::string("eigenmode_gain: ") + e.what());
-  }
+  const SurfaceAnalysis surface = surfaceAnalysisOf(reads, "eigenmode_gain");
+  const ModeAnalysis& read = surface.read;
+  const std::vector<double>& lambda = surface.lambda;
+  const Eigen::Index vertices = surface.vertices;
   // the field [V] or [V x C]
   const auto& field = reads.at("field/values");
   if (field.shape.empty() || field.shape.size() > 2 || field.shape[0] != vertices)
@@ -229,6 +248,38 @@ ops::OperationArrays eigenmodeGain(const ops::OperationArrays& reads, const ops:
   Eigen::Map<RowMajor>(result.data(), vertices, channels) = read.synthesis * coefficients;
   ops::OperationArrays out;
   out["filtered/values"] = ops::OperationArray::of(std::move(result), field.shape);
+  return out;
+}
+
+// L-ME06 powerOnModes: THE POWER OF A CROSS-SPECTRUM ON THE MODES OF A SURFACE (the spatial spectrum): p_k = (A C A^H)_kk, A = R T. `spectrum`: a Hermitian
+// cross-spectrum C on M x M held as its draws (one cell of the rest); `interpolation`: a dense operator T [V x n] from M to the surface; the surface's solve
+// (`eigenvalues`, `kinds`, `eigenvectors`) and vertex `mass`. R [K' x V] are the analysis rows of the constant and the exact modes at unit mass norm
+// (surfaceAnalysisOf), so with every mode kept sum_k p_k = tr(T C T^H M) (Parseval). COMPOSE FIRST: A = R T formed once [K' x n] (O(K' V n)); C read through it
+// on the diagonal only (product::readPairs on the draws, O(K' n D)); no [V x V] array. Gives the kept modes' line (its coordinate mu: 0 for the constant, then
+// sqrt(lambda); K' known only when it runs), lambda and p on it.
+ops::OperationArrays powerOnModes(const ops::OperationArrays& reads, const ops::OperationParameters&) {
+  const std::string op = "power on modes";
+  const SurfaceAnalysis surface = surfaceAnalysisOf(reads, op);
+  const geometry::product::ProductField spectrum = geometry::productFieldOfParts(reads, "spectrum");
+  if (!spectrum.hermitian() || spectrum.rest != 1) throw std::invalid_argument(op + ": `spectrum` is a Hermitian cross-spectrum of one cell of the rest, held as its draws");
+  const auto& map = reads.at("interpolation/values");
+  const Eigen::Index n = spectrum.left.rows();
+  if (map.shape != std::vector<std::int64_t>{surface.vertices, n})
+    throw std::invalid_argument(op + ": `interpolation` is a dense [" + std::to_string(surface.vertices) + " x " + std::to_string(n) + "] matrix: one row a vertex of the mass's triangulation, one column a cell of the spectrum's factor");
+  const std::vector<double> values = ops::realsOf(map, "the interpolation");
+  const Eigen::MatrixXd A = surface.read.rows * Eigen::Map<const RowMajor>(values.data(), surface.vertices, n);   // [K' x n], once
+  const Eigen::VectorXd power = geometry::product::readPairs(spectrum, {A}, 1, {}, false, geometry::product::kPowerRead).power.col(0);
+  const auto K = static_cast<std::int64_t>(A.rows());
+  std::vector<double> mu(static_cast<std::size_t>(K)), lambda(static_cast<std::size_t>(K));
+  for (std::int64_t i = 0; i < K; ++i) {
+    const std::int64_t m = surface.read.modes[static_cast<std::size_t>(i)];
+    lambda[static_cast<std::size_t>(i)] = m < 0 ? 0.0 : surface.lambda[static_cast<std::size_t>(m)];
+    mu[static_cast<std::size_t>(i)] = std::sqrt(std::max(lambda[static_cast<std::size_t>(i)], 0.0));
+  }
+  ops::OperationArrays out;
+  out["modes/positions"] = ops::OperationArray::of(std::move(mu), {K});
+  out["eigenvalues/values"] = ops::OperationArray::of(std::move(lambda), {K});
+  out["power/values"] = ops::OperationArray::of(std::vector<double>(power.data(), power.data() + K), {K});
   return out;
 }
 
@@ -328,6 +379,7 @@ void bindSpectralGeometryImplementations() {
     bindOne("L-B05", "modeSynthesis", synthesis);
     bindOne("L-F02", "eigenmode_gain", eigenmodeGain);
     bindOne("L-E10", "flow_split", flowSplitParts);
+    bindOne("L-ME06", "powerOnModes", powerOnModes);
   });
 }
 

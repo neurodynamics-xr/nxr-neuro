@@ -18,6 +18,7 @@
 #include "nxr/geometry/operation_implementations.h"
 #include "nxr/io/identity.h"
 #include "nxr/io/uuid.h"
+#include "nxr/linear_algebra/expression.h"
 #include "nxr/signal/operation_implementations.h"
 #include "nxr/spectral_geometry/operation_implementations.h"
 #include "nxr/statistics/operation_implementations.h"
@@ -99,7 +100,7 @@ std::vector<int> ranks_in_key(const std::string& key) {
 
 }  // namespace
 
-void run_operation(const Json& entry, std::map<std::string, std::shared_ptr<cl::Instance>>& objects) {
+Json run_operation(const Json& entry, std::map<std::string, std::shared_ptr<cl::Instance>>& objects) {
   bind_implementations();
   const std::string id = entry.at("operation"), function = entry.at("function");
   const std::string where = id + " " + function + ": ";
@@ -128,8 +129,23 @@ void run_operation(const Json& entry, std::map<std::string, std::shared_ptr<cl::
     read_sources[key] = src;
     reads[key] = array_of(src);
   }
+  // ATTRIBUTES LEFT TO THE RUN: a count of cells an earlier step's made object did not know when planned (null) is read now from the object itself
+  Json stated = entry.at("params");
+  for (const auto& [role, id] : entry.at("reads").items()) {
+    const std::string key = role + "_cells";
+    if (!stated.contains(key) || !stated[key].is_array()) continue;
+    bool left = false;
+    for (const auto& c : stated[key]) left = left || c.is_null();
+    if (!left) continue;
+    auto object = objects.at(id.get<std::string>());
+    std::shared_ptr<cl::Manifold> m = std::dynamic_pointer_cast<cl::Manifold>(object);
+    if (const auto f = std::dynamic_pointer_cast<cl::Field>(object)) m = std::get<std::shared_ptr<cl::Manifold>>(f->relation("manifold"));
+    if (!m) continue;
+    for (int r = 0; r < 4; ++r)
+      if (const auto c = m->cells(r); c && stated[key][static_cast<std::size_t>(r)].is_null()) stated[key][static_cast<std::size_t>(r)] = *c;
+  }
   ops::OperationParameters parameters;
-  for (const auto& [name, value] : entry.at("params").items()) {
+  for (const auto& [name, value] : stated.items()) {
     if (value.is_null()) continue;   // not stated: the implementation's own rule
     std::string kind;
     for (const auto& q : signature->parameters)
@@ -143,12 +159,12 @@ void run_operation(const Json& entry, std::map<std::string, std::shared_ptr<cl::
     return source_of(it->second);
   };
   // a made object's record, from the arrays the implementation gave ("key=array", "key{a,b,c[3]}=array"); an array not given leaves its key out
-  const auto record_of = [&](const Json& made) {
+  const auto record_of = [&](const Json& entries, const std::string& role) {
     Json record = Json::object();
-    for (const auto& entry_text : made.value("record", Json::array())) {
+    for (const auto& entry_text : entries) {
       const std::string text = entry_text.get<std::string>();
       const auto eq = text.find('='), brace = text.find('{');
-      const std::string key = text.substr(0, std::min(eq, brace)), array = made.at("role").get<std::string>() + "/" + text.substr(eq + 1);
+      const std::string key = text.substr(0, std::min(eq, brace)), array = role + "/" + text.substr(eq + 1);
       const auto it = gives.find(array);
       if (it == gives.end()) continue;
       const std::vector<double> values = ops::realsOf(it->second, array);
@@ -178,7 +194,7 @@ void run_operation(const Json& entry, std::map<std::string, std::shared_ptr<cl::
   // WHAT IT GIVES, in the signature's order, by the ids and attributes the plan gave them
   for (const auto& made : entry.at("gives")) {
     const std::string role = made.at("role"), kind = made.at("class"), made_id = made.at("id"), name = made.at("name");
-    const Json record = record_of(made);
+    const Json record = record_of(made.value("record", Json::array()), role);
     std::shared_ptr<cl::Instance> object;
     if (kind == "manifold") {
       std::map<std::string, std::shared_ptr<const cl::ArraySource>> arrays;
@@ -190,6 +206,14 @@ void run_operation(const Json& entry, std::map<std::string, std::shared_ptr<cl::
                                        record.value("sphere", Json()), made.at("intrinsic").get<bool>());
       } else if (made.at("kind") == "points") {
         object = cl::Manifold::points(arrays.at("positions"), name, frame, made_id);
+      } else if (made.at("kind") == "volume") {   // a tetrahedral mesh
+        object = cl::Manifold::tetrahedral(arrays.at("positions"), arrays.at("volumes"), name, frame, made_id);
+      } else if (made.at("kind") == "lattice") {   // a lattice of the planned shape, placed by its transform
+        std::vector<std::int64_t> shape;
+        for (const auto& n : made.at("shape")) shape.push_back(n.get<std::int64_t>());
+        std::vector<double> voxel_to_mm;
+        if (arrays.count("voxel_to_mm")) voxel_to_mm = ops::realsOf(array_of(arrays.at("voxel_to_mm")), role + "/voxel_to_mm");
+        object = cl::Manifold::volume(shape, voxel_to_mm, {"i", "j", "k"}, name, frame, made_id);
       } else {
         throw std::invalid_argument(where + "a manifold of kind '" + made.at("kind").get<std::string>() + "' is not built yet");
       }
@@ -221,11 +245,13 @@ void run_operation(const Json& entry, std::map<std::string, std::shared_ptr<cl::
     } else {
       const auto from = as<cl::Manifold>(objects, made.at("from"), "manifold"), to = as<cl::Manifold>(objects, made.at("to"), "manifold");
       const std::string from_cell = made.at("from_cell"), to_cell = made.at("to_cell");
-      if (made.at("layout") == "dense") object = cl::Operator::made(from, to, given(role, "values"), name, from_cell, to_cell, "scalar", made_id, record.empty() ? Json() : record);
+      if (made.at("layout") == "function") object = cl::Operator::function(made.at("form"), from, to, record, {}, name, from_cell, to_cell, made_id);   // no array: its record is its parameters
+      else if (made.at("layout") == "dense") object = cl::Operator::made(from, to, given(role, "values"), name, from_cell, to_cell, "scalar", made_id, record.empty() ? Json() : record);
       else object = cl::Operator::csr(from, to, given(role, "data"), given(role, "indices"), given(role, "indptr"), name, from_cell, to_cell, "scalar", made_id);
     }
     objects[made_id] = std::move(object);
   }
+  return entry.contains("answer") ? record_of(entry.at("answer"), "answer") : Json();
 }
 
 std::map<std::string, std::shared_ptr<cl::Instance>> execute_staged(const Composition& composition, Json* record) {
@@ -240,8 +266,8 @@ std::map<std::string, std::shared_ptr<cl::Instance>> execute_staged(const Compos
     const auto* d = ops::findOperation(s.operation);
     const ops::OperationSignature* signature = !d ? nullptr : !s.function.empty() ? ops::findSignature(s.operation, s.function) : d->signatures.size() == 1 ? &d->signatures[0] : nullptr;
     if (signature)
-      for (const auto& g : signature->gives)
-        if (gives_object(*signature, g, s) && s.outputs[g.role].empty()) s.outputs[g.role] = io::uuid7();
+      for (const auto& [made, role] : made_roles(*signature, s))
+        if (s.outputs[role].empty()) s.outputs[role] = io::uuid7();
   }
   const Description description = describe(c);   // the plan: refused here, before anything runs, when a step does not fit
   const Json& document = description.document;
@@ -274,10 +300,12 @@ std::map<std::string, std::shared_ptr<cl::Instance>> execute_staged(const Compos
   for (std::size_t i = 0; i < c.steps.size();) {
     const auto stage_started = std::chrono::steady_clock::now();
     if (!c.steps[i].operation.empty()) {
-      run_operation(operation_of.at(i), objects);
-      if (record)
-        stages.push_back(Json{{"operation", c.steps[i].operation}, {"function", operation_of.at(i).at("function")},
+      const Json answer = run_operation(operation_of.at(i), objects);
+      if (record) {
+        stages.push_back(Json{{"operation", c.steps[i].operation}, {"function", operation_of.at(i).at("function")}, {"step", i},
                               {"seconds", std::chrono::duration<double>(std::chrono::steady_clock::now() - stage_started).count()}});
+        if (!answer.is_null()) stages.back()["answer"] = answer;
+      }
       ++i;
       continue;
     }
@@ -314,6 +342,7 @@ std::map<std::string, std::shared_ptr<cl::Instance>> execute_staged(const Compos
 }
 
 bool gives_object(const ops::OperationSignature& signature, const ops::OperationObject& made, const Step& step) {
+  if (!made.count.empty()) return true;   // a list: its entries are made (its count may be 0)
   if (!made.optional) return true;
   if (const auto named = step.outputs.find(made.role); named != step.outputs.end() && !named->second.empty()) return true;
   for (const auto& r : signature.reads)
@@ -323,70 +352,171 @@ bool gives_object(const ops::OperationSignature& signature, const ops::Operation
 
 namespace {
 
-// THE FACES' NAMES: one row each, the older name, the library row and implementation it runs, the arguments that name objects (argument -> role)
-struct FaceName {
-  std::string name;
-  std::vector<std::pair<std::string, std::string>> reads;
-  std::string selector;                                                    // an argument whose one key picks the row (empty: one row)
-  std::vector<std::pair<std::string, std::pair<std::string, std::string>>> rows;   // the selector's key ("" when none) -> (library id, implementation)
-};
-
-const std::vector<FaceName>& face_names() {
-  static const std::vector<FaceName> names{
-      {"eigensolve", {{"surface", "surface"}, {"intrinsic", "triangulation"}}, "", {{"", {"L-M01", "hodgeDiracEigensolve"}}}},
-      {"exterior_calculus", {{"surface", "surface"}}, "", {{"", {"L-M06", "assembleDECOperators"}}}},
-      {"parametric", {}, "domain", {{"lattice", {"L-M26", "triangulated_lattice"}}, {"icosahedral", {"L-M27", "icosahedral_subdivision"}}}},
-  };
-  return names;
+// the entries of a list role a step names: role_0, role_1, ... in order (stopping at the first gap)
+std::vector<std::string> list_entries(const std::string& role, const std::map<std::string, std::string>& named) {
+  std::vector<std::string> out;
+  for (std::size_t k = 0;; ++k) {
+    const auto it = named.find(role + "_" + std::to_string(k));
+    if (it == named.end()) return out;
+    out.push_back(it->second);
+  }
 }
 
-const FaceName* face_named(const std::string& name) {
-  for (const auto& f : face_names())
-    if (f.name == name) return &f;
-  return nullptr;
-}
-
-const ops::OperationSignature& signature_of(const Step& step) {
-  bind_implementations();
-  const auto* signature = ops::findSignature(step.operation, step.function);
-  if (!signature) throw std::invalid_argument(step.operation + " " + step.function + ": no implementation of the library runs as a step");
-  return *signature;
+// a list's count, a formula of the stated whole parameters and the read lists' lengths (<role>_count)
+std::int64_t list_count(const ops::OperationSignature& signature, const ops::OperationObject& made, const Step& step, const std::string& where) {
+  std::map<std::string, double> numbers;
+  for (const auto& r : signature.reads)
+    if (!r.count.empty()) numbers[r.role + "_count"] = static_cast<double>(list_entries(r.role, step.inputs).size());
+  const Json params = stated_parameters(signature, step.params, where);
+  for (const auto& q : signature.parameters)
+    if (q.kind == "whole" && params.contains(q.name) && params[q.name].is_number()) numbers[q.name] = params[q.name].get<double>();
+  const auto e = ops::Expression::parse(made.count);
+  std::vector<const double*> columns;
+  for (const auto& v : e.variables()) {
+    if (!numbers.count(v))
+      throw std::invalid_argument(where + "the count of its list '" + made.role + "' (" + made.count + ") reads '" + v + "', which is neither a whole parameter stated nor a read list's length");
+    columns.push_back(&numbers.at(v));
+  }
+  double n = 0;
+  e.evaluate(columns, 1, &n);
+  if (!(n >= 0) || std::floor(n) != n) throw std::invalid_argument(where + "its list '" + made.role + "' would hold " + std::to_string(n) + " objects (" + made.count + ")");
+  return static_cast<std::int64_t>(n);
 }
 
 }  // namespace
 
-bool is_face_name(const std::string& name) { return face_named(name) != nullptr; }
+std::vector<std::pair<const ops::OperationObject*, std::string>> made_roles(const ops::OperationSignature& signature, const Step& step) {
+  const std::string where = step.operation + " " + signature.function + ": ";
+  std::vector<std::pair<const ops::OperationObject*, std::string>> out;
+  for (const auto& g : signature.gives) {
+    if (!gives_object(signature, g, step)) continue;
+    if (g.count.empty()) {
+      out.emplace_back(&g, g.role);
+      continue;
+    }
+    const std::int64_t n = list_count(signature, g, step, where);
+    for (std::int64_t k = 0; k < n; ++k) out.emplace_back(&g, g.role + "_" + std::to_string(k));
+  }
+  return out;
+}
 
-Step face_step(const std::string& name, const Json& arguments) {
-  const FaceName* face = face_named(name);
-  if (!face) throw std::invalid_argument(name + ": no library row runs under this name");
-  Step step;
-  Json params = Json::object();
-  std::string key;
-  for (const auto& [argument, value] : arguments.items()) {
-    if (argument == "made") continue;
-    if (!face->selector.empty() && argument == face->selector) continue;
-    const auto read = std::find_if(face->reads.begin(), face->reads.end(), [&](const auto& r) { return r.first == argument; });
-    if (read == face->reads.end()) params[argument] = value;
-    else if (!value.is_null()) {
-      if (!value.is_string()) throw std::invalid_argument(name + ": `" + argument + "` is an object's id, not " + value.dump());
-      step.inputs[read->second] = value.get<std::string>();
+Json made_ids(const ops::OperationSignature& signature, const Step& step) {
+  const std::string where = step.operation + " " + signature.function + ": ";
+  for (const auto& [key, value] : step.params.items()) {
+    bool declared = false;
+    for (const auto& q : signature.parameters) declared = declared || q.name == key;
+    if (!declared) throw std::invalid_argument(where + "it takes no parameter '" + key + "'");
+  }
+  Json stated = stated_parameters(signature, step.params, where);
+  for (const auto& q : signature.parameters)
+    if (q.kind == "label") stated.erase(q.name);   // what names a made object, never how it is made
+  io::Inputs inputs;
+  for (const auto& r : signature.reads) {
+    if (r.count.empty()) {
+      if (const auto it = step.inputs.find(r.role); it != step.inputs.end()) inputs[r.role] = {it->second};
+    } else if (auto entries = list_entries(r.role, step.inputs); !entries.empty()) {
+      inputs[r.role] = std::move(entries);
     }
   }
-  if (!face->selector.empty()) {
+  const std::string derivation = io::derivation_id(step.operation, inputs, stated, signature.function + " 1");
+  Json ids = Json::object();
+  for (const auto& [made, role] : made_roles(signature, step)) ids[role] = io::made_id(derivation, role);
+  return ids;
+}
+
+const ops::OperationSignature& signature_of(const Step& step) {
+  bind_implementations();
+  const auto* d = ops::findOperation(step.operation);
+  const ops::OperationSignature* signature = !d ? nullptr : !step.function.empty() ? ops::findSignature(step.operation, step.function) : d->signatures.size() == 1 ? &d->signatures[0] : nullptr;
+  if (!signature) throw std::invalid_argument(step.operation + " " + step.function + ": no implementation of the library runs as a step");
+  return *signature;
+}
+
+namespace {
+
+// THE FACES' NAMES, read from the library rows: each (row, signature, face) that declares a face's name
+struct FaceRow {
+  const ops::OperationDeclaration* row;
+  const ops::OperationSignature* signature;
+  const ops::OperationFace* face;
+};
+
+std::vector<FaceRow> rows_named(const std::string& name) {
+  std::vector<FaceRow> out;
+  for (const auto& d : ops::operationLibrary())
+    for (const auto& g : d.signatures)
+      for (const auto& f : g.faces)
+        if (f.name == name) out.push_back({&d, &g, &f});
+  return out;
+}
+
+}  // namespace
+
+bool is_face_name(const std::string& name) { return !rows_named(name).empty(); }
+
+std::vector<std::string> face_names() {
+  std::set<std::string> names;
+  for (const auto& d : ops::operationLibrary())
+    for (const auto& g : d.signatures)
+      for (const auto& f : g.faces) names.insert(f.name);
+  return {names.begin(), names.end()};
+}
+
+Step face_step(const std::string& name, const Json& arguments) {
+  const std::vector<FaceRow> rows = rows_named(name);
+  if (rows.empty()) throw std::invalid_argument(name + ": no library row runs under this name");
+  // the row: the one, or the one whose selector's key the arguments name
+  const FaceRow* chosen = rows.size() == 1 && rows[0].face->selector.empty() ? &rows[0] : nullptr;
+  std::string selector, key;
+  if (!chosen) {
+    selector = rows[0].face->selector.substr(0, rows[0].face->selector.find('='));
     std::string keys;
-    for (const auto& [k, row] : face->rows) keys += (keys.empty() ? "" : " or ") + k;
-    const Json selected = arguments.value(face->selector, Json());
-    if (!selected.is_object() || selected.size() != 1)
-      throw std::invalid_argument(name + ": `" + face->selector + "` is one of " + keys + ", as {\"<key>\": {its parameters}}");
+    for (const auto& r : rows) keys += (keys.empty() ? "" : " or ") + r.face->selector.substr(r.face->selector.find('=') + 1);
+    const Json selected = arguments.value(selector, Json());
+    if (!selected.is_object() || selected.size() != 1) throw std::invalid_argument(name + ": `" + selector + "` is one of " + keys + ", as {\"<key>\": {its parameters}}");
     key = selected.begin().key();
-    if (std::none_of(face->rows.begin(), face->rows.end(), [&](const auto& r) { return r.first == key; })) throw std::invalid_argument(name + ": `" + face->selector + "` is " + keys + ", not '" + key + "'");
-    if (!selected.begin().value().is_object()) throw std::invalid_argument(name + ": the " + face->selector + " '" + key + "' takes its parameters as an object");
-    for (const auto& [k, v] : selected.begin().value().items()) params[k] = v;
+    for (const auto& r : rows)
+      if (r.face->selector == selector + "=" + key) chosen = &r;
+    if (!chosen) throw std::invalid_argument(name + ": `" + selector + "` is " + keys + ", not '" + key + "'");
+    if (!selected.begin().value().is_object()) throw std::invalid_argument(name + ": the " + selector + " '" + key + "' takes its parameters as an object");
   }
-  const auto& row = std::find_if(face->rows.begin(), face->rows.end(), [&](const auto& r) { return r.first == key; })->second;
-  step.operation = row.first;
-  step.function = row.second;
+  const ops::OperationSignature& signature = *chosen->signature;
+  Step step;
+  step.operation = chosen->row->id;
+  step.function = signature.function;
+  Json params = Json::object();
+  bool name_is_parameter = false;
+  for (const auto& q : signature.parameters) name_is_parameter = name_is_parameter || q.name == "name";
+  for (const auto& [argument, value] : arguments.items()) {
+    if (argument == "made" || argument == selector) continue;
+    if (argument == "name" && !name_is_parameter) {   // the stem of the made objects' names
+      if (value.is_string()) step.name = value.get<std::string>();
+      continue;
+    }
+    std::string role = argument;
+    for (const auto& [older, renamed] : chosen->face->renames)
+      if (older == argument) role = renamed;
+    const ops::OperationObject* read = nullptr;
+    for (const auto& r : signature.reads)
+      if (r.role == role) read = &r;
+    if (!read) {
+      params[argument] = value;
+      continue;
+    }
+    if (value.is_null()) continue;
+    if (!read->count.empty()) {   // a list: its ids, in order, as role_0, role_1, ...
+      if (!value.is_array() || value.empty()) throw std::invalid_argument(name + ": `" + argument + "` is a list of object ids");
+      for (std::size_t k = 0; k < value.size(); ++k) {
+        if (!value[k].is_string()) throw std::invalid_argument(name + ": `" + argument + "` holds object ids, not " + value[k].dump());
+        step.inputs[role + "_" + std::to_string(k)] = value[k].get<std::string>();
+      }
+      continue;
+    }
+    if (!value.is_string()) throw std::invalid_argument(name + ": `" + argument + "` is an object's id, not " + value.dump());
+    step.inputs[role] = value.get<std::string>();
+  }
+  if (!key.empty())
+    for (const auto& [k, v] : arguments.at(selector).begin().value().items()) params[k] = v;
   step.params = params;
   if (arguments.contains("made") && arguments["made"].is_object())
     for (const auto& [role, id] : arguments["made"].items())
@@ -399,26 +529,22 @@ Json face_ids(const std::string& name, const Json& arguments) {
   given.erase("made");
   const Step step = face_step(name, given);
   const auto& signature = signature_of(step);
-  const std::string where = name + " (" + step.operation + " " + step.function + "): ";
-  for (const auto& [key, value] : step.params.items()) {
-    bool declared = false;
-    for (const auto& q : signature.parameters) declared = declared || q.name == key;
-    if (!declared) throw std::invalid_argument(where + "it takes no parameter '" + key + "'");
-  }
-  Json stated = stated_parameters(signature, step.params, where);
-  for (const auto& q : signature.parameters)
-    if (q.kind == "label") stated.erase(q.name);   // what names a made object, never how it is made
-  io::Inputs inputs;
-  for (const auto& [role, id] : step.inputs) inputs[role] = {id};
-  const std::string derivation = io::derivation_id(step.operation, inputs, stated, step.function + " 1");
-  Json ids = Json::object();
-  for (const auto& g : signature.gives)
-    if (gives_object(signature, g, step)) ids[g.role] = io::made_id(derivation, g.role);
-  return ids;
+  for (const auto& r : signature.reads)   // an object it reads and that has no default is named
+    if (!r.optional && (r.object != "manifold" || r.on.empty()) && (r.count.empty() ? !step.inputs.count(r.role) : !step.inputs.count(r.role + "_0")))
+      throw std::invalid_argument(name + ": `" + r.role + "` names the " + r.object + " it reads (it has no default)");
+  return made_ids(signature, step);
 }
 
-std::vector<std::shared_ptr<cl::Instance>> run_face(const std::string& name, const Json& arguments,
-                                                    const std::function<std::shared_ptr<cl::Instance>(const std::string&)>& object) {
+std::vector<std::string> face_roles(const std::string& name, const Json& arguments) {
+  Json given = arguments;
+  given.erase("made");
+  const Step step = face_step(name, given);
+  std::vector<std::string> roles;
+  for (const auto& [made, role] : made_roles(signature_of(step), step)) roles.push_back(role);
+  return roles;
+}
+
+FaceRun run_face(const std::string& name, const Json& arguments, const std::function<std::shared_ptr<cl::Instance>(const std::string&)>& object) {
   Json named = arguments;
   if (!named.contains("made") || !named["made"].is_object() || named["made"].empty()) named["made"] = face_ids(name, arguments);
   const Step step = face_step(name, named);
@@ -426,13 +552,17 @@ std::vector<std::shared_ptr<cl::Instance>> run_face(const std::string& name, con
   for (const auto& [role, id] : step.inputs) {
     auto o = object(id);
     if (!o) throw std::invalid_argument(name + ": no object " + id + " (its " + role + ") in this copy");
-    c.objects.push_back(std::move(o));
+    if (const auto f = std::dynamic_pointer_cast<cl::Field>(o)) c.fields.push_back(f);
+    else c.objects.push_back(std::move(o));
   }
   c.steps.push_back(step);
   for (const auto& [role, id] : step.outputs) c.held.push_back(id);
-  std::vector<std::shared_ptr<cl::Instance>> made;
-  for (auto& [id, o] : execute_staged(c, nullptr)) made.push_back(std::move(o));
-  return made;
+  FaceRun out;
+  Json record;
+  for (auto& [id, o] : execute_staged(c, &record)) out.made.push_back(std::move(o));
+  for (const auto& stage : record.at("stages"))
+    if (stage.contains("answer")) out.answer = stage.at("answer");
+  return out;
 }
 
 }  // namespace nxr::session::dispatch

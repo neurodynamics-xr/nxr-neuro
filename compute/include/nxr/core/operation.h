@@ -114,7 +114,18 @@ struct OperationParameter {
  *    record           a made object's record of how it was made, from arrays the implementation gives: "key=array" (the array's values, one number or a list)
  *                     or "key{a,b,c[3]}=array" (an object of the named entries in order, c three numbers); a made surface's "sphere" is its round sphere.
  *                     An array not given leaves its key out.
- *    homology         a made manifold: the array the implementation gives with its Betti numbers, kept as its homology */
+ *    homology         a made manifold: the array the implementation gives with its Betti numbers, kept as its homology
+ *    count            A LIST ROLE: the role holds several objects of its class, named role_0, role_1, ... (the step's inputs or outputs by those roles; a face
+ *                     passes a list of ids under the role). A read: "*" any number of at least one, or a formula; every read list states `<role>_count`, its
+ *                     length, and its objects' attributes under their own roles (inside_0_cells, ...). A made list: a formula of the whole parameters and
+ *                     the read lists' lengths ("surfaces_count"), so its roles, and their ids, are known from the step's arguments alone. Empty: one object.
+ *    channels         a made field's channels: a formula of the parameters and the reads' attributes ("3", "count"); empty: 3 for a vector3, else 1
+ *    form             a made operator of layout "function": the declared form it applies (no array; the entries of its `record` are its parameters)
+ *
+ *  A MADE MANIFOLD'S KIND: surface (positions, faces; edges when named), points (positions [n] or [n x 3]: a line of coordinates is points of one coordinate),
+ *  volume (a tetrahedral mesh: positions, volumes [m x 4]), lattice (`cells` the lattice's shape along its three axes, formulas; arrays: voxel_to_mm, the
+ *  sixteen numbers row-major, given or "voxel_to_mm=role/voxel_to_mm" a read lattice's). A READ LATTICE states `<role>_shape`, `<role>_spacing` and
+ *  `<role>_voxel_to_mm` (its transform, sixteen numbers) as parameters; a read field on one states them under its own role. */
 struct OperationObject {
   std::string role;
   std::string object;
@@ -136,15 +147,36 @@ struct OperationObject {
   std::string dtype;
   std::vector<std::string> record;
   std::string homology;
+  std::string count;
+  std::string channels;
+  std::string form;
+};
+
+/** A FACE'S NAME of an implementation run as a step: the name the faces (command line, Python, WebAssembly, a pipeline) apply it by, declared in the library row
+ *  itself (no table elsewhere).
+ *    name       the face's name ("eigensolve", "flow_split")
+ *    selector   "argument=key": the face's name runs this implementation when the argument `argument` is an object of the one key `key`, whose entries are
+ *               then the step's parameters (a parametric surface's {"domain": {"lattice": {...}}}); empty: the name runs it alone
+ *    renames    an argument's name and the role it names ("intrinsic" -> "triangulation"), for a face whose older argument names differ from the roles */
+struct OperationFace {
+  std::string name;
+  std::string selector;
+  std::vector<std::pair<std::string, std::string>> renames;
 };
 
 /** AN IMPLEMENTATION RUN AS A STEP of a composition: the function (one of the entry's C++ implementations, whose callable is an ArrayCallable), the objects it
- *  reads and makes, its parameters. The session checks a step on these alone (check_fits) and hands the implementation its arrays (session/src/dispatch.cpp). */
+ *  reads and makes, its parameters. The session checks a step on these alone (check_fits) and hands the implementation its arrays (session/src/dispatch.cpp).
+ *    answer   AN ANSWER that is no object (a fitted sphere's radius and centre, a count): entries as a made object's `record` ("key=array",
+ *             "key{a,b,c[3]}=array"), read from the arrays the implementation gives under the role "answer" ("answer/radius"); the session returns it and
+ *             records it in the run's record, and stores nothing
+ *    faces    the faces' names that run it (OperationFace) */
 struct OperationSignature {
   std::string function;
   std::vector<OperationParameter> parameters;
   std::vector<OperationObject> reads;
   std::vector<OperationObject> gives;
+  std::vector<std::string> answer;
+  std::vector<OperationFace> faces;
 };
 
 struct OperationDeclaration {

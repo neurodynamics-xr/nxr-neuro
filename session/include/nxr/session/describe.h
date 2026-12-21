@@ -26,6 +26,7 @@
 //                among `arrays` (shape null where only the run knows it), and records the chains of linear matrices it will compose when they are made
 //                (`composed`, rule "planned"). The C++ engine runs each implementation by the library's callable (session/src/dispatch.cpp) and the
 //                field steps between them as before.
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -99,6 +100,17 @@ Description describe(const Composition& composition);
  *  of values, arrays and freed buffers kept for reuse the engine held at once), value_bytes (4 or 8), threads}. */
 std::map<std::string, std::shared_ptr<io::classes::Instance>> execute(const Composition& composition, io::Json* record = nullptr);
 
+/** THE ENGINES the session hands a description to: each states the forms it runs and runs a description (the composition and its description in; the held
+ *  results, by id, out). The C++ engine registers itself first; `execute` gives a description to the first registered engine that runs every one of its forms.
+ *  engine_for: that engine; std::invalid_argument naming the first operator whose form no engine runs ("operator 'ID' (form): not realised on the C++ engine yet"). */
+struct Engine {
+  std::string name;
+  std::function<bool(const std::string& form)> runs;
+  std::function<std::map<std::string, std::shared_ptr<io::classes::Instance>>(const Composition& composition, const Description& description, io::Json* record)> run;
+};
+void register_engine(Engine engine);
+const std::vector<Engine>& engines();
+const Engine& engine_for(const io::Json& description);
 /** THE OUTPUT VOLUME OF A CONVOLUTION (form `convolution`, L-F02): the lattice a kernel of `kernel` voxels a side, stepping `stride` voxels, with `pad` zero voxels
  *  on every side, makes from `input` (a volume), or, `transpose`d, from the lattice it is the adjoint of. Its shape follows torch's conv3d / conv_transpose3d
  *  (forward (n + 2 pad - kernel) / stride + 1 with the division floored; transposed (n - 1) stride - 2 pad + kernel). It is PLACED so that each output voxel

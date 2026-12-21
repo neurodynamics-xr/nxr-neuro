@@ -620,6 +620,7 @@ std::vector<OperationDeclaration> kLibrary = {
     {"C++", "insideToConductivity", "compute/include/nxr/exterior_calculus/lattice_conduction.h"},
     {"C++", "cutCellEdgeStar", "compute/include/nxr/geometry/lattice_fill.h"},
     {"C++", "lattice_conduction", "session/src/lattice_operations.cpp"},
+    {"C++", "conductionOnLattice", "compute/src/exterior_calculus/operation_implementations.cpp"},
     {"C++", "stiffness", "compute/include/nxr/exterior_calculus/volume_conduction.h"},
     {"C++", "solveStiffness", "compute/include/nxr/exterior_calculus/volume_conduction.h"},
     {"C++", "dipoleSource", "compute/include/nxr/exterior_calculus/volume_conduction.h"},
@@ -1252,6 +1253,7 @@ std::vector<OperationDeclaration> kLibrary = {
     {"C++", "interpolate_sensors", "session/src/makes.cpp"},
     {"C++", "fitSphere", "compute/include/nxr/optimisation/sphere_fit.h"},
     {"C++", "fit_sphere", "session/src/makes.cpp"},
+    {"C++", "sphereThroughPoints", "compute/src/geometry/operation_implementations.cpp"},
     {"C++", "tenFive", "compute/include/nxr/meeg/sensors/montage.h"},
     {"C++", "meeg.eeg_montage_1005", "pipelines/src/montage_steps.cpp"},
     {"C++", "meeg.inion_from_landmarks", "pipelines/src/montage_steps.cpp"},
@@ -1460,6 +1462,7 @@ std::vector<OperationDeclaration> kLibrary = {
     {"C++", "memberEnergy", "compute/include/nxr/signal/band_energy.h"},
     {"C++", "modePower", "compute/include/nxr/signal/mode_power.h"},
     {"C++", "mode_power", "session/src/product_operations.cpp"},
+    {"C++", "powerOnModes", "compute/src/spectral_geometry/operation_implementations.cpp"},
     {"C++", "bandMoments", "compute/include/nxr/signal/band_energy.h"},
     {"C++", "bandPower", "compute/include/nxr/signal/band_energy.h"},
     {"C++", "hodgepower", "pipelines/definitions/meeg/hodgepower.yaml"},
@@ -2146,6 +2149,7 @@ std::vector<OperationDeclaration> kLibrary = {
    {{"cells", "Whitney: exact on tetrahedra and on prisms whose triangles are translates, else to the quadrature (degree 4 x three Gauss points); diagonal stars: exact for the chosen dual",
      {{"whitneyMass", "compute/include/nxr/exterior_calculus/volume_complex.h"}, {"diagonalStars", "compute/include/nxr/exterior_calculus/volume_complex.h"}}}},
    {{"C++", "volume_calculus", "session/src/volume_operations.cpp"},
+    {"C++", "calculusOfTetrahedra", "compute/src/exterior_calculus/operation_implementations.cpp"},
     {"C++", "whitneyMass", "compute/include/nxr/exterior_calculus/volume_complex.h"},
     {"C++", "diagonalStars", "compute/include/nxr/exterior_calculus/volume_complex.h"},
     {"C++", "withStars", "compute/include/nxr/exterior_calculus/volume_complex.h"}}},
@@ -2263,6 +2267,7 @@ const std::vector<std::pair<std::string, OperationSignature>>& signatureTable() 
                               {"name", "label", "\"lattice\"", "the surface's name"}},
                              {},
                              {surface}}});
+      t.back().second.faces = {{"parametric", "domain=lattice", {}}};
     }
     {
       OperationObject surface = parametric();
@@ -2274,6 +2279,7 @@ const std::vector<std::pair<std::string, OperationSignature>>& signatureTable() 
                               {"name", "label", "\"icosahedral\"", "the surface's name"}},
                              {},
                              {surface}}});
+      t.back().second.faces = {{"parametric", "domain=icosahedral", {}}};
     }
     // L-M06: the DEC complex of a surface (its intrinsic Delaunay triangulation, or the surface itself) and its operators
     {
@@ -2291,6 +2297,7 @@ const std::vector<std::pair<std::string, OperationSignature>>& signatureTable() 
         s.gives.push_back(givesOperator(role, "csr", "triangulation", from, "triangulation", to));
         s.gives.back().name = "{surface}_" + role;
       }
+      s.faces = {{"exterior_calculus", "", {}}};
       t.push_back({"L-M06", s});
     }
     // L-M01: the Hodge-Dirac eigensolve of a surface, its modes on the cells 0+1+2 of its intrinsic triangulation (read, made by L-M06 with the same options, or
@@ -2328,6 +2335,7 @@ const std::vector<std::pair<std::string, OperationSignature>>& signatureTable() 
       s.gives[5].name = "hodgeDirac__{surface}_eigenvectors";
       s.gives[5].dtype = "@precision";
       s.gives[5].record = {"eigenvalue_range{smallest,largest}=eigenvalue_range"};
+      s.faces = {{"eigensolve", "", {{"intrinsic", "triangulation"}}}};
       t.push_back({"L-M01", s});
     }
     // L-B05: the analysis onto the stored modes, and the synthesis from them, of a field on the cells of one rank
@@ -2363,6 +2371,7 @@ const std::vector<std::pair<std::string, OperationSignature>>& signatureTable() 
                             reads("kinds", "field", {"values"}, "eigenvectors.from", "0"), reads("eigenvectors", "operator", {"values"}, "", "0"),
                             reads("mass", "operator", {"data", "indices", "indptr"}, "", "0", "0")},
                            {givesField("filtered", "field.on", "0", "scalar")}}});
+    t.back().second.faces = {{"eigenmode_gain", "", {}}};
     // A FIELD ON A PRODUCT M x M held as its parts: the draws, the right draws when not Hermitian, the weights when not 1 each (read and given as those arrays)
     {
       const std::vector<std::string> parts{"draws", "right_draws?", "weights?"};
@@ -2378,9 +2387,12 @@ const std::vector<std::pair<std::string, OperationSignature>>& signatureTable() 
         OperationObject made = givesField("spectrum", "draws.on*draws.on", "0", "complex");
         made.arrays = parts;
         t.push_back({"L-M40", OperationSignature{"cross_spectrum", {}, {reads("draws", "field", {"values"}), right}, {made}}});
+        t.back().second.faces = {{"cross_spectrum", "", {}}};
       }
       t.push_back({"L-E14", OperationSignature{"product_swap", {}, {spectrum()}, {product("swapped")}}});
+      t.back().second.faces = {{"product_swap", "", {}}};
       t.push_back({"L-M41", OperationSignature{"diagonal_pullback", {}, {spectrum()}, {givesField("power", "spectrum.on.0", "0", "complex?spectrum/right_draws")}}});
+      t.back().second.faces = {{"diagonal_pullback", "", {}}};
       {
         OperationObject factor = reads("factor", "manifold", {"edges?"});
         factor.on = "spectrum.on.0";   // derived: the factor of the product
@@ -2389,10 +2401,13 @@ const std::vector<std::pair<std::string, OperationSignature>>& signatureTable() 
         OperationObject triangulation = reads("triangulation", "manifold", {"edges"});
         triangulation.optional = true;
         t.push_back({"L-D12", OperationSignature{"phase_current", {}, {spectrum(), factor, interpolation, triangulation}, {givesField("current", "triangulation|spectrum.on.0", "1", "scalar")}}});
+        t.back().second.faces = {{"phase_current", "", {}}};
       }
       t.push_back({"L-E15", OperationSignature{"product_gain", {}, {spectrum(), reads("left_gain", "field", {"values"}, "spectrum.on.0"), reads("right_gain", "field", {"values"}, "spectrum.on.0")},
                                                {product("gained")}}});
+      t.back().second.faces = {{"product_gain", "", {}}};
       t.push_back({"L-E13", OperationSignature{"product_laplacian", {}, {spectrum(), reads("eigenvalues", "field", {"values"}, "spectrum.on.0")}, {product("laplacian")}}});
+      t.back().second.faces = {{"product_laplacian", "", {}}};
     }
     // L-E10: the Hodge split of an edge current on a surface's stored modes, the part beyond the kept modes by the two Poisson solves
     {
@@ -2409,6 +2424,7 @@ const std::vector<std::pair<std::string, OperationSignature>>& signatureTable() 
                             givesField("vertex_current", "current.on", "0", "vector3"), givesField("magnitude", "current.on", "0", "scalar"),
                             givesField("coefficients", "eigenvalues.on", "0", "scalar"), givesManifold("parts", "points", {"positions"}, {"4"}, ""),
                             givesField("energies", "parts", "0", "scalar")}};
+      s.faces = {{"flow_split", "", {}}};
       t.push_back({"L-E10", s});
     }
     // L-C04: values from a stated seed and distribution, and a delta, on any manifold's cells of a stated rank
@@ -2422,12 +2438,84 @@ const std::vector<std::pair<std::string, OperationSignature>>& signatureTable() 
                             {"high", "number", "1", "the uniform distribution's upper end (excluded)"}},
                            {reads("manifold", "manifold", {})},
                            {givesField("noise", "manifold", "{rank}", "scalar")}}});
+    t.back().second.faces = {{"noise_field", "", {}}};
     t.push_back({"L-C04", {"delta_field",
                            {{"rank", "whole", "0", "the rank of the cells the values lie on"},
                             {"cell", "whole", "", "the cell that holds the amplitude"},
                             {"amplitude", "number", "1", "the value at that cell"}},
                            {reads("manifold", "manifold", {})},
                            {givesField("delta", "manifold", "{rank}", "scalar")}}});
+    t.back().second.faces = {{"delta_field", "", {}}};
+    // L-E09: the conduction of a current dipole on a lattice, its conductivity from the LIST of the cubes' inside fractions of nested surfaces (innermost
+    // first), or, mixing cut_cell, from the LIST of those surfaces; every field on the volume's cells; the solve as the answer
+    {
+      OperationObject inside = reads("inside", "field", {"values"}, "volume", "3");
+      inside.count = "*";
+      OperationObject surfaces = reads("surfaces", "manifold", {"positions", "faces"});
+      surfaces.count = "*";
+      surfaces.optional = true;
+      OperationSignature s{"conductionOnLattice",
+                           {{"conductivity", "numbers", "", "S/m of each region: inside the first surface first, the outside last (one more than the inside fractions)"},
+                            {"dipole_position", "numbers", "", "the dipole's position, mm", 3},
+                            {"dipole_moment", "numbers", "", "the dipole's moment, A.m", 3},
+                            {"tolerance", "number", "", "the relative residual the conjugate gradients stop at"},
+                            {"max_iterations", "whole", "", "the most conjugate-gradient iterations"},
+                            {"mixing", "text", "", "how a cube of several regions mixes them: arithmetic, harmonic, or cut_cell (each edge's conductance from the sub-points of its dual face)"},
+                            {"supersampling", "whole", "null", "mixing cut_cell: the sub-points along each axis of a cube, an even whole number of at least 2"}},
+                           {reads("volume", "manifold", {}), inside, surfaces},
+                           {}};
+      for (const auto& [role, cell, unit, name] : std::vector<std::tuple<std::string, std::string, std::string, std::string>>{
+               {"conductivity", "3", "S/m", "conductivity"}, {"primary", "1", "A", "primary current"}, {"source_density", "0", "A", "source density"},
+               {"potential", "0", "V", "potential"}, {"electric", "1", "V", "electric field"}, {"volume_current", "1", "A", "volume current"}, {"current", "1", "A", "total current"}}) {
+        s.gives.push_back(givesField(role, "volume", cell, "scalar"));
+        s.gives.back().unit = unit;
+        s.gives.back().name = name;
+      }
+      s.answer = {"solve{iterations,relative_residual,conductor_points}=solve"};
+      t.push_back({"L-E09", s});
+    }
+    // L-H04: the derivatives and metrics of a tetrahedral mesh (kind volume, its tetrahedra the array `volumes`)
+    {
+      OperationSignature s{"calculusOfTetrahedra",
+                           {{"metric", "text", "", "circumcentric or barycentric (the diagonal stars of that dual) or whitney (the Whitney mass matrices)"}},
+                           {reads("manifold", "manifold", {"positions", "volumes"})},
+                           {}};
+      for (int k = 0; k < 3; ++k) {
+        s.gives.push_back(givesOperator("d" + std::to_string(k), "csr", "manifold", std::to_string(k), "manifold", std::to_string(k + 1)));
+        s.gives.back().name = "{manifold}_d" + std::to_string(k);
+      }
+      for (int k = 0; k < 4; ++k) {
+        s.gives.push_back(givesOperator("metric" + std::to_string(k), "csr", "manifold", std::to_string(k), "manifold", std::to_string(k)));
+        s.gives.back().name = "{manifold}_{metric}_" + std::to_string(k);
+      }
+      t.push_back({"L-H04", s});
+    }
+    // L-ME06: the power of a Hermitian cross-spectrum on a surface's modes: the kept modes' line (its count known only when the step runs), lambda and p on it
+    {
+      OperationObject line = reads("line", "manifold", {});
+      line.on = "eigenvectors.from";   // derived: the modes' line, whose frame the made line keeps
+      OperationSignature s{"powerOnModes",
+                           {},
+                           {reads("spectrum", "field", {"draws", "right_draws?", "weights?"}), reads("interpolation", "operator", {"values"}, "", "", "0"),
+                            reads("eigenvalues", "field", {"values"}, "eigenvectors.from", "0"), reads("kinds", "field", {"values"}, "eigenvectors.from", "0"),
+                            reads("eigenvectors", "operator", {"values"}, "", "0"), reads("mass", "operator", {"data", "indices", "indptr"}, "", "0", "0"), line},
+                           {givesManifold("modes", "points", {"positions"}, {}, "line"), givesField("eigenvalues", "modes", "0", "scalar"), givesField("power", "modes", "0", "scalar")}};
+      s.gives[0].name = "{spectrum} modes";
+      s.gives[1].name = "{spectrum} eigenvalues";
+      s.gives[1].unit = "{eigenvalues.unit}";
+      s.gives[2].name = "{spectrum} power per mode";
+      s.gives[2].unit = "{spectrum.unit}";
+      t.push_back({"L-ME06", s});
+    }
+    // L-M23: the sphere a manifold's points lie on: an answer (radius, centre, rms distance), no object
+    {
+      OperationSignature s{"sphereThroughPoints",
+                           {{"cost", "text", "\"geometric\"", "geometric (the distances to the sphere) or algebraic (closed form)"}},
+                           {reads("points", "manifold", {"positions"})},
+                           {}};
+      s.answer = {"radius=radius", "centre=centre", "rms_distance=rms_distance"};
+      t.push_back({"L-M23", s});
+    }
     return t;
   }();
   return table;
