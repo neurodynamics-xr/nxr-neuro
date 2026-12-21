@@ -945,11 +945,11 @@ StepSpec roll_up_node() {
   s.inputs = {"x", "grid"};
   s.optional = {"grid"};
   s.outputs = {"values", "ingredients"};
-  s.parameters = Json{{"to", nullptr}, {"measures", nullptr}, {"factor", 0}, {"merge", nullptr}};
+  s.parameters = Json{{"to", nullptr}, {"measures", nullptr}, {"factor", nullptr}, {"merge", nullptr}};
   s.matches = "the Studio's measurement roll-up through a grid's hierarchy (the merge rule of each measure); compute nxr::selection::roll_up";
   s.description =
       "a measurement's ingredients carried up a GRID's closed-form hierarchy to a coarser level (`to`: a duration such as `2 s`, a tile size such as `40 mm`, `pieces`, or `whole`: one member; "
-      "for a product, `factor` names the factor rolled): sums add, maxima merge, means by sum and count, ratios derived at read (the merge rule of each measure is data in the measures "
+      "for a product, its spatial factor -- a surface grid's level or a manifold's elements -- is rolled and its time factor stays; `factor`, when given, must name the spatial one): sums add, maxima merge, means by sum and count, ratios derived at read (the merge rule of each measure is data in the measures "
       "registry). Refused over an irregular selection (no levels). `merge: max` (a product's surface factor, one measure) takes instead the largest of the members' VALUES (the largest tile mean per time member: "
       "the series of the largest tile's mean, what the rise-fall fit reads; MEMORY: the product's cells, S x samples when the time factor is the sample). "
       "ACROSS A GROUP's subjects (a group run: the runner stacks each member's measurement over the same codes, with each measure's merge rule): each measure is merged code for code across the "
@@ -1002,20 +1002,30 @@ StepSpec roll_up_node() {
     groups.size = g.cols;
     const Json over0 = g.meta.value("over", Json::object());
     const bool product = over0.value("kind", std::string()) == "product";
-    std::int64_t out_rows = g.rows, out_members = 0, P = 1, S0 = 1, T0 = 1;
+    std::int64_t out_rows = g.rows, out_members = 0, P = 1, S0 = 1, T0 = 1, R0 = 1;
+    int sf = 0, level = 0;                                                  // the product's spatial factor and, for a surface grid, its level
+    auto cell = [&](std::int64_t sx, std::int64_t t) { return sf == 0 ? sx + R0 * t : t + R0 * sx; };   // a product's cell: factor 0 fastest
     if (product) {
-      // A PRODUCT of a surface grid's level (factor 0, the spatial tile fastest) and a time grid: factor 0 is rolled to the whole surface (`whole`) or to each connected piece (`pieces`: one ROW a piece),
-      // the time factor stays (a member a time tile): the trace the bursts are found on
-      need(p["factor"].is_number_integer() && p["factor"].get<int>() == 0, "roll_up: of a product, factor 0 (the surface grid's level) is rolled; the time factor stays");
-      need(to == "whole" || to == "pieces", "roll_up: a product's surface factor rolls to `whole` or `pieces` in this run");
+      // A PRODUCT of a SPATIAL factor (a surface grid's level, or a manifold's elements) and a TIME factor (a time grid, or the run span), in either order: the spatial factor is rolled to the
+      // whole (`whole`) or, for a surface grid, to each connected piece (`pieces`: one ROW a piece); the time factor stays (a member a time tile): the trace the bursts are found on
+      need(over0.contains("factors") && over0["factors"].is_array() && over0["factors"].size() == 2, "roll_up: a product rolled has two factors, one spatial and one in time");
+      const auto spatial = [](const Json& f) { const std::string k = f.value("kind", std::string()); return k == "dyadic" || k == "elements"; };
+      const Json& fs = over0["factors"];
+      need(spatial(fs[0]) != spatial(fs[1]), "roll_up: a product rolled has one spatial factor (a surface grid's level or a manifold's elements) and one in time");
+      sf = spatial(fs[0]) ? 0 : 1;
+      need(p["factor"].is_null() || (p["factor"].is_number_integer() && p["factor"].get<int>() == sf),
+           "roll_up: of a product, its spatial factor (" + std::to_string(sf) + ") is rolled; the time factor stays");
+      const bool grid = fs[sf].value("kind", std::string()) == "dyadic";
+      need(to == "whole" || (to == "pieces" && grid), "roll_up: a product's spatial factor rolls to `whole`, or a surface grid's to `pieces`, in this run");
       need(g.rows == 1 && g.meta.contains("radices") && g.meta["radices"].size() == 2, "roll_up: a product's cells are one row over the product's two factors");
-      S0 = g.meta["radices"][0].get<std::int64_t>(); T0 = g.meta["radices"][1].get<std::int64_t>();
-      const int l = over0["factors"][0].value("level", 0);
-      P = to == "pieces" ? std::max<std::int64_t>(1, S0 >> l) : 1;
-      need(over0["factors"][0].value("kind", std::string()) == "dyadic" && (S0 >> l) >= 1, "roll_up: the product's first factor is a surface grid's level");
+      R0 = g.meta["radices"][0].get<std::int64_t>();
+      S0 = g.meta["radices"][sf].get<std::int64_t>(); T0 = g.meta["radices"][1 - sf].get<std::int64_t>();
+      level = grid ? fs[sf].value("level", 0) : 0;
+      P = to == "pieces" ? std::max<std::int64_t>(1, S0 >> level) : 1;
+      need(!grid || (S0 >> level) >= 1, "roll_up: the product's surface grid has no member at its level");
       for (std::int64_t t = 0; t < T0; ++t)
         for (std::int64_t q = 0; q < P; ++q) {
-          for (std::int64_t sx = 0; sx < S0; ++sx) if (to == "whole" || (sx >> l) == q) groups.elements.push_back(sx + S0 * t);
+          for (std::int64_t sx = 0; sx < S0; ++sx) if (to == "whole" || (sx >> level) == q) groups.elements.push_back(cell(sx, t));
           groups.offsets.push_back(static_cast<std::int64_t>(groups.elements.size()));
         }
       out_rows = P; out_members = T0;
@@ -1064,8 +1074,8 @@ StepSpec roll_up_node() {
         for (std::int64_t q = 0; q < P; ++q) {
           double best = kNaN;
           for (std::int64_t sx = 0; sx < S0; ++sx) {
-            if (!(P == 1) && (sx >> over0["factors"][0].value("level", 0)) != q) continue;
-            const double v = fv.data[static_cast<std::size_t>(sx + S0 * t)];
+            if (!(P == 1) && (sx >> level) != q) continue;
+            const double v = fv.data[static_cast<std::size_t>(cell(sx, t))];
             if (std::isfinite(v) && !(best >= v)) best = v;
           }
           y.data[static_cast<std::size_t>(q * T0 + t)] = best;

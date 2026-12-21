@@ -190,6 +190,7 @@ Value value_of(const ng::PortType& t) {
       if (!t.target.empty()) v.facts["target"] = ng::to_json(t.target);
       v.facts["components"] = t.components;
     }
+    if (t.axis == ng::Axis::frames) v.facts["axis"] = "frames";   // a stream a native node made on frames stays on frames for the step that reads it (port_of reads it back)
     return v;
   }
   const Json& d = t.facts.at("value");
@@ -206,6 +207,7 @@ Value value_of(const ng::PortType& t) {
   if (!d["unit"].is_null()) v.unit = d["unit"].get<std::string>();
   v.facts = d["facts"];
   if (d.contains("manifold_facts") && d["manifold_facts"].is_object()) v.manifold_facts = d["manifold_facts"];   // what io described of its manifolds (their sizes), as value_json wrote it
+  if (t.axis == ng::Axis::frames && v.chunked) v.facts["axis"] = "frames";   // a native node that retimed a described value (its port copied, its axis set to frames): the port's axis wins
   return v;
 }
 

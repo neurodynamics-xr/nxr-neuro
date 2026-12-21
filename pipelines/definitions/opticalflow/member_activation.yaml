@@ -30,12 +30,12 @@ parameters:
   centres: {default: [], meaning: "Morlet, Morse, Amor, Bump: the members' centres; for Morlet, empty means the single member at freq", unit: Hz, chart: linear}
   cycles: {default: 6.0, meaning: "Morlet: the width is centre / cycles", unit: cycles}
   voices: {default: 4, meaning: "Itersine: members per octave", unit: voices/octave}
-  anchor: {default: "1 Hz", meaning: "Itersine: the anchor frequency", unit: Hz, chart: linear}
+  anchor: {default: 1.0, meaning: "Itersine: the anchor frequency", unit: Hz, chart: linear}
   limits: {default: null, meaning: "Itersine, Meyer: the bank's frequency limits as a range, e.g. \"2-40 Hz\"", unit: Hz, chart: linear}
   half_width: {default: 0.3333333333333333, meaning: "Meyer: the transition half-width", unit: octaves}
   gamma: {default: 3.0, meaning: "Morse: gamma", unit: "-"}
   time_bandwidth: {default: 60.0, meaning: "Morse: the time-bandwidth product", unit: "-"}
-  resolution: {default: "0.5 Hz", meaning: "the frequency resolution of the grid the filter bank is designed on", unit: Hz, chart: linear}
+  resolution: {default: 0.5, meaning: "the frequency resolution of the grid the filter bank is designed on", unit: Hz, chart: linear}
   tolerance: {default: 1.0e-6, meaning: "the member's impulse response that may lie beyond the stored FFT's overlap, relative to its L1 norm (a chunk's frames are the whole record's to that tail; a longer reach is refused)", unit: "-"}
   overlap_samples: {default: 16384, meaning: "the stored chunk FFT's overlap on each side of a chunk (the pipeline rfft's): the context of the member at a chunk's frames; reflected at the recording's ends", unit: samples}
   transform_samples: {default: 65536, meaning: "the stored chunk FFT's one transform a chunk (the pipeline rfft's)", unit: samples}

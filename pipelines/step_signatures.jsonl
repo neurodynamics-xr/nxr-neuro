@@ -98,7 +98,7 @@
 {"name":"selection.reduce_members","kind":"after","inputs":["x","over"],"optional":[],"outputs":["values","ingredients"],"many":[],"parameters":{"measures":null}}
 {"name":"selection.relative","kind":"chunk","inputs":["x","baseline"],"optional":[],"outputs":["y"],"many":[],"parameters":{}}
 {"name":"selection.risefall","kind":"after","inputs":["x","events"],"optional":[],"outputs":["t_on","t_off","tau_rise","tau_fall","fit_baseline","fit_height","fit_r2","plateau_duration"],"many":[],"parameters":{"model":"linear","margin":1.0,"smooth":0.1,"tau_max":1.0,"min_r2":null,"durations":"seconds","margin_cycles":10.0,"smooth_cycles":1.0,"tau_max_cycles":10.0}}
-{"name":"selection.roll_up","kind":"after","inputs":["x","grid"],"optional":["grid"],"outputs":["values","ingredients"],"many":[],"parameters":{"to":null,"measures":null,"factor":0,"merge":null}}
+{"name":"selection.roll_up","kind":"after","inputs":["x","grid"],"optional":["grid"],"outputs":["values","ingredients"],"many":[],"parameters":{"to":null,"measures":null,"factor":null,"merge":null}}
 {"name":"selection.run_repeat","kind":"setup","inputs":["a","b","over"],"optional":[],"outputs":["tiles","whole"],"many":[],"parameters":{"spatial_scale":null,"stage":0,"stage_name":null,"min_crossings":10}}
 {"name":"selection.run_span","kind":"setup","inputs":["line"],"optional":[],"outputs":["span"],"many":[],"parameters":{}}
 {"name":"selection.subjects","kind":"array","inputs":["subjects"],"optional":[],"outputs":["group"],"many":[],"parameters":{"members":null}}
