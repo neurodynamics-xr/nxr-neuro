@@ -1,6 +1,8 @@
 // THE IMPLEMENTATIONS RUN AS STEPS of the statistics and spectral geometry toolboxes, called through the callables bound into the operations library, on
-// synthetic arrays with known answers: L-C04 noise_field and delta_field (seeded_values.h), L-F02 eigenmode_gain (one gain of lambda through stored modes).
+// synthetic arrays with known answers: the exterior calculus toolbox's fields on a product M x M held as their draws (L-M40, L-E14, L-M41, L-D12,
+// L-E15, L-E13), L-C04 noise_field and delta_field (seeded_values.h), L-F02 eigenmode_gain (one gain of lambda through stored modes).
 #include <cmath>
+#include <complex>
 #include <cstdio>
 #include <functional>
 #include <map>
@@ -9,6 +11,7 @@
 #include <vector>
 
 #include "nxr/core/operation.h"
+#include "nxr/exterior_calculus/operation_implementations.h"
 #include "nxr/spectral_geometry/operation_implementations.h"
 #include "nxr/statistics/operation_implementations.h"
 #include "nxr/statistics/seeded_values.h"
@@ -39,6 +42,7 @@ std::string refusal(const std::function<void()>& run) {
 int main() {
   nxr::statistics::bindStatisticsImplementations();
   nxr::spectral::bindSpectralGeometryImplementations();
+  nxr::geometry::bindExteriorCalculusImplementations();
 
   // ── seeded values: the same seed the same values; the stated distribution's moments; a delta exactly ──
   {
@@ -107,6 +111,73 @@ int main() {
     std::printf("eigenmode_gain: largest error %.2e against the exact heat gain\n", worst);
     CHECK(refusal([&] { gain.call(reads, {{"shape", std::string("dirac")}, {"parameters", std::map<std::string, double>{}}}); }).find("function of mu") != std::string::npos);
     CHECK(refusal([&] { gain.call(reads, {{"shape", std::string("no_such_shape")}, {"parameters", std::map<std::string, double>{}}}); }).find("no_such_shape") != std::string::npos);
+  }
+
+  // ── a field on M x M held as its draws: cross_spectrum, swap, diagonal, phase current, gain, Laplacian, each against the sum over the draws written out ──
+  {
+    using cd = std::complex<double>;
+    const int n = 3, D = 2;
+    std::vector<cd> z(n * D);   // [cells x draws], the draw fastest
+    for (int x = 0; x < n; ++x)
+      for (int k = 0; k < D; ++k) z[x * D + k] = cd(1.0 + x + 0.5 * k, 0.3 * x - 0.7 * k);
+    const auto entry = [&](const std::vector<cd>& l, const std::vector<cd>& r, int x, int y) {   // sum_k l(x) conj(r(y)), both [D x n]
+      cd v = 0;
+      for (int k = 0; k < D; ++k) v += l[k * n + x] * std::conj(r[k * n + y]);
+      return v;
+    };
+    const auto complexes = [](const ops::OperationArray& a) {
+      const auto* v = static_cast<const cd*>(a.data);
+      std::int64_t count = 1;
+      for (const auto e : a.shape) count *= e;
+      return std::vector<cd>(v, v + count);
+    };
+    ops::OperationArrays reads;
+    reads["draws/values"] = ops::OperationArray::of(z, {n, D});
+    const auto spectrum = callableOf("L-M40", "cross_spectrum").call(reads, {});
+    CHECK(spectrum.at("spectrum/draws").shape == std::vector<std::int64_t>({D, n}) && !spectrum.count("spectrum/right_draws") && !spectrum.count("spectrum/weights"));
+    const std::vector<cd> left = complexes(spectrum.at("spectrum/draws"));
+    double worst = 0;
+    for (int x = 0; x < n; ++x)
+      for (int k = 0; k < D; ++k) worst = std::max(worst, std::abs(left[k * n + x] - z[x * D + k]));
+    ops::OperationArrays held;
+    held["spectrum/draws"] = spectrum.at("spectrum/draws");
+    const auto power = ops::realsOf(callableOf("L-M41", "diagonal_pullback").call(held, {}).at("power/values"), "power");
+    for (int x = 0; x < n; ++x) worst = std::max(worst, std::abs(power[x] - entry(left, left, x, x).real()));
+    held["factor/edges"] = ops::OperationArray::of(std::vector<std::int64_t>{0, 1, 1, 2}, {2, 2});
+    const auto current = ops::realsOf(callableOf("L-D12", "phase_current").call(held, {}).at("current/values"), "current");
+    worst = std::max({worst, std::abs(current[0] - entry(left, left, 1, 0).imag()), std::abs(current[1] - entry(left, left, 2, 1).imag())});
+    held.erase("factor/edges");
+    held["left_gain/values"] = ops::OperationArray::of(std::vector<double>{1, 2, 3}, {n});
+    held["right_gain/values"] = ops::OperationArray::of(std::vector<double>{0.5, 1, -1}, {n});
+    const auto gained = callableOf("L-E15", "product_gain").call(held, {});
+    const std::vector<cd> gl = complexes(gained.at("gained/draws")), gr = complexes(gained.at("gained/right_draws"));
+    for (int x = 0; x < n; ++x)
+      for (int y = 0; y < n; ++y) {
+        const double h[] = {1, 2, 3}, g[] = {0.5, 1, -1};
+        worst = std::max(worst, std::abs(entry(gl, gr, x, y) - h[x] * g[y] * entry(left, left, x, y)));
+      }
+    ops::OperationArrays general = held;
+    general["spectrum/right_draws"] = gained.at("gained/right_draws");
+    const auto swapped = callableOf("L-E14", "product_swap").call(general, {});
+    const std::vector<cd> sl = complexes(swapped.at("swapped/draws")), sr = complexes(swapped.at("swapped/right_draws")), rr = complexes(general.at("spectrum/right_draws"));
+    for (int x = 0; x < n; ++x)
+      for (int y = 0; y < n; ++y) worst = std::max(worst, std::abs(entry(sl, sr, x, y) - entry(left, rr, y, x)));
+    held["eigenvalues/values"] = ops::OperationArray::of(std::vector<double>{0, 1, 4}, {n});
+    const auto laplacian = callableOf("L-E13", "product_laplacian").call(held, {});
+    const std::vector<cd> ll = complexes(laplacian.at("laplacian/draws")), lr = complexes(laplacian.at("laplacian/right_draws"));
+    const double lambda[] = {0, 1, 4};
+    for (int x = 0; x < n; ++x)
+      for (int y = 0; y < n; ++y) {
+        const int twice = static_cast<int>(laplacian.at("laplacian/draws").shape[0]);
+        cd v = 0;
+        for (int k = 0; k < twice; ++k) v += ll[k * n + x] * std::conj(lr[k * n + y]);
+        worst = std::max(worst, std::abs(v - (lambda[x] + lambda[y]) * entry(left, left, x, y)));
+      }
+    CHECK(worst < 1e-12);
+    std::printf("a field on M x M held as its draws: largest error %.2e against the sums written out\n", worst);
+    ops::OperationArrays real_draws;
+    real_draws["draws/values"] = ops::OperationArray::of(std::vector<double>{1, 2, 3}, {n});
+    CHECK(refusal([&] { callableOf("L-M40", "cross_spectrum").call(real_draws, {}); }).find("complex") != std::string::npos);
   }
 
   std::printf(failures ? "FAIL test_step_implementations (%d)\n" : "PASS test_step_implementations\n", failures);
