@@ -15,6 +15,8 @@ export NXR_WASM_PACKAGE="$W/bindings/wasm-io"
 export NXR_TEST_TMP="${NXR_TEST_TMP:-${TMPDIR:-/tmp}}"
 node "$ROOT/bindings/wasm-io/tools/command_table.mjs" --check
 node "$ROOT/bindings/wasm-io/tools/session_types.mjs" --check
-# Each file is a process holding the module (0.5 to 1.8 GB resident at its peak): all seven at once (the runner's default, one per core) took 6 GB and, on a
-# loaded machine, did not finish, though each file passes alone. Two at a time, and a test that outlasts its limit fails by name instead of hanging.
-node --test --test-concurrency=2 --test-timeout=600000 "$ROOT"/bindings/wasm-io/test/*.test.mjs
+# Each file is a process holding module instances: core.test.mjs peaks at 6.5 GB resident (a module a test) and dataset.test.mjs at 5.7 GB (its other
+# processes, second instance and worker thread hold their own copies). Two at a time, on the CI runner, the job was terminated twice seconds after the tests
+# began, those two files running together. One file at a time; a file whose event loop stays alive after its last test is ended (--test-force-exit), and a
+# test that outlasts its limit fails by name instead of hanging.
+node --test --test-concurrency=1 --test-force-exit --test-timeout=600000 "$ROOT"/bindings/wasm-io/test/*.test.mjs

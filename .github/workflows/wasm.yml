@@ -61,4 +61,7 @@ jobs:
       - name: WebAssembly build and smoke test
         run: bash -x bindings/wasm-io/smoke.sh "$PWD/build/wasm"
       - name: "Node tests of the JavaScript face (the whole module: the commands, the pipelines, the geometry compute)"
-        run: bash -x bindings/wasm-io/test/run.sh "$PWD/build/wasm-node"
+        timeout-minutes: 40   # the module's build (about 15 minutes from a cold cache) and the tests (under a minute): a hang fails here, by name
+        run: |
+          free -m
+          bash -x bindings/wasm-io/test/run.sh "$PWD/build/wasm-node"
