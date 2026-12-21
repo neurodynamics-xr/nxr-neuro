@@ -19,7 +19,7 @@ const PUBLIC_API = [
   'Axes', 'Axis', 'ChartSession', 'Clock', 'Drawable', 'Figure', 'GraphicsObject',
   'createFigure', 'logTicks', 'niceTicks', 'REQUIRED_STORAGE_BUFFERS',
   // placements
-  'gridPlacement', 'isMovable', 'isParametric', 'meshPlacement', 'pointsPlacement', 'linePlacement', 'placementOf', 'latticeToWorld',
+  'gridPlacement', 'isMovable', 'isParametric', 'meshPlacement', 'pointsPlacement', 'linePlacement', 'polarPlacement', 'boxPlot', 'placementOf', 'latticeToWorld',
   // a field on cells of a rank (vertices, edges, faces)
   'primalRankOf', 'faceCellMesh', 'edgeCellMesh',
   // field data + what a third-party drawable needs to accept it
