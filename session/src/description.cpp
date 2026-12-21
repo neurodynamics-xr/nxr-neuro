@@ -188,7 +188,7 @@ Json field_doc(const cl::Field& f) {
 // the axis a dense Operator's matrix acts on: a matrix between manifolds (layout dense, csr) acts on the cells; a dense function on the channels unless it says
 std::string over_of(const cl::Operator& op) {
   const std::string layout = op.row().value("layout", std::string());
-  if (layout == "dense" || layout == "csr" || layout == "csc") return "cells";
+  if (layout == "dense" || layout == "csr" || layout == "csc" || op.form() == "low_rank") return "cells";
   if (op.form() != "dense") return "";
   const Json p = op.property("params");
   return p.is_object() && p.contains("over") ? p["over"].get<std::string>() : std::string("channels");
@@ -311,10 +311,34 @@ std::int64_t convolution_extent(std::int64_t n, std::int64_t kernel, std::int64_
 struct Written {
   Json arrays = Json::array(), fields = Json::array(), operators = Json::array(), held = Json::array();
   std::map<std::string, std::shared_ptr<const cl::ArraySource>> sources;
-  std::vector<std::shared_ptr<cl::Operator>> ops;
+  std::vector<std::shared_ptr<cl::Operator>> ops;   // the Operator of each step (null: one an earlier step of the composition makes, known by its attributes)
   std::vector<Json> to_docs;
   std::vector<std::string> from_ids;
+  std::vector<Json> op_docs;   // each step's matrix over the cells, from attributes: {n_rows, n_cols, from_cells, to_cells, to_value_type} (dense, sparse, low_rank)
 };
+
+// an array of an object as the description lists it, once by id, with its source
+void list_array(Written& w, const std::string& id, const std::shared_ptr<const cl::ArraySource>& src) {
+  if (w.sources.count(id)) return;
+  Json shape = Json::array();
+  for (const auto d : src->shape()) shape.push_back(d);
+  w.arrays.push_back(Json{{"id", id}, {"dtype", src->dtype()}, {"shape", shape}});
+  w.sources[id] = src;
+}
+
+// a matrix over the cells from its Operator's attributes (the counts of its row; a low-rank pair's from its two arrays' shapes)
+Json matrix_doc(const cl::Operator& op) {
+  std::int64_t rows = op.row().value("n_rows", std::int64_t{0}), cols = op.row().value("n_cols", std::int64_t{0});
+  if (op.form() == "low_rank" && op.array("left") && op.array("right")) {
+    rows = op.array("left")->shape().at(0);
+    cols = op.array("right")->shape().back();
+  }
+  return Json{{"n_rows", rows}, {"n_cols", cols}, {"from_cells", ranks_in(op.property("from_cells"), "operator '" + op.name() + "'")},
+              {"to_cells", ranks_in(op.property("to_cells"), "operator '" + op.name() + "'")},
+              {"to_value_type", op.form() == "low_rank" ? op.property("params").value("value_type", std::string("scalar")) : op.row().value("to_value_type", std::string("scalar"))}};
+}
+
+void write_step(Written& w, const Step& s, const std::shared_ptr<cl::Operator>& held_op, const std::string& output);
 
 Written write(const Composition& c) {
   Written w;
@@ -326,7 +350,19 @@ Written write(const Composition& c) {
   std::string last;
   for (const auto& s : c.steps) {
     if (!s.op) throw std::invalid_argument("a composition's step has no operator");
-    const cl::Operator& op = *s.op;
+    const std::string output = s.output.empty() ? io::uuid7() : s.output;
+    last = output;
+    write_step(w, s, s.op, output);
+  }
+  for (const auto& h : c.held) w.held.push_back(h);
+  if (w.held.empty() && !last.empty()) w.held.push_back(last);
+  return w;
+}
+
+// one step applying an Operator given as an object
+void write_step(Written& w, const Step& s, const std::shared_ptr<cl::Operator>& held_op, const std::string& output) {
+  {
+    const cl::Operator& op = *held_op;
     const std::string form = op.form();
     if (form.empty())
       throw std::invalid_argument("operator '" + op.id() + "' (" + op.name() + ", layout " + op.row().value("layout", std::string()) +
@@ -346,8 +382,6 @@ Written write(const Composition& c) {
       }
       inputs[role] = id;
     }
-    const std::string output = s.output.empty() ? io::uuid7() : s.output;
-    last = output;
     const auto from = end_of(op, "from"), to = end_of(op, "to");
     Json params = params_of(op);
     if (form == "convolution")   // every parameter is stated in the document (an engine defaults none): the kernel alone has no default
@@ -417,13 +451,11 @@ Written write(const Composition& c) {
     w.operators.push_back(Json{{"id", op.id()}, {"name", op.name()}, {"form", form}, {"library", op.property("library")}, {"linear", op.property("linear")},
                                {"stored", op.stored()}, {"from", from->id()}, {"to", to->id()}, {"inputs", inputs}, {"params", params},
                                {"output", output}, {"output_name", s.name}, {"cpu_only", form == "sparse" || form == "chebyshev"}});   // sparse (and a series in a sparse operator): run by the CPU engine only
-    w.ops.push_back(s.op);
+    w.ops.push_back(held_op);
     w.to_docs.push_back(manifold_doc(*to));
     w.from_ids.push_back(from->id());
+    w.op_docs.push_back(form == "dense" || form == "sparse" || form == "low_rank" ? matrix_doc(op) : Json());
   }
-  for (const auto& h : c.held) w.held.push_back(h);
-  if (w.held.empty() && !last.empty()) w.held.push_back(last);
-  return w;
 }
 
 // THE CHECK, attributes only; returns the fields (inputs, then each output in order)
@@ -588,6 +620,7 @@ Json check(const Written& w) {
         grid.push_back(o);
       }
       if (grid != to.at("shape")) fail("makes the lattice " + shape_text(grid) + ", its to manifold is " + shape_text(to.at("shape")));
+      if (!w.ops[i]) fail("a convolution is applied as an Operator given to the composition");
       const Json from_transform = end_of(*w.ops[i], "from")->property("voxel_to_mm");
       const Json to_transform = end_of(*w.ops[i], "to")->property("voxel_to_mm");
       if (!from_transform.is_array() || !to_transform.is_array()) fail("its two volumes state no voxel-to-mm transform to place the output by");
@@ -761,17 +794,24 @@ Json check(const Written& w) {
       const Json& as = array("values").at("shape");
       if (as.size() != 2 || as[1] != main["channels"]) fail(shape_text(as) + " times the field's " + main["channels"].dump() + " channels is not a product");
       result = made_field(output, n.at("output_name"), main["manifold"], as[0], main["value_type"], rank_of(main));
-    } else if (form == "dense" || form == "sparse") {   // over the cells, from one manifold to another (rows and columns from the operator's row)
-      const cl::Operator& op = *w.ops[i];
-      const std::int64_t rows = op.row().value("n_rows", std::int64_t{0}), cols = op.row().value("n_cols", std::int64_t{0});
+    } else if (form == "dense" || form == "sparse" || form == "low_rank") {   // over the cells, from one manifold to another (rows and columns from its attributes)
+      const Json& m = w.op_docs[i];
+      const std::int64_t rows = m.at("n_rows"), cols = m.at("n_cols");
+      if (form == "low_rank") {   // left [rows x rank] times right [rank x cols]
+        const Json& left = array("left").at("shape");
+        const Json& right = array("right").at("shape");
+        if (left.size() != 2 || right.size() != 2 || left[1] != right[0] || left[0] != Json(rows) || right[1] != Json(cols))
+          fail("its left " + shape_text(left) + " and right " + shape_text(right) + " are not [" + std::to_string(rows) + " x rank] and [rank x " + std::to_string(cols) + "]");
+      }
       // its two ends' cells (d0: vertices to edges; d1: edges to faces; a stored basis: a line of modes to the stacked cells 0+1+2): the field must lie on its from
       // cells; the result lies on its to cells
-      const Json from_ranks = ranks_in(op.property("from_cells"), "operator '" + op.name() + "'"), to_ranks = ranks_in(op.property("to_cells"), "operator '" + op.name() + "'");
-      if (from_ranks != ranks_of(main)) fail("it reads values on cells of rank " + from_ranks.dump() + "; the field lies on cells of rank " + ranks_of(main).dump());
+      const Json from_ranks = m.at("from_cells"), to_ranks = m.at("to_cells");
+      const auto rank_text = [](const Json& ranks) { return ranks.size() == 1 ? ranks[0].dump() : ranks.dump(); };   // one rank as a number, stacked ranks as their list
+      if (from_ranks != ranks_of(main)) fail("it reads values on cells of rank " + rank_text(from_ranks) + "; the field lies on cells of rank " + rank_text(ranks_of(main)));
       if (cols != cells_of(main)) fail("its " + std::to_string(cols) + " columns are not the field's " + std::to_string(cells_of(main)) + " cells");
       const std::int64_t to_cells = cells_on_ranks(to, to_ranks);
       if (to_cells == 0 || rows % to_cells != 0) fail("its " + std::to_string(rows) + " rows are not a whole count a cell of its to manifold (" + std::to_string(to_cells) + " cells of rank " + to_ranks.dump() + ")");
-      result = made_field_on(output, n.at("output_name"), to, main["channels"].get<std::int64_t>() * (rows / to_cells), op.row().value("to_value_type", std::string("scalar")), to_ranks);
+      result = made_field_on(output, n.at("output_name"), to, main["channels"].get<std::int64_t>() * (rows / to_cells), m.at("to_value_type"), to_ranks);
     } else {   // add, multiply, maximum: with a field of x's shape, an array broadcast over channels, cells or every value, or a constant
       const Json& x = main;
       if (inputs.contains("y")) {
@@ -846,7 +886,8 @@ Json bytes_of(const Written& w, const Json& fields) {
   for (const auto& f : fields) size[f.at("id").get<std::string>()] = size_of(f) * bytes_per_value(f.at("data_type").get<std::string>());   // bytes
   for (const auto& n : w.operators) made_here[n.at("output").get<std::string>()] = true;
   std::int64_t arrays = 0, inputs = 0, held = 0;
-  for (const auto& a : w.arrays) arrays += bytes_per_value(a.at("dtype").get<std::string>()) * product(a.at("shape"));
+  for (const auto& a : w.arrays)
+    if (a.at("shape").is_array()) arrays += bytes_per_value(a.at("dtype").get<std::string>()) * product(a.at("shape"));   // null: only the run knows it
   for (const auto& f : fields) {
     const std::string id = f.at("id");
     if (!made_here.count(id)) inputs += size[id];
@@ -869,6 +910,566 @@ Json bytes_of(const Written& w, const Json& fields) {
     }
   }
   return Json{{"arrays", arrays}, {"inputs", inputs}, {"held", held}, {"workspace", workspace}, {"peak", arrays + inputs + held + workspace}};
+}
+
+// ── THE PLAN OF A COMPOSITION WHOSE STEPS GIVE OBJECTS OF ANY CLASS (describe.h, Step::operation, operator_id, form + on): every object's attributes before anything runs ──
+
+// the ranks a cell key names: one rank ("1") or stacked ranks ("0+1+2")
+Json ranks_of_key(const std::string& key, const std::string& whose) {
+  Json ranks = Json::array();
+  std::size_t at = 0;
+  while (true) {
+    const std::size_t plus = key.find('+', at);
+    const std::string part = key.substr(at, plus == std::string::npos ? std::string::npos : plus - at);
+    if (part.size() != 1 || part[0] < '0' || part[0] > '3') throw std::invalid_argument(whose + ": the cells '" + key + "' are neither one rank nor stacked ranks (0+1+2)");
+    ranks.push_back(part[0] - '0');
+    if (plus == std::string::npos) break;
+    at = plus + 1;
+  }
+  return ranks;
+}
+
+std::string key_of_ranks(const Json& ranks) {
+  std::string key;
+  for (const auto& r : ranks) key += (key.empty() ? "" : "+") + std::to_string(r.get<int>());
+  return key;
+}
+
+// a volume's spacing along its three axes: the lengths of its voxel-to-mm transform's columns
+Json spacing_of(const cl::Manifold& m) {
+  const Json t = m.property("voxel_to_mm");
+  if (!t.is_array() || t.size() < 3) throw std::invalid_argument("the volume '" + m.name() + "' states no voxel-to-mm transform");
+  Json spacing = Json::array();
+  for (std::size_t a = 0; a < 3; ++a) {
+    double sum = 0;
+    for (std::size_t r = 0; r < 3; ++r) sum += t[r][a].get<double>() * t[r][a].get<double>();
+    spacing.push_back(std::sqrt(sum));
+  }
+  return spacing;
+}
+
+struct Planned {
+  Written w;
+  std::map<std::string, Json> objects;   // every object by id: {"class", "doc" (its attributes as the check reads them), "name", ...}
+  std::map<std::string, std::shared_ptr<cl::Instance>> given;
+  std::set<std::string> step_outputs;    // the fields the field steps make
+  Json operations = Json::array();       // the implementations run as steps, in order
+  Json order = Json::array();            // each step: {"field": id} or {"made": [ids]}
+  bool fields_known = true;              // false while field steps are written that no check has read yet
+  Json given_fields = Json::array();
+  Json held = Json::array();             // every object held: fields and the objects implementations give
+};
+
+void know_manifold(Planned& p, const std::shared_ptr<cl::Manifold>& m) {
+  if (!m || p.objects.count(m->id())) return;
+  p.given[m->id()] = m;
+  Json o{{"class", "manifold"}, {"doc", manifold_doc(*m)}, {"name", m->name()}, {"frame", m->property("coordinate_system")}};
+  if (cl::is_lattice_volume(*m)) o["spacing"] = spacing_of(*m);
+  p.objects[m->id()] = std::move(o);
+}
+
+void know_field(Planned& p, const std::shared_ptr<cl::Field>& f) {
+  if (!f || p.objects.count(f->id())) return;
+  know_manifold(p, std::get<std::shared_ptr<cl::Manifold>>(f->relation("manifold")));
+  p.given[f->id()] = f;
+  const Json doc = field_doc(*f);
+  p.objects[f->id()] = Json{{"class", "field"}, {"doc", doc}, {"name", f->name()}};
+  p.w.fields.push_back(doc);
+  p.w.sources[f->id()] = f->array("values");
+  p.given_fields.push_back(doc);
+}
+
+void know_operator(Planned& p, const std::shared_ptr<cl::Operator>& op) {
+  if (!op || p.objects.count(op->id())) return;
+  const auto from = end_of(*op, "from"), to = end_of(*op, "to");
+  know_manifold(p, from);
+  know_manifold(p, to);
+  p.given[op->id()] = op;
+  const std::string form = op->form();
+  Json doc{{"id", op->id()}, {"name", op->name()}, {"form", form}, {"from", from->id()}, {"to", to->id()}, {"linear", op->property("linear")}, {"arrays", Json::object()}};
+  if (form == "dense" || form == "sparse" || form == "low_rank") doc.update(matrix_doc(*op));
+  for (const auto& name : op->array_names()) doc["arrays"][name] = op->id() + "/" + name;
+  p.objects[op->id()] = Json{{"class", "operator"}, {"doc", doc}, {"name", op->name()}};
+}
+
+// the field steps' outputs read by the check so far, as objects
+void know_step_outputs(Planned& p) {
+  if (p.fields_known) return;
+  for (const auto& f : check(p.w)) {
+    const std::string id = f.at("id");
+    if (!p.objects.count(id)) p.objects[id] = Json{{"class", "field"}, {"doc", f}, {"name", f.value("name", id)}};
+  }
+  p.fields_known = true;
+}
+
+// a manifold a signature names: a role's manifold, or an end of a role's operator ("role.from", "role.to"), or the manifold a role's field lies on ("role.on")
+std::string manifold_named(const Planned& p, const std::map<std::string, std::string>& roles, const std::string& spec, const std::string& where) {
+  const auto dot = spec.find('.');
+  const std::string role = spec.substr(0, dot);
+  const auto it = roles.find(role);
+  if (it == roles.end()) throw std::invalid_argument(where + "its signature names the manifold '" + spec + "' of no object it reads or makes");
+  const Json& o = p.objects.at(it->second);
+  const std::string kind = o.at("class");
+  if (dot == std::string::npos && kind == "manifold") return it->second;
+  const std::string end = dot == std::string::npos ? std::string() : spec.substr(dot + 1);
+  if (end == "on" && kind == "field") return o.at("doc").at("manifold").at("id");
+  if ((end == "from" || end == "to") && kind == "operator") return o.at("doc").at(end);
+  throw std::invalid_argument(where + "its signature names '" + spec + "', which is no manifold of its " + kind + " '" + role + "'");
+}
+
+// a cell key of a signature with its "{parameter}" replaced by the whole number stated
+std::string key_with(const std::string& key, const Json& params, const std::string& where) {
+  std::string out = key;
+  for (std::size_t open = out.find('{'); open != std::string::npos; open = out.find('{')) {
+    const std::size_t close = out.find('}', open);
+    const std::string name = out.substr(open + 1, close - open - 1);
+    if (!params.contains(name) || !params[name].is_number_integer()) throw std::invalid_argument(where + "its cells name the parameter '" + name + "', which is no whole number stated");
+    out.replace(open, close - open + 1, std::to_string(params[name].get<int>()));
+  }
+  return out;
+}
+
+// a manifold's counts of cells of rank 0 to 3 as numbers (null: not recorded), a lattice's voxels as its rank 0
+Json counts_of(const Json& manifold) {
+  Json counts = Json::array();
+  if (manifold.at("kind") == "lattice") return Json::array({product(manifold.at("shape")), nullptr, nullptr, nullptr});
+  const Json& cells = manifold.value("cells", Json::array());
+  for (std::size_t r = 0; r < 4; ++r) counts.push_back(r < cells.size() && cells[r].is_number_integer() ? cells[r] : Json());
+  if (counts[0].is_null() && manifold.contains("count")) counts[0] = manifold["count"];
+  return counts;
+}
+
+// a parameter as stated, or its fallback; refused when absent with no fallback, or of another kind
+Json stated(const nxr::operators::OperationParameter& d, const Json& params, const std::string& where) {
+  Json v;
+  if (params.contains(d.name)) v = params[d.name];
+  else if (!d.fallback.empty()) v = Json::parse(d.fallback);
+  else throw std::invalid_argument(where + "the parameter '" + d.name + "' (" + d.meaning + ") is not stated");
+  const auto all = [&](auto test) {
+    if (!v.is_array()) return false;
+    for (const auto& e : v)
+      if (!test(e)) return false;
+    return true;
+  };
+  bool fits = false;
+  if (d.kind == "number") fits = v.is_number();
+  else if (d.kind == "whole") fits = v.is_number_integer() || (v.is_number() && std::floor(v.get<double>()) == v.get<double>());
+  else if (d.kind == "flag") fits = v.is_boolean();
+  else if (d.kind == "text") fits = v.is_string();
+  else if (d.kind == "texts") fits = all([](const Json& e) { return e.is_string(); });
+  else if (d.kind == "numbers") fits = all([](const Json& e) { return e.is_number(); });
+  else if (d.kind == "named") {
+    fits = v.is_object();
+    for (const auto& [k, e] : v.items()) fits = fits && e.is_number();
+  }
+  if (!fits) throw std::invalid_argument(where + "the parameter '" + d.name + "' is " + d.kind + ", not " + v.dump());
+  if (d.kind == "whole") v = static_cast<std::int64_t>(v.get<double>());
+  return v;
+}
+
+// AN IMPLEMENTATION RUN AS A STEP, planned from its signature and the attributes of what it reads: what it makes, by id, with their attributes
+void plan_operation(Planned& p, const Step& s, std::size_t index) {
+  namespace ops = nxr::operators;
+  const std::string at = "step " + std::to_string(index) + " (" + s.operation + ")";
+  const auto* d = ops::findOperation(s.operation);
+  if (!d) throw std::invalid_argument(at + ": the operations library has no operation '" + s.operation + "'");
+  const ops::OperationSignature* sig = nullptr;
+  if (!s.function.empty()) sig = ops::findSignature(s.operation, s.function);
+  else if (d->signatures.size() == 1) sig = &d->signatures[0];
+  if (!sig) {
+    std::string functions;
+    for (const auto& g : d->signatures) functions += (functions.empty() ? "" : ", ") + g.function;
+    throw std::invalid_argument(at + ": " + (s.function.empty() ? std::string("name its implementation (function)") : "no implementation '" + s.function + "' runs as a step") +
+                                "; the implementations of " + s.operation + " run as steps: " + (functions.empty() ? std::string("none yet") : functions));
+  }
+  const std::string where = "step " + std::to_string(index) + " (" + s.operation + " " + sig->function + "): ";
+  const auto fail = [&](const std::string& why) { throw std::invalid_argument(where + why); };
+  // THE PARAMETERS: each stated or its fallback, of its kind; none other
+  Json params = Json::object();
+  std::string names;
+  for (const auto& q : sig->parameters) names += (names.empty() ? "" : ", ") + q.name;
+  if (!s.params.is_object()) fail("its parameters are an object, not " + s.params.dump());
+  for (const auto& [key, value] : s.params.items()) {
+    bool declared = false;
+    for (const auto& q : sig->parameters) declared = declared || q.name == key;
+    if (!declared) fail("it takes no parameter '" + key + "' (its parameters: " + (names.empty() ? std::string("none") : names) + ")");
+  }
+  for (const auto& q : sig->parameters) params[q.name] = stated(q, s.params, where);
+  // WHAT IT READS: each role an object of its class, given or made before it, on the manifold and cells its signature names
+  std::map<std::string, std::string> roles;
+  for (const auto& [role, id] : s.inputs) {
+    bool declared = false;
+    for (const auto& r : sig->reads) declared = declared || r.role == role;
+    if (!declared) fail("it reads no '" + role + "'");
+  }
+  Json reads = Json::object(), arrays_read = Json::object();
+  for (const auto& r : sig->reads) {
+    const auto given = s.inputs.find(r.role);
+    if (given == s.inputs.end()) {
+      if (r.optional) continue;
+      fail("it reads a " + r.object + " '" + r.role + "', not given");
+    }
+    if (!p.objects.count(given->second)) know_step_outputs(p);
+    if (!p.objects.count(given->second)) fail("its '" + r.role + "' (" + given->second + ") is no object given to the composition or made before it");
+    const std::string kind = p.objects.at(given->second).at("class");
+    if (kind != r.object) fail("its '" + r.role + "' is a " + kind + ", not a " + r.object);
+    roles[r.role] = given->second;
+    reads[r.role] = given->second;
+  }
+  for (const auto& r : sig->reads) {
+    if (!roles.count(r.role)) continue;
+    const std::string id = roles.at(r.role);
+    const Json& o = p.objects.at(id);
+    const Json& doc = o.at("doc");
+    if (r.object == "field") {
+      if (!r.on.empty() && doc.at("manifold").at("id") != Json(manifold_named(p, roles, r.on, where)))
+        fail("its '" + r.role + "' lies on " + doc.at("manifold").at("id").get<std::string>() + ", not on " + manifold_named(p, roles, r.on, where) + " (" + r.on + ")");
+      if (!r.cell.empty() && ranks_of(doc) != ranks_of_key(key_with(r.cell, params, where), where))
+        fail("its '" + r.role + "' lies on cells of rank " + ranks_of(doc).dump() + "; it reads the cells " + r.cell);
+    } else if (r.object == "operator") {
+      if (!doc.contains("from_cells")) fail("its '" + r.role + "' is no matrix over cells (" + doc.value("form", std::string()) + ")");
+      if (!r.cell.empty() && doc.at("from_cells") != ranks_of_key(key_with(r.cell, params, where), where))
+        fail("its '" + r.role + "' acts from cells of rank " + doc.at("from_cells").dump() + "; it reads one from the cells " + r.cell);
+      if (!r.to_cell.empty() && doc.at("to_cells") != ranks_of_key(key_with(r.to_cell, params, where), where))
+        fail("its '" + r.role + "' acts to cells of rank " + doc.at("to_cells").dump() + "; it reads one to the cells " + r.to_cell);
+    }
+    for (const auto& name : r.arrays) {   // each array it reads, listed once by id (a field's values: the field's own id)
+      std::string array_id;
+      if (r.object == "field") {
+        array_id = id;
+      } else if (const auto g = p.given.find(id); g != p.given.end()) {
+        const auto node = std::dynamic_pointer_cast<cl::Node>(g->second);
+        const auto names = node ? node->array_names() : std::vector<std::string>();
+        if (std::find(names.begin(), names.end(), name) == names.end()) fail("its '" + r.role + "' holds no array '" + name + "'");
+        const auto src = node->array(name);
+        array_id = id + "/" + name;
+        list_array(p.w, array_id, src);
+      } else {
+        const Json& arrays = r.object == "operator" ? doc.at("arrays") : o.at("arrays");
+        if (!arrays.contains(name)) fail("its '" + r.role + "' holds no array '" + name + "'");
+        array_id = arrays[name];
+      }
+      arrays_read[r.role + "/" + name] = array_id;
+    }
+    // ITS ATTRIBUTES, stated to the implementation as parameters: counts of cells, a lattice's shape and spacing, a matrix's ends' counts
+    const auto lattice = [&](const Json& manifold_id) {
+      const Json& m = p.objects.at(manifold_id.get<std::string>());
+      if (m.at("doc").at("kind") != "lattice") return;
+      params[r.role + "_shape"] = m.at("doc").at("shape");
+      params[r.role + "_spacing"] = m.at("spacing");
+    };
+    if (r.object == "manifold") {
+      params[r.role + "_cells"] = counts_of(doc);
+      lattice(Json(id));
+    } else if (r.object == "field") {
+      params[r.role + "_cells"] = counts_of(doc.at("manifold"));
+      params[r.role + "_channels"] = doc.at("channels");
+      lattice(doc.at("manifold").at("id"));
+    } else {
+      params[r.role + "_from_cells"] = counts_of(p.objects.at(doc.at("from").get<std::string>()).at("doc"));
+      params[r.role + "_to_cells"] = counts_of(p.objects.at(doc.at("to").get<std::string>()).at("doc"));
+      params[r.role + "_rows"] = doc.at("n_rows");
+      params[r.role + "_columns"] = doc.at("n_cols");
+    }
+  }
+  // the numbers a count of cells is a formula in: the whole and number parameters, each attribute's entries (surface_cells0, x_shape2, ...)
+  std::map<std::string, double> numbers;
+  for (const auto& [key, value] : params.items()) {
+    if (value.is_number()) numbers[key] = value.get<double>();
+    if (value.is_array())
+      for (std::size_t k = 0; k < value.size(); ++k)
+        if (value[k].is_number()) numbers[key + std::to_string(k)] = value[k].get<double>();
+  }
+  // WHAT IT MAKES, each class with its attributes, by the id the step gives it (or a new one)
+  for (const auto& [role, id] : s.outputs) {
+    bool declared = false;
+    for (const auto& g : sig->gives) declared = declared || g.role == role;
+    if (!declared) fail("it makes no '" + role + "'");
+  }
+  const std::string stem = s.name.empty() ? sig->function : s.name;
+  Json makes = Json::array(), made_ids = Json::array();
+  for (const auto& g : sig->gives) {
+    const auto named = s.outputs.find(g.role);
+    const std::string id = named != s.outputs.end() && !named->second.empty() ? named->second : io::uuid7();
+    if (p.objects.count(id)) fail("its '" + g.role + "' (" + id + ") is already an object of the composition");
+    const std::string name = stem + " " + g.role;
+    Json entry{{"role", g.role}, {"class", g.object}, {"id", id}, {"name", name}};
+    if (g.object == "manifold") {
+      Json cells = Json::array();
+      for (const auto& formula : g.cells) {
+        double count = 0;
+        try {
+          const auto e = ops::Expression::parse(formula);
+          std::vector<const double*> columns;
+          for (const auto& v : e.variables()) {
+            if (!numbers.count(v)) fail("the count of its " + g.role + "'s cells '" + formula + "' reads '" + v + "', which no parameter or attribute states");
+            columns.push_back(&numbers.at(v));
+          }
+          e.evaluate(columns, 1, &count);
+        } catch (const std::invalid_argument& e) {
+          if (std::string(e.what()).rfind(where, 0) == 0) throw;
+          fail(e.what());
+        }
+        if (!(count >= 0) || std::floor(count) != count) fail("its " + g.role + " would have " + std::to_string(count) + " cells (" + formula + ")");
+        cells.push_back(static_cast<std::int64_t>(count));
+      }
+      while (cells.size() < 4) cells.push_back(nullptr);
+      Json frame;
+      if (!g.frame.empty() && g.frame[0] == '@') {
+        const std::string text = params.at(g.frame.substr(1));
+        if (!text.empty()) frame = Json{{"name", text}};
+      } else if (!g.frame.empty() && g.frame[0] == '=') {
+        frame = Json{{"name", g.frame.substr(1) + ":" + id}};
+      } else if (!g.frame.empty()) {
+        const Json f = p.objects.at(roles.at(g.frame)).value("frame", Json());
+        if (f.is_object() && f.contains("name")) frame = f;
+      }
+      bool intrinsic = false;
+      if (const auto eq = g.intrinsic.find('='); eq != std::string::npos) intrinsic = params.value(g.intrinsic.substr(0, eq), Json()) == Json(g.intrinsic.substr(eq + 1));
+      Json arrays = Json::object(), sources = Json::object();
+      for (const auto& a : g.arrays) {
+        const auto eq = a.find('=');
+        if (eq == std::string::npos) {
+          arrays[a] = id + "/" + a;
+          sources[a] = Json{{"made", g.role + "/" + a}};
+          p.w.arrays.push_back(Json{{"id", id + "/" + a}, {"dtype", nullptr}, {"shape", nullptr}, {"made_by", index}});
+        } else {
+          const std::string read = a.substr(eq + 1);
+          if (!arrays_read.contains(read)) fail("its " + g.role + " holds the array '" + read + "', which it does not read");
+          arrays[a.substr(0, eq)] = arrays_read[read];
+          sources[a.substr(0, eq)] = Json{{"read", read}};
+        }
+      }
+      const Json doc{{"id", id}, {"kind", g.kind}, {"count", cells[0]}, {"cells", cells}, {"cell_type", nullptr}, {"signature", nullptr}, {"basis", nullptr}};
+      entry.update(Json{{"kind", g.kind}, {"frame", frame}, {"intrinsic", intrinsic}, {"arrays", sources}});
+      p.objects[id] = Json{{"class", "manifold"}, {"doc", doc}, {"name", name}, {"frame", frame}, {"arrays", arrays}};
+    } else if (g.object == "field") {
+      const std::string on = manifold_named(p, roles, g.on, where);
+      const Json& manifold = p.objects.at(on).at("doc");
+      const std::string key = key_with(g.cell, params, where);
+      const Json ranks = ranks_of_key(key, where);
+      std::int64_t rows = 0;
+      try {
+        rows = cells_on_ranks(manifold, ranks);
+      } catch (const std::invalid_argument& e) {
+        fail(std::string("its ") + g.role + ": " + e.what());
+      }
+      const std::string value_type = g.value == "labelling" ? "integer" : g.value;
+      Json doc = made_field_on(id, name, manifold, 1, value_type, ranks);
+      doc["unit"] = "";
+      doc["data_type"] = g.value == "labelling" ? "int32" : g.value == "complex" ? "complex128" : "float64";
+      doc["made_by"] = index;
+      (void)rows;
+      entry.update(Json{{"on", on}, {"cell", key}, {"value", g.value}, {"labels", g.labels}});
+      p.objects[id] = Json{{"class", "field"}, {"doc", doc}, {"name", name}};
+      p.w.fields.push_back(doc);
+    } else {
+      const std::string from = manifold_named(p, roles, g.on, where), to = manifold_named(p, roles, g.to, where);
+      const std::string from_key = key_with(g.cell, params, where), to_key = key_with(g.to_cell, params, where);
+      const Json from_ranks = ranks_of_key(from_key, where), to_ranks = ranks_of_key(to_key, where);
+      std::int64_t rows = 0, cols = 0;
+      try {
+        cols = cells_on_ranks(p.objects.at(from).at("doc"), from_ranks);
+        rows = cells_on_ranks(p.objects.at(to).at("doc"), to_ranks);
+      } catch (const std::invalid_argument& e) {
+        fail(std::string("its ") + g.role + ": " + e.what());
+      }
+      const std::string form = g.layout == "dense" ? "dense" : "sparse";
+      Json doc{{"id", id}, {"name", name}, {"form", form}, {"from", from}, {"to", to}, {"linear", true}, {"n_rows", rows}, {"n_cols", cols}, {"from_cells", from_ranks},
+               {"to_cells", to_ranks}, {"to_value_type", "scalar"}, {"arrays", Json::object()}};
+      for (const auto& a : g.arrays) {
+        const Json shape = a == "values" ? Json::array({rows, cols}) : a == "indptr" ? Json::array({rows + 1}) : Json();
+        const Json dtype = a == "values" || a == "data" ? Json("float64") : Json("int64");
+        doc["arrays"][a] = id + "/" + a;
+        p.w.arrays.push_back(Json{{"id", id + "/" + a}, {"dtype", dtype}, {"shape", shape}, {"made_by", index}});
+      }
+      entry.update(Json{{"layout", g.layout}, {"from", from}, {"to", to}, {"from_cell", from_key}, {"to_cell", to_key}});
+      p.objects[id] = Json{{"class", "operator"}, {"doc", doc}, {"name", name}};
+    }
+    roles[g.role] = id;
+    makes.push_back(std::move(entry));
+    made_ids.push_back(id);
+  }
+  p.operations.push_back(Json{{"step", index}, {"operation", s.operation}, {"function", sig->function}, {"engine", "C++"}, {"params", params}, {"reads", reads},
+                              {"arrays", arrays_read}, {"gives", makes}});
+  p.order.push_back(Json{{"made", made_ids}});
+}
+
+// a step applying a matrix an earlier step makes (known by its attributes)
+void write_made_matrix(Written& w, const Step& s, const Json& doc, const Json& to_doc, const std::string& output) {
+  const std::string where = "operator '" + doc.at("id").get<std::string>() + "' (" + doc.at("form").get<std::string>() + "): ";
+  Json inputs = Json::object();
+  for (const auto& [role, id] : s.inputs) inputs[role] = id;
+  for (const auto& [name, id] : doc.at("arrays").items()) {
+    if (inputs.contains(name)) throw std::invalid_argument(where + "'" + name + "' is both its array and a field it reads");
+    inputs[name] = id;
+  }
+  const std::string form = doc.at("form");
+  w.operators.push_back(Json{{"id", doc.at("id")}, {"name", doc.at("name")}, {"form", form}, {"library", nxr::operators::findOperationOfForm(form)->id}, {"linear", true},
+                             {"stored", false}, {"from", doc.at("from")}, {"to", doc.at("to")}, {"inputs", inputs}, {"params", Json{{"over", "cells"}}}, {"output", output},
+                             {"output_name", s.name}, {"cpu_only", form == "sparse"}});
+  w.ops.push_back(nullptr);
+  w.to_docs.push_back(to_doc);
+  w.from_ids.push_back(doc.at("from"));
+  w.op_docs.push_back(Json{{"n_rows", doc.at("n_rows")}, {"n_cols", doc.at("n_cols")}, {"from_cells", doc.at("from_cells")}, {"to_cells", doc.at("to_cells")},
+                           {"to_value_type", doc.at("to_value_type")}});
+}
+
+// an expression (L-P11) on a surface or points an earlier step makes: the formulas read x y z of its positions
+void write_expression_on_made(Planned& p, const Step& s, const std::string& on, const std::string& output) {
+  const Json& o = p.objects.at(on);
+  const Json& m = o.at("doc");
+  const std::string kind = m.at("kind");
+  const std::string id = io::uuid7();
+  const std::string where = "operator '" + id + "' (expression): ";
+  if (kind != "surface" && kind != "points") throw std::invalid_argument(where + "on a manifold made in the composition it reads the positions of a surface or points, not of a " + kind);
+  if (!o.at("arrays").contains("positions")) throw std::invalid_argument(where + "the manifold '" + on + "' holds no positions");
+  Json inputs = Json::object();
+  for (const auto& [role, ref] : s.inputs) inputs[role] = ref;
+  if (inputs.contains("positions")) throw std::invalid_argument(where + "'positions' names the manifold's positions array: give the field '" + inputs["positions"].get<std::string>() + "' another role");
+  inputs["positions"] = o.at("arrays").at("positions");
+  Json params = s.params.is_object() ? s.params : Json::object();
+  params["coordinates"] = Json{{"kind", "positions"}, {"names", Json::array({"x", "y", "z"})}, {"count", m.at("count")}, {"manifold", Json{{"kind", kind}, {"cells", m.at("cells")}}}};
+  const auto* d = nxr::operators::findOperationOfForm("expression");
+  p.w.operators.push_back(Json{{"id", id}, {"name", s.name.empty() ? std::string("expression") : s.name}, {"form", "expression"}, {"library", d->id}, {"linear", d->linear},
+                               {"stored", false}, {"from", on}, {"to", on}, {"inputs", inputs}, {"params", params}, {"output", output}, {"output_name", s.name}, {"cpu_only", false}});
+  p.w.ops.push_back(nullptr);
+  p.w.to_docs.push_back(m);
+  p.w.from_ids.push_back(on);
+  p.w.op_docs.push_back(Json());
+}
+
+Planned plan(const Composition& c) {
+  Planned p;
+  for (const auto& f : c.fields) {
+    if (!f) throw std::invalid_argument("a composition's input field is missing");
+    know_field(p, f);
+  }
+  for (const auto& o : c.objects) {
+    if (const auto m = std::dynamic_pointer_cast<cl::Manifold>(o)) know_manifold(p, m);
+    else if (const auto f = std::dynamic_pointer_cast<cl::Field>(o)) know_field(p, f);
+    else if (const auto op = std::dynamic_pointer_cast<cl::Operator>(o)) know_operator(p, op);
+    else throw std::invalid_argument("a composition's object is missing, or is no manifold, field or operator");
+  }
+  for (const auto& s : c.steps)
+    if (s.op) know_operator(p, s.op);
+  for (std::size_t i = 0; i < c.steps.size(); ++i) {
+    const Step& s = c.steps[i];
+    const int ways = (s.op ? 1 : 0) + (!s.operator_id.empty() ? 1 : 0) + (!s.form.empty() ? 1 : 0) + (!s.operation.empty() ? 1 : 0);
+    if (ways != 1) throw std::invalid_argument("step " + std::to_string(i) + ": name one of an Operator (op, or operator_id), a form on a manifold (form, on) or an operation (operation)");
+    if (!s.operation.empty()) {
+      plan_operation(p, s, i);
+      continue;
+    }
+    const std::string output = s.output.empty() ? io::uuid7() : s.output;
+    if (s.op) {
+      write_step(p.w, s, s.op, output);
+    } else if (!s.operator_id.empty()) {
+      const auto given = p.given.find(s.operator_id);
+      const auto known = p.objects.find(s.operator_id);
+      if (given != p.given.end() && std::dynamic_pointer_cast<cl::Operator>(given->second)) {
+        write_step(p.w, s, std::dynamic_pointer_cast<cl::Operator>(given->second), output);
+      } else if (known != p.objects.end() && known->second.at("class") == "operator") {
+        const Json& doc = known->second.at("doc");
+        write_made_matrix(p.w, s, doc, p.objects.at(doc.at("to").get<std::string>()).at("doc"), output);
+      } else {
+        throw std::invalid_argument("step " + std::to_string(i) + ": the operator '" + s.operator_id + "' is no Operator given to the composition or made before it");
+      }
+    } else {
+      if (s.on.empty()) throw std::invalid_argument("step " + std::to_string(i) + ": the form '" + s.form + "' is applied on a manifold (on)");
+      const auto given = p.given.find(s.on);
+      const auto known = p.objects.find(s.on);
+      if (given != p.given.end() && std::dynamic_pointer_cast<cl::Manifold>(given->second)) {
+        const auto m = std::dynamic_pointer_cast<cl::Manifold>(given->second);
+        write_step(p.w, s, cl::Operator::function(s.form, m, m, s.params, {}, s.name.empty() ? s.form : s.name, "0", "0"), output);
+      } else if (known != p.objects.end() && known->second.at("class") == "manifold") {
+        if (s.form != "expression")
+          throw std::invalid_argument("step " + std::to_string(i) + ": the form '" + s.form + "' on a manifold made in the composition is not planned yet (an expression is)");
+        write_expression_on_made(p, s, s.on, output);
+      } else {
+        throw std::invalid_argument("step " + std::to_string(i) + ": '" + s.on + "' is no manifold given to the composition or made before it");
+      }
+    }
+    p.step_outputs.insert(output);
+    p.order.push_back(Json{{"field", output}});
+    p.fields_known = false;
+  }
+  // WHAT IS HELD: the fields and objects named, or the last step's
+  std::vector<std::string> held = c.held;
+  if (held.empty() && !p.order.empty()) {
+    const Json& last = p.order.back();
+    if (last.contains("field")) held.push_back(last["field"]);
+    else for (const auto& id : last["made"]) held.push_back(id);
+  }
+  for (const auto& h : held) {
+    p.held.push_back(h);
+    if (p.step_outputs.count(h)) p.w.held.push_back(h);
+    else if (!p.objects.count(h)) throw std::invalid_argument("the held '" + h + "' is no object of the composition");
+  }
+  return p;
+}
+
+// THE ANSWER OF check_fits for a planned composition: the given fields, then each step's made objects in order, each with its class
+Json planned_objects(const Planned& p, const Json& fields) {
+  std::map<std::string, Json> by_id;
+  for (const auto& f : fields) by_id[f.at("id").get<std::string>()] = f;
+  Json out = Json::array();
+  for (auto f : p.given_fields) {
+    f["class"] = "field";
+    out.push_back(std::move(f));
+  }
+  for (const auto& entry : p.order) {
+    if (entry.contains("field")) {
+      Json f = by_id.at(entry["field"].get<std::string>());
+      f["class"] = "field";
+      out.push_back(std::move(f));
+      continue;
+    }
+    for (const auto& id : entry["made"]) {
+      const Json& o = p.objects.at(id.get<std::string>());
+      Json doc = o.at("class") == "field" ? by_id.count(id.get<std::string>()) ? by_id.at(id.get<std::string>()) : o.at("doc") : o.at("doc");
+      doc["class"] = o.at("class");
+      doc["name"] = o.at("name");
+      out.push_back(std::move(doc));
+    }
+  }
+  return out;
+}
+
+// the chains of matrices over the cells the engine composes into one when they are made (describe's compose first: each output read only by the next, not held)
+Json planned_chains(const Written& w) {
+  std::map<std::string, int> readers;
+  for (const auto& n : w.operators)
+    for (const auto& [role, ref] : n.at("inputs").items())
+      if (ref.is_string()) ++readers[ref.get<std::string>()];
+  std::set<std::string> held, arrays;
+  for (const auto& h : w.held) held.insert(h.get<std::string>());
+  for (const auto& a : w.arrays) arrays.insert(a.at("id").get<std::string>());
+  // the step reads one field, x (its other inputs are its own arrays)
+  const auto reads_one = [&](const Json& n) {
+    for (const auto& [role, ref] : n.at("inputs").items())
+      if (role != "x" && !(ref.is_string() && arrays.count(ref.get<std::string>()))) return false;
+    return n.at("inputs").contains("x");
+  };
+  const auto matrix = [](const Json& n) {
+    const std::string f = n.at("form");
+    return (f == "dense" || f == "sparse" || f == "low_rank") && n.at("params").value("over", std::string()) == "cells";
+  };
+  Json chains = Json::array();
+  Json chain = Json::array();
+  for (std::size_t i = 0; i < w.operators.size(); ++i) {
+    const Json& b = w.operators[i];
+    const bool joins = i > 0 && !chain.empty() && matrix(b) && matrix(w.operators[i - 1]) && reads_one(b) && b.at("inputs").at("x") == w.operators[i - 1].at("output") &&
+                       readers[w.operators[i - 1].at("output").get<std::string>()] == 1 && !held.count(w.operators[i - 1].at("output").get<std::string>()) &&
+                       !(b.at("form") == "sparse" && w.operators[i - 1].at("form") == "sparse");
+    if (!joins) {
+      if (chain.size() > 1) chains.push_back(Json{{"operator", nullptr}, {"of", chain}, {"rules", Json::array({"planned: one operator when the matrices are made"})}});
+      chain = Json::array();
+    }
+    if (matrix(b)) chain.push_back(b.at("id"));
+  }
+  if (chain.size() > 1) chains.push_back(Json{{"operator", nullptr}, {"of", chain}, {"rules", Json::array({"planned: one operator when the matrices are made"})}});
+  return chains;
 }
 
 // ── compose ──
@@ -904,7 +1505,19 @@ std::shared_ptr<const cl::ArraySource> source_of(const Eigen::MatrixXcd& m, bool
 
 }  // namespace
 
-Json check_fits(const Composition& composition) { return check(write(composition)); }
+bool gives_objects(const Composition& composition) {
+  for (const auto& s : composition.steps)
+    if (!s.operation.empty() || !s.operator_id.empty() || !s.form.empty() || !s.op) return true;
+  return !composition.objects.empty();
+}
+
+Json check_fits(const Composition& composition) {
+  if (gives_objects(composition)) {
+    const Planned p = plan(composition);
+    return planned_objects(p, check(p.w));
+  }
+  return check(write(composition));
+}
 
 std::shared_ptr<cl::Manifold> convolution_grid(const std::shared_ptr<cl::Manifold>& input, std::int64_t kernel, std::int64_t stride, std::int64_t pad, bool transpose,
                                                const std::string& name, const std::string& id) {
@@ -942,10 +1555,12 @@ std::shared_ptr<cl::Operator> compose(const std::shared_ptr<cl::Operator>& outer
     return cl::Operator::function("dense", from, to, Json{{"over", "channels"}}, {{"values", source_of(a * b, c1 || c2)}}, made_name, from_cell, to_cell, id);
   }
   if (over_outer == "cells" && over_inner == "cells") {   // two matrices between manifolds, realised by the C++ engine
-    const auto L = linear(*outer), K = linear(*inner);
     std::string value_type = outer->row().value("to_value_type", std::string("scalar"));
-    if (value_type == "complex") value_type = "scalar";
-    if (L.form().sparseMatrix() && K.form().sparseMatrix()) {
+    if (outer->form() == "low_rank") value_type = outer->property("params").value("value_type", std::string("scalar"));
+    if (value_type == "complex" || value_type == "any") value_type = "scalar";
+    const bool sparse_outer = outer->form() == "sparse", sparse_inner = inner->form() == "sparse";
+    if (sparse_outer && sparse_inner) {
+      const auto L = linear(*outer), K = linear(*inner);
       const nxr::operators::Sparse p = (*L.form().sparseMatrix()) * (*K.form().sparseMatrix());
       Eigen::SparseMatrix<double, Eigen::RowMajor> r = p;
       r.makeCompressed();
@@ -955,22 +1570,78 @@ std::shared_ptr<cl::Operator> compose(const std::shared_ptr<cl::Operator>& outer
       return cl::Operator::csr(from, to, cl::memory_source(std::move(data), {nnz}), cl::memory_source(std::move(indices), {nnz}),
                                cl::memory_source(std::move(indptr), {rows + 1}), made_name, from_cell, to_cell, value_type, id);
     }
-    auto dense = [](const nxr::operators::LinearOperator& o, bool& complex) -> Eigen::MatrixXcd {
-      complex = false;
-      if (const auto* m = o.form().realMatrix()) return m->cast<std::complex<double>>();
-      if (const auto* m = o.form().complexMatrix()) { complex = true; return *m; }
-      if (const auto* m = o.form().sparseMatrix()) return Eigen::MatrixXd(*m).cast<std::complex<double>>();
-      throw std::invalid_argument("compose: the C++ engine holds no matrix for the form " + o.form().name());
+    // each matrix as it is held: a sparse one stays sparse (its product with a dense block is taken as sparse), a low-rank one as its pair
+    bool complex = false;
+    const auto dense_of = [&](const cl::Operator& o) -> Eigen::MatrixXcd {
+      bool c = false;
+      Eigen::MatrixXcd m = matrix_of(*o.array("values"), c);
+      complex = complex || c;
+      return m;
     };
-    bool c1 = false, c2 = false;
-    const Eigen::MatrixXcd a = dense(L, c1), b = dense(K, c2);
-    return cl::Operator::made(from, to, source_of(a * b, c1 || c2), made_name, from_cell, to_cell, value_type, id);
+    const auto pair_of = [&](const cl::Operator& o) -> std::pair<Eigen::MatrixXcd, Eigen::MatrixXcd> {
+      bool c1 = false, c2 = false;
+      std::pair<Eigen::MatrixXcd, Eigen::MatrixXcd> p{matrix_of(*o.array("left"), c1), matrix_of(*o.array("right"), c2)};
+      complex = complex || c1 || c2;
+      return p;
+    };
+    // the matrix `o` times a dense block (sparse: a sparse product; low rank: left (right block))
+    const auto times = [&](const cl::Operator& o, const Eigen::MatrixXcd& block) -> Eigen::MatrixXcd {
+      if (o.form() == "sparse") return linear(o).form().sparseMatrix()->cast<std::complex<double>>() * block;
+      if (o.form() == "low_rank") {
+        const auto [left, right] = pair_of(o);
+        return left * (right * block);
+      }
+      return dense_of(o) * block;
+    };
+    const auto low_rank = [&](const Eigen::MatrixXcd& left, const Eigen::MatrixXcd& right) {
+      return cl::Operator::function("low_rank", from, to, Json{{"value_type", value_type}}, {{"left", source_of(left, complex)}, {"right", source_of(right, complex)}}, made_name,
+                                    from_cell, to_cell, id);
+    };
+    if (inner->form() == "low_rank") {   // outer (left right) = (outer left) right: the rank stays
+      const auto [left, right] = pair_of(*inner);
+      return low_rank(times(*outer, left), right);
+    }
+    if (outer->form() == "low_rank") {   // (left right) inner = left (right inner): the product of right with inner, as inner^T right^T
+      const auto [left, right] = pair_of(*outer);
+      const Eigen::MatrixXcd right_inner = sparse_inner ? Eigen::MatrixXcd((linear(*inner).form().sparseMatrix()->cast<std::complex<double>>().transpose() * right.transpose()).transpose())
+                                                        : Eigen::MatrixXcd(right * dense_of(*inner));
+      return low_rank(left, right_inner);
+    }
+    // two matrices, at most one sparse: [m x k] after [k x n]. THE SMALLEST SIZE: the product [m x n], or the two kept apart when they hold fewer numbers
+    // (k (m + n) < m n: a map through fewer coordinates than either end has, an analysis then a synthesis)
+    const Eigen::MatrixXcd inner_dense = sparse_inner ? Eigen::MatrixXcd(linear(*inner).form().sparseMatrix()->cast<std::complex<double>>()) : dense_of(*inner);
+    const std::int64_t m = outer->row().value("n_rows", std::int64_t{0}), k = inner_dense.rows(), n = inner_dense.cols();
+    if (!sparse_outer && k * (m + n) < m * n) return low_rank(dense_of(*outer), inner_dense);
+    return cl::Operator::made(from, to, source_of(times(*outer, inner_dense), complex), made_name, from_cell, to_cell, value_type, id);
   }
   throw std::invalid_argument("no declared form for the composition of '" + outer->name() + "' (" + outer->form() + ") after '" + inner->name() + "' (" +
                               inner->form() + ") yet");
 }
 
 Description describe(const Composition& composition) {
+  if (gives_objects(composition)) {   // STEPS THAT GIVE OBJECTS OF ANY CLASS: the plan, every object's attributes; the chains to compose when their matrices are made
+    const Planned p = plan(composition);
+    const Json fields = check(p.w);
+    Json operators = Json::array(), objects = Json::array();
+    for (auto n : p.w.operators) {
+      n.erase("output_name");
+      operators.push_back(std::move(n));
+    }
+    for (const auto& [id, o] : p.objects) {
+      if (o.at("class") == "field") continue;
+      Json doc = o.at("doc");
+      doc["class"] = o.at("class");
+      doc["name"] = o.at("name");
+      if (!p.given.count(id)) doc["made"] = true;
+      objects.push_back(std::move(doc));
+    }
+    const Json& held = p.held;
+    Description d;
+    d.document = Json{{"kind", "description"}, {"version", 1}, {"arrays", p.w.arrays}, {"objects", objects}, {"operations", p.operations}, {"fields", fields},
+                      {"operators", operators}, {"composed", planned_chains(p.w)}, {"held", held}, {"bytes", bytes_of(p.w, fields)}};
+    d.arrays = p.w.sources;
+    return d;
+  }
   // COMPOSE FIRST: consecutive dense steps over one axis, the first's output read only by the second and not held, their matrices in memory
   Composition c = composition;
   Json composed = Json::array();
@@ -987,13 +1658,21 @@ Description describe(const Composition& composition) {
   for (std::size_t i = 0; i + 1 < c.steps.size();) {
     Step& a = c.steps[i];
     const Step& b = c.steps[i + 1];
-    const bool dense_pair = a.op && b.op && a.op->form() == "dense" && b.op->form() == "dense";
-    const bool in_memory = dense_pair && a.op->array("values")->in_memory() && b.op->array("values")->in_memory();
+    // two matrices: dense ones over one axis, or over the cells a dense, a sparse or a low-rank one (two sparse ones are applied in turn: their product may fill in)
+    const auto matrix = [](const Step& st) {
+      if (!st.op || st.op->property("linear") != Json(true)) return false;
+      const std::string f = st.op->form();
+      if (f != "dense" && f != "sparse" && f != "low_rank") return false;
+      for (const auto& name : st.op->array_names())
+        if (!st.op->array(name)->in_memory()) return false;
+      return f == "dense" || over_of(*st.op) == "cells";
+    };
+    const bool pair = matrix(a) && matrix(b) && over_of(*a.op) == over_of(*b.op) && !(a.op->form() == "sparse" && b.op->form() == "sparse");
     const auto x = b.inputs.find("x");
-    if (in_memory && over_of(*a.op) == over_of(*b.op) && b.inputs.size() == 1 && x != b.inputs.end() && x->second == a.output && readers(a.output) == 1 &&
-        !held(a.output)) {
+    if (pair && b.inputs.size() == 1 && x != b.inputs.end() && x->second == a.output && readers(a.output) == 1 && !held(a.output)) {
       const auto one = compose(b.op, a.op);
-      composed.push_back(Json{{"operator", one->id()}, {"of", Json::array({a.op->id(), b.op->id()})}, {"rules", Json::array({"dense product"})}});
+      const std::string rule = one->form() == "low_rank" ? "low rank (fewer numbers than the product)" : a.op->form() == "dense" && b.op->form() == "dense" ? "dense product" : "product";
+      composed.push_back(Json{{"operator", one->id()}, {"of", Json::array({a.op->id(), b.op->id()})}, {"rules", Json::array({rule})}});
       a = Step{one, a.inputs, b.output, b.name};
       c.steps.erase(c.steps.begin() + static_cast<std::ptrdiff_t>(i) + 1);
       continue;   // the composed one may compose with the next

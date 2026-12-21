@@ -44,6 +44,7 @@
 #include "nxr/io/classes/classes.h"
 #include "nxr/linear_algebra/expression.h"
 #include "nxr/session/describe.h"
+#include "dispatch.h"
 
 namespace nxr::session {
 
@@ -55,7 +56,7 @@ namespace {
 using Index = std::int64_t;
 
 const std::set<std::string>& realised() {
-  static const std::set<std::string> forms = {"expression", "threshold", "laplacian", "add", "multiply", "maximum", "dense", "sparse", "neighbour_sum", "restriction", "convolution", "sample_at_points", "channel_map", "reduce", "barrier_flow", "chebyshev"};
+  static const std::set<std::string> forms = {"expression", "threshold", "laplacian", "add", "multiply", "maximum", "dense", "sparse", "neighbour_sum", "restriction", "convolution", "sample_at_points", "channel_map", "reduce", "barrier_flow", "chebyshev", "low_rank"};
   return forms;
 }
 const std::set<std::string>& pointwise_forms() {
@@ -989,7 +990,16 @@ std::map<std::string, std::shared_ptr<cl::Instance>> run(const Composition& comp
         y = acquire(size);
         const T* x = field_values(x_id).data();
         T* out = y.data();
-        if (form == "dense") {
+        if (form == "low_rank") {   // left (right x): the rank's coefficients first ([rank x channels], one pass over right), then one pass over left
+          const auto& left = array_values(in.at("left").get<std::string>());
+          const auto& right = array_values(in.at("right").get<std::string>());
+          const Index rank = static_cast<Index>(right.size()) / x_cells;
+          const Eigen::Matrix<T, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor> coefficients =
+              Eigen::Map<const RowMajor<T>>(right.data(), rank, x_cells) * Eigen::Map<const RowMajor<T>>(x, x_cells, channels);
+          for_blocks(cells, block_of(rank, sizeof(T)), [&](Index r0, Index r1) {
+            Eigen::Map<RowMajor<T>>(out + r0 * channels, r1 - r0, channels).noalias() = Eigen::Map<const RowMajor<T>>(left.data() + r0 * rank, r1 - r0, rank) * coefficients;
+          });
+        } else if (form == "dense") {
           const auto& m = array_values(in.at("values").get<std::string>());
           for_blocks(cells, block_of(x_cells, sizeof(T)), [&](Index r0, Index r1) {
             Eigen::Map<RowMajor<T>>(out + r0 * channels, r1 - r0, channels).noalias() =
@@ -1090,6 +1100,7 @@ std::map<std::string, std::shared_ptr<cl::Instance>> run(const Composition& comp
 }  // namespace
 
 std::map<std::string, std::shared_ptr<cl::Instance>> execute(const Composition& composition, Json* record) {
+  if (gives_objects(composition)) return dispatch::execute_staged(composition, record);   // steps that give objects of any class: run in order (dispatch.cpp)
   const Description d = describe(composition);
   for (const auto& op : d.document.at("operators"))
     if (!realised().count(op.at("form").get<std::string>()))

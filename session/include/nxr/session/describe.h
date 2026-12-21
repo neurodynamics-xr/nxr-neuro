@@ -15,9 +15,17 @@
 //                line | surface, shape [D, H, W] | count}, channels, value_type}] (a field's values [cells x channels], channels fastest, as io holds
 //                them), operators [{id, name, form, library, linear, stored, from, to, inputs {role: field or array id}, params, output}], composed
 //                [{operator, of, rules}], held, bytes {arrays, inputs, held, workspace, peak}}, with every array's and input field's source by id.
-//   compose      outer ∘ inner as ONE Operator: only when both are declared LINEAR. Dense after dense is the matrices' product; any other pair of
-//                matrices (sparse) through the C++ engine (nxr::session::linear). Refused (std::invalid_argument): a nonlinear Operator, ends that do not
-//                meet, a form whose composition has no declared form yet.
+//   compose      outer ∘ inner as ONE Operator: only when both are declared LINEAR. Dense after dense is the matrices' product, or, when the product would
+//                hold more numbers than the two factors (a map through fewer coordinates than either end has: an analysis then a synthesis), the two kept
+//                apart as one `low_rank` Operator (left [out x rank], right [rank x in]): the smallest size; any other pair of matrices (sparse) through the
+//                C++ engine (nxr::session::linear). Refused (std::invalid_argument): a nonlinear Operator, ends that do not meet, a form whose
+//                composition has no declared form yet.
+//   STEPS THAT GIVE OBJECTS OF ANY CLASS: a step may run an implementation (Step::operation) that gives manifolds, fields and operators; later steps read or apply them by
+//                id. check_fits plans them from attributes (their signatures, nxr/core/operation.h), describe lists them under `operations` (each: the
+//                operation, the function, its stated parameters, the ids it reads and gives) with every object's attributes under `objects`, their arrays
+//                among `arrays` (shape null where only the run knows it), and records the chains of linear matrices it will compose when they are made
+//                (`composed`, rule "planned"). The C++ engine runs each implementation by the library's callable (session/src/dispatch.cpp) and the
+//                field steps between them as before.
 #include <map>
 #include <memory>
 #include <string>
@@ -28,18 +36,36 @@
 
 namespace nxr::session {
 
-/** one step: an Operator applied to the fields it reads (role -> field id), making the field `output` (empty: a new UUIDv7) on the Operator's `to` manifold */
+/** ONE STEP: an operation of the library applied to objects by id. Three ways to name it, one each:
+ *    op                  an Operator object, applied to the fields it reads (`inputs`, role -> field id), making the field `output` (empty: a new UUIDv7) on its
+ *                        `to` manifold (the form it is run by: its declared form)
+ *    operator_id         the same, the Operator named by id: one given (Composition.objects) or made by an earlier step
+ *    form + on           the same, the Operator of the library's named form `form` (expression, add, multiply, maximum, threshold) with `params`, from and to the
+ *                        manifold `on` (given or made by an earlier step): built when that manifold exists
+ *    operation           an IMPLEMENTATION RUN AS A STEP: the library row `operation` (L-...) and its C++ implementation `function` (empty: the row's one
+ *                        signature), applied to the objects of any class `inputs` names by role, with `params`, making the objects of any class its signature
+ *                        declares, each under `outputs[role]` (absent or empty: a new UUIDv7). check_fits knows each made object's attributes from the
+ *                        signature and the inputs' attributes before anything runs.
+ *  `name`: the output field's name, or the stem of the names of an implementation's made objects (empty: its id / the function's name). */
 struct Step {
   std::shared_ptr<io::classes::Operator> op;
   std::map<std::string, std::string> inputs;
   std::string output;
-  std::string name;   // the output field's name (empty: its id)
+  std::string name;
+  std::string operator_id;
+  std::string form;
+  std::string on;
+  std::string operation;
+  std::string function;
+  io::Json params = io::Json::object();
+  std::map<std::string, std::string> outputs;
 };
 
 struct Composition {
   std::vector<std::shared_ptr<io::classes::Field>> fields;   // the input fields
   std::vector<Step> steps;
-  std::vector<std::string> held;                              // the output fields that outlive the run (empty: the last step's)
+  std::vector<std::string> held;                              // what outlives the run: fields, or objects an implementation made (empty: the last step's output, or every object it made)
+  std::vector<std::shared_ptr<io::classes::Instance>> objects;   // the other objects given (manifolds, operators) that steps read or apply by id
 };
 
 struct Description {
