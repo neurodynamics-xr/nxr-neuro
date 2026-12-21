@@ -480,3 +480,4 @@ layering_placement_compute	guard
 layering_placement_compute_catches	guard
 test_disjoint_sets	unit
 test_face_basis	unit
+test_pcg_matrix_free	unit

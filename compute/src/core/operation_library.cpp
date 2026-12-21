@@ -1935,6 +1935,7 @@ std::vector<OperationDeclaration> kLibrary = {
     {"C++", "exactFormFactor", "compute/include/nxr/exterior_calculus/factorization.h"},
     {"C++", "coexactFormSolver", "compute/include/nxr/exterior_calculus/factorization.h"},
     {"C++", "pcg", "compute/include/nxr/linear_algebra/pcg.h"},
+    {"C++", "pcgMatrixFree", "compute/include/nxr/linear_algebra/pcg.h"},
     {"C++", "fminsearch", "compute/include/nxr/optimisation/fminsearch.h"},
     {"C++", "fit", "compute/include/nxr/geometry/surface_fit.h"},
     {"TS CPU", "ldlt / ldltSolve / ldltRefactor", ""}}},

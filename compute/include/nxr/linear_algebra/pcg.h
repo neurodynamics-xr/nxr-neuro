@@ -2,6 +2,8 @@
 // Pure: a matrix, a right side, a start and a preconditioner in, the solution and its record out. Eigen only. The one solver of the optical flow's `pcg`
 // method (both its regularisers); the stopping rule is the relative residual |r| / |b| <= tolerance, at most maxIterations.
 #pragma once
+#include <functional>
+#include <vector>
 #include <Eigen/Sparse>
 #include <Eigen/SparseCholesky>
 #include <Eigen/IterativeLinearSolvers>
@@ -35,5 +37,16 @@ private:
 /** Solves A x = b from the start `x0` (any other size than b's starts from zero). b = 0 gives x = 0 and residual 0. `info` receives the iterations, the final relative residual and whether it is within tolerance. */
 Eigen::VectorXd pcg(const Eigen::SparseMatrix<double>& A, const Eigen::VectorXd& b, const Eigen::VectorXd& x0, const PcgPreconditioner& preconditioner,
                     const PcgOptions& options = {}, PcgInfo* info = nullptr);
+
+/** The same method on a MATRIX-FREE system, for a system too large to assemble (the conduction of a lattice: the matrix is a stencil). The caller gives the product y = A x,
+ *  the preconditioner z = M^-1 r and the inner product (the caller fixes the order of its sums, so the result does not depend on the threads), each on vectors of `size`
+ *  entries; the elementwise updates run over the process's threads. Starts from zero; the stopping rule is |r| / |b| <= tolerance, at most maxIterations. b = 0 gives x = 0
+ *  and residual 0. `info` receives the iterations, the final relative residual and whether it is within tolerance. */
+struct PcgMatrixFree {
+    std::function<void(const std::vector<double>&, std::vector<double>&)> apply;
+    std::function<void(const std::vector<double>&, std::vector<double>&)> precondition;
+    std::function<double(const std::vector<double>&, const std::vector<double>&)> dot;
+};
+std::vector<double> pcgMatrixFree(const PcgMatrixFree& system, const std::vector<double>& b, const PcgOptions& options = {}, PcgInfo* info = nullptr);
 
 }  // namespace nxr::optimisation
