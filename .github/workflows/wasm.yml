@@ -20,7 +20,7 @@ concurrency:
 
 env:
   CCACHE_DIR: ${{ github.workspace }}/.ccache
-  CCACHE_MAXSIZE: 2G
+  CCACHE_MAXSIZE: 4G   # the native command's objects and the WebAssembly module's, both kept
   CCACHE_COMPRESS: "true"
   EMSCRIPTEN_VERSION: "5.0.6"
 
@@ -59,9 +59,19 @@ jobs:
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
           cmake --build build --target nxr-neuro
       - name: WebAssembly build and smoke test
+        env:   # read by CMake when the scripts configure their folders: the compiler cache, and the module the release ships (Release)
+          CMAKE_C_COMPILER_LAUNCHER: ccache
+          CMAKE_CXX_COMPILER_LAUNCHER: ccache
+          CMAKE_BUILD_TYPE: Release
         run: bash -x bindings/wasm-io/smoke.sh "$PWD/build/wasm"
       - name: "Node tests of the JavaScript face (the whole module: the commands, the pipelines, the geometry compute)"
-        timeout-minutes: 40   # the module's build (about 15 minutes from a cold cache) and the tests (under a minute): a hang fails here, by name
+        timeout-minutes: 40   # the module's build (about 15 minutes from a cold cache, a few from a warm one) and the tests (under two minutes): a hang fails here, by name
+        env:
+          CMAKE_C_COMPILER_LAUNCHER: ccache
+          CMAKE_CXX_COMPILER_LAUNCHER: ccache
+          CMAKE_BUILD_TYPE: Release
         run: |
           free -m
+          ccache -z
           bash -x bindings/wasm-io/test/run.sh "$PWD/build/wasm-node"
+          ccache -s   # the module's cache hits: a cold build here every run means the cache is not reaching the module
