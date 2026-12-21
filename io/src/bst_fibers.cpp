@@ -14,6 +14,8 @@
 #include "nxr/io/layout.h"
 #include "nxr/io/surface.h"
 
+#include "nxr/geometry/surface_maps.h"
+
 namespace nxr::bst {
 
 namespace fs = std::filesystem;
@@ -54,48 +56,6 @@ std::vector<double> c_order(const Value& v) {
   }
   return out;
 }
-
-// scipy.spatial.cKDTree(points).query(q) -> the nearest point's index (3-D, Euclidean)
-class KdTree {
- public:
-  explicit KdTree(const std::vector<double>& pts) : p_(pts), order_(pts.size() / 3) {
-    for (std::size_t i = 0; i < order_.size(); ++i) order_[i] = static_cast<std::int64_t>(i);
-    build(0, static_cast<std::int64_t>(order_.size()), 0);
-  }
-  std::int64_t nearest(const double* q) const {
-    best_ = -1;
-    best_d_ = std::numeric_limits<double>::infinity();
-    search(0, static_cast<std::int64_t>(order_.size()), 0, q);
-    return best_;
-  }
-
- private:
-  const std::vector<double>& p_;
-  std::vector<std::int64_t> order_;
-  mutable std::int64_t best_ = -1;
-  mutable double best_d_ = 0;
-  double at(std::int64_t i, int axis) const { return p_[static_cast<std::size_t>(i) * 3 + static_cast<std::size_t>(axis)]; }
-  void build(std::int64_t lo, std::int64_t hi, int axis) {
-    if (hi - lo < 2) return;
-    const std::int64_t mid = (lo + hi) / 2;
-    std::nth_element(order_.begin() + lo, order_.begin() + mid, order_.begin() + hi, [&](std::int64_t a, std::int64_t b) {
-      return at(a, axis) < at(b, axis) || (at(a, axis) == at(b, axis) && a < b);
-    });
-    build(lo, mid, (axis + 1) % 3);
-    build(mid + 1, hi, (axis + 1) % 3);
-  }
-  void search(std::int64_t lo, std::int64_t hi, int axis, const double* q) const {
-    if (hi <= lo) return;
-    const std::int64_t mid = (lo + hi) / 2, i = order_[static_cast<std::size_t>(mid)];
-    double d = 0;
-    for (int a = 0; a < 3; ++a) { const double t = at(i, a) - q[a]; d += t * t; }
-    if (d < best_d_ || (d == best_d_ && i < best_)) { best_d_ = d; best_ = i; }
-    const double diff = q[axis] - at(i, axis);
-    const int next = (axis + 1) % 3;
-    if (diff < 0) { search(lo, mid, next, q); if (diff * diff <= best_d_) search(mid + 1, hi, next, q); }
-    else { search(mid + 1, hi, next, q); if (diff * diff <= best_d_) search(lo, mid, next, q); }
-  }
-};
 
 // an index array in the narrowest of nxr's two widths: int32 unless a value reaches 2**31
 struct Ints {
@@ -178,12 +138,15 @@ Json export_fibers(SubjectWriter& sub, const fs::path& fibers_file, const std::s
     }
   }
   const std::int64_t nv = static_cast<std::int64_t>(verts.size() / 3);
-  const KdTree tree(verts);
-  std::vector<std::int64_t> nearest(static_cast<std::size_t>(2 * n_f));
-  for (std::int64_t f = 0; f < n_f; ++f) {
-    nearest[static_cast<std::size_t>(f)] = tree.nearest(&pts[static_cast<std::size_t>(f * n_p * 3)]);                              // first point
-    nearest[static_cast<std::size_t>(n_f + f)] = tree.nearest(&pts[static_cast<std::size_t>((f * n_p + n_p - 1) * 3)]);          // last point
-  }
+  // each fibre's first points, then its last points, at their nearest cortex vertex (compute's nearest-vertex search, nearestVertices of library L-M19; ties go to the lower index)
+  std::vector<double> ends(static_cast<std::size_t>(2 * n_f * 3));
+  for (std::int64_t f = 0; f < n_f; ++f)
+    for (int a = 0; a < 3; ++a) {
+      ends[static_cast<std::size_t>(f * 3 + a)] = pts[static_cast<std::size_t>(f * n_p * 3 + a)];                                     // first point
+      ends[static_cast<std::size_t>((n_f + f) * 3 + a)] = pts[static_cast<std::size_t>((f * n_p + n_p - 1) * 3 + a)];                  // last point
+    }
+  const std::vector<std::int32_t> nearest_vertex = n_f > 0 ? nxr::geometry::nearest::nearestVertices(verts, ends).vertex : std::vector<std::int32_t>();
+  const std::vector<std::int64_t> nearest(nearest_vertex.begin(), nearest_vertex.end());
   std::vector<std::int64_t> end_rows(static_cast<std::size_t>(2 * n_f));   // fibre vertices
   for (std::int64_t f = 0; f < n_f; ++f) { end_rows[static_cast<std::size_t>(f)] = f * n_p; end_rows[static_cast<std::size_t>(n_f + f)] = f * n_p + (n_p - 1); }
   std::vector<std::int64_t> order(end_rows.size());   // CSR over cortex vertices: lexsort((end_rows, nearest))
