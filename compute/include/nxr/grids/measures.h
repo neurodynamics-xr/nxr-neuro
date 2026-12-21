@@ -61,6 +61,17 @@ class Registry {
   std::vector<MeasureSpec> specs_;
 };
 
+/** how a derived measure meets a degenerate ingredient (a denominator at or below 0, a member with no spread, the direction of a zero vector) */
+enum class Degenerate {
+  not_finite,   // each formula as written; a result that is not finite reads NaN (Registry::derive)
+  guarded       // each formula guards its own: a ratio whose denominator is not above 0 is NaN, a square root of a negative is of 0, the crest factor of a silent
+                // member is 0, a member with no spread has no skewness or kurtosis (NaN), a zero phase current no direction (NaN), fewer than 2 crossings no rho2;
+                // the value is returned as computed (the read-time measurements of stored ingredients)
+};
+/** THE FORMULAS of the derived measures (the list of Registry::derive), from `stored(name)` of their ingredients' measures, with the degenerate cases as
+ *  `degenerate` says. No registry is consulted: std::invalid_argument for a name with no formula. */
+double derived_value(const std::string& name, const std::function<double(const std::string&)>& stored, Degenerate degenerate);
+
 /** THE ADDITIVE INGREDIENTS per row and member, as the Studio's measureOverPartition accumulates them. Rows are what stays unreduced (frames, channels, a band); members are the
  *  selection's. Everything adds (sums, counts) or merges by max / min, so a member read block by block is the blocks' ingredients combined. A vector measure keeps `sum` per
  *  component; the other ingredients are those of component 0. */

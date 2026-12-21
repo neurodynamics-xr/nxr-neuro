@@ -549,7 +549,7 @@ Json query_measurements(const Database& db, const Store& store, const Json& q) {
     out = *s1;
     for (std::size_t i = 0; i < out.v.size(); ++i) {
       const double wi = w->v[i], mu = wi > 0 ? s1->v[i] / wi : std::numeric_limits<double>::quiet_NaN(), ms = (s2 && wi > 0) ? s2->v[i] / wi : std::numeric_limits<double>::quiet_NaN();
-      out.v[i] = measure == "mean" ? mu : measure == "mean_square" ? ms : ms - mu * mu;
+      out.v[i] = measure == "mean" ? mu : measure == "mean_square" ? ms : measure_formula("variance", {{"mean", mu}, {"mean_square", ms}});   // the formula is compute's
     }
     weight_node = w->v;
   } else if (const auto dspec = measure_spec(measure); dspec && !(*dspec)["derived_from"].is_null()) {

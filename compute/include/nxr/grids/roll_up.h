@@ -42,4 +42,23 @@ Ingredients across(const std::vector<const Ingredients*>& subjects, const Reques
  *  is refused. A NaN in a group makes it NaN (a value not whole and good merges to NaN). An empty group: sum 0, max -inf, min +inf, mean NaN. */
 Eigen::MatrixXd roll_values(const Registry& registry, const std::string& measure, const Eigen::MatrixXd& values, const Eigen::MatrixXd* weights, const selection::Elements& groups);
 
+// ── rolling up VALUES by a merge rule (no registry: the caller read the rule; io's read-time roll-up of stored arrays calls these) ──────────
+/** the groups of a closed-form hierarchy whose coarser member is a SHIFT of the finer one: member m (counted from the code `first_code`) goes to group
+ *  ((m + first_code) >> shift) - (first_code >> shift), so a grid that does not start on a group boundary keeps its alignment (the retired day-anchored tower:
+ *  frames counted from the tower code of frame 0; every other grid starts at 0). The groups number ((first_code mod 2^shift) + members + 2^shift - 1) >> shift.
+ *  A shift below 0 is one group (the whole); a shift of 62 or more is treated as 62. Elements within a group ascend. std::invalid_argument for a negative count or code. */
+selection::Elements shift_groups(std::int64_t members, int shift, std::int64_t first_code = 0);
+/** ONE FACTOR of a product given by its radices (mixed radix, the first factor fastest) rolled by a shift: product code c goes to the code of the rolled
+ *  product (unpack, the factor's member >> shift, repack with the rolled radices, that factor's radix ceil(radix / 2^shift)), the arithmetic of `coarser_code`
+ *  on radices alone. `rolled_radices` receives the new radices. std::invalid_argument for a factor outside the radices, a radix below 1 or a negative shift. */
+selection::Elements factor_groups(const std::vector<std::int64_t>& radices, std::size_t factor, int shift, std::vector<std::int64_t>* rolled_radices = nullptr);
+/** `values` [rows x fine members] (row-major; the fine members are values / rows, every group element one of them) folded over `groups` into [rows x groups]: sum adds, max and min merge (a NaN makes its group NaN), mean is the
+ *  sum of value x weight over the sum of weight with `weights` [rows x fine members] (NaN when the summed weight is not above 0); each group is folded in its
+ *  elements' order. An empty group: sum 0, max -inf, min +inf, mean NaN. std::invalid_argument for none, a mean without weights, or shapes that do not fit. */
+std::vector<double> fold_values(const std::vector<double>& values, std::int64_t rows, const selection::Elements& groups, Merge op, const std::vector<double>* weights = nullptr);
+/** the same members in several subjects (each [rows x members] of one shape) merged element by element, the subjects in order: sum skips a NaN (an absent
+ *  member adds nothing), max and min propagate it; mean is the sum of the finite products value x weight over the sum of the finite weights, NaN when that
+ *  sum is not above 0 (`weights` one array per subject, of the same shape). std::invalid_argument for none, a mean without weights, or shapes that differ. */
+std::vector<double> across_values(const std::vector<const std::vector<double>*>& subjects, Merge op, const std::vector<const std::vector<double>*>* weights = nullptr);
+
 }  // namespace nxr::selection

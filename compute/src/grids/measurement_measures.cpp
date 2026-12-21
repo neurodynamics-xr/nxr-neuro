@@ -125,46 +125,64 @@ bool Registry::derived(const std::string& name) const {
 double Registry::derive(const std::string& name, const std::function<double(const std::string&)>& g) const {
   const MeasureSpec& s = at(name);
   if (s.derived_from.empty()) throw std::invalid_argument("measurement: '" + name + "' is not derived (it is read from the ingredients)");
+  return derived_value(name, g, Degenerate::not_finite);
+}
+
+double derived_value(const std::string& name, const std::function<double(const std::string&)>& g, Degenerate degenerate) {
+  const bool guarded = degenerate == Degenerate::guarded;
   auto sq = [](double x) { return x * x; };
+  // a ratio: guarded, a denominator not above 0 gives NaN; otherwise the quotient as it is
+  auto ratio = [&](double numerator, double denominator) { return guarded && !(denominator > 0) ? kNaN : numerator / denominator; };
+  // a square root: guarded, a negative argument is clamped at 0
+  auto root = [&](double x) { return guarded ? std::sqrt(std::max(0.0, x)) : std::sqrt(x); };
   double v;
   if (name == "variance") v = g("mean_square") - sq(g("mean"));
-  else if (name == "sd") v = std::sqrt(std::max(g("mean_square") - sq(g("mean")), 0.0));
-  else if (name == "rms") v = std::sqrt(g("mean_square"));
+  else if (name == "sd") v = guarded ? std::sqrt(std::max(0.0, g("mean_square") - sq(g("mean")))) : std::sqrt(std::max(g("mean_square") - sq(g("mean")), 0.0));
+  else if (name == "rms") v = root(g("mean_square"));
   else if (name == "peak_to_peak") v = g("max") - g("min");
-  else if (name == "crest_factor") v = g("abs_max") / std::sqrt(g("mean_square"));
+  else if (name == "crest_factor") v = guarded && !(g("mean_square") > 0) ? 0.0 : g("abs_max") / std::sqrt(g("mean_square"));   // guarded: a silent member's crest factor is 0
   else if (name == "envelope_variance") v = g("power") - sq(g("amplitude"));
-  else if (name == "shape_factor") v = std::sqrt(g("mean_square")) / g("mean_abs");
-  else if (name == "impulse_factor") v = g("abs_max") / g("mean_abs");
-  else if (name == "clearance_factor") v = g("abs_max") / sq(g("mean_sqrt_abs"));
+  else if (name == "shape_factor") v = ratio(root(g("mean_square")), g("mean_abs"));                         // MATLAB ShapeFactor
+  else if (name == "impulse_factor") v = ratio(g("abs_max"), g("mean_abs"));                                  // MATLAB ImpulseFactor
+  else if (name == "clearance_factor") v = ratio(g("abs_max"), sq(g("mean_sqrt_abs")));                       // MATLAB ClearanceFactor
   else if (name == "skewness" || name == "kurtosis") {
+    // the standardized 3rd and 4th central moments within a member (1/n; kurtosis not excess) from the rolled-up raw moments:
+    // m2 = E2 - mu^2, m3 = E3 - 3 mu E2 + 2 mu^3, m4 = E4 - 4 mu E3 + 6 mu^2 E2 - 3 mu^4; guarded, NaN for a member with no spread
     const double m = g("mean"), m2raw = g("mean_square"), m3raw = g("mean_cube");
     const double m2 = m2raw - m * m;
-    if (name == "skewness") v = (m3raw - 3 * m * m2raw + 2 * m * m * m) / std::pow(m2, 1.5);
+    if (guarded && !(m2 > 0)) v = kNaN;
+    else if (name == "skewness") v = (m3raw - 3 * m * m2raw + 2 * m * m * m) / std::pow(m2, 1.5);
     else v = (g("mean_fourth") - 4 * m * m3raw + 6 * m * m * m2raw - 3 * m * m * m * m) / (m2 * m2);
   }
   else if (name == "relative_power") v = g("total_power") != 0 ? g("power_sum") / g("total_power") : 0.0;   // Brainstorm's relative power (a zero total gives 0)
-  else if (name == "phase_gradient_1") v = g("phase_current_1") / g("phase_power");
-  else if (name == "phase_gradient_2") v = g("phase_current_2") / g("phase_power");
-  else if (name == "phase_gradient_magnitude") v = std::hypot(g("phase_current_1"), g("phase_current_2")) / g("phase_power");
-  else if (name == "phase_gradient_direction_deg") v = std::atan2(g("phase_current_2"), g("phase_current_1")) * 180.0 / M_PI;
-  else if (name == "travelling_index") v = std::hypot(g("phase_current_1"), g("phase_current_2")) / std::sqrt(g("phase_power") * g("phase_gradient_power"));
-  else if (name == "phase_coherence") v = std::hypot(g("phase_current_1"), g("phase_current_2")) / g("phase_current_magnitude");
-  else if (name == "quadrature_fraction") v = std::sqrt(g("cross_spectrum_quadrature_norm2") / g("cross_spectrum_norm2"));
-  else if (name == "tile_pair_quadrature_fraction") v = std::sqrt(g("tile_pair_cross_spectrum_quadrature_norm2") / g("tile_pair_cross_spectrum_norm2"));
-  else if (name == "phase_gradient_x") v = g("phase_current_x") / g("power");
-  else if (name == "phase_gradient_y") v = g("phase_current_y") / g("power");
-  else if (name == "phase_gradient_z") v = g("phase_current_z") / g("power");
-  else if (name == "crossing_consistency" || name == "crossing_rho2") {
-    const double n = g("crossings"), s2 = sq(g("crossing_sum_x")) + sq(g("crossing_sum_y")) + sq(g("crossing_sum_z"));
-    v = name == "crossing_consistency" ? std::sqrt(s2) / n : (s2 - n) / (n * (n - 1));
+  else if (name == "phase_gradient_1") v = ratio(g("phase_current_1"), g("phase_power"));
+  else if (name == "phase_gradient_2") v = ratio(g("phase_current_2"), g("phase_power"));
+  else if (name == "phase_gradient_magnitude") v = ratio(std::hypot(g("phase_current_1"), g("phase_current_2")), g("phase_power"));
+  else if (name == "phase_gradient_direction_deg")   // guarded: a zero phase current has no direction
+    v = guarded && !(std::hypot(g("phase_current_1"), g("phase_current_2")) > 0) ? kNaN : std::atan2(g("phase_current_2"), g("phase_current_1")) * 180.0 / M_PI;
+  else if (name == "travelling_index") v = ratio(std::hypot(g("phase_current_1"), g("phase_current_2")), root(g("phase_power") * g("phase_gradient_power")));
+  else if (name == "phase_coherence") v = ratio(std::hypot(g("phase_current_1"), g("phase_current_2")), g("phase_current_magnitude"));
+  else if (name == "quadrature_fraction" || name == "tile_pair_quadrature_fraction") {
+    const bool pair = name == "tile_pair_quadrature_fraction";
+    const double quadrature = g(pair ? "tile_pair_cross_spectrum_quadrature_norm2" : "cross_spectrum_quadrature_norm2"), total = g(pair ? "tile_pair_cross_spectrum_norm2" : "cross_spectrum_norm2");
+    v = guarded ? ratio(root(quadrature), root(total)) : std::sqrt(quadrature / total);
   }
-  // the split of a phase 1-form: shares of its ⋆1 energy (ratios of the sums over a member; NaN where it has no energy)
+  else if (name == "phase_gradient_x") v = ratio(g("phase_current_x"), g("power"));
+  else if (name == "phase_gradient_y") v = ratio(g("phase_current_y"), g("power"));
+  else if (name == "phase_gradient_z") v = ratio(g("phase_current_z"), g("power"));
+  else if (name == "crossing_consistency" || name == "crossing_rho2") {
+    // a tile's n crossings: R = |S| / n and the unbiased rho2 = (|S|^2 - n) / (n (n - 1)), from the stored vector sum and count
+    const double n = g("crossings"), s2 = sq(g("crossing_sum_x")) + sq(g("crossing_sum_y")) + sq(g("crossing_sum_z"));
+    if (name == "crossing_consistency") v = ratio(std::sqrt(s2), n);
+    else v = guarded && !(n > 1) ? kNaN : (s2 - n) / (n * (n - 1));
+  }
+  // the split of a phase 1-form: shares of its star-1 energy (ratios of the sums over a member; NaN where it has no energy)
   else if (name == "exact_share") v = g("one_form_energy") > 0 ? g("exact_energy") / g("one_form_energy") : kNaN;
   else if (name == "coexact_share") v = g("one_form_energy") > 0 ? g("coexact_energy") / g("one_form_energy") : kNaN;
   else if (name == "residual_share") v = g("one_form_energy") > 0 ? std::max(0.0, 1.0 - (g("exact_energy") + g("coexact_energy")) / g("one_form_energy")) : kNaN;
   else if (name == "exact_misfit_share") v = g("one_form_energy") > 0 ? g("exact_misfit_energy") / g("one_form_energy") : kNaN;
-  else throw std::invalid_argument("measurement: the registry derives '" + name + "' but compute has no formula for it");
-  return finite_or_nan(v);
+  else throw std::invalid_argument("measurement: compute has no formula for the derived measure '" + name + "'");
+  return guarded ? v : finite_or_nan(v);
 }
 
 Ingredients::Ingredients(std::int64_t rows_, std::int64_t members_, std::int64_t components_, bool hold) : rows(rows_), members(members_), components(components_) {

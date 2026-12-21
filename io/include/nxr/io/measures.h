@@ -80,7 +80,7 @@ Json measurement_provenance(const Database& db, const std::string& selection_id,
 // {"<measure>": "sum" | "max" | "min" | "mean" | "none" | "derived", ...} for every registered measure: the table compute reads.
 Json measure_merge_table();
 
-// A derived measure's formula over its ingredients' values by name (NaN where undefined); throws Error(unsupported) for a name with none. The row-level reads in selection_measurement_rows.cpp apply it.
+// A derived measure's value over its ingredients' values by name (NaN where undefined): compute's formula (nxr/grids/measures.h `derived_value`, degenerate cases guarded); throws Error(unsupported) for a name with none. The row-level reads in selection_measurement_rows.cpp apply it.
 double measure_formula(const std::string& name, const std::map<std::string, double>& ingredients);
 
 // The app-wide `measure` dictionary, seeded if absent and completed if it lacks a registry entry; returns its id (ensureMeasureDictionary).

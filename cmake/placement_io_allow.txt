@@ -25,6 +25,5 @@ io/src/bst_subject.cpp
 io/src/bst_templates.cpp
 io/src/classes.cpp
 io/src/commands_import.cpp
-io/src/measures.cpp
 io/src/migrate_frame.cpp
 io/src/projectors.cpp
