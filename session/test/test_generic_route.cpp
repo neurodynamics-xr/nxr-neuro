@@ -279,6 +279,58 @@ void sphere_fit() {
   CHECK(answer.value("rms_distance", 1.0) < 1e-9);
 }
 
+// (e) A FIELD KEPT AS ITS PARTS, MADE BY AN EARLIER STEP OF THE SAME COMPOSITION: L-M40 cross_spectrum then L-E14 product_swap then L-M41 diagonal_pullback,
+// each reading the parts the step before gave. Draws z_d(x) = a_d e^{i k x} on a line of 7 points: C(x, x) = sum_d |a_d|^2, real (Hermitian: no right draws
+// given, the optional part absent when the step runs); with right draws r = i z the pullback is complex: C(x, x) = sum z conj(i z) = -i sum_d |a_d|^2 (the swap keeps the diagonal)
+void made_parts() {
+  std::printf("(e) made parts read by a later step\n");
+  const std::int64_t n = 7, D = 3;
+  const auto line = cl::Manifold::points(cl::memory_source(std::vector<double>{0, 1, 2, 3, 4, 5, 6}, {n}), "seven");
+  std::vector<std::complex<double>> z(static_cast<std::size_t>(n * D)), r(z.size());
+  double total = 0;
+  for (std::int64_t d = 0; d < D; ++d) total += (1.0 + d) * (1.0 + d);
+  for (std::int64_t x = 0; x < n; ++x)
+    for (std::int64_t d = 0; d < D; ++d) {
+      z[static_cast<std::size_t>(x * D + d)] = (1.0 + d) * std::exp(std::complex<double>(0, 0.4 * x + d));
+      r[static_cast<std::size_t>(x * D + d)] = std::complex<double>(0, 1) * z[static_cast<std::size_t>(x * D + d)];
+    }
+  const auto field_of = [&](std::vector<std::complex<double>> v, const char* name) {
+    auto held = std::make_shared<std::vector<std::complex<double>>>(std::move(v));
+    return cl::Field::made(line, cl::memory_source(held, held->data(), "complex128", {n, D}), name, "complex", "", "", 0);
+  };
+  const auto draws = field_of(z, "draws"), right = field_of(r, "right");
+  const auto chain = [&](bool with_right) {
+    Step cross, swap, pull;
+    cross.operation = "L-M40";
+    cross.function = "cross_spectrum";
+    cross.inputs = {{"draws", draws->id()}};
+    if (with_right) cross.inputs["right_draws"] = right->id();
+    const std::string c = nxr::io::uuid7(), swapped = nxr::io::uuid7(), power = nxr::io::uuid7();
+    cross.outputs = {{"spectrum", c}};
+    swap.operation = "L-E14";
+    swap.inputs = {{"spectrum", c}};
+    swap.outputs = {{"swapped", swapped}};
+    pull.operation = "L-M41";
+    pull.inputs = {{"spectrum", swapped}};
+    pull.outputs = {{"power", power}};
+    const auto out = execute(Composition{{draws, right}, {cross, swap, pull}, {power}, {}});
+    return std::dynamic_pointer_cast<cl::Field>(out.at(power));
+  };
+  const auto hermitian = chain(false);
+  const auto real = values_of<double>(hermitian);
+  double worst = 0;
+  for (const double v : real) worst = std::max(worst, std::abs(v - total));
+  std::printf("  Hermitian: %zu values, %s, worst difference from sum |a|^2 %.2e\n", real.size(), hermitian->property("value_type").dump().c_str(), worst);
+  CHECK(real.size() == static_cast<std::size_t>(n) && worst < 1e-12 && hermitian->property("value_type") == "scalar");
+  // with right draws: the swap keeps the diagonal, C(x, x) = sum z conj(i z) = -i sum |a|^2
+  const auto general = chain(true);
+  const auto complex = values_of<std::complex<double>>(general);
+  double worst_complex = 0;
+  for (const auto& v : complex) worst_complex = std::max(worst_complex, std::abs(v - std::complex<double>(0, -total)));
+  std::printf("  general: %zu values, %s, worst difference from -i sum |a|^2 %.2e\n", complex.size(), general->property("value_type").dump().c_str(), worst_complex);
+  CHECK(complex.size() == static_cast<std::size_t>(n) && worst_complex < 1e-12 && general->property("value_type") == "complex");
+}
+
 // the made ids: derived from the row, the reads and the stated parameters (the same step, the same ids; another parameter, other ids)
 void derived_ids() {
   std::printf("made ids derived\n");
@@ -302,6 +354,7 @@ int main() {
   tetrahedron();
   mode_power();
   sphere_fit();
+  made_parts();
   derived_ids();
   if (failures == 0) std::printf("PASS test_generic_route\n");
   else std::printf("FAIL test_generic_route (%d)\n", failures);

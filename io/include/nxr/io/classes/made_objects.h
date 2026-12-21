@@ -47,6 +47,8 @@ void keep_volume(const std::string& id, const std::vector<std::int64_t>& shape, 
 void keep_homology(const std::string& manifold_id, const std::vector<std::int64_t>& betti);
 // a product of manifolds (L-S04): its id is the derivation's, so the same factors give the same product; returns it
 std::string keep_product(const std::vector<std::string>& factor_ids);
+// the id keep_product gives the product of these factors (the same derivation), with nothing kept: what a plan names a product of factors not made yet
+std::string product_id(const std::vector<std::string>& factor_ids);
 // a slice of a volume (a product of two of its factor lines, fastest first, at one index of the third): its id is the derivation's (L-S04 over the lines,
 // with the volume, the axis and the index as its parameters), so the same slice has the same id; `count` its points; returns it
 std::string keep_slice(const std::vector<std::string>& line_ids, const std::string& volume_id, const std::string& axis, std::int64_t index, std::int64_t count);
