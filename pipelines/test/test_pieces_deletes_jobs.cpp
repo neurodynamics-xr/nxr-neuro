@@ -400,13 +400,15 @@ int main() {
     const task::CommandResult y = face::read_selection(rd);
     CHECK(x.result["declaration"]["merge"] == "sum" && x.arrays.size() == y.arrays.size());
     if (x.arrays.size() == 2 && y.arrays.size() == 2) CHECK(x.arrays[1].bytes == y.arrays[1].bytes);
-    // ONE MEASURE ON TWO MANIFOLDS (issue #264): the manifold the rows lie on is part of the key; read without it, the two are named; with it, each its own
+    // ONE MEASURE ON TWO MANIFOLDS (issue #264): the manifold the rows lie on is part of the key; read without it, the two are named; with it, each its own.
+    // An array's rows a member are the named manifold's vertices (issue #332): 3 on the sensors, 50 on the time line.
     task::AddMeasurementsRequest on_a = whole, on_b = whole;
-    on_a.measure_arrays = {{"flow_on", mem("float64", {3, 4}, coefficients)}};
+    const std::vector<double> on_sensors = {1, 2, 3, 4, 5, 6, 7, 8, 9};
+    on_a.measure_arrays = {{"flow_on", mem("float64", {3, 3}, on_sensors)}};
     on_a.declare = {R"J({"name": "flow_on", "merge": "sum"})J"};
     on_a.rows_on = "sensors";
-    std::vector<double> other(coefficients.size(), 7.0);
-    on_b.measure_arrays = {{"flow_on", mem("float64", {3, 4}, other)}};
+    std::vector<double> other(3 * 50, 7.0);
+    on_b.measure_arrays = {{"flow_on", mem("float64", {3, 50}, other)}};
     on_b.declare.clear();
     on_b.rows_on = "epoch_time";
     task::add_measurements(on_a);
@@ -420,7 +422,11 @@ int main() {
     ro.rows_on = "epoch_time";
     const task::CommandResult rb = face::read_selection(ro);
     CHECK(ra.arrays.size() == 2 && rb.arrays.size() == 2);
-    if (ra.arrays.size() == 2 && rb.arrays.size() == 2 && y.arrays.size() == 2) CHECK(ra.arrays[1].bytes == y.arrays[1].bytes && rb.arrays[1].bytes != ra.arrays[1].bytes);
+    if (ra.arrays.size() == 2 && rb.arrays.size() == 2) {
+      std::vector<double> got_a(ra.arrays[1].bytes.size() / sizeof(double));
+      std::memcpy(got_a.data(), ra.arrays[1].bytes.data(), got_a.size() * sizeof(double));
+      CHECK(got_a == on_sensors && rb.arrays[1].bytes != ra.arrays[1].bytes);
+    }
     // ONE MEASURE STORED WITHOUT AND WITH --rows-on (issue #290): the unnamed one is one more manifold; read without --rows-on it is refused, naming both; with it, the named
     // one, and the producers are the read array's alone
     {
@@ -428,7 +434,7 @@ int main() {
       old_m.measure_arrays = {{"flow_old_new", mem("float64", {3, 4}, std::vector<double>(12, 1.0))}};
       old_m.declare = {R"J({"name": "flow_old_new", "merge": "sum"})J"};
       old_m.producer = R"J({"run": "old"})J";
-      new_m.measure_arrays = {{"flow_old_new", mem("float64", {3, 4}, std::vector<double>(12, 2.0))}};
+      new_m.measure_arrays = {{"flow_old_new", mem("float64", {3, 3}, std::vector<double>(9, 2.0))}};   // on the sensors: 3 rows a member (issue #332)
       new_m.declare.clear();
       new_m.producer = R"J({"run": "new"})J";
       new_m.rows_on = "sensors";
