@@ -20,6 +20,12 @@
 //
 // The library's table is WRITTEN from these declarations (libraryTable); a test keeps them complete and consistent (ids unique, families, toolboxes, layers
 // and tags from the controlled lists, every named C++ function present in its file). PURE DATA: nothing here computes.
+//
+// AN IMPLEMENTATION'S CALLABLE: an entry may also carry what RUNS it, bound into the entry by the layer that knows the objects the operation takes (the
+// session binds its C++ implementations at start-up, by library id, engine and function). This library knows only that a callable is there: its kind
+// (what it takes and gives) is the binding layer's, derived from OperationCallable and checked by that layer when it calls. So the library stays the one
+// place that says which function implements an operation, and compute depends on no layer above it.
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -51,11 +57,18 @@ struct OperationForm {
   std::string name;
 };
 
-/** one implementation: the engine ("C++" here; "PyTorch", "TSL", "WGSL", "numpy", "TS CPU", "WebGPU"... elsewhere), the function, and its file (C++ only) */
+/** what runs an implementation: the base of the binding layer's callable kinds (nothing here calls it) */
+struct OperationCallable {
+  virtual ~OperationCallable() = default;
+};
+
+/** one implementation: the engine ("C++" here; "PyTorch", "TSL", "WGSL", "numpy", "TS CPU", "WebGPU"... elsewhere), the function, its file (C++ only), and
+ *  the callable that runs it when a layer has bound one (bindOperationCallable; null otherwise) */
 struct OperationRealisation {
   std::string engine;
   std::string function;
   std::string file;
+  std::shared_ptr<const OperationCallable> callable;
 };
 
 struct OperationDeclaration {
@@ -77,6 +90,10 @@ struct OperationDeclaration {
 const std::vector<OperationDeclaration>& operationLibrary();
 /** the operation with this id, or null */
 const OperationDeclaration* findOperation(std::string_view id);
+/** BIND THE CALLABLE of the implementation `function` on `engine` declared by the operation `id`, into that entry. std::invalid_argument when the library
+ *  declares no such implementation, when the entry has another callable already, or when another operation's entry of the same engine and function has one
+ *  (a function name runs one operation). Binding the same callable again does nothing. Safe to call from several threads. */
+void bindOperationCallable(std::string_view id, std::string_view engine, std::string_view function, std::shared_ptr<const OperationCallable> callable);
 /** the operation with a form of this name (OperationForm::name), or null */
 const OperationDeclaration* findOperationOfForm(std::string_view form);
 /** the operations of a family, a home toolbox, or carrying a tag (the home toolbox counts as a tag) */

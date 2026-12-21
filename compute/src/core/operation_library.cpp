@@ -2,14 +2,17 @@
 #include "nxr/core/operation.h"
 
 #include <algorithm>
+#include <mutex>
 #include <sstream>
+#include <stdexcept>
 
 namespace nxr::operators {
 
 namespace {
 
 // THE DECLARATIONS, in the library's order: {id, name, family, layer, home toolbox, {tags}, from, to, linear, part of, {forms}, {realisations}}.
-const std::vector<OperationDeclaration> kLibrary = {
+// Not const: an implementation's callable is bound into its entry later (bindOperationCallable); nothing else changes after start-up.
+std::vector<OperationDeclaration> kLibrary = {
   {"L-F01", "filterbank design: named shapes with parameters on a line, plus duals (time, graph, joint); a single filter is a one-member bank", "manifold-op", 0, "signal processing",
    {"filterbank", "spectral geometry"},
    {"line", "0", "manifold"}, {"line", "0", "operator"}, false, "",
@@ -99,7 +102,7 @@ const std::vector<OperationDeclaration> kLibrary = {
     {"C++", "lattice_bank", "session/src/makes_lattice.cpp"},
     {"C++", "applyGain", "compute/include/nxr/geometry/lattice_spectrum.h"},
     {"C++", "lattice_gain", "session/src/makes_lattice.cpp"},
-    {"C++", "eigenmode_gain", "session/src/makes_runtime.cpp"},
+    {"C++", "eigenmode_gain", "session/src/runtime_fields.cpp"},
     {"WebGPU", "LiveEffects", ""},
     {"TS CPU", "waveField / deviceWave", ""},
     {"C++", "chebyshev", "compute/include/nxr/signal/graphtransforms.h"},
@@ -708,7 +711,7 @@ const std::vector<OperationDeclaration> kLibrary = {
     {"C++", "frequencyRadius", "compute/include/nxr/geometry/lattice_spectrum.h"},
     {"C++", "lattice_fourier", "session/src/makes_lattice.h"},
     {"C++", "spectral.rfft", "pipelines/src/welch_steps.cpp"},
-    {"C++", "recording_spectrum", "session/src/makes_runtime.cpp"},
+    {"C++", "recording_spectrum", "session/src/runtime_fields.cpp"},
     {"C++", "rfft", "pipelines/definitions/rfft.yaml"},
     {"C++ CPU", "io.neuro.recording_fft / stored_fft", ""},
     {"TS CPU", "bitReversalPermutation", ""},
@@ -726,7 +729,7 @@ const std::vector<OperationDeclaration> kLibrary = {
     {"C++", "spectral_bandSignal", "bindings/python/src/compute.cpp"},
     {"C++", "filterbankAnalysis", "compute/include/nxr/spectral_geometry/linear_forms.h"},
     {"C++", "wtDecimated", "compute/include/nxr/signal/wavelet.h"},
-    {"C++", "filterbank_analysis", "session/src/makes_runtime.cpp"},
+    {"C++", "filterbank_analysis", "session/src/runtime_fields.cpp"},
     {"TS CPU", "bandSignals", ""},
     {"WebGPU", "FilterbankAnalysis", ""},
     {"WebGPU", "bankGrid", ""},
@@ -1968,6 +1971,12 @@ const std::vector<OperationDeclaration> kLibrary = {
     {"numpy", "group.template_surface.template_complex / stream_on_vertices", ""},
     {"C++", "spectral.exactPotential", "bindings/wasm/src/nxr_compute_wasm.cpp"},
     {"C++", "spectral.coexactStream", "bindings/wasm/src/nxr_compute_wasm.cpp"}}},
+  {"L-C04", "synthetic data: deltas, random forms, planted patterns and recordings, sphere fields, brushes", "composite", 3, "validations",
+   {"synthetic"},
+   {"any", "any", "manifold"}, {"any", "any", "real"}, false, "",
+   {{"cells", "exact: one value a cell of the stated rank, from a stated seed and distribution (random) or one amplitude at one stated cell (a delta)", {{"noise_field", "session/src/runtime_fields.cpp"}, {"delta_field", "session/src/runtime_fields.cpp"}}}},
+   {{"C++", "noise_field", "session/src/runtime_fields.cpp"},
+    {"C++", "delta_field", "session/src/runtime_fields.cpp"}}},
   // ── THE PRODUCT OF MANIFOLDS AS A COMPLEX and its operators (issue #388; proposals of 2026-12-18 until the library's owner agrees) ──
   {"L-M40", "product complex: the cells of M x N are products of cells (a vertex x an edge an edge, an edge x an edge a square, a triangle x an edge a prism, a triangle x a triangle a 4-cell), ranks add (the bidegree (p, q)), the boundary by the Leibniz rule, the Betti numbers by Kunneth (proposal 2026-12-18)", "manifold-op", 1, "exterior calculus",
    {"geometry", "spectral geometry"},
@@ -2156,6 +2165,23 @@ const std::vector<std::string>& operationValueTypes() {
 }
 
 const std::vector<OperationDeclaration>& operationLibrary() { return kLibrary; }
+
+void bindOperationCallable(std::string_view id, std::string_view engine, std::string_view function, std::shared_ptr<const OperationCallable> callable) {
+  static std::mutex lock;
+  const std::lock_guard<std::mutex> hold(lock);
+  const std::string what = std::string(id) + " " + std::string(engine) + " " + std::string(function);
+  if (!callable) throw std::invalid_argument("bindOperationCallable: no callable for " + what);
+  OperationRealisation* entry = nullptr;
+  for (auto& d : kLibrary)
+    for (auto& r : d.realisations) {
+      if (r.engine != engine || r.function != function) continue;
+      if (d.id == id) entry = entry ? entry : &r;
+      else if (r.callable) throw std::invalid_argument("bindOperationCallable: " + what + ": " + d.id + " runs that function already");
+    }
+  if (!entry) throw std::invalid_argument("bindOperationCallable: the library declares no implementation " + what);
+  if (entry->callable && entry->callable != callable) throw std::invalid_argument("bindOperationCallable: " + what + " has another callable already");
+  entry->callable = std::move(callable);
+}
 
 const OperationDeclaration* findOperation(std::string_view id) {
   for (const auto& d : kLibrary)

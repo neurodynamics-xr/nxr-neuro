@@ -402,6 +402,8 @@ test_surface_repair	unit
 test_nested_shells	unit
 test_volume_conventions	unit
 layering_expression_users	guard
+layering_retired_makes	guard
+layering_retired_makes_catches	guard
 test_make_operators	unit
 test_parametric	unit
 test_volume_slices	unit
@@ -468,3 +470,4 @@ test_vertex_normal_weights	unit
 test_factored_field	unit
 test_chunk_spectra_region	unit
 test_unit_rollback	unit
+test_runtime_fields	unit

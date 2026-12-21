@@ -1,4 +1,4 @@
-// THE RUNTIME MAKES (session/src/makes_runtime.h), and mode_power (makes_product.h) which reads the same stored modes: eigenmode_gain (L-F02 through the stored eigenmodes L-B05), noise_field and delta_field (L-C04). Synthetic only: an octahedron subdivided twice
+// THE RUNTIME FIELDS (session/src/runtime_fields.h), run by the session through the callables bound into their library rows, and mode_power (the product family) which reads the same stored modes: eigenmode_gain (L-F02 through the stored eigenmodes L-B05), noise_field and delta_field (L-C04). Synthetic only: an octahedron subdivided twice
 // onto the sphere, solved with every mode (the complete basis), and a 101 x 101 lattice for the statistics of the noise.
 //   eigenmode_gain  heat at t = 0 returns the field; the resolvent 1/(1 + t lambda) equals the implicit step (M + t L) y = M f solved on the same triangulation (the cell form: independent of the modes);
 //                   the mass-weighted total is kept (the constant's gain is 1); the atom of a delta is mass-symmetric; a shape of mu, a complex shape, an unknown one are refused with the reason
