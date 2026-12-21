@@ -52,7 +52,10 @@ std::vector<std::pair<const operators::OperationObject*, std::string>> made_role
 
 io::Json made_ids(const operators::OperationSignature& signature, const Step& step);
 
-/** the signature of the implementation a step names (its function, or the row's one signature); std::invalid_argument naming the step otherwise */
+/** the signature of the implementation a step names: its function; the row's one signature; or, with several and none named, the one alone whose every read that is
+ *  neither optional nor derived the step names. Null when none or several fit */
+const operators::OperationSignature* signature_named(const Step& step);
+/** the signature of the implementation a step names (signature_named); std::invalid_argument naming the step otherwise */
 const operators::OperationSignature& signature_of(const Step& step);
 
 bool is_face_name(const std::string& name);

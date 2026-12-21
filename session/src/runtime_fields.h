@@ -25,20 +25,4 @@ void bind_implementations();
  *  any other array source */
 const Json* recording_chunking(const io::classes::ArraySource& values);
 
-/** THE STORED MODES OF A SURFACE as a scalar field's coordinates (L-B05): read from the arguments `eigenvalues`, `kinds`, `eigenvectors` (a solve's) and `mass` (the vertex mass of the
- *  same triangulation), the constant and the exact modes at unit mass norm (spectral::modeAnalysis, exact_and_constant, unit_mass). Read by mode_power. */
-struct SurfaceModes {
-  nxr::spectral::ModeAnalysis analysis;               // rows [K' x V], synthesis [V x K'], modes [K'] (the constant at -1 first)
-  std::vector<double> lambda;                         // [K] every stored mode's eigenvalue (the Laplacian's lambda = mu^2)
-  std::int64_t vertices = 0;                          // V
-  std::shared_ptr<io::classes::Manifold> line;        // the solve's eigenvalue line
-  std::string eigenvalues_unit;                       // the eigenvalues' unit
-};
-/** std::invalid_argument "<operation>: <reason>" for arguments that do not fit. Bound ONCE for the ids of the solve and the mass (kept_binding): a later call with the same
- *  objects reads nothing again. */
-std::shared_ptr<const SurfaceModes> surface_modes(const std::function<std::shared_ptr<io::classes::Instance>(const std::string& id)>& object, const Json& arguments, const std::string& operation);
-
-/** WHAT AN OPERATION BINDS ONCE FROM OBJECTS IT READS (a solve's modes read as matrices, a complex rebuilt, factored systems), kept under `key` (the objects' ids and the options:
- *  an object's id names its content, so the same key is the same binding) for the next call: made on the first ask, then shared, never copied. The last 8 bindings are kept. */
-std::shared_ptr<const void> kept_binding(const std::string& key, const std::function<std::shared_ptr<const void>()>& make);
 }  // namespace nxr::session::runtime_fields

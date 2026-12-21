@@ -2,6 +2,7 @@
 // (surface_arrays.h, dec.h) between the arrays its signature declares.
 #include "nxr/exterior_calculus/operation_implementations.h"
 
+#include <algorithm>
 #include <cmath>
 #include <complex>
 #include <mutex>
@@ -18,6 +19,8 @@
 #include "nxr/exterior_calculus/volume_complex.h"
 #include "nxr/geometry/lattice_fill.h"
 #include "nxr/geometry/surface_arrays.h"
+#include "nxr/exterior_calculus/product_complex.h"
+#include "nxr/linear_algebra/crossspectral_decomposition.h"
 
 namespace nxr::geometry {
 
@@ -279,8 +282,164 @@ ops::OperationArrays productLaplacian(const ops::OperationArrays& reads, const o
   });
 }
 
+// L-M42 near_diagonal: the pairs (x, y) within `rings` edges of each other on the factor's NAMED edges (both orders, the diagonal included; nearDiagonalPairs,
+// a breadth-first search), and C there, read from the draws for those pairs alone (pairs: O(P D)). Gives the pairs as points (x, y, 0: the two cells'
+// indices; their count known only when it runs) and the values on them.
+ops::OperationArrays nearDiagonal(const ops::OperationArrays& reads, const ops::OperationParameters& parameters) {
+  return refusingAs("near_diagonal", [&] {
+    const pr::ProductField field = productFieldOf(reads, "spectrum");
+    if (!reads.count("factor/edges")) throw std::invalid_argument("the spectrum's factor names no edges [E x 2] (tail, tip)");
+    const double rings = ops::numberOf(parameters, "rings");
+    if (!(rings >= 0)) throw std::invalid_argument("`rings` is a whole number of at least 0");
+    const std::vector<std::int32_t> list = pr::nearDiagonalPairs(field.leftCells(), edgesOf(reads.at("factor/edges"), "the spectrum's factor"), static_cast<int>(rings));
+    const auto count = static_cast<std::int64_t>(list.size() / 2);
+    const pr::MatrixXcd values = pr::pairs(field, list);   // [P x 1]
+    std::vector<double> positions(static_cast<std::size_t>(3 * count), 0.0);
+    for (std::int64_t k = 0; k < count; ++k) {   // placement: the pair's two indices as the point's first two coordinates
+      positions[static_cast<std::size_t>(3 * k)] = list[static_cast<std::size_t>(2 * k)];
+      positions[static_cast<std::size_t>(3 * k + 1)] = list[static_cast<std::size_t>(2 * k + 1)];
+    }
+    ops::OperationArrays out;
+    out["pairs/positions"] = ops::OperationArray::of(std::move(positions), {count, 3});
+    out["values/values"] = ops::OperationArray::of(std::vector<std::complex<double>>(values.data(), values.data() + count), {count});
+    return out;
+  });
+}
 
-// L-E09 conductionOnLattice: THE CONDUCTION OF A CURRENT DIPOLE ON A LATTICE (lattice_conduction.h, conduct): the cubes' conductivity mixed from the inside
+// L-M40 product_complex: THE PRODUCT COMPLEX OF A LIST OF MANIFOLDS (points, lines as paths, surfaces by their own triangles), assembled (productComplex: the
+// cells by the product of the factors' counts, d by the Leibniz rule): its counts of cells a degree, its Betti numbers (bettiOf) and the largest |d_(k+1) d_k|
+// (0 above the second to last degree). Each factor is read by its kind and counts (the attributes the plan states: factors_k_kind, factors_k_cells, a line's
+// factors_k_spacing) and, a surface, its positions and faces. For small products only (about 2,000,000 cells at most: the factors' own rows give a larger
+// product's Betti numbers by Kunneth). Gives the degrees as points (0, 1, ...; their count known only when it runs) and the three fields on them.
+ops::OperationArrays productComplexOfFactors(const ops::OperationArrays& reads, const ops::OperationParameters& parameters) {
+  return refusingAs("product_complex", [&] {
+    const auto count = static_cast<std::int64_t>(ops::numberOf(parameters, "factors_count"));
+    std::vector<pr::CellComplex> factors;
+    for (std::int64_t k = 0; k < count; ++k) {
+      const std::string role = "factors_" + std::to_string(k);
+      const std::string& kind = ops::textOf(parameters, role + "_kind");
+      const auto vertices = static_cast<std::int64_t>(ops::numbersOf(parameters, role + "_cells").at(0));
+      if (kind == "points") factors.push_back(pr::pointsComplex(vertices));
+      else if (kind == "line") factors.push_back(pr::lineComplex(vertices, ops::numberOf(parameters, role + "_spacing")));
+      else if (kind == "surface") {
+        if (!reads.count(role + "/positions") || !reads.count(role + "/faces")) throw std::invalid_argument("the surface " + role + " holds no positions and faces");
+        const std::vector<double> positions = ops::realsOf(reads.at(role + "/positions"), "a surface's positions");
+        std::vector<std::int32_t> faces;
+        for (const auto v : ops::integersOf(reads.at(role + "/faces"), "a surface's faces")) faces.push_back(static_cast<std::int32_t>(v));
+        factors.push_back(pr::surfaceComplex(embeddedDEC(surfaceArrays(positions.data(), static_cast<int>(positions.size() / 3), faces.data(), static_cast<int>(faces.size() / 3)))));
+      } else {
+        throw std::invalid_argument("the factor " + role + " is a " + kind + ": the factors of a product complex are points, line or surface manifolds");
+      }
+    }
+    std::int64_t cells = 1;
+    for (const auto& f : factors) {
+      std::int64_t total = 0;
+      for (const auto c : f.counts) total += c;
+      cells *= std::max<std::int64_t>(total, 1);
+    }
+    if (cells > 2000000) throw std::invalid_argument("the product has about " + std::to_string(cells) + " cells: it is assembled for small products only (the factors' own rows carry its Betti numbers by Kunneth)");
+    const pr::CellComplex product = pr::productComplex(factors);
+    const homology::Betti betti = pr::bettiOf(product);
+    const std::int64_t degrees = product.rank() + 1;
+    std::vector<std::int64_t> counts(product.counts.begin(), product.counts.end()), numbers(betti.begin(), betti.end());
+    numbers.resize(static_cast<std::size_t>(degrees), 0);
+    std::vector<double> residual(static_cast<std::size_t>(degrees), 0.0), at(static_cast<std::size_t>(degrees));
+    for (std::int64_t k = 0; k < degrees; ++k) {
+      at[static_cast<std::size_t>(k)] = static_cast<double>(k);
+      if (k + 1 < static_cast<std::int64_t>(product.d.size())) {
+        const Eigen::SparseMatrix<double> dd = product.d[static_cast<std::size_t>(k + 1)] * product.d[static_cast<std::size_t>(k)];
+        residual[static_cast<std::size_t>(k)] = dd.nonZeros() ? Eigen::Map<const Eigen::VectorXd>(dd.valuePtr(), dd.nonZeros()).cwiseAbs().maxCoeff() : 0.0;
+      }
+    }
+    ops::OperationArrays out;
+    out["degrees/positions"] = ops::OperationArray::of(std::move(at), {degrees});
+    out["cells/values"] = ops::OperationArray::of(std::move(counts), {degrees});
+    out["betti/values"] = ops::OperationArray::of(std::move(numbers), {degrees});
+    out["residual/values"] = ops::OperationArray::of(std::move(residual), {degrees});
+    return out;
+  });
+}
+
+// L-M04 standing_patterns: THE STANDING PART OF A CROSS-SPECTRUM, SPLIT FROM THE TRAVELLING PART AND ANALYSED APART. `spectrum`: a Hermitian cross-spectrum C on
+// M x M held as its draws, of one member or of several (its part `members`: each draw's member, a field on M x M x members, C_e the sum of the member's draws);
+// `count`: how many leading patterns (no default). The standing part is Re C (symmetric, the in-phase coupling), the travelling part Im C (antisymmetric, the
+// quadrature coupling the phase current reads), C = sum_e C_e. Each C_e made dense ONCE on M's cells (denseValues: one product a member, O(n^2 D)) and stacked as
+// the columns of one [n^2 x E] array, every reduction over it at once; then the leading `count` eigenvectors of Re C (spectral::leading, one dense symmetric
+// eigensolve, O(n^3)), each real at unit norm with its largest entry positive, and its eigenvalue's share of tr Re C; the parts' energies off the diagonal
+// ||Re C||_F^2 - sum_x C(x, x)^2 and ||Im C||_F^2 and their shares; per member the same two energies and shares, and the travelling energy summed over the
+// members against the net one of their sum (equal with one member). Gives [n x count] + 2 count + 4 + 4 E + 2 numbers.
+ops::OperationArrays standingPatterns(const ops::OperationArrays& reads, const ops::OperationParameters& parameters) {
+  return refusingAs("standing_patterns", [&] {
+    pr::MatrixXcd left = partColumnsOf(reads.at("spectrum/draws"), "the draws of `spectrum`"), right;
+    if (const auto r = reads.find("spectrum/right_draws"); r != reads.end()) right = partColumnsOf(r->second, "the right draws of `spectrum`");
+    const Eigen::Index draws = left.cols();
+    Eigen::VectorXd weights;
+    if (const auto w = reads.find("spectrum/weights"); w != reads.end()) {
+      const std::vector<double> per = ops::realsOf(w->second, "the weights of `spectrum`");
+      weights = Eigen::Map<const Eigen::VectorXd>(per.data(), static_cast<Eigen::Index>(per.size()));
+    }
+    std::vector<std::int64_t> member_of(static_cast<std::size_t>(draws), 0);
+    std::int64_t members = 1;
+    if (const auto m = reads.find("spectrum/members"); m != reads.end()) {
+      member_of = ops::integersOf(m->second, "the members of `spectrum`");
+      if (static_cast<Eigen::Index>(member_of.size()) != draws) throw std::invalid_argument("the members of `spectrum` are one a draw");
+      members = member_of.empty() ? 1 : *std::max_element(member_of.begin(), member_of.end()) + 1;
+    }
+    const std::vector<pr::MatrixXcd> per_member = pr::denseValues(pr::factoredField(std::move(left), std::move(right), std::move(weights), std::move(member_of), members));
+    const auto E = static_cast<std::int64_t>(per_member.size());
+    const std::int64_t n = per_member[0].rows();
+    const auto count = static_cast<std::int64_t>(ops::numberOf(parameters, "count"));
+    if (count < 1 || count > n) throw std::invalid_argument("`count` (" + std::to_string(count) + ") is at least 1 and at most the cells of the spectrum's factor (" + std::to_string(n) + ")");
+    pr::MatrixXcd stack(n * n, E);
+    for (std::int64_t e = 0; e < E; ++e) stack.col(e) = Eigen::Map<const Eigen::VectorXcd>(per_member[static_cast<std::size_t>(e)].data(), n * n);   // placement (a copy a member)
+    const Eigen::VectorXcd summed = stack.rowwise().sum();
+    const pr::MatrixXcd C = Eigen::Map<const pr::MatrixXcd>(summed.data(), n, n);
+    const Eigen::MatrixXd re = stack.real(), im = stack.imag();
+    const Eigen::Map<const Eigen::MatrixXd, 0, Eigen::Stride<Eigen::Dynamic, Eigen::Dynamic>> diagonal_rows(re.data(), n, E, Eigen::Stride<Eigen::Dynamic, Eigen::Dynamic>(re.rows(), n + 1));
+    const Eigen::RowVectorXd member_standing = re.colwise().squaredNorm() - diagonal_rows.colwise().squaredNorm(), member_travelling = im.colwise().squaredNorm();
+    const Eigen::MatrixXd standing = 0.5 * (C.real() + C.real().transpose()), travelling = 0.5 * (C.imag() - C.imag().transpose());
+    const nxr::spectral::Leading lead = nxr::spectral::leading(standing.cast<std::complex<double>>(), static_cast<int>(count));
+    Eigen::MatrixXd patterns = lead.vectors.real();   // real up to rounding: the eigenvectors of a real symmetric matrix after their free phase is fixed
+    const Eigen::RowVectorXd norms = patterns.colwise().norm();
+    Eigen::RowVectorXd sign(count);
+    for (std::int64_t i = 0; i < count; ++i) {   // the sign convention a pattern (count numbers): its largest entry positive
+      Eigen::Index largest = 0;
+      patterns.col(i).cwiseAbs().maxCoeff(&largest);
+      sign(i) = (patterns(largest, i) < 0 ? -1.0 : 1.0) / std::max(norms(i), 1e-300);
+    }
+    const RowMajor rows = patterns * sign.asDiagonal();
+    const double trace = standing.trace();
+    const Eigen::VectorXd shares = lead.values / (trace > 0 ? trace : 1.0);
+    const double standing_energy = standing.squaredNorm() - standing.diagonal().squaredNorm(), travelling_energy = travelling.squaredNorm(), total = standing_energy + travelling_energy;
+    std::vector<double> numbers(static_cast<std::size_t>(count)), event_numbers(static_cast<std::size_t>(E)), event_energies(static_cast<std::size_t>(2 * E)), event_balance(static_cast<std::size_t>(2 * E));
+    for (std::int64_t i = 0; i < count; ++i) numbers[static_cast<std::size_t>(i)] = static_cast<double>(i + 1);
+    const Eigen::RowVectorXd member_total = member_standing + member_travelling;
+    for (std::int64_t e = 0; e < E; ++e) {   // placement into [E x 2] row-major (the parts fastest), no arithmetic beyond a share's one division
+      const auto k = static_cast<std::size_t>(e);
+      event_numbers[k] = static_cast<double>(e);
+      event_energies[2 * k] = member_standing(e);
+      event_energies[2 * k + 1] = member_travelling(e);
+      event_balance[2 * k] = member_total(e) > 0 ? member_standing(e) / member_total(e) : 0.0;
+      event_balance[2 * k + 1] = member_total(e) > 0 ? member_travelling(e) / member_total(e) : 0.0;
+    }
+    ops::OperationArrays out;
+    out["patterns/values"] = ops::OperationArray::of(std::vector<double>(rows.data(), rows.data() + rows.size()), {n, count});
+    out["pattern_numbers/positions"] = ops::OperationArray::of(std::move(numbers), {count});
+    out["eigenvalues/values"] = ops::OperationArray::of(std::vector<double>(lead.values.data(), lead.values.data() + count), {count});
+    out["shares/values"] = ops::OperationArray::of(std::vector<double>(shares.data(), shares.data() + count), {count});
+    out["parts/positions"] = ops::OperationArray::of(std::vector<double>{0, 1}, {2});
+    out["energies/values"] = ops::OperationArray::of(std::vector<double>{standing_energy, travelling_energy}, {2});
+    out["balance/values"] = ops::OperationArray::of(std::vector<double>{total > 0 ? standing_energy / total : 0.0, total > 0 ? travelling_energy / total : 0.0}, {2});
+    out["events/positions"] = ops::OperationArray::of(std::move(event_numbers), {E});
+    out["event_energies/values"] = ops::OperationArray::of(std::move(event_energies), {2 * E});
+    out["event_balance/values"] = ops::OperationArray::of(std::move(event_balance), {2 * E});
+    out["sums/positions"] = ops::OperationArray::of(std::vector<double>{0, 1}, {2});
+    out["travelling_energies/values"] = ops::OperationArray::of(std::vector<double>{member_travelling.sum(), travelling_energy}, {2});
+    return out;
+  });
+}
+
+// L-E09 conductionOnLattice:THE CONDUCTION OF A CURRENT DIPOLE ON A LATTICE (lattice_conduction.h, conduct): the cubes' conductivity mixed from the inside
 // fractions of S nested surfaces (the list `inside`, one value a cube each, innermost first; insideToConductivity, arithmetic or harmonic), or, mixing cut_cell,
 // each edge's conductance from the sub-points of its dual face (lattice_fill.h cutCellEdgeStar; the list `surfaces`, the same surfaces, read as positions and
 // faces); then the potential and every current of the dipole. The lattice is the read volume's own (its voxel-to-mm axis-aligned: spacing on the diagonal, the
@@ -392,6 +551,9 @@ void bindExteriorCalculusImplementations() {
     bind("L-D12", "phase_current", phaseCurrent);
     bind("L-E15", "product_gain", productGain);
     bind("L-E13", "product_laplacian", productLaplacian);
+    bind("L-M42", "near_diagonal", nearDiagonal);
+    bind("L-M40", "product_complex", productComplexOfFactors);
+    bind("L-M04", "standing_patterns", standingPatterns);
     bind("L-E09", "conductionOnLattice", conductionOnLattice);
     bind("L-H04", "calculusOfTetrahedra", calculusOfTetrahedra);
   });

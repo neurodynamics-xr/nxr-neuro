@@ -193,6 +193,13 @@ void keep_homology(const std::string& manifold_id, const std::vector<std::int64_
   memory_store().keep_homology(manifold_id, betti);
 }
 
+std::string product_id(const std::vector<std::string>& factor_ids) {
+  ObjectRecord m;
+  m.derivation = Derivation{library_object("L-S04"), {{"factors", factor_ids}}, Json{{"made", "product"}}, kMade};
+  m.output = "product";
+  return m.id();
+}
+
 std::string keep_product(const std::vector<std::string>& factor_ids) {
   ObjectRecord m;
   m.cls = "manifold";

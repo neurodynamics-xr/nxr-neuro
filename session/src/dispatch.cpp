@@ -114,6 +114,8 @@ Json run_operation(const Json& entry, std::map<std::string, std::shared_ptr<cl::
   // THE ARRAYS IT READS, each from its object, in place
   ops::OperationArrays reads;
   std::map<std::string, std::shared_ptr<const cl::ArraySource>> read_sources;
+  std::set<std::string> optional;   // parts of a field an earlier step made, given only when its implementation gave them: read when present
+  for (const auto& k : entry.value("optional_arrays", Json::array())) optional.insert(k.get<std::string>());
   for (const auto& [key, array_id] : entry.at("arrays").items()) {
     const std::string role = key.substr(0, key.find('/')), name = key.substr(key.find('/') + 1);
     const auto object = std::dynamic_pointer_cast<cl::Node>(objects.at(entry.at("reads").at(role).get<std::string>()));
@@ -125,6 +127,7 @@ Json run_operation(const Json& entry, std::map<std::string, std::shared_ptr<cl::
     } else {
       src = std::dynamic_pointer_cast<cl::Field>(object) ? object->array("values") : object->array(name);
     }
+    if (!src && optional.count(key)) continue;
     if (!src) throw std::invalid_argument(where + "its '" + role + "' holds no array '" + name + "'");
     read_sources[key] = src;
     reads[key] = array_of(src);
@@ -224,7 +227,10 @@ Json run_operation(const Json& entry, std::map<std::string, std::shared_ptr<cl::
       if (!objects.count(made.at("on").get<std::string>()) && made.contains("on_factors")) {   // a product the plan named: made again from its factors (the same factors, the same product)
         std::vector<std::shared_ptr<cl::Manifold>> factors;
         for (const auto& f : made.at("on_factors")) factors.push_back(as<cl::Manifold>(objects, f.get<std::string>(), "manifold"));
-        objects[made.at("on").get<std::string>()] = cl::product(factors);
+        auto product = cl::product(factors);
+        if (made.value("on_made", false) && product->id() != made.at("on").get<std::string>())   // a product of made factors: io derives the id the plan named
+          throw std::invalid_argument(where + "the product of its " + role + "'s factors is '" + product->id() + "', not the planned '" + made.at("on").get<std::string>() + "'");
+        objects[made.at("on").get<std::string>()] = std::move(product);
       }
       const auto on = as<cl::Manifold>(objects, made.at("on"), "manifold");
       const std::vector<int> ranks = ranks_in_key(made.at("cell"));
@@ -239,9 +245,11 @@ Json run_operation(const Json& entry, std::map<std::string, std::shared_ptr<cl::
         };
         values = cl::factored_source(given(role, "draws"), part("right_draws"), part("weights"));
       }
-      if (made.at("value") == "labelling") object = cl::Field::labelling(on, values, made.at("labels").get<std::vector<std::string>>(), ranks.at(0), name, made_id);
+      std::string value = made.at("value");
+      if (made.contains("complex_when") && !reads.count(made.at("complex_when").get<std::string>())) value = "scalar";   // the part that makes it complex is absent
+      if (value == "labelling") object = cl::Field::labelling(on, values, made.at("labels").get<std::vector<std::string>>(), ranks.at(0), name, made_id);
       else if (ranks.size() > 1) object = cl::Field::stacked(on, values, ranks, name, "scalar", unit, made_id);
-      else object = cl::Field::made(on, values, name, made.at("value").get<std::string>(), unit, made_id, ranks.at(0));
+      else object = cl::Field::made(on, values, name, value, unit, made_id, ranks.at(0));
     } else {
       const auto from = as<cl::Manifold>(objects, made.at("from"), "manifold"), to = as<cl::Manifold>(objects, made.at("to"), "manifold");
       const std::string from_cell = made.at("from_cell"), to_cell = made.at("to_cell");
@@ -264,7 +272,7 @@ std::map<std::string, std::shared_ptr<cl::Instance>> execute_staged(const Compos
       continue;
     }
     const auto* d = ops::findOperation(s.operation);
-    const ops::OperationSignature* signature = !d ? nullptr : !s.function.empty() ? ops::findSignature(s.operation, s.function) : d->signatures.size() == 1 ? &d->signatures[0] : nullptr;
+    const ops::OperationSignature* signature = !d ? nullptr : signature_named(s);
     if (signature)
       for (const auto& [made, role] : made_roles(*signature, s))
         if (s.outputs[role].empty()) s.outputs[role] = io::uuid7();
@@ -424,10 +432,29 @@ Json made_ids(const ops::OperationSignature& signature, const Step& step) {
   return ids;
 }
 
+const ops::OperationSignature* signature_named(const Step& step) {
+  const auto* d = ops::findOperation(step.operation);
+  if (!d) return nullptr;
+  if (!step.function.empty()) return ops::findSignature(step.operation, step.function);
+  if (d->signatures.size() == 1) return &d->signatures[0];
+  // SEVERAL IMPLEMENTATIONS AND NONE NAMED: the one whose every read that is neither optional nor derived the step names (a list by its first entry), when one alone does
+  const ops::OperationSignature* found = nullptr;
+  for (const auto& g : d->signatures) {
+    bool fits = true;
+    for (const auto& r : g.reads) {
+      if (r.optional || (r.object == "manifold" && !r.on.empty())) continue;
+      fits = fits && step.inputs.count(r.count.empty() ? r.role : r.role + "_0");
+    }
+    if (!fits) continue;
+    if (found) return nullptr;
+    found = &g;
+  }
+  return found;
+}
+
 const ops::OperationSignature& signature_of(const Step& step) {
   bind_implementations();
-  const auto* d = ops::findOperation(step.operation);
-  const ops::OperationSignature* signature = !d ? nullptr : !step.function.empty() ? ops::findSignature(step.operation, step.function) : d->signatures.size() == 1 ? &d->signatures[0] : nullptr;
+  const ops::OperationSignature* signature = signature_named(step);
   if (!signature) throw std::invalid_argument(step.operation + " " + step.function + ": no implementation of the library runs as a step");
   return *signature;
 }
@@ -559,7 +586,9 @@ FaceRun run_face(const std::string& name, const Json& arguments, const std::func
   for (const auto& [role, id] : step.outputs) c.held.push_back(id);
   FaceRun out;
   Json record;
-  for (auto& [id, o] : execute_staged(c, &record)) out.made.push_back(std::move(o));
+  auto made = execute_staged(c, &record);
+  for (const auto& [declaration, role] : made_roles(signature_of(step), step))   // in the order of the roles the face names (a node maps its outputs by that order)
+    if (const auto it = step.outputs.find(role); it != step.outputs.end() && made.count(it->second)) out.made.push_back(std::move(made.at(it->second)));
   for (const auto& stage : record.at("stages"))
     if (stage.contains("answer")) out.answer = stage.at("answer");
   return out;
