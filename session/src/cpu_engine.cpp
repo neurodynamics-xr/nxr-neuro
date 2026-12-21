@@ -1099,12 +1099,10 @@ std::map<std::string, std::shared_ptr<cl::Instance>> run(const Composition& comp
 
 }  // namespace
 
-std::map<std::string, std::shared_ptr<cl::Instance>> execute(const Composition& composition, Json* record) {
-  if (gives_objects(composition)) return dispatch::execute_staged(composition, record);   // steps that give objects of any class: run in order (dispatch.cpp)
-  const Description d = describe(composition);
-  for (const auto& op : d.document.at("operators"))
-    if (!realised().count(op.at("form").get<std::string>()))
-      throw std::invalid_argument("operator '" + op.at("id").get<std::string>() + "' (" + op.at("form").get<std::string>() + "): not realised on the C++ engine yet");
+namespace {
+
+// THE C++ ENGINE'S RUN of a description (registered as the engine "C++": the forms it runs are `realised()`)
+std::map<std::string, std::shared_ptr<cl::Instance>> run_on_cpu(const Composition& composition, const Description& d, Json* record) {
   // PRECISION FOLLOWS THE INPUT: double when any input field is float64; float when the input fields are float32 (integer fields alone, or none: double)
   bool any_double = false, any_float = false;
   for (const auto& f : composition.fields) {
@@ -1117,6 +1115,19 @@ std::map<std::string, std::shared_ptr<cl::Instance>> execute(const Composition& 
   }
   if (any_float && !any_double) return run<float>(composition, d, record);
   return run<double>(composition, d, record);
+}
+
+}  // namespace
+
+std::map<std::string, std::shared_ptr<cl::Instance>> execute(const Composition& composition, Json* record) {
+  static const bool registered = [] {   // the C++ engine, the first registered
+    register_engine(Engine{"C++", [](const std::string& form) { return realised().count(form) > 0; }, run_on_cpu});
+    return true;
+  }();
+  (void)registered;
+  if (gives_objects(composition)) return dispatch::execute_staged(composition, record);   // steps that give objects of any class: run in order (dispatch.cpp)
+  const Description d = describe(composition);
+  return engine_for(d.document).run(composition, d, record);
 }
 
 }  // namespace nxr::session

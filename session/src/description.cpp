@@ -7,6 +7,7 @@
 #include <cstring>
 #include <functional>
 #include <map>
+#include <mutex>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -1754,6 +1755,44 @@ Json stated_parameters(const nxr::operators::OperationSignature& signature, cons
   return out;
 }
 }  // namespace dispatch
+
+namespace {
+std::vector<Engine>& engine_list() {
+  static std::vector<Engine> list;
+  return list;
+}
+std::mutex& engine_lock() {
+  static std::mutex lock;
+  return lock;
+}
+}  // namespace
+
+void register_engine(Engine engine) {
+  std::lock_guard<std::mutex> hold(engine_lock());
+  for (const auto& e : engine_list())
+    if (e.name == engine.name) throw std::invalid_argument("an engine named " + engine.name + " is registered already");
+  engine_list().push_back(std::move(engine));
+}
+
+const std::vector<Engine>& engines() { return engine_list(); }
+
+const Engine& engine_for(const Json& description) {
+  std::lock_guard<std::mutex> hold(engine_lock());
+  for (const auto& e : engine_list()) {
+    bool every = true;
+    for (const auto& op : description.at("operators")) every = every && e.runs(op.at("form").get<std::string>());
+    if (every) return e;
+  }
+  std::string names;
+  for (const auto& e : engine_list()) names += (names.empty() ? "" : " or ") + e.name;
+  for (const auto& op : description.at("operators")) {
+    bool someone = false;
+    for (const auto& e : engine_list()) someone = someone || e.runs(op.at("form").get<std::string>());
+    if (!someone)
+      throw std::invalid_argument("operator '" + op.at("id").get<std::string>() + "' (" + op.at("form").get<std::string>() + "): not realised on the " + (names.empty() ? std::string("C++") : names) + " engine yet");
+  }
+  throw std::invalid_argument("no one engine runs every form of the description (" + names + ")");
+}
 
 bool gives_objects(const Composition& composition) {
   for (const auto& s : composition.steps)
