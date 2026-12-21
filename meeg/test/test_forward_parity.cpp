@@ -11,6 +11,7 @@
 
 using namespace nxr::meeg;
 using Eigen::MatrixXd;
+using nxr::optimisation::Sphere;
 using Eigen::Vector3d;
 using Eigen::VectorXd;
 
