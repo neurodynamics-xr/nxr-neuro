@@ -52,9 +52,11 @@ std::int64_t cells_on(const Json& m, int rank, const Json& bidegree = Json()) {
     if (!n.is_number_integer()) throw std::invalid_argument("the manifold '" + m.value("id", std::string()) + "' does not record its count of cells of bidegree (" + key + ")");
     return n.get<std::int64_t>();
   }
-  if (m.at("kind") == "lattice") {
-    if (rank != 0) throw std::invalid_argument("a lattice's cells are its voxels (rank 0), not cells of rank " + std::to_string(rank));
-    return product(m.at("shape"));
+  if (m.at("kind") == "lattice") {   // its voxels (rank 0); its edges, faces and cubes when its document counts them (cells)
+    if (rank == 0) return product(m.at("shape"));
+    const Json n = m.contains("cells") && m["cells"].is_array() && static_cast<int>(m["cells"].size()) > rank ? m["cells"][static_cast<std::size_t>(rank)] : Json();
+    if (!n.is_number_integer()) throw std::invalid_argument("a lattice's cells are its voxels (rank 0), not cells of rank " + std::to_string(rank));
+    return n.get<std::int64_t>();
   }
   if (rank == 0 && m.contains("count") && m["count"].is_number_integer()) return m["count"].get<std::int64_t>();
   const Json n = m.contains("cells") && m["cells"].is_array() && static_cast<int>(m["cells"].size()) > rank ? m["cells"][static_cast<std::size_t>(rank)] : Json();
@@ -146,7 +148,7 @@ Json cells_doc(const cl::Manifold& m) {
 Json manifold_doc(const cl::Manifold& m) {
   const std::string kind = m.kind().value_or("product");
   // with what it is meshed of and its spectral basis (derived from its attributes: classes.h, Manifold::kind's note), so an engine picks a gain's realisation
-  if (cl::is_lattice_volume(m)) return Json{{"id", m.id()}, {"kind", "lattice"}, {"shape", m.property("shape")}, {"cell_type", m.property("cell_type")}, {"signature", m.property("signature")}, {"basis", m.property("basis")}};
+  if (cl::is_lattice_volume(m)) return Json{{"id", m.id()}, {"kind", "lattice"}, {"shape", m.property("shape")}, {"cells", cells_doc(m)}, {"cell_type", m.property("cell_type")}, {"signature", m.property("signature")}, {"basis", m.property("basis")}};
   const auto n = m.cells(0);
   if (!n) throw std::invalid_argument("the manifold '" + m.name() + "' does not record its count of vertices");
   Json doc{{"id", m.id()}, {"kind", kind}, {"count", *n}, {"cells", cells_doc(m)}, {"cell_type", m.property("cell_type")}, {"signature", m.property("signature")}, {"basis", m.property("basis")}};
@@ -969,7 +971,13 @@ void know_manifold(Planned& p, const std::shared_ptr<cl::Manifold>& m) {
   if (!m || p.objects.count(m->id())) return;
   p.given[m->id()] = m;
   Json o{{"class", "manifold"}, {"doc", manifold_doc(*m)}, {"name", m->name()}, {"frame", m->property("coordinate_system")}};
-  if (cl::is_lattice_volume(*m)) o["spacing"] = spacing_of(*m);
+  if (cl::is_lattice_volume(*m)) {
+    o["spacing"] = spacing_of(*m);
+    Json flat = Json::array();   // its transform, sixteen numbers row-major
+    for (const auto& row : m->property("voxel_to_mm"))
+      for (const auto& v : row) flat.push_back(v);
+    o["voxel_to_mm"] = flat;
+  }
   p.objects[m->id()] = std::move(o);
 }
 
@@ -1078,7 +1086,12 @@ std::string key_with(const std::string& key, const Json& params, const std::stri
 // a manifold's counts of cells of rank 0 to 3 as numbers (null: not recorded), a lattice's voxels as its rank 0
 Json counts_of(const Json& manifold) {
   Json counts = Json::array();
-  if (manifold.at("kind") == "lattice") return Json::array({product(manifold.at("shape")), nullptr, nullptr, nullptr});
+  if (manifold.at("kind") == "lattice") {
+    Json lattice = Json::array({product(manifold.at("shape")), nullptr, nullptr, nullptr});
+    const Json& cells = manifold.value("cells", Json::array());
+    for (std::size_t r = 1; r < 4 && r < cells.size(); ++r) lattice[r] = cells[r];
+    return lattice;
+  }
   const Json& cells = manifold.value("cells", Json::array());
   for (std::size_t r = 0; r < 4; ++r) counts.push_back(r < cells.size() && cells[r].is_number_integer() ? cells[r] : Json());
   if (counts[0].is_null() && manifold.contains("count")) counts[0] = manifold["count"];
@@ -1185,28 +1198,64 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
     if (!declared) fail("it takes no parameter '" + key + "' (its parameters: " + (names.empty() ? std::string("none") : names) + ")");
   }
   for (const auto& q : sig->parameters) params[q.name] = stated(q, s.params, where);
-  // WHAT IT READS: each role an object of its class, given or made before it, on the manifold and cells its signature names
+  // WHAT IT READS: each role an object of its class, given or made before it, on the manifold and cells its signature names; a LIST role's entries role_0,
+  // role_1, ... (OperationObject::count), each checked as one object, the list's length stated as <role>_count
+  const auto list_entry_of = [&](const std::string& key) -> const ops::OperationObject* {   // the list role a key role_k names
+    for (const auto& r : sig->reads) {
+      if (r.count.empty() || key.size() <= r.role.size() + 1 || key.compare(0, r.role.size() + 1, r.role + "_") != 0) continue;
+      const std::string k = key.substr(r.role.size() + 1);
+      if (!k.empty() && std::all_of(k.begin(), k.end(), [](char c) { return c >= '0' && c <= '9'; })) return &r;
+    }
+    return nullptr;
+  };
   std::map<std::string, std::string> roles;
   for (const auto& [role, id] : s.inputs) {
-    bool declared = false;
-    for (const auto& r : sig->reads) declared = declared || r.role == role;
+    bool declared = list_entry_of(role) != nullptr;
+    for (const auto& r : sig->reads) declared = declared || (r.role == role && r.count.empty());
     if (!declared) fail("it reads no '" + role + "'");
   }
   Json reads = Json::object(), arrays_read = Json::object();
+  std::vector<std::pair<const ops::OperationObject*, std::string>> entries;   // every object it reads: (its role's declaration, its role or list entry)
   const auto derived = [](const nxr::operators::OperationObject& r) { return r.object == "manifold" && !r.on.empty(); };
+  const auto take = [&](const ops::OperationObject& r, const std::string& key, const std::string& id) {
+    if (!p.objects.count(id)) know_step_outputs(p);
+    if (!p.objects.count(id)) fail("its '" + key + "' (" + id + ") is no object given to the composition or made before it");
+    const std::string kind = p.objects.at(id).at("class");
+    if (kind != r.object) fail("its '" + key + "' is a " + kind + ", not a " + r.object);
+    roles[key] = id;
+    reads[key] = id;
+    entries.emplace_back(&r, key);
+  };
   for (const auto& r : sig->reads) {
     if (derived(r)) continue;
+    if (!r.count.empty()) {   // a list: role_0, role_1, ... with no gap
+      std::size_t n = 0;
+      for (; s.inputs.count(r.role + "_" + std::to_string(n)); ++n) take(r, r.role + "_" + std::to_string(n), s.inputs.at(r.role + "_" + std::to_string(n)));
+      for (const auto& [role, id] : s.inputs)
+        if (list_entry_of(role) == &r && !roles.count(role)) fail("its list '" + r.role + "' names " + role + " after a gap (its entries are " + r.role + "_0, " + r.role + "_1, ...)");
+      if (n == 0 && !r.optional) fail("it reads a list of " + r.object + "s '" + r.role + "' (" + r.role + "_0, " + r.role + "_1, ...), not given");
+      if (r.count != "*" && n > 0) {
+        double want = 0;
+        const auto e = ops::Expression::parse(r.count);
+        std::vector<const double*> columns;
+        std::map<std::string, double> numbers;
+        for (const auto& v : e.variables()) {
+          if (!params.contains(v) || !params[v].is_number()) fail("the length of its list '" + r.role + "' (" + r.count + ") reads '" + v + "', which is no number stated");
+          numbers[v] = params[v].get<double>();
+          columns.push_back(&numbers.at(v));
+        }
+        e.evaluate(columns, 1, &want);
+        if (static_cast<double>(n) != want) fail("its list '" + r.role + "' holds " + std::to_string(n) + " objects; it reads " + r.count + " = " + std::to_string(static_cast<long long>(want)));
+      }
+      params[r.role + "_count"] = static_cast<std::int64_t>(n);
+      continue;
+    }
     const auto given = s.inputs.find(r.role);
     if (given == s.inputs.end()) {
       if (r.optional) continue;
-      fail("it reads a " + r.object + " '" + r.role + "', not given");
+      fail("it reads the " + r.object + " `" + r.role + "`, not given (it has no default)");
     }
-    if (!p.objects.count(given->second)) know_step_outputs(p);
-    if (!p.objects.count(given->second)) fail("its '" + r.role + "' (" + given->second + ") is no object given to the composition or made before it");
-    const std::string kind = p.objects.at(given->second).at("class");
-    if (kind != r.object) fail("its '" + r.role + "' is a " + kind + ", not a " + r.object);
-    roles[r.role] = given->second;
-    reads[r.role] = given->second;
+    take(r, r.role, given->second);
   }
   // A DERIVED READ: a manifold the step is not given but reads through another object it reads (`on`: "role.on", "role.from", "role.to"), e.g. the manifold a field lies on
   for (const auto& r : sig->reads) {
@@ -1215,23 +1264,24 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
     const std::string id = manifold_named(p, roles, r.on, where);
     roles[r.role] = id;
     reads[r.role] = id;
+    entries.emplace_back(&r, r.role);
   }
-  for (const auto& r : sig->reads) {
-    if (!roles.count(r.role)) continue;
-    const std::string id = roles.at(r.role);
+  for (const auto& [declaration, key] : entries) {
+    const ops::OperationObject& r = *declaration;
+    const std::string id = roles.at(key);
     const Json& o = p.objects.at(id);
     const Json& doc = o.at("doc");
     if (r.object == "field") {
       if (!r.on.empty() && doc.at("manifold").at("id") != Json(manifold_named(p, roles, r.on, where)))
-        fail("its '" + r.role + "' lies on " + doc.at("manifold").at("id").get<std::string>() + ", not on " + manifold_named(p, roles, r.on, where) + " (" + r.on + ")");
+        fail("its '" + key + "' lies on " + doc.at("manifold").at("id").get<std::string>() + ", not on " + manifold_named(p, roles, r.on, where) + " (" + r.on + ")");
       if (!r.cell.empty() && ranks_of(doc) != ranks_of_key(key_with(r.cell, params, where), where))
-        fail("its '" + r.role + "' lies on cells of rank " + ranks_of(doc).dump() + "; it reads the cells " + r.cell);
+        fail("its '" + key + "' lies on cells of rank " + ranks_of(doc).dump() + "; it reads the cells " + r.cell);
     } else if (r.object == "operator") {
-      if (!doc.contains("from_cells")) fail("its '" + r.role + "' is no matrix over cells (" + doc.value("form", std::string()) + ")");
+      if (!doc.contains("from_cells")) fail("its '" + key + "' is no matrix over cells (" + doc.value("form", std::string()) + ")");
       if (!r.cell.empty() && doc.at("from_cells") != ranks_of_key(key_with(r.cell, params, where), where))
-        fail("its '" + r.role + "' acts from cells of rank " + doc.at("from_cells").dump() + "; it reads one from the cells " + r.cell);
+        fail("its '" + key + "' acts from cells of rank " + doc.at("from_cells").dump() + "; it reads one from the cells " + r.cell);
       if (!r.to_cell.empty() && doc.at("to_cells") != ranks_of_key(key_with(r.to_cell, params, where), where))
-        fail("its '" + r.role + "' acts to cells of rank " + doc.at("to_cells").dump() + "; it reads one to the cells " + r.to_cell);
+        fail("its '" + key + "' acts to cells of rank " + doc.at("to_cells").dump() + "; it reads one to the cells " + r.to_cell);
     }
     for (const auto& declared : r.arrays) {   // each array it reads, listed once by id (a field's values: the field's own id; "name?": read when the object holds it)
       const bool optional_array = !declared.empty() && declared.back() == '?';
@@ -1248,7 +1298,7 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
             if (part == name) src = source;
         if (!src) {
           if (optional_array) continue;
-          fail("its '" + r.role + "' is not held as its parts: it holds no part '" + name + "'");
+          fail("its '" + key + "' is not held as its parts: it holds no part '" + name + "'");
         }
         array_id = id + "/" + name;
         list_array(p.w, array_id, src);
@@ -1257,7 +1307,7 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
         const auto names = node ? node->array_names() : std::vector<std::string>();
         if (std::find(names.begin(), names.end(), name) == names.end()) {
           if (optional_array) continue;
-          fail("its '" + r.role + "' holds no array '" + name + "'");
+          fail("its '" + key + "' holds no array '" + name + "'");
         }
         const auto src = node->array(name);
         array_id = id + "/" + name;
@@ -1266,31 +1316,32 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
         const Json& arrays = r.object == "operator" ? doc.at("arrays") : o.at("arrays");
         if (!arrays.contains(name)) {
           if (optional_array) continue;
-          fail("its '" + r.role + "' holds no array '" + name + "'");
+          fail("its '" + key + "' holds no array '" + name + "'");
         }
         array_id = arrays[name];
       }
-      arrays_read[r.role + "/" + name] = array_id;
+      arrays_read[key + "/" + name] = array_id;
     }
     // ITS ATTRIBUTES, stated to the implementation as parameters: counts of cells, a lattice's shape and spacing, a matrix's ends' counts
     const auto lattice = [&](const Json& manifold_id) {
       const Json& m = p.objects.at(manifold_id.get<std::string>());
       if (m.at("doc").at("kind") != "lattice") return;
-      params[r.role + "_shape"] = m.at("doc").at("shape");
-      params[r.role + "_spacing"] = m.at("spacing");
+      params[key + "_shape"] = m.at("doc").at("shape");
+      params[key + "_spacing"] = m.at("spacing");
+      params[key + "_voxel_to_mm"] = m.at("voxel_to_mm");
     };
     if (r.object == "manifold") {
-      params[r.role + "_cells"] = counts_of(doc);
+      params[key + "_cells"] = counts_of(doc);
       lattice(Json(id));
     } else if (r.object == "field") {
-      params[r.role + "_cells"] = counts_of(doc.at("manifold"));
-      params[r.role + "_channels"] = doc.at("channels");
+      params[key + "_cells"] = counts_of(doc.at("manifold"));
+      params[key + "_channels"] = doc.at("channels");
       lattice(doc.at("manifold").at("id"));
     } else {
-      params[r.role + "_from_cells"] = counts_of(p.objects.at(doc.at("from").get<std::string>()).at("doc"));
-      params[r.role + "_to_cells"] = counts_of(p.objects.at(doc.at("to").get<std::string>()).at("doc"));
-      params[r.role + "_rows"] = doc.at("n_rows");
-      params[r.role + "_columns"] = doc.at("n_cols");
+      params[key + "_from_cells"] = counts_of(p.objects.at(doc.at("from").get<std::string>()).at("doc"));
+      params[key + "_to_cells"] = counts_of(p.objects.at(doc.at("to").get<std::string>()).at("doc"));
+      params[key + "_rows"] = doc.at("n_rows");
+      params[key + "_columns"] = doc.at("n_cols");
     }
   }
   // the numbers a count of cells is a formula in: the whole and number parameters, each attribute's entries (surface_cells0, x_shape2, ...)
@@ -1308,20 +1359,22 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
       for (std::size_t k = 0; k < value.size(); ++k) number(key + std::to_string(k), value[k]);
   }
   // WHAT IT MAKES, each class with its attributes, by the id the step gives it (or a new one)
+  const auto made = dispatch::made_roles(*sig, s);   // every role it makes, a list's entries role_0, role_1, ...
   for (const auto& [role, id] : s.outputs) {
     bool declared = false;
-    for (const auto& g : sig->gives) declared = declared || g.role == role;
+    for (const auto& g : sig->gives) declared = declared || (g.role == role && g.count.empty());
+    for (const auto& m : made) declared = declared || m.second == role;
     if (!declared) fail("it makes no '" + role + "'");
   }
   const std::string stem = s.name.empty() ? sig->function : s.name;
   Json makes = Json::array(), made_ids = Json::array();
-  for (const auto& g : sig->gives) {
-    if (!dispatch::gives_object(*sig, g, s)) continue;
-    const auto named = s.outputs.find(g.role);
+  for (const auto& [declaration, role] : made) {
+    const ops::OperationObject& g = *declaration;
+    const auto named = s.outputs.find(role);
     const std::string id = named != s.outputs.end() && !named->second.empty() ? named->second : io::uuid7();
-    if (p.objects.count(id)) fail("its '" + g.role + "' (" + id + ") is already an object of the composition");
-    const std::string name = !g.name.empty() ? named_by(g.name, p, roles, params) : s.name.empty() ? stem + " " + g.role : stem + " " + g.role;
-    Json entry{{"role", g.role}, {"class", g.object}, {"id", id}, {"name", name}, {"record", g.record}, {"homology", g.homology}};
+    if (p.objects.count(id)) fail("its '" + role + "' (" + id + ") is already an object of the composition");
+    const std::string name = !g.name.empty() ? named_by(g.name, p, roles, params) : stem + " " + role;
+    Json entry{{"role", role}, {"class", g.object}, {"id", id}, {"name", name}, {"record", g.record}, {"homology", g.homology}};
     if (g.object == "manifold") {
       Json cells = Json::array();
       for (const auto& formula : g.cells) {
@@ -1332,7 +1385,7 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
           std::vector<const double*> columns;
           for (const auto& v : e.variables()) {
             if (unknown.count(v)) known = false;
-            else if (!numbers.count(v)) fail("the count of its " + g.role + "'s cells '" + formula + "' reads '" + v + "', which no parameter or attribute states");
+            else if (!numbers.count(v)) fail("the count of its " + role + "'s cells '" + formula + "' reads '" + v + "', which no parameter or attribute states");
             else columns.push_back(&numbers.at(v));
           }
           if (known) e.evaluate(columns, 1, &count);
@@ -1344,7 +1397,7 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
           cells.push_back(nullptr);
           continue;
         }
-        if (!(count >= 0) || std::floor(count) != count) fail("its " + g.role + " would have " + std::to_string(count) + " cells (" + formula + ")");
+        if (!(count >= 0) || std::floor(count) != count) fail("its " + role + " would have " + std::to_string(count) + " cells (" + formula + ")");
         cells.push_back(static_cast<std::int64_t>(count));
       }
       while (cells.size() < 4) cells.push_back(nullptr);
@@ -1367,18 +1420,34 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
         const auto eq = a.find('=');
         if (eq == std::string::npos) {
           arrays[a] = id + "/" + a;
-          sources[a] = Json{{"made", g.role + "/" + a}};
+          sources[a] = Json{{"made", role + "/" + a}};
           p.w.arrays.push_back(Json{{"id", id + "/" + a}, {"dtype", nullptr}, {"shape", nullptr}, {"made_by", index}});
         } else {
           const std::string read = a.substr(eq + 1);
-          if (!arrays_read.contains(read)) fail("its " + g.role + " holds the array '" + read + "', which it does not read");
+          if (!arrays_read.contains(read)) fail("its " + role + " holds the array '" + read + "', which it does not read");
           arrays[a.substr(0, eq)] = arrays_read[read];
           sources[a.substr(0, eq)] = Json{{"read", read}};
         }
       }
-      const Json doc{{"id", id}, {"kind", g.kind}, {"count", cells[0]}, {"cells", cells}, {"cell_type", nullptr}, {"signature", nullptr}, {"basis", nullptr}};
+      Json doc{{"id", id}, {"kind", g.kind}, {"count", cells[0]}, {"cells", cells}, {"cell_type", nullptr}, {"signature", nullptr}, {"basis", nullptr}};
       entry.update(Json{{"kind", g.kind}, {"frame", frame}, {"intrinsic", intrinsic}, {"arrays", sources}});
-      p.objects[id] = Json{{"class", "manifold"}, {"doc", doc}, {"name", name}, {"frame", frame}, {"arrays", arrays}};
+      Json object{{"class", "manifold"}, {"name", name}, {"frame", frame}, {"arrays", arrays}};
+      if (g.kind == "lattice") {   // its cells formulas are its shape along the three axes; its counts of edges, faces and cubes follow from them
+        Json shape = Json::array();
+        for (std::size_t a = 0; a < 3; ++a) {
+          if (a >= g.cells.size() || !cells[a].is_number_integer()) fail("its lattice '" + role + "' states its shape along three axes, known when planned (" + std::to_string(g.cells.size()) + " formulas)");
+          shape.push_back(cells[a]);
+        }
+        const std::int64_t i = shape[0], j = shape[1], k = shape[2];
+        doc = Json{{"id", id}, {"kind", "lattice"}, {"shape", shape}, {"cells", Json::array({i * j * k, (i - 1) * j * k + i * (j - 1) * k + i * j * (k - 1),
+                                                                                              (i - 1) * (j - 1) * k + (i - 1) * j * (k - 1) + i * (j - 1) * (k - 1), (i - 1) * (j - 1) * (k - 1)})},
+                   {"cell_type", "cubical"}, {"signature", nullptr}, {"basis", nullptr}};
+        entry["shape"] = shape;
+        object["spacing"] = nullptr;   // its transform is the implementation's: known when the step runs
+        object["voxel_to_mm"] = nullptr;
+      }
+      object["doc"] = doc;
+      p.objects[id] = std::move(object);
     } else if (g.object == "field") {
       const std::string on = manifold_named(p, roles, g.on, where);
       const Json& manifold = p.objects.at(on).at("doc");
@@ -1391,13 +1460,26 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
           if (static_cast<std::size_t>(r.get<int>()) < stated.size() && stated[static_cast<std::size_t>(r.get<int>())].is_null() && !p.given.count(on)) left_to_the_run = true;   // only a manifold this plan makes can leave a count to the run
         if (!left_to_the_run) (void)cells_on_ranks(manifold, ranks);
       } catch (const std::invalid_argument& e) {
-        fail(std::string("its ") + g.role + ": " + e.what());
+        fail(std::string("its ") + role + ": " + e.what());
       }
       // its value type: as declared, or "complex?role/array": complex when the step reads that array (a field of two draws, not Hermitian), real otherwise
       std::string value = g.value;
       if (const auto q = value.find('?'); q != std::string::npos) value = arrays_read.contains(value.substr(q + 1)) ? value.substr(0, q) : "scalar";
       const std::string value_type = value == "labelling" ? "integer" : value;
-      Json doc = made_field_on(id, name, manifold, g.value == "vector3" ? 3 : 1, value_type, ranks);
+      std::int64_t channels = g.value == "vector3" ? 3 : 1;
+      if (!g.channels.empty()) {   // its channels: a formula of the parameters and the reads' attributes
+        const auto e = ops::Expression::parse(g.channels);
+        std::vector<const double*> columns;
+        for (const auto& v : e.variables()) {
+          if (!numbers.count(v)) fail("the channels of its " + role + " (" + g.channels + ") read '" + v + "', which no parameter or attribute states");
+          columns.push_back(&numbers.at(v));
+        }
+        double n = 0;
+        e.evaluate(columns, 1, &n);
+        if (!(n >= 1) || std::floor(n) != n) fail("its " + role + " would have " + std::to_string(n) + " channels (" + g.channels + ")");
+        channels = static_cast<std::int64_t>(n);
+      }
+      Json doc = made_field_on(id, name, manifold, channels, value_type, ranks);
       bool no_unit = false;
       const std::string unit = g.unit.empty() ? std::string() : named_by(g.unit, p, roles, params, &no_unit);
       doc["unit"] = no_unit ? std::string() : unit;
@@ -1406,7 +1488,7 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
                          : value == "complex"                  ? "complex128"
                                                                : "float64";
       doc["made_by"] = index;
-      entry.update(Json{{"on", on}, {"cell", key}, {"value", value}, {"labels", g.labels}, {"arrays", g.arrays}, {"unit", doc["unit"]}});
+      entry.update(Json{{"on", on}, {"cell", key}, {"value", value}, {"labels", g.labels}, {"arrays", g.arrays}, {"unit", doc["unit"]}, {"channels", channels}});
       if (const auto m = p.given.count(on) ? std::dynamic_pointer_cast<cl::Manifold>(p.given.at(on)) : nullptr; m && m->made_by()) {   // a product: the run makes it again from its factors
         Json factors = Json::array();
         for (const auto& f : cl::factor(m)) factors.push_back(f->id());
@@ -1423,12 +1505,13 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
         try {
           return Json(cells_on_ranks(p.objects.at(manifold_id).at("doc"), ranks));
         } catch (const std::invalid_argument& e) {
-          if (std::find(made_ids.begin(), made_ids.end(), Json(manifold_id)) == made_ids.end()) fail(std::string("its ") + g.role + ": " + e.what());
+          if (std::find(made_ids.begin(), made_ids.end(), Json(manifold_id)) == made_ids.end()) fail(std::string("its ") + role + ": " + e.what());
           return Json();   // a manifold this step makes, its count known when it runs
         }
       };
       const Json cols = count_on(from, from_ranks), rows = count_on(to, to_ranks);
-      const std::string form = g.layout == "dense" ? "dense" : "sparse";
+      const std::string form = g.layout == "dense" ? "dense" : g.layout == "function" ? g.form : "sparse";
+      if (g.layout == "function" && !ops::findOperationOfForm(form)) fail("its " + role + " applies the form '" + form + "', which no operation of the library declares");
       Json doc{{"id", id}, {"name", name}, {"form", form}, {"from", from}, {"to", to}, {"linear", true}, {"n_rows", rows}, {"n_cols", cols}, {"from_cells", from_ranks},
                {"to_cells", to_ranks}, {"to_value_type", "scalar"}, {"arrays", Json::object()}};
       const std::string value_dtype = !g.dtype.empty() && g.dtype[0] == '@' ? params.at(g.dtype.substr(1)).get<std::string>() : "float64";
@@ -1441,14 +1524,16 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
         p.w.arrays.push_back(Json{{"id", id + "/" + a}, {"dtype", dtype}, {"shape", shape}, {"made_by", index}});
       }
       entry.update(Json{{"layout", g.layout}, {"from", from}, {"to", to}, {"from_cell", from_key}, {"to_cell", to_key}});
+      if (g.layout == "function") entry["form"] = form;
       p.objects[id] = Json{{"class", "operator"}, {"doc", doc}, {"name", name}};
     }
-    roles[g.role] = id;
+    roles[role] = id;
     makes.push_back(std::move(entry));
     made_ids.push_back(id);
   }
   p.operations.push_back(Json{{"step", index}, {"operation", s.operation}, {"function", sig->function}, {"engine", "C++"}, {"params", params}, {"reads", reads},
                               {"arrays", arrays_read}, {"gives", makes}});
+  if (!sig->answer.empty()) p.operations.back()["answer"] = sig->answer;
   p.order.push_back(Json{{"made", made_ids}});
 }
 

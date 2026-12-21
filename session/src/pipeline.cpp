@@ -345,7 +345,7 @@ const std::map<std::string, Realisation>& realisations() {
           objects[surface->id()] = surface;
           if (intrinsic) objects[intrinsic->id()] = intrinsic;
           PortObjects out;
-          for (auto& o : dispatch::run_face("eigensolve", a, [&](const std::string& id) { return objects.count(id) ? objects.at(id) : nullptr; }))
+          for (auto& o : dispatch::run_face("eigensolve", a, [&](const std::string& id) { return objects.count(id) ? objects.at(id) : nullptr; }).made)
             for (const auto& [role, id] : made.items())
               if (id == o->id()) out[port_of_role.at(role)] = o;
           return out;

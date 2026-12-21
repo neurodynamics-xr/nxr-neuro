@@ -2260,6 +2260,7 @@ const std::vector<std::pair<std::string, OperationSignature>>& signatureTable() 
                               {"name", "label", "\"lattice\"", "the surface's name"}},
                              {},
                              {surface}}});
+      t.back().second.faces = {{"parametric", "domain=lattice", {}}};
     }
     {
       OperationObject surface = parametric();
@@ -2271,6 +2272,7 @@ const std::vector<std::pair<std::string, OperationSignature>>& signatureTable() 
                               {"name", "label", "\"icosahedral\"", "the surface's name"}},
                              {},
                              {surface}}});
+      t.back().second.faces = {{"parametric", "domain=icosahedral", {}}};
     }
     // L-M06: the DEC complex of a surface (its intrinsic Delaunay triangulation, or the surface itself) and its operators
     {
@@ -2288,6 +2290,7 @@ const std::vector<std::pair<std::string, OperationSignature>>& signatureTable() 
         s.gives.push_back(givesOperator(role, "csr", "triangulation", from, "triangulation", to));
         s.gives.back().name = "{surface}_" + role;
       }
+      s.faces = {{"exterior_calculus", "", {}}};
       t.push_back({"L-M06", s});
     }
     // L-M01: the Hodge-Dirac eigensolve of a surface, its modes on the cells 0+1+2 of its intrinsic triangulation (read, made by L-M06 with the same options, or
@@ -2325,6 +2328,7 @@ const std::vector<std::pair<std::string, OperationSignature>>& signatureTable() 
       s.gives[5].name = "hodgeDirac__{surface}_eigenvectors";
       s.gives[5].dtype = "@precision";
       s.gives[5].record = {"eigenvalue_range{smallest,largest}=eigenvalue_range"};
+      s.faces = {{"eigensolve", "", {{"intrinsic", "triangulation"}}}};
       t.push_back({"L-M01", s});
     }
     // L-B05: the analysis onto the stored modes, and the synthesis from them, of a field on the cells of one rank
@@ -2360,6 +2364,7 @@ const std::vector<std::pair<std::string, OperationSignature>>& signatureTable() 
                             reads("kinds", "field", {"values"}, "eigenvectors.from", "0"), reads("eigenvectors", "operator", {"values"}, "", "0"),
                             reads("mass", "operator", {"data", "indices", "indptr"}, "", "0", "0")},
                            {givesField("filtered", "field.on", "0", "scalar")}}});
+    t.back().second.faces = {{"eigenmode_gain", "", {}}};
     // A FIELD ON A PRODUCT M x M held as its parts: the draws, the right draws when not Hermitian, the weights when not 1 each (read and given as those arrays)
     {
       const std::vector<std::string> parts{"draws", "right_draws?", "weights?"};
@@ -2375,9 +2380,12 @@ const std::vector<std::pair<std::string, OperationSignature>>& signatureTable() 
         OperationObject made = givesField("spectrum", "draws.on*draws.on", "0", "complex");
         made.arrays = parts;
         t.push_back({"L-M40", OperationSignature{"cross_spectrum", {}, {reads("draws", "field", {"values"}), right}, {made}}});
+        t.back().second.faces = {{"cross_spectrum", "", {}}};
       }
       t.push_back({"L-E14", OperationSignature{"product_swap", {}, {spectrum()}, {product("swapped")}}});
+      t.back().second.faces = {{"product_swap", "", {}}};
       t.push_back({"L-M41", OperationSignature{"diagonal_pullback", {}, {spectrum()}, {givesField("power", "spectrum.on.0", "0", "complex?spectrum/right_draws")}}});
+      t.back().second.faces = {{"diagonal_pullback", "", {}}};
       {
         OperationObject factor = reads("factor", "manifold", {"edges?"});
         factor.on = "spectrum.on.0";   // derived: the factor of the product
@@ -2386,10 +2394,13 @@ const std::vector<std::pair<std::string, OperationSignature>>& signatureTable() 
         OperationObject triangulation = reads("triangulation", "manifold", {"edges"});
         triangulation.optional = true;
         t.push_back({"L-D12", OperationSignature{"phase_current", {}, {spectrum(), factor, interpolation, triangulation}, {givesField("current", "triangulation|spectrum.on.0", "1", "scalar")}}});
+        t.back().second.faces = {{"phase_current", "", {}}};
       }
       t.push_back({"L-E15", OperationSignature{"product_gain", {}, {spectrum(), reads("left_gain", "field", {"values"}, "spectrum.on.0"), reads("right_gain", "field", {"values"}, "spectrum.on.0")},
                                                {product("gained")}}});
+      t.back().second.faces = {{"product_gain", "", {}}};
       t.push_back({"L-E13", OperationSignature{"product_laplacian", {}, {spectrum(), reads("eigenvalues", "field", {"values"}, "spectrum.on.0")}, {product("laplacian")}}});
+      t.back().second.faces = {{"product_laplacian", "", {}}};
     }
     // L-E10: the Hodge split of an edge current on a surface's stored modes, the part beyond the kept modes by the two Poisson solves
     {
@@ -2406,6 +2417,7 @@ const std::vector<std::pair<std::string, OperationSignature>>& signatureTable() 
                             givesField("vertex_current", "current.on", "0", "vector3"), givesField("magnitude", "current.on", "0", "scalar"),
                             givesField("coefficients", "eigenvalues.on", "0", "scalar"), givesManifold("parts", "points", {"positions"}, {"4"}, ""),
                             givesField("energies", "parts", "0", "scalar")}};
+      s.faces = {{"flow_split", "", {}}};
       t.push_back({"L-E10", s});
     }
     // L-C04: values from a stated seed and distribution, and a delta, on any manifold's cells of a stated rank
@@ -2419,12 +2431,14 @@ const std::vector<std::pair<std::string, OperationSignature>>& signatureTable() 
                             {"high", "number", "1", "the uniform distribution's upper end (excluded)"}},
                            {reads("manifold", "manifold", {})},
                            {givesField("noise", "manifold", "{rank}", "scalar")}}});
+    t.back().second.faces = {{"noise_field", "", {}}};
     t.push_back({"L-C04", {"delta_field",
                            {{"rank", "whole", "0", "the rank of the cells the values lie on"},
                             {"cell", "whole", "", "the cell that holds the amplitude"},
                             {"amplitude", "number", "1", "the value at that cell"}},
                            {reads("manifold", "manifold", {})},
                            {givesField("delta", "manifold", "{rank}", "scalar")}}});
+    t.back().second.faces = {{"delta_field", "", {}}};
     return t;
   }();
   return table;

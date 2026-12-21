@@ -29,6 +29,8 @@ struct ObjectCallable final : operators::OperationCallable {
   std::function<io::Json(const io::Json& arguments)> ids;
   /** run it: the computed objects, with the ids of `arguments.made` */
   std::function<Objects(const ObjectFinder& object, const io::Json& arguments)> call;
+  /** an implementation whose signature declares an ANSWER (no object: a note the session returns): run it and give the answer; empty for the others */
+  std::function<io::Json(const ObjectFinder& object, const io::Json& arguments)> answer;
 };
 
 /** an operation of the library the session runs by its callable: the declaration (its row) and the callable bound into its C++ entry */

@@ -11,11 +11,16 @@
 //   gives_object      whether a step makes a made object of its signature: always, but an optional one, made when the step names its id or when the read
 //                     object of the same role is left out
 //   stated_parameters a step's parameters as the plan states them (each stated or its fallback, of its kind; formulas canonical), refused with the reason
-//   THE FACES' NAMES  the older names the faces (command line, Python, WebAssembly) call an operation by, each mapped to its library row and implementation
-//                     (one table): the arguments that name objects become the step's reads by role, the others its parameters; a name with a selector (a
-//                     parametric surface's `domain`) picks the row by the selector's one key and takes its entries as parameters. Nothing else is done here:
-//                     the step is planned and run as any step is. face_ids gives the made objects' ids from the derivation (the row, the reads' ids, the
-//                     stated parameters but labels), so every copy and every run of the same step names the same objects.
+//   made_roles        the roles a step makes, in the signature's order: a list's roles role_0 .. role_{n-1}, its count a formula of the stated whole
+//                     parameters and the read lists' lengths (`<role>_count`), so the roles are known from the step alone
+//   made_ids          THE ONE DERIVATION OF MADE IDS: the made objects' ids from the library row, the objects read (a list in its order), the stated parameters but
+//                     labels and the implementation: the same step gives the same ids in every copy and every run
+//   THE FACES' NAMES  the names the faces (command line, Python, WebAssembly, a pipeline) apply an implementation by, read from the library rows
+//                     (OperationSignature::faces; no table here): face_step turns a face's arguments into a step (the arguments that name objects become its
+//                     reads by role, a list of ids a list role's entries, the others its parameters; a name with a selector picks the row by the selector's one
+//                     key and takes its entries as parameters); face_ids gives its made objects' ids (made_ids); run_face runs it as a one-step composition
+//                     and gives the made objects, and its answer when the signature declares one.
+//   answer_of         a run's answers by step, from execute_staged's record
 #include <functional>
 #include <map>
 #include <memory>
@@ -34,7 +39,8 @@ namespace dispatch {
 /** every toolbox's implementations run as steps, bound into the library (once; again does nothing) */
 void bind_implementations();
 
-void run_operation(const io::Json& entry, std::map<std::string, std::shared_ptr<io::classes::Instance>>& objects);
+/** returns the step's answer (null when its signature declares none) */
+io::Json run_operation(const io::Json& entry, std::map<std::string, std::shared_ptr<io::classes::Instance>>& objects);
 
 std::map<std::string, std::shared_ptr<io::classes::Instance>> execute_staged(const Composition& composition, io::Json* record);
 
@@ -42,11 +48,25 @@ bool gives_object(const operators::OperationSignature& signature, const operator
 
 io::Json stated_parameters(const operators::OperationSignature& signature, const io::Json& params, const std::string& where);
 
+std::vector<std::pair<const operators::OperationObject*, std::string>> made_roles(const operators::OperationSignature& signature, const Step& step);
+
+io::Json made_ids(const operators::OperationSignature& signature, const Step& step);
+
+/** the signature of the implementation a step names (its function, or the row's one signature); std::invalid_argument naming the step otherwise */
+const operators::OperationSignature& signature_of(const Step& step);
+
 bool is_face_name(const std::string& name);
+/** every face name the library rows declare */
+std::vector<std::string> face_names();
 Step face_step(const std::string& name, const io::Json& arguments);
 io::Json face_ids(const std::string& name, const io::Json& arguments);
-std::vector<std::shared_ptr<io::classes::Instance>> run_face(const std::string& name, const io::Json& arguments,
-                                                              const std::function<std::shared_ptr<io::classes::Instance>(const std::string&)>& object);
+/** the made objects' roles of a face's call (list roles expanded) */
+std::vector<std::string> face_roles(const std::string& name, const io::Json& arguments);
+struct FaceRun {
+  std::vector<std::shared_ptr<io::classes::Instance>> made;
+  io::Json answer;   // null when the signature declares none
+};
+FaceRun run_face(const std::string& name, const io::Json& arguments, const std::function<std::shared_ptr<io::classes::Instance>(const std::string&)>& object);
 
 }  // namespace dispatch
 }  // namespace nxr::session

@@ -28,50 +28,19 @@ void bind_every_family() {
   volume_operations::bind_implementations();
 }
 
-// THE FACES' NAMES OF IMPLEMENTATIONS RUN AS STEPS: the name a face (Python, WebAssembly, a pipeline's node) applies, and the library row whose signature of the
-// function of that name runs it (nxr/core/operation.h). Only a mapping: what the step reads, states and makes is the signature's.
-const std::map<std::string, std::string>& step_names() {
-  static const std::map<std::string, std::string> names = {{"eigenmode_gain", "L-F02"}, {"noise_field", "L-C04"}, {"delta_field", "L-C04"}, {"flow_split", "L-E10"}, {"cross_spectrum", "L-M40"}, {"product_swap", "L-E14"}, {"diagonal_pullback", "L-M41"},
-          {"phase_current", "L-D12"}, {"product_gain", "L-E15"}, {"product_laplacian", "L-E13"}};
-  return names;
-}
-
-// the arguments of a step run by name: each object the signature reads, by its role (refused when one it needs is missing), and each parameter as stated or its
-// fallback (refused when one with no fallback is missing), the same rule as the plan's
-io::Inputs step_inputs(const std::string& function, const operators::OperationSignature& signature, const io::Json& a) {
-  io::Inputs inputs;
-  for (const auto& r : signature.reads) {
-    if (r.object == "manifold" && !r.on.empty()) continue;   // derived by the plan from another object it reads
-    if (a.contains(r.role) && a[r.role].is_string()) inputs[r.role] = {a[r.role].get<std::string>()};
-    else if (!r.optional) throw std::invalid_argument(function + ": `" + r.role + "` names the " + r.object + " it reads (it has no default)");
-  }
-  return inputs;
-}
-io::Json step_parameters(const std::string& function, const operators::OperationSignature& signature, const io::Json& a) {
-  io::Json parameters = io::Json::object();
-  for (const auto& q : signature.parameters) {
-    if (a.contains(q.name) && !a[q.name].is_null()) parameters[q.name] = a[q.name];
-    else if (!q.fallback.empty()) parameters[q.name] = io::Json::parse(q.fallback);
-    else throw std::invalid_argument(function + ": `" + q.name + "` (" + q.meaning + ") is not stated, and it has no default");
-  }
-  return parameters;
-}
-
-// AN IMPLEMENTATION RUN AS A STEP, applied by its face's name: its roles are the signature's made objects; their ids derive from the library row, the objects read
-// and the parameters as stated (the same inputs and options, the same ids in every copy); it runs as ONE step of a composition, planned and run by the generic
-// dispatch (dispatch.h). `name` (optional) is the stem of the made objects' names.
-ObjectCallable step_callable(const std::string& id, const operators::OperationSignature& signature) {
+// AN IMPLEMENTATION RUN AS A STEP, applied by a face's name the library rows declare (OperationSignature::faces): its roles and ids from the one derivation
+// (dispatch::made_ids: the row, the objects read, the stated parameters), run as ONE step of a composition planned and run by the generic dispatch (dispatch.h).
+ObjectCallable face_callable(const std::string& name) {
   ObjectCallable c;
-  c.roles = [signature](const io::Json&) {
-    std::vector<std::string> roles;
-    for (const auto& g : signature.gives) roles.push_back(g.role);
-    return roles;
+  c.roles = [name](const io::Json& a) {   // arguments that do not fit name no roles here; they are refused, with the reason, when their ids are asked
+    try {
+      return dispatch::face_roles(name, a);
+    } catch (const std::invalid_argument&) {
+      return std::vector<std::string>();
+    }
   };
-  c.ids = [id, signature](const io::Json& a) {
-    const io::Inputs inputs = step_inputs(signature.function, signature, a);
-    const std::string derivation = io::derivation_id(id, inputs, step_parameters(signature.function, signature, a), signature.function + " 1");
-    io::Json made = io::Json::object();
-    for (const auto& g : signature.gives) made[g.role] = io::made_id(derivation, g.role);
+  c.ids = [name](const io::Json& a) {
+    io::Json made = dispatch::face_ids(name, a);
     if (a.contains("made") && a["made"].is_object()) {   // a proposal that names every role's id keeps its own
       bool every = true;
       for (const auto& [role, made_id] : made.items()) every = every && a["made"].contains(role) && a["made"][role].is_string();
@@ -79,34 +48,12 @@ ObjectCallable step_callable(const std::string& id, const operators::OperationSi
     }
     return made;
   };
-  c.call = [id, signature](const ObjectFinder& object, const io::Json& a) {
-    const io::Inputs inputs = step_inputs(signature.function, signature, a);
-    (void)step_parameters(signature.function, signature, a);
-    Composition composition;
-    Step step;
-    step.operation = id;
-    step.function = signature.function;
-    for (const auto& [role, ids] : inputs) {
-      const auto read = object(ids.front());
-      if (const auto field = std::dynamic_pointer_cast<io::classes::Field>(read)) composition.fields.push_back(field);
-      else composition.objects.push_back(read);
-      step.inputs[role] = ids.front();
-    }
-    for (const auto& q : signature.parameters)
-      if (a.contains(q.name) && !a[q.name].is_null()) step.params[q.name] = a[q.name];
-    const io::Json made = a.value("made", io::Json::object());
-    for (const auto& g : signature.gives) {
-      if (!made.contains(g.role) || !made[g.role].is_string()) throw std::invalid_argument(signature.function + ": its made objects have no ids (propose it)");
-      step.outputs[g.role] = made[g.role].get<std::string>();
-      composition.held.push_back(made[g.role].get<std::string>());
-    }
-    if (a.contains("name") && a["name"].is_string()) step.name = a["name"].get<std::string>();
-    composition.steps.push_back(std::move(step));
-    auto run = dispatch::execute_staged(composition, nullptr);
-    Objects out;
-    for (const auto& g : signature.gives) out.push_back(run.at(made[g.role].get<std::string>()));
-    return out;
-  };
+  c.call = [name](const ObjectFinder& object, const io::Json& a) { return dispatch::run_face(name, a, object).made; };
+  bool answers = false;   // a signature of this name declares an answer (no object)
+  for (const auto& d : operators::operationLibrary())
+    for (const auto& g : d.signatures)
+      for (const auto& f : g.faces) answers = answers || (f.name == name && !g.answer.empty());
+  if (answers) c.answer = [name](const ObjectFinder& object, const io::Json& a) { return dispatch::run_face(name, a, object).answer; };
   return c;
 }
 
@@ -121,11 +68,10 @@ const std::map<std::string, LibraryCallable>& by_name() {
       for (const auto& r : d.realisations)
         if (r.engine == "C++" && r.callable)
           if (const auto* c = dynamic_cast<const ObjectCallable*>(r.callable.get())) out[r.function] = LibraryCallable{&d, c};
-    for (const auto& [name, id] : step_names()) {
-      const auto* signature = operators::findSignature(id, name);
-      if (!signature) throw std::logic_error("the face's name " + name + " maps to " + id + ", whose library entry declares no such implementation run as a step");
-      steps.push_back(step_callable(id, *signature));
-      out[name] = LibraryCallable{operators::findOperation(id), &steps.back()};
+    for (const auto& name : dispatch::face_names()) {
+      if (out.count(name)) throw std::logic_error("the face's name " + name + " is also the function of a bound implementation: one name runs one implementation");
+      steps.push_back(face_callable(name));
+      out[name] = LibraryCallable{nullptr, &steps.back()};
     }
     return out;
   }();
