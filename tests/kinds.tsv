@@ -341,6 +341,7 @@ test_spin_dirac	unit
 test_split_groups	unit
 test_statistic	unit
 test_stats	golden
+test_step_implementations	unit
 test_store	unit
 test_subject_filter	unit
 test_subject_package	unit

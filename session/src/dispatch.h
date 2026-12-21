@@ -21,6 +21,9 @@ bool gives_objects(const Composition& composition);
 
 namespace dispatch {
 
+/** every toolbox's implementations run as steps, bound into the library (once; again does nothing) */
+void bind_implementations();
+
 void run_operation(const io::Json& entry, std::map<std::string, std::shared_ptr<io::classes::Instance>>& objects);
 
 std::map<std::string, std::shared_ptr<io::classes::Instance>> execute_staged(const Composition& composition, io::Json* record);

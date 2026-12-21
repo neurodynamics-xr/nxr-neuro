@@ -1,11 +1,6 @@
-// nxr::session — THE RUNTIME FIELDS (private to the session's sources): the test and synthesis fields a client needs without stored data, and one gain of the
-// gain library applied through a surface's stored eigenmodes. Each is a C++ implementation of its library row, run by the session through the callable bound
-// into that row's entry (operation_callables.h): it takes the objects it is given (by id) and the options, and returns the computed objects with the ids the
-// operation's proposal gave them (`arguments.made`, {role: id}).
-//   eigenmode_gain  L-F02 (a member of the gain library, L-F00, applied) through the stored eigenmodes (L-B05): the analysis onto the exact modes (and the constant), the gain at
-//                   each mode's eigenvalue lambda, the synthesis: ONE composed operator, applied once, on the K coefficients (never a vertices x vertices matrix)
-//   noise_field     L-C04: a field of random values on any manifold's cells of a rank, from a stated seed and distribution
-//   delta_field     L-C04: a field that is one amplitude at one stated cell and zero elsewhere (with eigenmode_gain, the atom of a bank member, L-B06)
+// nxr::session — THE RUNTIME FIELDS STILL RUN BY NAME (private to the session's sources): the recording's spectrum and the filterbank analysis that reads it, each
+// over a private partition of the recording into chunks with host loops over the chunks (a time-specific partition, not a Selection of the time grid: issues #491,
+// #492). They stay here until the partition is a Selection; eigenmode_gain, noise_field and delta_field run as steps (compute's toolboxes, the generic dispatch).
 //   recording_spectrum   L-B01: the recording's spectrum as prepare makes it, each chunk with its overlap transformed once by the pipeline rfft's node (spectral.rfft), held
 //                        as its draws on sensors x sensors x frequency (the factored layout of `{recording}_rfft`)
 //   filterbank_analysis  L-B02 giving L-T02: THE shared filterbank analysis reading that spectrum: a bank of the gain library, each member's row a short inverse transform at
@@ -24,15 +19,14 @@ namespace nxr::session::runtime_fields {
 
 using Json = io::Json;
 
-/** bind this file's implementations into the library's entries (operation_callables.h; the session calls it once): eigenmode_gain (L-F02), noise_field and
- *  delta_field (L-C04), recording_spectrum (L-B01), filterbank_analysis (L-B02) */
+/** bind this file's implementations into the library's entries (operation_callables.h; the session calls it once): recording_spectrum (L-B01), filterbank_analysis (L-B02) */
 void bind_implementations();
 /** the chunking a recording's spectrum (recording_spectrum's values) was made with (samples_a_chunk, overlap_samples, transform_samples, chunks, samples, rate, origin); null for
  *  any other array source */
 const Json* recording_chunking(const io::classes::ArraySource& values);
 
 /** THE STORED MODES OF A SURFACE as a scalar field's coordinates (L-B05): read from the arguments `eigenvalues`, `kinds`, `eigenvectors` (a solve's) and `mass` (the vertex mass of the
- *  same triangulation), the constant and the exact modes at unit mass norm (spectral::modeAnalysis, exact_and_constant, unit_mass). Shared by eigenmode_gain and mode_power. */
+ *  same triangulation), the constant and the exact modes at unit mass norm (spectral::modeAnalysis, exact_and_constant, unit_mass). Read by mode_power. */
 struct SurfaceModes {
   nxr::spectral::ModeAnalysis analysis;               // rows [K' x V], synthesis [V x K'], modes [K'] (the constant at -1 first)
   std::vector<double> lambda;                         // [K] every stored mode's eigenvalue (the Laplacian's lambda = mu^2)

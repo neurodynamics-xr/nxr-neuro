@@ -12,6 +12,7 @@
 
 #include "nxr/core/operation.h"
 #include "nxr/geometry/surface_arrays.h"
+#include "nxr/signal/shapes.h"
 #include "nxr/spectral_geometry/dirac.h"
 #include "nxr/spectral_geometry/eigen.h"
 #include "nxr/spectral_geometry/mode_spectrum.h"
@@ -124,6 +125,72 @@ ops::OperationArrays synthesis(const ops::OperationArrays& reads, const ops::Ope
   return out;
 }
 
+// L-F02 eigenmode_gain: one gain of the gain library (a real shape of lambda, the Laplacian's eigenvalue) applied to a field on the vertices through the stored modes
+// (L-B05): the exact modes' 0-form parts (the first V rows of the stored mixed forms [(V + E + F) x K]) at unit mass norm with the constant added (modeAnalysis,
+// exact_and_constant, unit_mass), so the analysis rows R [K' x V] and the synthesis S [V x K'] have S^T M S = I; the result S diag(g(lambda)) R f (the constant's
+// gain at lambda 0). COMPOSE FIRST: the gains act on the K' coefficients of every channel at once; no [V x V] matrix is formed. Cost: O(K' V C) for the two products.
+ops::OperationArrays eigenmodeGain(const ops::OperationArrays& reads, const ops::OperationParameters& parameters) {
+  const std::string& name = ops::textOf(parameters, "shape");
+  const shapes::Shape* shape = nullptr;
+  try {
+    shape = &shapes::shape(name);
+  } catch (const std::invalid_argument& e) {
+    throw std::invalid_argument(std::string("eigenmode_gain: ") + e.what());
+  }
+  if (shape->joint || shape->complex)
+    throw std::invalid_argument("eigenmode_gain: the shape '" + shape->name + "' is " + (shape->joint ? "a joint shape" : "complex") + ": a real shape of one coordinate is applied to a real field");
+  if (shape->coordinate != "lambda")
+    throw std::invalid_argument("eigenmode_gain: the shape '" + shape->name + "' is a function of " + shape->coordinate +
+                                ", not of lambda: the stored eigenvalues are the Laplacian's lambda = mu^2 (the unsigned mu of a mode cannot say a Dirac mode's sign)");
+  const auto& named = ops::namedOf(parameters, "parameters");
+  const shapes::Parameters stated(named.begin(), named.end());
+  // the vertex mass: a diagonal CSR operator, one entry a vertex
+  const std::vector<double> mass = ops::realsOf(reads.at("mass/data"), "the mass");
+  const std::vector<std::int64_t> mass_columns = ops::integersOf(reads.at("mass/indices"), "the mass's indices"), mass_rows = ops::integersOf(reads.at("mass/indptr"), "the mass's row pointers");
+  const auto vertices = static_cast<Eigen::Index>(mass.size());
+  if (static_cast<Eigen::Index>(mass_rows.size()) != vertices + 1) throw std::invalid_argument("eigenmode_gain: `mass` is not diagonal: one entry a vertex");
+  for (Eigen::Index v = 0; v < vertices; ++v)
+    if (mass_rows[static_cast<std::size_t>(v)] != v || mass_columns[static_cast<std::size_t>(v)] != v) throw std::invalid_argument("eigenmode_gain: `mass` is not diagonal: one entry a vertex");
+  const auto& modes = reads.at("eigenvectors/values");
+  if (modes.shape.size() != 2 || modes.shape[0] < vertices)
+    throw std::invalid_argument("eigenmode_gain: `eigenvectors` is [(V + E + F) x K] mixed forms with V = " + std::to_string(vertices));
+  const Eigen::Index count_of_modes = modes.shape[1];
+  const std::vector<double> lambda = ops::realsOf(reads.at("eigenvalues/values"), "the eigenvalues");
+  const std::vector<std::int64_t> kind_values = ops::integersOf(reads.at("kinds/values"), "the kinds");
+  if (static_cast<Eigen::Index>(lambda.size()) != count_of_modes || static_cast<Eigen::Index>(kind_values.size()) != count_of_modes)
+    throw std::invalid_argument("eigenmode_gain: the eigenvalues and the kinds are one value a mode (" + std::to_string(count_of_modes) + " modes)");
+  const std::vector<double> stacked = ops::realsOf(modes, "the eigenvectors");
+  const std::vector<int> kind(kind_values.begin(), kind_values.end());
+  ModeAnalysis read;
+  try {
+    read = modeAnalysis(Eigen::Map<const RowMajor>(stacked.data(), modes.shape[0], count_of_modes).topRows(vertices), Eigen::Map<const Eigen::VectorXd>(mass.data(), vertices), kind,
+                        ModeKinds::exact_and_constant, ModeNormalisation::unit_mass);
+  } catch (const std::invalid_argument& e) {
+    throw std::invalid_argument(std::string("eigenmode_gain: ") + e.what());
+  }
+  // the field [V] or [V x C]
+  const auto& field = reads.at("field/values");
+  if (field.shape.empty() || field.shape.size() > 2 || field.shape[0] != vertices)
+    throw std::invalid_argument("eigenmode_gain: `field` is [" + std::to_string(vertices) + "] or [" + std::to_string(vertices) + " x channels] (one value a vertex of the mass's triangulation)");
+  const Eigen::Index channels = field.shape.size() == 2 ? field.shape[1] : 1;
+  Eigen::VectorXd at(static_cast<Eigen::Index>(read.modes.size()));
+  for (std::size_t i = 0; i < read.modes.size(); ++i) at[static_cast<Eigen::Index>(i)] = read.modes[i] < 0 ? 0.0 : lambda[static_cast<std::size_t>(read.modes[i])];
+  Eigen::VectorXd gains;
+  try {
+    gains = shapes::gain(shape->name, at, stated).real();
+  } catch (const std::invalid_argument& e) {
+    throw std::invalid_argument(std::string("eigenmode_gain: ") + e.what());
+  }
+  const std::vector<double> input = ops::realsOf(field, "the field");
+  Eigen::MatrixXd coefficients = read.rows * Eigen::Map<const RowMajor>(input.data(), vertices, channels);   // [K' x C]
+  coefficients.array().colwise() *= gains.array();
+  std::vector<double> result(static_cast<std::size_t>(vertices * channels));
+  Eigen::Map<RowMajor>(result.data(), vertices, channels) = read.synthesis * coefficients;
+  ops::OperationArrays out;
+  out["filtered/values"] = ops::OperationArray::of(std::move(result), field.shape);
+  return out;
+}
+
 void bindOne(const char* id, const char* function, ops::OperationArrays (*call)(const ops::OperationArrays&, const ops::OperationParameters&)) {
   auto callable = std::make_shared<ops::ArrayCallable>();
   callable->call = call;
@@ -138,6 +205,7 @@ void bindSpectralGeometryImplementations() {
     bindOne("L-M01", "hodgeDiracEigensolve", hodgeDiracModes);
     bindOne("L-B05", "modeAnalysis", analysis);
     bindOne("L-B05", "modeSynthesis", synthesis);
+    bindOne("L-F02", "eigenmode_gain", eigenmodeGain);
   });
 }
 

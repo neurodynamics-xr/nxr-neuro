@@ -18,6 +18,7 @@
 #include "nxr/io/uuid.h"
 #include "nxr/signal/operation_implementations.h"
 #include "nxr/spectral_geometry/operation_implementations.h"
+#include "nxr/statistics/operation_implementations.h"
 
 namespace nxr::session::dispatch {
 
@@ -25,15 +26,15 @@ namespace cl = nxr::io::classes;
 namespace ops = nxr::operators;
 using io::Json;
 
-namespace {
-
-// every toolbox's implementations run as steps, bound into the library once
 void bind_implementations() {
   nxr::geometry::bindGeometryImplementations();
   nxr::geometry::bindExteriorCalculusImplementations();
   nxr::spectral::bindSpectralGeometryImplementations();
   nxr::spectral::bindSignalImplementations();
+  nxr::statistics::bindStatisticsImplementations();
 }
+
+namespace {
 
 // an array source as the implementation reads it: in place when it is in memory, else read once whole
 ops::OperationArray array_of(const std::shared_ptr<const cl::ArraySource>& src) {

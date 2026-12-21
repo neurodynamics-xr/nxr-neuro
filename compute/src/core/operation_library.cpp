@@ -103,7 +103,7 @@ std::vector<OperationDeclaration> kLibrary = {
     {"C++", "lattice_bank", "session/src/lattice_operations.cpp"},
     {"C++", "applyGain", "compute/include/nxr/geometry/lattice_spectrum.h"},
     {"C++", "lattice_gain", "session/src/lattice_operations.cpp"},
-    {"C++", "eigenmode_gain", "session/src/runtime_fields.cpp"},
+    {"C++", "eigenmode_gain", "compute/src/spectral_geometry/operation_implementations.cpp"},
     {"WebGPU", "LiveEffects", ""},
     {"TS CPU", "waveField / deviceWave", ""},
     {"C++", "chebyshev", "compute/include/nxr/signal/graphtransforms.h"},
@@ -2005,9 +2005,12 @@ std::vector<OperationDeclaration> kLibrary = {
   {"L-C04", "synthetic data: deltas, random forms, planted patterns and recordings, sphere fields, brushes", "composite", 3, "validations",
    {"synthetic"},
    {"any", "any", "manifold"}, {"any", "any", "real"}, false, "",
-   {{"cells", "exact: one value a cell of the stated rank, from a stated seed and distribution (random) or one amplitude at one stated cell (a delta)", {{"noise_field", "session/src/runtime_fields.cpp"}, {"delta_field", "session/src/runtime_fields.cpp"}}}},
-   {{"C++", "noise_field", "session/src/runtime_fields.cpp"},
-    {"C++", "delta_field", "session/src/runtime_fields.cpp"}}},
+   {{"cells", "exact: one value a cell of the stated rank, from a stated seed and distribution (random) or one amplitude at one stated cell (a delta)", {{"noise_field", "compute/src/statistics/operation_implementations.cpp"}, {"delta_field", "compute/src/statistics/operation_implementations.cpp"}, {"seededNormal", "compute/include/nxr/statistics/seeded_values.h"}, {"seededUniform", "compute/include/nxr/statistics/seeded_values.h"}, {"delta", "compute/include/nxr/statistics/seeded_values.h"}}}},
+   {{"C++", "noise_field", "compute/src/statistics/operation_implementations.cpp"},
+    {"C++", "delta_field", "compute/src/statistics/operation_implementations.cpp"},
+    {"C++", "seededNormal", "compute/include/nxr/statistics/seeded_values.h"},
+    {"C++", "seededUniform", "compute/include/nxr/statistics/seeded_values.h"},
+    {"C++", "delta", "compute/include/nxr/statistics/seeded_values.h"}}},
   // ── THE PRODUCT OF MANIFOLDS AS A COMPLEX and its operators (issue #388; proposals of 2026-12-18 until the library's owner agrees) ──
   {"L-M40", "product complex: the cells of M x N are products of cells (a vertex x an edge an edge, an edge x an edge a square, a triangle x an edge a prism, a triangle x a triangle a 4-cell), ranks add (the bidegree (p, q)), the boundary by the Leibniz rule, the Betti numbers by Kunneth (proposal 2026-12-18)", "manifold-op", 1, "exterior calculus",
    {"geometry", "spectral geometry"},
@@ -2287,6 +2290,31 @@ const std::vector<std::pair<std::string, OperationSignature>>& signatureTable() 
                            {},
                            {reads("spectrum", "field", {"values"}, "", "0"), reads("volume", "manifold", {})},
                            {givesField("x", "volume", "0", "scalar")}}});
+    // L-F02: one real gain of lambda applied to a field on the vertices through a surface's stored modes (the constant and the exact modes at unit mass norm)
+    t.push_back({"L-F02", {"eigenmode_gain",
+                           {{"shape", "text", "", "a real shape of lambda of the gain library (nxr/signal/shapes.h): heat, ..."},
+                            {"parameters", "named", "{}", "the shape's parameters by name (heat: t)"}},
+                           {reads("field", "field", {"values"}, "", "0"), reads("eigenvalues", "field", {"values"}, "eigenvectors.from", "0"),
+                            reads("kinds", "field", {"values"}, "eigenvectors.from", "0"), reads("eigenvectors", "operator", {"values"}, "", "0"),
+                            reads("mass", "operator", {"data", "indices", "indptr"}, "", "0", "0")},
+                           {givesField("filtered", "field.on", "0", "scalar")}}});
+    // L-C04: values from a stated seed and distribution, and a delta, on any manifold's cells of a stated rank
+    t.push_back({"L-C04", {"noise_field",
+                           {{"rank", "whole", "0", "the rank of the cells the values lie on"},
+                            {"seed", "whole", "", "the generator's seed (mt19937_64)"},
+                            {"distribution", "text", "", "normal (mean, standard_deviation) or uniform (low, high)"},
+                            {"mean", "number", "0", "the normal distribution's mean"},
+                            {"standard_deviation", "number", "1", "the normal distribution's standard deviation"},
+                            {"low", "number", "0", "the uniform distribution's lower end (included)"},
+                            {"high", "number", "1", "the uniform distribution's upper end (excluded)"}},
+                           {reads("manifold", "manifold", {})},
+                           {givesField("noise", "manifold", "{rank}", "scalar")}}});
+    t.push_back({"L-C04", {"delta_field",
+                           {{"rank", "whole", "0", "the rank of the cells the values lie on"},
+                            {"cell", "whole", "", "the cell that holds the amplitude"},
+                            {"amplitude", "number", "1", "the value at that cell"}},
+                           {reads("manifold", "manifold", {})},
+                           {givesField("delta", "manifold", "{rank}", "scalar")}}});
     return t;
   }();
   return table;
