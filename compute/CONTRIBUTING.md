@@ -711,5 +711,5 @@ correctness program.
 `ops::hodgedirac::assemble`, `solve::hodgeDiracEigensolve` / `slicedEigensolve` / `classifyHodgeModes`, `ops::spin::{assemble,vertexToFace}` and
 `solve::spinEigensolve`, `EigenOperator::{HodgeDirac,SpinExtrinsic,SpinIntrinsicHY,SpinIntrinsicYe}`, `EigenOperatorSpec::graphDegreeMass`; registry ids
 `hodgeDirac`, `spin*Dirac`, `graphLaplacianDegreeMass`; `eigs({operator: 'hodgeDirac'|'spinExtrinsic'|'spinIntrinsicHY'|'spinIntrinsicYe'})` in the
-Node and WASM bindings. nxr-cortical-flow is the reference where implementations differ; parity: `test/test_cf_parity.cpp`
+Node and WASM bindings. the golden tests (`test/golden/`) are the reference where implementations differ
 (`NXR_CF_FIXTURES`, `NXR_CF_CORTEX=1`). Map, parity table and limits: `../docs/archive/compute/eigenmode-solvers.md` (historical).
