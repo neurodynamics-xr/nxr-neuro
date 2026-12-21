@@ -37,12 +37,12 @@ double chebyshevEval(const Eigen::VectorXd& c, double lmax, double lambda) {
     return c(0) + t * b1 - b2;
 }
 
-double estimateLmax(const Eigen::SparseMatrix<double>& L, const Eigen::SparseMatrix<double>& mass) {
+double estimateLmax(const Eigen::SparseMatrix<double>& L, const Eigen::SparseMatrix<double>& mass, const LmaxOptions& options) {
     const Eigen::Index n = L.rows();
     Eigen::SparseMatrix<double> B = mass;
     if (B.rows() == 0) { B.resize(n, n); B.setIdentity(); }
     try {
-        if (n <= 40) {   // small: exact
+        if (n <= options.exactBelow) {   // small: exact
             Eigen::GeneralizedSelfAdjointEigenSolver<Eigen::MatrixXd> es(Eigen::MatrixXd(L), Eigen::MatrixXd(B), Eigen::EigenvaluesOnly);
             return std::abs(es.eigenvalues()(n - 1)) > std::abs(es.eigenvalues()(0)) ? std::abs(es.eigenvalues()(n - 1)) : std::abs(es.eigenvalues()(0));
         }
@@ -51,7 +51,7 @@ double estimateLmax(const Eigen::SparseMatrix<double>& L, const Eigen::SparseMat
         Spectra::SparseCholesky<double> opB(B);
         Spectra::SymGEigsSolver<Spectra::SparseSymMatProd<double>, Spectra::SparseCholesky<double>, Spectra::GEigsMode::Cholesky> s(opA, opB, 1, ncv);
         s.init();
-        s.compute(Spectra::SortRule::LargestMagn, 500, 1e-4);
+        s.compute(Spectra::SortRule::LargestMagn, options.maxIterations, options.tolerance);
         if (s.info() == Spectra::CompInfo::Successful) return std::abs(s.eigenvalues()(0));
     } catch (...) { /* fall through */ }
     return 0.0;

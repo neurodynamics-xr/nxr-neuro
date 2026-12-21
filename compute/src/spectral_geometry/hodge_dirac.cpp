@@ -16,6 +16,7 @@
 #include "nxr/spectral_geometry/eigen.h"
 #include "nxr/exterior_calculus/assembled.h"
 #include "nxr/spectral_geometry/fields.h"
+#include "nxr/signal/graphtransforms.h"
 #include "geometrycentral/surface/intrinsic_geometry_interface.h"
 #include "geometrycentral/surface/manifold_surface_mesh.h"
 
@@ -205,12 +206,13 @@ EigenResult hodgeDiracLadderEigensolve(const Eigen::SparseMatrix<double>& S, con
 
 // One ladder solved whole (the complete solve of a small mesh): every eigenpair of (S, M), ascending, M-orthonormal, λ clamped to >= 0.
 static EigenResult denseLadder(const Eigen::SparseMatrix<double>& S, const Eigen::SparseMatrix<double>& M) {
-    const Eigen::MatrixXd A(S), B(M);
-    Eigen::GeneralizedSelfAdjointEigenSolver<Eigen::MatrixXd> solver(A, B, Eigen::ComputeEigenvectors | Eigen::Ax_lBx);
-    if (solver.info() != Eigen::Success) throw Error(ErrorCode::EigensolveInvalidK, "hodgeDiracLaddersEigensolve: the dense solve of a ladder did not converge");
+    // the library's one dense generalized eigensolve (nxr/signal/graphtransforms.h), the eigenvalues clamped at zero
+    spectral::graphtransforms::EigenTransform all;
+    try { all = spectral::graphtransforms::denseEigenTransform(S, M, S.rows(), true); }
+    catch (const std::runtime_error&) { throw Error(ErrorCode::EigensolveInvalidK, "hodgeDiracLaddersEigensolve: the dense solve of a ladder did not converge"); }
     EigenResult r;
-    r.eigenvalues = solver.eigenvalues().cwiseMax(0.0);
-    r.eigenvectors = solver.eigenvectors();
+    r.eigenvalues = all.lambda;
+    r.eigenvectors = all.phi;
     r.k = static_cast<int>(r.eigenvalues.size());
     r.nConverged = r.k;
     return r;

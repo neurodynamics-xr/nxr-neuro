@@ -1,4 +1,5 @@
 #include "nxr/spectral_geometry/tile_network.h"
+#include "nxr/signal/graphtransforms.h"
 
 #include <Eigen/Eigenvalues>
 #include <algorithm>
@@ -121,9 +122,14 @@ GraphModes graphHodgeDirac(const std::vector<std::int32_t>& edges, std::int64_t 
   out.nodes = V; out.edges = E;
   // the exact modes: the generalized symmetric problem Bᵀ⋆1 B ψ = λ ⋆0 ψ (ψᵀ⋆0ψ = 1), λ ascending; the null ones (one per component) out
   const Eigen::MatrixXd L = B.transpose() * edgeWeights.asDiagonal() * B;
-  const Eigen::GeneralizedSelfAdjointEigenSolver<Eigen::MatrixXd> solver(L, Eigen::MatrixXd(nodeWeights.asDiagonal()));
-  if (solver.info() != Eigen::Success) bad("graphHodgeDirac: the eigensolve did not converge");
-  const Eigen::VectorXd lambda = solver.eigenvalues();
+  // the library's one dense generalized eigensolve (nxr/signal/graphtransforms.h), the eigenvalues as solved
+  Eigen::SparseMatrix<double> nodeMass(V, V);
+  for (std::int64_t v = 0; v < V; ++v) nodeMass.insert(v, v) = nodeWeights(v);
+  nodeMass.makeCompressed();
+  graphtransforms::EigenTransform solver;
+  try { solver = graphtransforms::denseEigenTransform(L.sparseView(), nodeMass, V, false); }
+  catch (const std::runtime_error&) { bad("graphHodgeDirac: the eigensolve did not converge"); }
+  const Eigen::VectorXd lambda = solver.lambda;
   const double top = lambda.size() ? lambda.cwiseAbs().maxCoeff() : 0.0;
   std::vector<Eigen::Index> exact;
   for (Eigen::Index k = 0; k < lambda.size(); ++k) { if (lambda(k) <= nullTolerance * top) ++out.components; else exact.push_back(k); }
@@ -147,7 +153,7 @@ GraphModes graphHodgeDirac(const std::vector<std::int32_t>& edges, std::int64_t 
   for (std::int64_t c = 0; c < out.cycles; ++c) out.forms.block(V, c, E, 1) = cycles.col(c);
   for (std::size_t i = 0; i < exact.size(); ++i) {
     const std::int64_t k = out.cycles + static_cast<std::int64_t>(i);
-    Eigen::VectorXd psi = solver.eigenvectors().col(exact[i]);
+    Eigen::VectorXd psi = solver.phi.col(exact[i]);
     Eigen::Index at = 0;
     psi.cwiseAbs().maxCoeff(&at);
     if (psi(at) < 0) psi = -psi;                                                // one sign: the largest entry positive
