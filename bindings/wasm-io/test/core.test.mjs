@@ -277,6 +277,22 @@ test('the one Operator class: a declared form made with its attributes, an undec
   assert.throws(() => nxr.operations.compose(relu, a), /not linear/);
 });
 
+test('described: two dense Operators applied in turn are composed into one, and its array comes with the document (no object holds it)', { skip }, async () => {
+  const { nxr } = await load();
+  const pts = nxr.Manifold.points({ data: new Float64Array([0, 0, 1, 0, 1, 0, 1, 0, 0, 0, 0, -1]), shape: [4, 3] }, 'points');
+  const a = nxr.Operator.function('dense', pts, pts, { over: 'channels' }, { values: { dtype: 'float64', shape: [2, 3], data: new Float64Array([1, 0, 0, 0, 1, 0]) } });
+  const b = nxr.Operator.function('dense', pts, pts, { over: 'channels' }, { values: { dtype: 'float64', shape: [1, 2], data: new Float64Array([2, 3]) } });
+  const x = nxr.Field.made(pts, { data: new Float32Array(4 * 3), shape: [4, 3] }, 'x');
+  const { document, arrays } = nxr.operations.described({ fields: [x], steps: [{ operator: a, inputs: { x: x.id }, output: 'y' }, { operator: b, inputs: { x: 'y' }, output: 'z' }], held: ['z'] });
+  assert.equal(document.composed.length, 1);
+  const one = document.composed[0].operator;
+  const named = document.arrays.map((r) => r.id).filter((id) => id.startsWith(one + '/'));
+  assert.ok(named.length > 0);
+  assert.deepEqual(Object.keys(arrays).sort(), named.sort());   // exactly the composed Operator's arrays: every other one is its object's own
+  assert.deepEqual(Array.from(arrays[one + '/values']), [2, 3, 0]);
+  assert.equal(arrays[one + '/values'].copied, true);
+});
+
 test('a convolution\'s output volume from the core (operations.convolution_grid): torch\'s shape, placed where its windows are centred, accepted by check_fits', { skip }, async () => {
   const { nxr } = await load();
   const vol = nxr.Manifold.volume([6, 5, 4], { voxel_to_mm: [2, 0, 0, -10, 0, 2, 0, -20, 0, 0, 2, 5, 0, 0, 0, 1], name: 'in' });

@@ -18,6 +18,7 @@
 #include <emscripten/val.h>
 
 #include <cstdint>
+#include <set>
 #include <cstring>
 #include <map>
 #include <memory>
@@ -657,6 +658,26 @@ EMSCRIPTEN_BINDINGS(nxr_neuro_core) {
     });
   });
   function("session_describe", +[](val composition) { return guard([&] { return js_json(nxr::session::describe(composition_js(composition)).document); }); });
+  // the document with the arrays no object handed in holds: those of the Operators `describe` composed (each "<composed operator id>/<role>"), copied out, since
+  // the composed Operator lives only as long as this call
+  function("session_described", +[](val composition) {
+    return guard([&] {
+      const auto d = nxr::session::describe(composition_js(composition));
+      std::set<std::string> composed;
+      if (d.document.contains("composed"))
+        for (const auto& c : d.document.at("composed")) composed.insert(c.at("operator").get<std::string>());
+      val arrays = val::object();
+      for (const auto& [id, src] : d.arrays) {
+        const auto slash = id.rfind('/');
+        if (slash == std::string::npos || !composed.count(id.substr(0, slash))) continue;
+        arrays.set(id, array_js(src, val(0), val::undefined()));   // a region from the start: read into a new array, not a view of memory freed on return
+      }
+      val out = val::object();
+      out.set("document", js_json(d.document));
+      out.set("arrays", arrays);
+      return out;
+    });
+  });
   // a convolution's output volume (shape and placement: each output voxel where its window is centred), the to manifold check_fits accepts: one source of the placement
   function("session_convolution_grid", +[](const Instance& input, double kernel, double stride, double pad, bool transpose, const std::string& name, const std::string& id) {
     return guard([&] {

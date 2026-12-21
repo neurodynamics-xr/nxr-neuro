@@ -60,8 +60,9 @@ export function fieldOnDevice(core: Pick<Core, 'device' | 'Field'>, renderer: We
  * `manifolds`: the Manifolds the held fields lie on.
  */
 export function runOnDevice(core: Core, renderer: WebGPURenderer, composition: Composition, options: { nodes?: readonly Node[]; manifolds: readonly Manifold[]; budgetBytes?: number }): OnDevice {
-  const document = core.operations.describe(composition)
-  const arrays = arraysOf([...composition.steps.map((s) => s.operator), ...(options.nodes ?? [])])
+  const described = core.operations.described(composition)   // the composed Operators' arrays come with the document: no object here holds them
+  const document = described.document
+  const arrays = { ...arraysOf([...composition.steps.map((s) => s.operator), ...(options.nodes ?? [])]), ...(described.arrays as unknown as Record<string, CompositionValues>) }
   const inputs: Record<string, CompositionValues | DeviceValues> = {}
   for (const f of composition.fields ?? []) inputs[f.id] = inputOf(f)
   const engine = new DescribedComposition(renderer, document as never, { arrays, inputs, budgetBytes: options.budgetBytes }).run()

@@ -531,6 +531,9 @@ export interface Core {
     readback?: (start: number[], stop: number[]) => Promise<Uint8Array>; owner?: unknown; layout?: 'C' | 'F'; executor?: string; free?: (() => void) | null }): DeviceArray;
   /** THE ONE DESCRIPTION ($defs.description): a composition checked from attributes, or described; two linear Operators as one */
   operations: { check_fits(composition: Composition): Description['fields']; describe(composition: Composition): Description;
+    /** the document and the arrays no object handed in holds: those of the Operators `describe` composed, by the id the document names them with
+     *  ("<composed operator id>/<role>"), copied; every other array the document names is its object's own (`<object id>/<role>`) */
+    described(composition: Composition): { document: Description; arrays: Record<string, NxrArray> };
     /** the composition run by the C++ engine: its held outputs by id, each a made Field (a threshold: the Selection of the cells it keeps) */
     execute(composition: Composition): Record<string, Field | Selection>;
     compose(outer: Operator, inner: Operator, name?: string): Operator;

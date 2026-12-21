@@ -818,6 +818,12 @@ export function coreApi(M, NxrError) {
     operations: {
       check_fits: (c) => call(() => M.session_check_fits(compositionOf(c))),
       describe: (c) => call(() => M.session_describe(compositionOf(c))),
+      /** the document and the arrays no object handed in holds: those of the Operators describe composed, by the id the document names them with
+       *  ("<composed operator id>/<role>"), each a typed array (copied); every other array the document names is its object's own */
+      described: (c) => call(() => {
+        const r = M.session_described(compositionOf(c));
+        return { document: r.document, arrays: Object.fromEntries(Object.entries(r.arrays).map(([id, a]) => [id, typedOf(a)])) };
+      }),
       /** the composition run by the C++ engine (planned by check_fits and describe first): its held outputs by id, each a made Field, or for a threshold the
        *  Selection of the cells it keeps; a form the C++ engine does not run is refused */
       execute: (c) => call(() => Object.fromEntries(Object.entries(M.session_execute(compositionOf(c))).map(([id, h]) => [id, wrap(h)]))),
