@@ -93,6 +93,11 @@ std::int64_t member_count(const Form& form);
 /** the size of the manifold (or line) a form lies on */
 std::int64_t form_size(const Form& form);
 
+/** a CALLER-STATED extent [start, stop) in `line`'s coordinates, as its points [first, last + 1): the point nearest the extent's centre always held, the extent
+ *  rounded OUTWARD (start down, stop up; a corner within 1e-9 points of a point is on it), never empty by rounding; not clipped to the line (the caller clips).
+ *  What every span's bounds resolve by (resolve_intervals, resolve_box). */
+std::pair<std::int64_t, std::int64_t> stated_extent_points(double start, double stop, const Line& line);
+
 // ── resolving a selection ─────────────────────────────────────────────────────────────────
 // A selection with levels is refused everywhere (name one: level(set, k)); a product is refused by all but resolve_product; a span on several axes by all but
 // resolve_box.

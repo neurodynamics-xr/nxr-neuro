@@ -12,6 +12,10 @@
 #include "nxr/io/selection_store.h"
 #include "nxr/io/types.h"
 
+#include <tuple>
+
+#include "nxr/grids/resolved.h"
+
 namespace nxr::io::selection {
 
 namespace {
@@ -115,12 +119,13 @@ Resolution Selection::resolve(const std::optional<std::string>& on_id) const {
       std::int64_t lo, hi;
       const records::GeometryDimensionRow* d = static_cast<std::size_t>(e.axis) < dims.size() ? &dims[static_cast<std::size_t>(e.axis)] : nullptr;
       if (d && d->spacing) {
-        // a CALLER-STATED extent (rule 7, as compute's resolve): the sample nearest its centre is always held, the extent rounds OUTWARD (start down, stop up), never empty
-        constexpr double kTolerance = 1e-9;                                // a corner within this many samples of a sample is on it
-        const double pa = (e.start - d->origin.value_or(0.0)) / *d->spacing, pb = (e.stop - d->origin.value_or(0.0)) / *d->spacing;
-        const std::int64_t c = std::llround((pa + pb) / 2);
-        lo = std::min(static_cast<std::int64_t>(std::floor(pa + kTolerance)), c);
-        hi = std::max(static_cast<std::int64_t>(std::ceil(pb - kTolerance)), c + 1);
+        // a CALLER-STATED extent (rule 7): compute's resolution of a span's bounds (stated_extent_points: the sample nearest its centre held, rounded outward), clipped here
+        nxr::selection::Line line;
+        line.unit.clear();
+        line.count = d->n_vertices;
+        line.origin = d->origin.value_or(0.0);
+        line.spacing = *d->spacing;
+        std::tie(lo, hi) = nxr::selection::stated_extent_points(e.start, e.stop, line);
         lo = std::max<std::int64_t>(0, lo);
         hi = std::min<std::int64_t>(d->n_vertices, hi);
       } else {

@@ -292,6 +292,7 @@ test_regions	unit
 test_registration	integration
 test_risefall	golden
 test_roll_up_values	unit
+test_stated_extent_points	unit
 test_rollup	golden
 test_rollup_parity	golden
 test_runner_execute	integration

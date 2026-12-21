@@ -150,6 +150,8 @@ std::int64_t form_size(const Form& f) {
   return std::get<MemberOfElement>(f).size();
 }
 
+std::pair<std::int64_t, std::int64_t> stated_extent_points(double start, double stop, const Line& line) { return stated_points(start, stop, line); }
+
 // ── resolving ────────────────────────────────────────────────────────────────────────────
 Rule resolve_rule(const Selection& s, const Line& line) {
   need_line(line, "resolve_rule");

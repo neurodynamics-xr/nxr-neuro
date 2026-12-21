@@ -58,6 +58,9 @@ if(NOT EMSCRIPTEN AND NXR_COMPUTE_BUILD_TESTS)
   add_executable(test_roll_up_values test/test_roll_up_values.cpp)   # the closed-form groups, the value folds (sum, max, min, weighted mean), across subjects, the derived formulas' two conventions
   target_link_libraries(test_roll_up_values PRIVATE nxr_compute)
   add_test(NAME test_roll_up_values COMMAND test_roll_up_values)
+  add_executable(test_stated_extent_points test/test_stated_extent_points.cpp)   # a span's bounds as points of a line: outward, the centre's point held, not clipped
+  target_link_libraries(test_stated_extent_points PRIVATE nxr_compute)
+  add_test(NAME test_stated_extent_points COMMAND test_stated_extent_points)
   add_executable(test_intervals test/test_intervals.cpp)
   target_link_libraries(test_intervals PRIVATE nxr_compute)
   add_test(NAME test_intervals COMMAND test_intervals)
