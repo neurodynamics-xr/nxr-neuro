@@ -185,27 +185,29 @@ void ChunkSource::read(std::int64_t k, Chunk& out) const {
     }
   };
   if (projection_ && R > 0) {
-    // THE PROJECTORS (P x, in double): a row asked for is the sum over the channels its row of P touches, ascending; a row P leaves alone is copied
-    const std::int64_t C = n_channels_;
-    const std::vector<double>& P = projection_->matrix;
-    std::vector<std::vector<double>> decoded(static_cast<std::size_t>(C));
-    auto row_of = [&](std::int64_t c) -> const std::vector<double>& {
-      auto& d = decoded[static_cast<std::size_t>(c)];
-      if (d.empty()) { d.resize(static_cast<std::size_t>(n)); decode(c, d.data()); }
-      return d;
-    };
+    // THE PROJECTORS (P x = x - Q (R x), in double, at the projection's rank): the channels R reads are decoded once and taken into the rank's
+    // coefficients a sample (R x, [rank x n]); each row asked for is its samples less its row of Q times them. A row P leaves alone is only decoded.
+    const std::int64_t C = n_channels_, r = projection_rank_;
+    std::vector<double> coefficients(static_cast<std::size_t>(r * n), 0.0), x(static_cast<std::size_t>(n));
+    for (const std::int32_t l : projection_touched_) {
+      decode(l, x.data());
+      for (std::int64_t k = 0; k < r; ++k) {
+        const double c = projection_coefficients_[static_cast<std::size_t>(k * C + l)];
+        if (c == 0.0) continue;
+        double* y = coefficients.data() + static_cast<std::size_t>(k * n);
+        for (std::int64_t t = 0; t < n; ++t) y[t] += c * x[static_cast<std::size_t>(t)];
+      }
+    }
     for (std::int64_t i = 0; i < R; ++i) {
       double* dst = out.data.data() + static_cast<std::size_t>(i * n);
       const std::int64_t row = rows_[static_cast<std::size_t>(i)];
-      const double* p = P.data() + static_cast<std::size_t>(row * C);
-      bool alone = true;
-      for (std::int64_t l = 0; l < C && alone; ++l) alone = p[l] == (l == row ? 1.0 : 0.0);
-      if (alone) { decode(row, dst); continue; }
-      std::fill(dst, dst + n, 0.0);
-      for (std::int64_t l = 0; l < C; ++l) {
-        if (p[l] == 0.0) continue;
-        const std::vector<double>& x = row_of(l);
-        for (std::int64_t t = 0; t < n; ++t) dst[t] += p[l] * x[static_cast<std::size_t>(t)];
+      decode(row, dst);
+      if (projection_kept_[static_cast<std::size_t>(row)]) continue;
+      for (std::int64_t k = 0; k < r; ++k) {
+        const double q = projection_basis_[static_cast<std::size_t>(row * r + k)];
+        if (q == 0.0) continue;
+        const double* y = coefficients.data() + static_cast<std::size_t>(k * n);
+        for (std::int64_t t = 0; t < n; ++t) dst[t] -= q * y[t];
       }
     }
   } else {
@@ -234,6 +236,60 @@ void ChunkSource::project(std::shared_ptr<const LoadProjection> p, Json record) 
     throw Error(code::invalid_argument, "the projectors act on " + std::to_string(p->n) + " channels, the recording has " + std::to_string(n_channels_));
   projection_ = std::move(p);
   projection_record_ = std::move(record);
+  projection_rank_ = 0;
+  projection_basis_.clear();
+  projection_coefficients_.clear();
+  projection_touched_.clear();
+  projection_kept_.clear();
+  if (!projection_) return;
+  // D = I - P factored once, by Gram-Schmidt over D's columns with a second pass (columns whose remainder is below 1e-10 of the largest column add nothing)
+  const std::int64_t C = n_channels_;
+  const std::vector<double>& P = projection_->matrix;
+  std::vector<double> D(static_cast<std::size_t>(C * C));
+  for (std::int64_t i = 0; i < C; ++i)
+    for (std::int64_t l = 0; l < C; ++l) D[static_cast<std::size_t>(i * C + l)] = (i == l ? 1.0 : 0.0) - P[static_cast<std::size_t>(i * C + l)];
+  projection_kept_.assign(static_cast<std::size_t>(C), 1);
+  double largest = 0;
+  for (std::int64_t l = 0; l < C; ++l) {
+    double s = 0;
+    bool touched = false;
+    for (std::int64_t i = 0; i < C; ++i) {
+      const double v = D[static_cast<std::size_t>(i * C + l)];
+      s += v * v;
+      if (v != 0.0) { touched = true; projection_kept_[static_cast<std::size_t>(i)] = 0; }
+    }
+    if (touched) projection_touched_.push_back(static_cast<std::int32_t>(l));
+    largest = std::max(largest, std::sqrt(s));
+  }
+  std::vector<std::vector<double>> basis;   // columns of Q, each [C]
+  for (const std::int32_t l : projection_touched_) {
+    std::vector<double> q(static_cast<std::size_t>(C));
+    for (std::int64_t i = 0; i < C; ++i) q[static_cast<std::size_t>(i)] = D[static_cast<std::size_t>(i * C + l)];
+    for (int pass = 0; pass < 2; ++pass)
+      for (const auto& b : basis) {
+        double dot = 0;
+        for (std::int64_t i = 0; i < C; ++i) dot += b[static_cast<std::size_t>(i)] * q[static_cast<std::size_t>(i)];
+        for (std::int64_t i = 0; i < C; ++i) q[static_cast<std::size_t>(i)] -= dot * b[static_cast<std::size_t>(i)];
+      }
+    double norm = 0;
+    for (const double v : q) norm += v * v;
+    norm = std::sqrt(norm);
+    if (norm <= 1e-10 * largest) continue;
+    for (double& v : q) v /= norm;
+    basis.push_back(std::move(q));
+  }
+  const std::int64_t r = static_cast<std::int64_t>(basis.size());
+  projection_rank_ = r;
+  projection_basis_.assign(static_cast<std::size_t>(C * r), 0.0);           // Q [C x r], row-major
+  projection_coefficients_.assign(static_cast<std::size_t>(r * C), 0.0);    // R = Q^T D [r x C], row-major
+  for (std::int64_t k = 0; k < r; ++k) {
+    for (std::int64_t i = 0; i < C; ++i) projection_basis_[static_cast<std::size_t>(i * r + k)] = basis[static_cast<std::size_t>(k)][static_cast<std::size_t>(i)];
+    for (const std::int32_t l : projection_touched_) {
+      double s = 0;
+      for (std::int64_t i = 0; i < C; ++i) s += basis[static_cast<std::size_t>(k)][static_cast<std::size_t>(i)] * D[static_cast<std::size_t>(i * C + l)];
+      projection_coefficients_[static_cast<std::size_t>(k * C + l)] = s;
+    }
+  }
 }
 
 std::string to_string(const Projectors& p) {

@@ -165,6 +165,12 @@ class ChunkSource {
   Reading reading_ = Reading::samples;
   std::shared_ptr<const LoadProjection> projection_;
   Json projection_record_;
+  // THE PROJECTION FACTORED (made by `project`): what P takes away, D = I - P, as Q R with Q [C x rank] orthonormal and R = Q^T D [rank x C]; a chunk is read as
+  // x - Q (R x), rank x C + rows x rank operations a sample instead of C x C. `touched`: the channels R reads (D's nonzero columns); `kept`: rows of D that are zero
+  std::int64_t projection_rank_ = 0;
+  std::vector<double> projection_basis_, projection_coefficients_;
+  std::vector<std::int32_t> projection_touched_;
+  std::vector<char> projection_kept_;
 };
 
 /** a job's state, as `progress` sees it after each chunk (the Studio's ChunkJob) */
