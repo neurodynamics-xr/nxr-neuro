@@ -2027,6 +2027,7 @@ std::vector<OperationDeclaration> kLibrary = {
      {{"productCells", "compute/include/nxr/exterior_calculus/product_complex.h"}, {"productComplex", "compute/include/nxr/exterior_calculus/product_complex.h"}}}},
    {{"C++", "product_complex", "session/src/product_operations.cpp"},
     {"C++", "cross_spectrum", "compute/src/exterior_calculus/operation_implementations.cpp"},
+    {"C++", "factored_cross_spectrum_cells", "compute/include/nxr/signal/factored_cross_spectrum.h"},
     {"C++", "productCells", "compute/include/nxr/exterior_calculus/product_complex.h"},
     {"C++", "productComplex", "compute/include/nxr/exterior_calculus/product_complex.h"},
     {"C++", "pointsComplex", "compute/include/nxr/exterior_calculus/product_complex.h"},

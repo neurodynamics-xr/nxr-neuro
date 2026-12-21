@@ -9,6 +9,4 @@ io/formats/src/kit.cpp
 io/include/nxr/bst/session.h
 io/include/nxr/io/eigen.h
 io/src/bst_recording.cpp
-io/src/bst_templates.cpp
-io/src/classes.cpp
 io/src/commands_import.cpp

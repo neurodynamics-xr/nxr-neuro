@@ -15,6 +15,7 @@ target_sources(nxr_compute PRIVATE
   src/signal/filters_iir.cpp
   src/signal/filters_resample.cpp
   src/signal/synthetic_oscillations.cpp
+  src/signal/factored_cross_spectrum.cpp
   src/signal/fourier.cpp
   src/signal/graphfilterbank.cpp
   src/signal/domain_filterbank.cpp
@@ -52,6 +53,9 @@ if(NOT EMSCRIPTEN AND NXR_COMPUTE_BUILD_TESTS)
   add_executable(test_synthetic_oscillations test/test_synthetic_oscillations.cpp)   # sines and noise keyed by (seed, channel, sample): exact values, any block the same
   target_link_libraries(test_synthetic_oscillations PRIVATE nxr_compute)
   add_test(NAME test_synthetic_oscillations COMMAND test_synthetic_oscillations)
+  add_executable(test_factored_cross_spectrum test/test_factored_cross_spectrum.cpp)   # a cross-spectrum held as draws, read by region: hand-computed cells, Hermitian, weights
+  target_link_libraries(test_factored_cross_spectrum PRIVATE nxr_compute)
+  add_test(NAME test_factored_cross_spectrum COMMAND test_factored_cross_spectrum)
   add_executable(test_lag test/test_lag.cpp)
   target_link_libraries(test_lag PRIVATE nxr_compute)
   add_test(NAME test_lag COMMAND test_lag)

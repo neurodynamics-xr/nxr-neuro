@@ -1,4 +1,5 @@
 // nxr-io — the classes, step 1 (nxr/io/classes/classes.h): instances over the rows the record API reads, read-only.
+#include "nxr/signal/factored_cross_spectrum.h"
 #include "nxr/io/coordinate_axes.h"
 #include "nxr/io/classes/classes.h"
 #include "nxr/io/classes/made_objects.h"
@@ -12,7 +13,6 @@
 #include <cctype>
 #include <array>
 #include <cmath>
-#include <complex>
 #include <cstring>
 #include <map>
 
@@ -596,21 +596,16 @@ class FactoredValues final : public ArraySource {
   std::vector<std::uint8_t> read(const std::vector<std::int64_t>& start, const std::vector<std::int64_t>& stop) const override {
     if (start.size() != 1 || stop.size() != 1 || start[0] < 0 || stop[0] > n_ * m_ * f_ || stop[0] < start[0])
       throw Error(code::invalid_argument, "a region of a factored layout's values is a range of the product's cells");
-    const std::vector<std::complex<double>> l = complex_of(*draws_), r = right_ ? complex_of(*right_) : std::vector<std::complex<double>>();
-    const std::vector<std::complex<double>>& rr = right_ ? r : l;
-    std::vector<double> w(static_cast<std::size_t>(d_), 1.0);
+    const std::vector<double> l = complex_values(*draws_), r = right_ ? complex_values(*right_) : std::vector<double>();
+    std::vector<double> w;
     if (weights_) {
       const auto bytes = weights_->read();
+      w.resize(bytes.size() / 8);
       std::memcpy(w.data(), bytes.data(), bytes.size());
     }
-    std::vector<std::uint8_t> out(static_cast<std::size_t>(16 * (stop[0] - start[0])));
-    for (std::int64_t k = start[0]; k < stop[0]; ++k) {
-      const std::int64_t x = k % n_, y = (k / n_) % m_, f = k / (n_ * m_);
-      std::complex<double> v = 0;
-      for (std::int64_t t = 0; t < d_; ++t)
-        v += w[static_cast<std::size_t>(t)] * l[static_cast<std::size_t>((t * f_ + f) * n_ + x)] * std::conj(rr[static_cast<std::size_t>((t * f_ + f) * m_ + y)]);
-      std::memcpy(out.data() + 16 * static_cast<std::size_t>(k - start[0]), &v, 16);
-    }
+    const std::vector<double> values = nxr::signal::factored_cross_spectrum_cells(l, r, w, d_, f_, n_, m_, start[0], stop[0]);   // compute's: the sum over the draws for these cells
+    std::vector<std::uint8_t> out(values.size() * 8);
+    std::memcpy(out.data(), values.data(), out.size());
     return out;
   }
   bool in_memory() const override { return false; }
@@ -622,22 +617,17 @@ class FactoredValues final : public ArraySource {
   }
 
  private:
-  static std::vector<std::complex<double>> complex_of(const ArraySource& a) {
+  // the values as interleaved (real, imaginary) doubles: decoding the stored bytes, no arithmetic
+  static std::vector<double> complex_values(const ArraySource& a) {
     const auto bytes = a.read();
     const std::string dt = a.dtype();
-    std::vector<std::complex<double>> out;
-    if (dt == "complex128") {
-      out.resize(bytes.size() / 16);
-      std::memcpy(out.data(), bytes.data(), bytes.size());
-    } else if (dt == "complex64") {
+    std::vector<double> out;
+    if (dt == "complex128" || dt == "float64") {   // a complex value's two parts, as io may store it: the same bytes
       out.resize(bytes.size() / 8);
-      for (std::size_t k = 0; k < out.size(); ++k) { std::complex<float> c; std::memcpy(&c, bytes.data() + 8 * k, 8); out[k] = std::complex<double>(c); }
-    } else if (dt == "float64") {   // a complex value's two parts, as io may store it: the same bytes
-      out.resize(bytes.size() / 16);
       std::memcpy(out.data(), bytes.data(), bytes.size());
-    } else if (dt == "float32") {
-      out.resize(bytes.size() / 8);
-      for (std::size_t k = 0; k < out.size(); ++k) { std::complex<float> c; std::memcpy(&c, bytes.data() + 8 * k, 8); out[k] = std::complex<double>(c); }
+    } else if (dt == "complex64" || dt == "float32") {
+      out.resize(bytes.size() / 4);
+      for (std::size_t k = 0; k < out.size(); ++k) { float c; std::memcpy(&c, bytes.data() + 4 * k, 4); out[k] = static_cast<double>(c); }
     } else {
       throw Error(code::invalid_argument, "a factored layout's draws are complex, not " + dt);
     }

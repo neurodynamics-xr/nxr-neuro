@@ -110,6 +110,7 @@ test_field_registry	unit
 test_filter	golden
 test_filters_resample	unit
 test_synthetic_oscillations	unit
+test_factored_cross_spectrum	unit
 test_filter_pipeline	integration
 test_filterbank	golden
 test_form_columns	golden
