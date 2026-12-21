@@ -55,8 +55,10 @@ Neighbours neighbours(std::int64_t n, const std::vector<std::int32_t>& F) {
 std::int64_t ones(const std::vector<std::uint8_t>& v) { return std::count(v.begin(), v.end(), std::uint8_t(1)); }
 
 // rounds of local averaging over the crossing faces' neighbourhoods. A round costs only the crossing places and their patches: the vertices are kept as
-// lists, the faces' grid is kept between rounds (the moved faces boxed again) and only the pairs with a moved face are tested again
-Untangled untangle(std::vector<double> P, const std::vector<std::int32_t>& F, const Neighbours& nb, std::int64_t maxRounds) {
+// lists, the faces' grid is kept between rounds (the moved faces boxed again) and only the pairs with a moved face are tested again. `startActive`: the only faces
+// that can cross at the start (every other pair known not to cross), tested instead of the whole surface; `crossingFaces`: the faces still crossing at the end
+Untangled untangle(std::vector<double> P, const std::vector<std::int32_t>& F, const Neighbours& nb, std::int64_t maxRounds,
+                   const std::vector<std::int32_t>* startActive = nullptr, std::vector<std::int32_t>* crossingFaces = nullptr) {
   const std::size_t n = P.size() / 3, nf = F.size() / 3;
   // each vertex's faces (compressed rows)
   std::vector<std::int64_t> faceStart(n + 1, 0);
@@ -70,7 +72,7 @@ Untangled untangle(std::vector<double> P, const std::vector<std::int32_t>& F, co
   }
   Untangled out;
   sm::SelfIntersectionSearch search(P, F);
-  std::vector<std::int32_t> bad = search.all();
+  std::vector<std::int32_t> bad = startActive ? search.crossing(P, *startActive) : search.all();
   out.crossingBefore = static_cast<std::int64_t>(bad.size());
   std::vector<std::uint8_t> crossingVertex(n, 0), moved(n, 0), faceNamed(nf, 0);
   std::vector<std::int64_t> persisted(n, 0), reach(n, -1);   // rounds a vertex has been on a crossing face, one after another
@@ -147,6 +149,7 @@ Untangled untangle(std::vector<double> P, const std::vector<std::int32_t>& F, co
   }
   out.crossingAfter = static_cast<std::int64_t>(bad.size());
   out.positions = std::move(P);
+  if (crossingFaces) *crossingFaces = std::move(bad);
   return out;
 }
 
@@ -236,18 +239,19 @@ struct UntangledWhite {
   std::vector<double> positions;
   std::int64_t rounds = 0, crossing = 0, smoothedVertices = 0;
   double smoothingTime = 0;
+  std::vector<std::int32_t> crossingFaces;   // the faces still crossing at `positions` (the kept run's own search)
 };
 UntangledWhite untangleWhite(const std::vector<double>& white, const std::vector<std::int32_t>& faces, const Neighbours& nb, std::int64_t maxRounds, const Smoothing& smoothing) {
   UntangledWhite out;
-  Untangled first = untangle(white, faces, nb, maxRounds);
+  std::vector<std::int32_t> left;   // the faces the untangling left crossing (its own search's, not a second whole-surface test)
+  Untangled first = untangle(white, faces, nb, maxRounds, nullptr, &left);
   out.rounds = first.rounds;
   out.crossing = first.crossingAfter;
   out.positions = std::move(first.positions);
-  if (out.crossing == 0 || smoothing.times.empty()) return out;
+  if (out.crossing == 0 || smoothing.times.empty()) { out.crossingFaces = std::move(left); return out; }
   std::vector<std::uint8_t> patch(white.size() / 3, 0);
-  const std::vector<std::uint8_t> bad = sm::selfIntersections(out.positions, faces);
-  for (std::size_t f = 0; f < bad.size(); ++f)
-    if (bad[f]) for (std::size_t k = 0; k < 3; ++k) patch[static_cast<std::size_t>(faces[3 * f + k])] = 1;
+  for (const std::int32_t f : left)
+    for (std::size_t k = 0; k < 3; ++k) patch[static_cast<std::size_t>(faces[3 * static_cast<std::size_t>(f) + k])] = 1;
   for (std::int64_t r = 0; r < smoothing.rings; ++r) {
     std::vector<std::uint8_t> grown = patch;
     for (std::size_t v = 0; v < patch.size(); ++v)
@@ -255,22 +259,32 @@ UntangledWhite untangleWhite(const std::vector<double>& white, const std::vector
         for (std::int64_t j = nb.start[v]; j < nb.start[v + 1]; ++j) grown[static_cast<std::size_t>(nb.of[static_cast<std::size_t>(j)])] = 1;
     patch.swap(grown);
   }
+  // smoothing moves only the patch, and every crossing face lies in it: a pair of faces with no patch vertex is unchanged and was not crossing, so each run tests at
+  // its start only the faces touching the patch (not the whole surface)
+  std::vector<std::int32_t> touching;
+  for (std::size_t f = 0; f < faces.size() / 3; ++f)
+    if (patch[static_cast<std::size_t>(faces[3 * f])] || patch[static_cast<std::size_t>(faces[3 * f + 1])] || patch[static_cast<std::size_t>(faces[3 * f + 2])])
+      touching.push_back(static_cast<std::int32_t>(f));
   // each time's run is independent: all at once, then taken in the order of the times
   const std::size_t times = smoothing.times.size();
   std::vector<Untangled> runs(times);
+  std::vector<std::vector<std::int32_t>> runLeft(times);
   nxr::core::forRanges(static_cast<std::int64_t>(times), static_cast<int>(times), [&](std::int64_t begin, std::int64_t end) {
     for (std::int64_t k = begin; k < end; ++k)
-      runs[static_cast<std::size_t>(k)] = untangle(smoothPatch(out.positions, nb, patch, smoothing.times[static_cast<std::size_t>(k)]), faces, nb, maxRounds);
+      runs[static_cast<std::size_t>(k)] = untangle(smoothPatch(out.positions, nb, patch, smoothing.times[static_cast<std::size_t>(k)]), faces, nb, maxRounds, &touching,
+                                                 &runLeft[static_cast<std::size_t>(k)]);
   });
   for (std::size_t k = 0; k < times; ++k) {
     if (!(runs[k].crossingAfter < out.crossing)) continue;
     out.crossing = runs[k].crossingAfter;
     out.positions = std::move(runs[k].positions);
+    left = std::move(runLeft[k]);
     out.rounds = first.rounds + runs[k].rounds;
     out.smoothingTime = smoothing.times[k];
     out.smoothedVertices = ones(patch);
     if (out.crossing == 0) break;
   }
+  out.crossingFaces = std::move(left);
   return out;
 }
 
@@ -407,9 +421,8 @@ RepairedPair repairWhitePial(const std::vector<double>& white, const std::vector
     std::vector<std::uint8_t> bad(n, 0);
     for (std::size_t v = 0; v < n; ++v) bad[v] = directions.least[v] <= 0;
     if (w.crossing > 0) {
-      const std::vector<std::uint8_t> crossing = sm::selfIntersections(w.positions, faces);
-      for (std::size_t f = 0; f < crossing.size(); ++f)
-        if (crossing[f]) for (std::size_t k = 0; k < 3; ++k) bad[static_cast<std::size_t>(faces[3 * f + k])] = 1;
+      for (const std::int32_t f : w.crossingFaces)   // the untangling's own crossing faces (no second whole-surface test)
+        for (std::size_t k = 0; k < 3; ++k) bad[static_cast<std::size_t>(faces[3 * static_cast<std::size_t>(f) + k])] = 1;
     }
     bool clean = ones(bad) == 0;
     const std::size_t times = smoothing.times.size();
