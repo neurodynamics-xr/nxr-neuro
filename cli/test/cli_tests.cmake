@@ -516,6 +516,8 @@ elseif(CASE STREQUAL "import")
   expect_in("sub-01" "${OUT}" "the subjects")
   expect_in("\"age\"" "${OUT}" "the participant variables")
   expect_rc(0 verify package --package bids-ds/sub-02.nxr.zarr)
+  expect_rc(0 list jobs --dataset bids-ds --subject sub-01)                 # one job row in each package the import registered
+  expect_in("\"kind\": \"import:bids\"" "${OUT}" "import bids leaves its job row")
   expect_rc(1 import bids --from ${DATA}/bids --dataset bids-ds)
   expect_rc(1 import bids --from ${DATA}/bids --dataset bids-none --subject nobody)
   expect_rc(1 import bids --from ${WORK}/no-such-folder --dataset bids-x)

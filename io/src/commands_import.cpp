@@ -207,7 +207,9 @@ CommandResult import_templates(const ImportTemplatesRequest& rq) {
   if (rq.subject) o.subject = *rq.subject;
   if (rq.trk) o.trk = *rq.trk;
   o.surface = rq.surface;
-  return result_of(nxr::bst::build_templates(rq.source, rq.dataset, o, rq.created_by));
+  // the row goes into the templates dataset, for the template subject it builds (a failure before the dataset exists leaves none: nothing was written)
+  return recorded("import:templates", JobTarget{rq.dataset, "", o.subject}, Json{{"source", fs::path(rq.source).filename().string()}, {"subject", o.subject}, {"trk", oj(rq.trk)}, {"surface", oj(rq.surface)}},
+                  rq.created_by, [&] { return result_of(nxr::bst::build_templates(rq.source, rq.dataset, o, rq.created_by)); });
 }
 
 static CommandResult import_surface_work(const ImportSurfaceRequest& rq, const Progress& progress);
@@ -599,8 +601,12 @@ CommandResult create_recording(const CreateRecordingRequest& rq, const Progress&
   if (rq.seed) opt.seed = *rq.seed;
   if (rq.frequency) opt.frequencies = *rq.frequency;
   opt.progress = said(progress);
-  OpenedPackage p(rq.package);
-  return result_of(nxr::convert::create_synthetic(p.w, p.sub, opt));
+  return recorded("create:recording", JobTarget{"", rq.package, std::nullopt},
+                  Json{{"synthetic", true}, {"name", opt.name}, {"acquisition", opt.acquisition}, {"channels", opt.n_channels}, {"sfreq", opt.sfreq}, {"duration", opt.duration}, {"seed", opt.seed}}, kProgram,
+                  [&] {
+                    OpenedPackage p(rq.package);
+                    return result_of(nxr::convert::create_synthetic(p.w, p.sub, opt));
+                  });
 }
 
 CommandResult import_bids(const ImportBidsRequest& rq, const Progress& progress) {
@@ -612,7 +618,30 @@ CommandResult import_bids(const ImportBidsRequest& rq, const Progress& progress)
   opt.participants = !rq.no_participants;
   for (const auto& s : rq.subject) opt.subjects.push_back(s.rfind("sub-", 0) == 0 ? s.substr(4) : s);
   opt.progress = said(progress);
-  return result_of(nxr::convert::import_bids(rq.from, rq.dataset, opt));
+  JobRecord job;
+  job.kind = "import:bids";
+  job.params = Json{{"from", fs::path(rq.from).filename().string()}, {"subject", rq.subject}, {"in_place", rq.in_place}, {"anonymize", rq.anonymize}, {"participants", opt.participants}};
+  job.requested_by = rq.created_by;
+  job.started_utc = now_utc();
+  CommandResult r = result_of(nxr::convert::import_bids(rq.from, rq.dataset, opt));
+  job.finished_utc = now_utc();
+  // ONE ROW IN EACH PACKAGE THE IMPORT REGISTERED (a catalogue has no job table: a package is where a subject's work is listed), with that package's own outcome; a failed import
+  // registered nothing, so it leaves none
+  Json errors = Json::array();
+  for (const Json& pk : r.result.value("packages", Json::array())) {
+    if (pk.value("outcome", std::string()) != "registered") continue;
+    JobRecord mine = job;
+    mine.result = pk;
+    try {
+      DatasetWriter w = open_package_writer((fs::path(rq.dataset) / pk.value("package", std::string())).string());
+      record_job(w, std::nullopt, mine);
+      w.close();
+    } catch (const std::exception& e) {
+      errors.push_back(pk.value("package", std::string()) + ": " + e.what());
+    }
+  }
+  if (!errors.empty()) r.result["job_error"] = errors;
+  return r;
 }
 
 // ---- nodes copied from another package of the subject ----
