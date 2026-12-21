@@ -469,6 +469,45 @@ test("mode_power: a band's cross-spectrum on the sensors read as power on a surf
   assert.match(s.mode_power(spectrum, s.object(m.eigenvectors), m.eigenvalues, m.kinds, m.eigenvectors, hodge0).result, /^refused: .*another manifold/);
 });
 
+test("standing_patterns: the standing part Re C analysed apart (L-M04): a pattern oscillating in phase is all standing, its first pattern the planted one; a turning one is two standing patterns", { skip }, async () => {
+  const { nxr } = await load();
+  const s = new nxr.Session();
+  const S = 20, D = 4, positions = new Float64Array(S * 3), planted = new Float64Array(S);
+  for (let i = 0; i < S; ++i) {
+    const z = 0.1 + 0.9 * (i + 0.5) / S, r = Math.sqrt(1 - z * z), phi = i * 2.399963229728653;
+    positions.set([r * Math.cos(phi), r * Math.sin(phi), z], 3 * i);
+    planted[i] = r * Math.cos(phi) + 0.3 * z;
+  }
+  const sensors = nxr.Manifold.points(nxr.array(positions, [S, 3]), 'sensors', { name: 'head', unit: 'm' });
+  s.put_made(sensors);
+  const spectrumOf = (value, name) => {
+    const draws = nxr.alloc('complex128', [S, D]);
+    for (let i = 0; i < S; ++i) for (let d = 0; d < D; ++d) { const [re, im] = value(i, d); draws[2 * (i * D + d)] = re; draws[2 * (i * D + d) + 1] = im; }
+    const field = nxr.Field.made(sensors, draws, name, 'complex', 'fT');
+    s.put_made(field);
+    return s.object(s.cross_spectrum(field).arguments.made.spectrum);
+  };
+  const read = (id) => { const o = s.object(id); return Array.from(o.values.data ?? o.values); };
+  // a standing source: the planted pattern times a complex amplitude a draw
+  const standing = s.standing_patterns(spectrumOf((i, d) => [Math.cos(0.9 * d) * (1 + 0.3 * d) * planted[i], Math.sin(0.9 * d) * (1 + 0.3 * d) * planted[i]], 'standing'), 3);
+  assert.equal(standing.result, 'applied');
+  const made = standing.arguments.made, patterns = read(made.patterns), balance = read(made.balance), shares = read(made.shares);
+  const norm = Math.hypot(...planted);
+  let corr = 0;
+  for (let i = 0; i < S; ++i) corr += patterns[3 * i] * planted[i] / norm;
+  assert.ok(Math.abs(balance[0] - 1) < 1e-12 && balance[1] < 1e-12, `balance ${balance}`);
+  assert.ok(Math.abs(shares[0] - 1) < 1e-12 && Math.abs(corr - 1) < 1e-12, `share ${shares[0]}, correlation ${corr}`);
+  // a turning source z = x - i y: the standing part x x^T + y y^T holds two patterns (their shares sum to 1); the travelling part is not zero
+  const turning = s.standing_patterns(spectrumOf((i, d) => [positions[3 * i] * Math.cos(0.9 * d) + positions[3 * i + 1] * Math.sin(0.9 * d), positions[3 * i] * Math.sin(0.9 * d) - positions[3 * i + 1] * Math.cos(0.9 * d)], 'turning'), 3);
+  assert.equal(turning.result, 'applied');
+  const ts = read(turning.arguments.made.shares), tb = read(turning.arguments.made.balance);
+  assert.ok(Math.abs(ts[0] + ts[1] - 1) < 1e-12 && ts[2] < 1e-12 && tb[1] > 0.1, `shares ${ts}, balance ${tb}`);
+  // no default count
+  const refused = s.standing_patterns(spectrumOf((i) => [planted[i], 0], 'again'));
+  assert.notEqual(refused.result, 'applied');
+  assert.match(JSON.stringify(refused), /count/);
+});
+
 test("flow_split: a field whose phase turns round the pole of a spherical cap (z = x - i y on the sensors) carried to the cap is a rotational current (L-D12 through T, L-E10)", { skip }, async (context) => {
   const { nxr } = await load();
   const s = new nxr.Session();
