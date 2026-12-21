@@ -25,6 +25,7 @@
 
 #include "nxr/geometry/intrinsic_surface.h"
 #include "nxr/geometry/mesh.h"
+#include "nxr/geometry/face_basis.h"
 #include "nxr/exterior_calculus/trivial_connection.h"
 #include "nxr/exterior_calculus/factorization.h"
 #include "nxr/exterior_calculus/dec.h"
@@ -43,51 +44,6 @@ namespace nxr::geometry::connection {
 using namespace geometrycentral;
 using namespace geometrycentral::surface;
 using geometry::SurfaceArrays;
-
-// ─────────────────────────────────────────────────────────────
-// Helper: 2D orthonormal basis on a face from its normal and
-// first halfedge direction.
-// ─────────────────────────────────────────────────────────────
-
-static std::array<Vector3, 2> faceOrthonormalBasis(
-    VertexPositionGeometry& geom, Face f
-) {
-    geom.requireFaceNormals();
-
-    Halfedge h = f.halfedge();
-    Vector3 e0 = geom.inputVertexPositions[h.tipVertex()] -
-                 geom.inputVertexPositions[h.tailVertex()];
-    e0 = e0.normalize();
-
-    Vector3 N = geom.faceNormals[f];
-    Vector3 e1 = cross(N, e0).normalize();
-
-    return {e0, e1};
-}
-
-// ─────────────────────────────────────────────────────────────
-// transportNoRotation: Crane's parallel transport formula.
-// αⱼ = αᵢ - θᵢⱼ + θⱼᵢ
-// ─────────────────────────────────────────────────────────────
-
-static double transportNoRotation(
-    VertexPositionGeometry& geom, Halfedge h
-) {
-    if (!h.isInterior() || !h.twin().isInterior()) return 0.0;
-
-    // Edge vector (tail → tip) of this halfedge
-    Vector3 u = geom.inputVertexPositions[h.tipVertex()] -
-                geom.inputVertexPositions[h.tailVertex()];
-
-    // Bases for the two faces sharing this halfedge
-    auto [e1, e2] = faceOrthonormalBasis(geom, h.face());
-    double thetaIJ = std::atan2(dot(u, e2), dot(u, e1));
-
-    auto [f1, f2] = faceOrthonormalBasis(geom, h.twin().face());
-    double thetaJI = std::atan2(dot(u, f2), dot(u, f1));
-
-    return -thetaIJ + thetaJI;
-}
 
 // ─────────────────────────────────────────────────────────────
 // Solve Aβ = -K + 2π σ for the co-exact scalar potential β,
@@ -161,7 +117,7 @@ static Eigen::VectorXd propagateAngles(
             int gi = static_cast<int>(g.getIndex());
             if (visited[gi]) continue;
 
-            double transport = transportNoRotation(geom, h);
+            double transport = faceTransportAngle(geom, h);
 
             // Sign of the connection φ on this edge, depending on halfedge orientation
             Edge e = h.edge();

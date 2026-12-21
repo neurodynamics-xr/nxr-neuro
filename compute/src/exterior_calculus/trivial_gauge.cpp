@@ -1,5 +1,6 @@
 #include "nxr/geometry/intrinsic_surface.h"
 #include "nxr/geometry/mesh.h"
+#include "nxr/geometry/face_basis.h"
 #include "nxr/exterior_calculus/trivial_connection.h"
 #include "nxr/exterior_calculus/factorization.h"
 #include "nxr/exterior_calculus/dec.h"
@@ -19,44 +20,6 @@ using namespace geometrycentral;
 using namespace geometrycentral::surface;
 using geometry::SurfaceArrays;
 
-// ── Face-basis helpers — copied from direction_field.cpp (keep in sync) ──
-// Same conventions as faceOrthonormalBasis / transportNoRotation there, so
-// the face rotations share the directionVectors anchor byte-for-byte.
-
-static std::array<Vector3, 2> gaugeFaceBasis(
-    VertexPositionGeometry& geom, Face f
-) {
-    geom.requireFaceNormals();
-
-    Halfedge h = f.halfedge();
-    Vector3 e0 = geom.inputVertexPositions[h.tipVertex()] -
-                 geom.inputVertexPositions[h.tailVertex()];
-    e0 = e0.normalize();
-
-    Vector3 N = geom.faceNormals[f];
-    Vector3 e1 = cross(N, e0).normalize();
-
-    return {e0, e1};
-}
-
-// Crane's parallel transport angle across halfedge h: αⱼ = αᵢ - θᵢⱼ + θⱼᵢ
-static double gaugeFaceTransport(
-    VertexPositionGeometry& geom, Halfedge h
-) {
-    if (!h.isInterior() || !h.twin().isInterior()) return 0.0;
-
-    Vector3 u = geom.inputVertexPositions[h.tipVertex()] -
-                geom.inputVertexPositions[h.tailVertex()];
-
-    auto [e1, e2] = gaugeFaceBasis(geom, h.face());
-    double thetaIJ = std::atan2(dot(u, e2), dot(u, e1));
-
-    auto [f1, f2] = gaugeFaceBasis(geom, h.twin().face());
-    double thetaJI = std::atan2(dot(u, f2), dot(u, f1));
-
-    return -thetaIJ + thetaJI;
-}
-
 // Integrate the trivial-connection 1-form φ into per-vertex and per-face
 // unit-complex COMBING rotations (see GaugeRotations in compute.h).
 //
@@ -65,7 +28,7 @@ static double gaugeFaceTransport(
 //   • vertex LC transport for halfedge he (u→w):
 //       rho = transportVectorsAlongHalfedge[he]    (NOT he.twin())
 //   • face LC transport across halfedge h (h.face() → h.twin().face()):
-//       gaugeFaceTransport(geom, h)
+//       faceTransportAngle(geom, h)
 //   • φ sign for halfedge he:
 //       sign = (he == he.edge().halfedge()) ? +1 : -1
 //   so the accumulated transport coefficient at the far element is
@@ -170,7 +133,7 @@ GaugeRotations integrateTrivialGaugeRotations(
             int gi = static_cast<int>(g.getIndex());
             if (visitedF[gi]) continue;
 
-            double transport = gaugeFaceTransport(geom, h);
+            double transport = faceTransportAngle(geom, h);
 
             Edge e = h.edge();
             double sign = (h == e.halfedge()) ? 1.0 : -1.0;

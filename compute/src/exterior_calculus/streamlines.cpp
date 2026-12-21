@@ -1,5 +1,6 @@
 // Streamline tracing through a face vector field (port of geometry-processing-js projects/direction-field-design/streamlines.js).
 #include "nxr/geometry/mesh.h"
+#include "nxr/geometry/face_basis.h"
 #include "nxr/exterior_calculus/surface_calculus.h"
 
 #include "geometrycentral/surface/manifold_surface_mesh.h"
@@ -16,28 +17,7 @@ using namespace geometrycentral;
 using namespace geometrycentral::surface;
 using geometry::SurfaceArrays;
 
-namespace {
-// ─────────────────────────────────────────────────────────────
-// Helper: 2D orthonormal basis on a face from its normal and
-// first halfedge direction.
-// ─────────────────────────────────────────────────────────────
 
-static std::array<Vector3, 2> faceOrthonormalBasis(
-    VertexPositionGeometry& geom, Face f
-) {
-    geom.requireFaceNormals();
-
-    Halfedge h = f.halfedge();
-    Vector3 e0 = geom.inputVertexPositions[h.tipVertex()] -
-                 geom.inputVertexPositions[h.tailVertex()];
-    e0 = e0.normalize();
-
-    Vector3 N = geom.faceNormals[f];
-    Vector3 e1 = cross(N, e0).normalize();
-
-    return {e0, e1};
-}
-} // namespace
 
 
 
@@ -161,7 +141,7 @@ StreamlineResult streamline(
             }
 
             // Need to cross an edge — find which one
-            auto [basis1, basis2] = faceOrthonormalBasis(geom, currentFace);
+            auto [basis1, basis2] = geometry::faceOrthonormalBasis(geom, currentFace);
             bool crossed = false;
             for (Halfedge h : currentFace.adjacentHalfedges()) {
                 Vector3 pa = geom.inputVertexPositions[h.tailVertex()];

@@ -479,3 +479,4 @@ layering_placement_session_catches	guard
 layering_placement_compute	guard
 layering_placement_compute_catches	guard
 test_disjoint_sets	unit
+test_face_basis	unit
