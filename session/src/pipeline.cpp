@@ -13,7 +13,6 @@
 #include <cstring>
 
 #include "makes.h"
-#include "makes_lattice.h"
 #include "nxr/session/stored_composition.h"
 #include "nxr/session/session.h"
 #include "operation_callables.h"
@@ -134,12 +133,14 @@ PortObjects intrinsic(const PortObjects& in, const Json& with, const std::map<st
   return out;
 }
 
-// A NODE THAT IS A LATTICE MAKE (makes_lattice.h): the node's inputs and parameters are the make's arguments (`fixed` adds the ones the node's name states); its outputs are the make's roles in
+// A NODE THAT IS A LATTICE OPERATION (lattice_operations.h, run through the callable bound into its library row): the node's inputs and parameters are the operation's arguments (`fixed` adds the ones the node's name states); its outputs are the operation's roles in
 // order, named by the use's `out` list and made under the ids the derivation gave those names (a role the use does not name is made under a fresh id, kept beside)
-Realisation lattice_node(const std::string& library_id, const std::string& make, const Json& fixed) {
+Realisation lattice_node(const std::string& library_id, const std::string& function, const Json& fixed) {
   Realisation r;
   r.library_id = library_id;
-  r.run_ordered = [make, fixed](const PortObjects& in, const Json& with, const std::vector<std::pair<std::string, std::string>>& outs) {
+  r.run_ordered = [function, fixed](const PortObjects& in, const Json& with, const std::vector<std::pair<std::string, std::string>>& outs) {
+    const auto run = library_callable(function);
+    if (!run) throw std::invalid_argument(function + ": the library binds no callable for it");
     Json a = with.is_object() ? with : Json::object();
     for (const auto& [key, value] : fixed.items()) a[key] = value;
     std::map<std::string, std::shared_ptr<cl::Instance>> by_id;
@@ -148,12 +149,12 @@ Realisation lattice_node(const std::string& library_id, const std::string& make,
       a[port] = object->id();
       by_id[object->id()] = object;
     }
-    const std::vector<std::string> roles = makes::lattice_roles(make, a);
-    if (roles.empty()) makes::lattice_ids(make, a);   // arguments that do not fit: refused with the reason
+    const std::vector<std::string> roles = run.callable->roles(a);
+    if (roles.empty()) run.callable->ids(a);   // arguments that do not fit: refused with the reason
     Json made = Json::object();
     for (std::size_t k = 0; k < roles.size(); ++k) made[roles[k]] = k < outs.size() ? outs[k].second : io::uuid7();
     a["made"] = made;
-    const makes::Made objects = makes::lattice_make(make, [&](const std::string& id) { return by_id.at(id); }, a);
+    const auto objects = run.callable->call([&](const std::string& id) { return by_id.at(id); }, a);
     PortObjects out;
     for (std::size_t k = 0; k < roles.size() && k < objects.size(); ++k) out[k < outs.size() ? outs[k].first : roles[k]] = objects[k];
     return out;

@@ -154,7 +154,7 @@ One name each, used the same way in the code, its docs and its outputs.
 |---|---|
 | domain, target (in types) | manifold, rank, level; from / to for an operator's ends |
 | frame (on its own) | tangent frame; coordinate system; or a level of the time line |
-| tile | a cell of a coarser level |
+| tile | a cell of a coarser level: always a Selection of a grid, never a private array of labels or a private struct (a time window is a Selection of the time lattice) |
 | partition, kernel set | a coarser level and its reduction operator (sharp, soft) |
 | separable / joint level | a product of levels / a level of a product manifold |
 | flow (alone, for the phase current), flow map, total flow, lag flow, lagged flow, phase-gradient flux | phase current; total phase current (with its span) |
@@ -173,3 +173,15 @@ One name each, used the same way in the code, its docs and its outputs.
 | template reference (a subject naming its template) | none: a subject names no template; the template refers to its subjects (format 56) |
 | graph (of nodes), compute graph, pipeline graph, graph executor, expression, definition (of a pipeline) | a pipeline (its YAML file); its run is the session's (the expression checker and executor in `pipelines/expression/` are deprecated) |
 | toolbox `signal`, `select`, `measurement`, `stats`, `synthesis`, `quantity`; library `meeg` (`nxr_meeg`) | the grouping of the mathematics each function is (`spectral`, `grid` or `selection`, `selection` or `statistics`, `statistics`, `geometry` or `statistics`, `core`; `meeg`, `nxr_meeg`) |
+
+## The operations library and the one way to compute (2026-12-21)
+
+| word | meaning |
+|---|---|
+| **operation** | One entry of the operations library, declared once with its id, family, layer, home toolbox, the manifold, cells and value type at its two ends, whether it is linear, its forms in each basis and its implementations. The library is a catalogue and holds no mathematics. Every operation is an Operator. |
+| **implementation** | A function that runs an operation on one engine (the engine, the function, its file), and the callable the session runs when a layer has bound one. An operation has one implementation per engine. |
+| **composition** | Operators applied to Fields by id, checked on attributes (`check_fits`), described as one document (`describe`) and run by an engine. A recipe is a composition definition. |
+| **form** | How an operation is given in a basis: its cells (the manifold's own cells) or its spectrum (gains on a basis). A form may be a stored matrix or a function an engine runs by name. |
+
+**Retired words** (not used in new code, comments, names or docs; existing uses are removed, never extended): **make** (building an object by computation is an operation like any other), **node**, **pipeline runner**, **expression checker**, **realisation** (say implementation), and any time-specific loop or class (time is a lattice; the loop over a long lattice is the session's, organised by Selections).
+

@@ -155,6 +155,8 @@ blocks**, the chunk service, and the PR checklist. Design a new pipeline as its 
 
 ## Projectors are a step of the pipeline (decided structure)
 
+> **LEGACY (deprecated 2026-12-21):** this section describes the node and pipeline-runner route, which is retired. The one way is "Decided structure (2026-12-16): one way to compute" below and `docs/system.md`. Do not build on it; it is rewritten once the session runs every composition.
+
 - **The runner reads the samples as recorded.** It applies no projector (SSP, ICA) on load; an FFT, a filter or any other node does only what it is named for.
 - **A pipeline that projects says so.** `project: true` on its recording input writes out two steps: `operators.projector` composes the projectors the run chose
   (`--projectors active | none | NAME,...`, default active, Brainstorm's rule: the status-1 SSP vectors stacked and re-orthogonalised) into one operator P
@@ -335,6 +337,8 @@ again at the next one. The store is never set aside for one row. `nxr-neuro migr
 
 ## Decided structure (2026-11-17): data access, verbs, pipelines, faces
 
+> **LEGACY (deprecated 2026-12-21):** this section describes the node and pipeline-runner route, which is retired. The one way is "Decided structure (2026-12-16): one way to compute" below and `docs/system.md`. Do not build on it; it is rewritten once the session runs every composition.
+
 These rules complete the three layers above. Some of the code is still being migrated to them (see "Transition" at the end of this section); new code
 follows them from the start, and no change may move existing code further from them.
 
@@ -391,6 +395,8 @@ listed in the layering check's allowlist, which only shrinks. A hand-wired verb 
 dispatches to the hand-wired verbs until they are converted.
 
 ## Backends and node traits
+
+> **LEGACY (deprecated 2026-12-21):** this section describes the node and pipeline-runner route, which is retired. The one way is "Decided structure (2026-12-16): one way to compute" below and `docs/system.md`. Do not build on it; it is rewritten once the session runs every composition.
 
 Two cheap steps toward running an expression on a GPU. They change no result: the CPU is still the only backend, and every number is what it was.
 

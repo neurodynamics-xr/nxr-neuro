@@ -1,9 +1,9 @@
-// THE VOLUME CONDUCTOR ON A LATTICE AS SESSION MAKES (session/src/makes_lattice.h: lattice_fill L-M35, lattice_conduction L-E09 form conduction_solve,
+// THE VOLUME CONDUCTOR ON A LATTICE AS SESSION OPERATIONS (session/src/lattice_operations.h: lattice_fill L-M35, lattice_conduction L-E09 form conduction_solve,
 // lattice_biot_savart L-M33, lattice_read_points L-M25, lattice_streamlines L-DR04), against the closed forms of a sphere (synthetic only):
 //   1. a homogeneous ball: the potential at electrodes on its surface against the multi-shell series with one shell (L-M32), and B at points outside
 //      it against Sarvas (L-M31);
 //   2. three concentric shells (brain, skull, scalp; relative radii 0.88, 0.93, 1; 0.33, 0.0042, 0.33 S/m): the same two comparisons;
-//   3. the makes' ids are derived (the same inputs and options, the same ids); a streamline of the volume current leaves the source and stays in the ball.
+//   3. the operations' ids are derived (the same inputs and options, the same ids); a streamline of the volume current leaves the source and stays in the ball.
 // The agreement is printed (a 2 mm lattice; measured: the ball 0.14% EEG, 0.06% MEG; three shells, harmonic mixing, 31.8% EEG (correlation 0.998),
 // 0.31% MEG; at 1 mm 14.5% and 0.18%): the relative difference over the sensors, ||lattice - closed form|| / ||closed form||, and the correlation.
 #include <chrono>
@@ -56,7 +56,7 @@ Eigen::MatrixXd cap(int n, double radius) {
 }
 
 // one case: nested spheres of `radii` (mm, innermost first) with `sigma` (S/m, one a region and the air last); a dipole; electrodes on the outer sphere and
-// magnetometer points 15 mm outside it. Returns false when a make is refused
+// magnetometer points 15 mm outside it. Returns false when an operation is refused
 bool run_case(const char* title, const std::vector<double>& radii, const std::vector<double>& sigma, const char* mixing, double spacing, double tolerance_eeg, double tolerance_meg, int cut_cell_supersampling = 2) {
   Session s;
   std::vector<std::string> surfaces;
@@ -175,7 +175,7 @@ int main() {
   CHECK(run_case("three shells of 74.8, 79.05 and 85 mm", {74.8, 79.05, 85}, {0.33, 0.0042, 0.33, 0.0}, "harmonic", 2.0, 0.35, 0.01));
   CHECK(run_case("a homogeneous ball of 85 mm", {85}, {0.33, 0.0}, "cut_cell", 2.0, 0.02, 0.01));
   CHECK(run_case("three shells of 74.8, 79.05 and 85 mm", {74.8, 79.05, 85}, {0.33, 0.0042, 0.33, 0.0}, "cut_cell", 2.0, 0.35, 0.01));
-  if (failures == 0) std::printf("PASS test_make_lattice_conduction\n");
-  else std::printf("FAIL test_make_lattice_conduction (%d)\n", failures);
+  if (failures == 0) std::printf("PASS test_lattice_conduction_operations\n");
+  else std::printf("FAIL test_lattice_conduction_operations (%d)\n", failures);
   return failures == 0 ? 0 : 1;
 }
