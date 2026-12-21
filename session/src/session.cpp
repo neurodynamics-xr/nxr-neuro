@@ -292,8 +292,9 @@ Operation Session::apply(Operation op) {
     const bool undo_entry = dispatch(op, next);
     state_ = std::move(next);
     // the made objects an operation that makes operators made here: listed (needs first) and kept, so the echo carries each once under its id
-    if (!following() && !makes::roles(op.name, op.arguments).empty())
-      for (const auto& [role, id] : op.arguments.value("made", Json::object()).items())
+    // (the ids held in a named Json: a range-for over items() of the temporary value() returns reads freed memory, as C++17 ends the temporary before the loop)
+    if (const Json made = op.arguments.value("made", Json::object()); !following() && !makes::roles(op.name, op.arguments).empty())
+      for (const auto& [role, id] : made.items())
         if (const auto it = made_objects_.find(id.get<std::string>()); it != made_objects_.end())
           for (auto& k : keep_made(it->second))
             if (std::find(op.arrays.begin(), op.arrays.end(), k) == op.arrays.end()) op.arrays.push_back(k);
