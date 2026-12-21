@@ -10,8 +10,6 @@ session/src/makes_product.cpp
 session/src/makes_product.h
 session/src/makes_surface_fit.cpp
 session/src/makes_surface_fit.h
-session/src/makes_views.cpp
-session/src/makes_views.h
 session/src/makes_volume.cpp
 session/src/makes_volume.h
 session/src/pipeline.cpp
@@ -21,8 +19,6 @@ session/test/test_make_lattice_bank.cpp
 session/test/test_make_lattice_conduction.cpp
 session/test/test_make_lattice_fourier.cpp
 session/test/test_make_product.cpp
-session/test/test_make_restrict_to_mesh.cpp
-session/test/test_make_views.cpp
 session/test/test_make_volume.cpp
 session/test/test_pipeline_sheet.cpp
 session/test/test_pipeline_surface_fit.cpp

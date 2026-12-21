@@ -1,5 +1,5 @@
-// nxr::session — the makes of the space-time views (makes_views.h).
-#include "makes_views.h"
+// nxr::session — the space-time view fields (view_fields.h).
+#include "view_fields.h"
 
 #include <algorithm>
 #include <cmath>
@@ -17,11 +17,13 @@
 #include "nxr/io/identity.h"
 #include "nxr/io/templates.h"
 #include "nxr/spectral_geometry/intrinsic_forms.h"
+#include "operation_callables.h"
 
-namespace nxr::session::makes {
+namespace nxr::session::view_fields {
 
 namespace cl = io::classes;
-using Object = std::function<std::shared_ptr<cl::Instance>(const std::string&)>;
+using Object = ObjectFinder;
+using Made = Objects;
 using cd = std::complex<double>;
 
 namespace {
@@ -66,14 +68,14 @@ std::vector<cd> complexes_of(const cl::ArraySource& src, std::int64_t from, std:
   *is_complex = wide || narrow;
   // a region is a range of the first axis's flat index only for a one-dimensional array; a [cells x draws] array is read whole
   const auto bytes = src.shape().size() == 1 ? src.read({from}, {to}) : src.read();
-  if (src.shape().size() != 1 && (from != 0 || to != src.size())) throw std::invalid_argument("a view make reads a region of a one-dimensional array only");
+  if (src.shape().size() != 1 && (from != 0 || to != src.size())) throw std::invalid_argument("a view operation reads a region of a one-dimensional array only");
   std::vector<cd> out(static_cast<std::size_t>(to - from));
   for (std::size_t k = 0; k < out.size(); ++k) {
     if (wide) std::memcpy(&out[k], bytes.data() + 16 * k, 16);
     else if (narrow) { std::complex<float> c; std::memcpy(&c, bytes.data() + 8 * k, 8); out[k] = cd(c); }
     else if (dt == "float64") { double v; std::memcpy(&v, bytes.data() + 8 * k, 8); out[k] = v; }
     else if (dt == "float32") { float v; std::memcpy(&v, bytes.data() + 4 * k, 4); out[k] = v; }
-    else refuse("a view make", "values of dtype " + dt + " where float32, float64, complex64 or complex128 are read");
+    else refuse("a view operation", "values of dtype " + dt + " where float32, float64, complex64 or complex128 are read");
   }
   return out;
 }
@@ -84,7 +86,7 @@ std::vector<double> doubles_whole(const cl::ArraySource& src) {
   for (std::size_t k = 0; k < out.size(); ++k) {
     if (dt == "float64") std::memcpy(&out[k], bytes.data() + 8 * k, 8);
     else if (dt == "float32") { float f; std::memcpy(&f, bytes.data() + 4 * k, 4); out[k] = f; }
-    else refuse("a view make", "positions of dtype " + dt);
+    else refuse("a view operation", "positions of dtype " + dt);
   }
   return out;
 }
@@ -95,7 +97,7 @@ std::vector<std::int32_t> ints_whole(const cl::ArraySource& src) {
   for (std::size_t k = 0; k < out.size(); ++k) {
     if (dt == "int32") std::memcpy(&out[k], bytes.data() + 4 * k, 4);
     else if (dt == "int64") { std::int64_t v; std::memcpy(&v, bytes.data() + 8 * k, 8); out[k] = static_cast<std::int32_t>(v); }
-    else refuse("a view make", "faces of dtype " + dt);
+    else refuse("a view operation", "faces of dtype " + dt);
   }
   return out;
 }
@@ -103,9 +105,9 @@ std::vector<std::int32_t> ints_whole(const cl::ArraySource& src) {
 Json derived(const std::string& name, const Json& a, const std::vector<const char*>& input_keys, const Json& parameters) {
   io::Inputs inputs;
   for (const char* k : input_keys) inputs[k] = {text_of(a, k, name)};
-  const std::string derivation = io::derivation_id(view_library_row(name), inputs, parameters, name + " 1");
+  const std::string derivation = io::derivation_id(library_row(name), inputs, parameters, name + " 1");
   Json made = Json::object();
-  for (const auto& role : view_roles(name, a)) made[role] = io::made_id(derivation, role);
+  for (const auto& role : roles_of(name, a)) made[role] = io::made_id(derivation, role);
   return made;
 }
 
@@ -113,20 +115,16 @@ std::string unit_of(const std::shared_ptr<cl::Node>& n) { const Json u = n->prop
 
 }  // namespace
 
-bool is_view_make(const std::string& name) { return name == kPath || name == kSeed || name == kSharp || name == kChart || name == kMesh; }
-
-std::vector<std::string> views_make_names() { return {kPath, kSeed, kSharp, kChart, kMesh}; }
-
-std::string view_library_row(const std::string& name) {
+std::string library_row(const std::string& name) {
   if (name == kPath) return "L-DR01";   // the path; the read at its points is L-M14's (a restriction), named in the derivation's parameters
   if (name == kSeed) return "L-P04";
   if (name == kSharp) return "L-R02";
   if (name == kChart) return "L-M21";
   if (name == kMesh) return "L-M14";
-  throw std::invalid_argument(name + " is no view make");
+  throw std::invalid_argument(name + " is no view operation");
 }
 
-std::vector<std::string> view_roles(const std::string& name, const Json&) {
+std::vector<std::string> roles_of(const std::string& name, const Json&) {
   if (name == kPath) return {"path", "arclength", "restricted", "record", "speed"};
   if (name == kSeed) return {"coherence", "lag", "power"};
   if (name == kSharp) return {"vectors"};
@@ -135,7 +133,7 @@ std::vector<std::string> view_roles(const std::string& name, const Json&) {
   return {};
 }
 
-Json view_ids(const std::string& name, const Json& a) {
+Json ids_of(const std::string& name, const Json& a) {
   Json from_inputs;
   if (name == kPath) {
     Json parameters = {{"from", whole_of(a, "from", name)}, {"to", whole_of(a, "to", name)}, {"spacing", number_of(a, "spacing", name)}, {"part", a.value("part", std::string("values"))}, {"read", "L-M14"}};
@@ -151,7 +149,7 @@ Json view_ids(const std::string& name, const Json& a) {
   } else if (name == kMesh) {
     from_inputs = derived(name, a, {"positions", "mesh"}, Json::object());
   } else {
-    throw std::invalid_argument(name + " is no view make");
+    throw std::invalid_argument(name + " is no view operation");
   }
   if (a.contains("made") && a["made"].is_object()) {   // a pipeline names the ids itself
     bool every = true;
@@ -172,8 +170,8 @@ double wrapped(double d) { return d - 2 * M_PI * std::round(d / (2 * M_PI)); }
 // (path points) x T (the points fastest), and the record with the SPEED of the pattern along the path: v = -sum(f_t f_s) / sum(f_s^2) over the cells (the least-squares
 // solution of f_t + v f_s = 0; exact for a wave f(s - v t) of any shape; the phase's own differences, wrapped, for part phase, weighted by the amplitude squared).
 // Positive: towards increasing arclength. In the positions' unit over the line's unit.
-Made path_make(const Object& object, const Json& a) {
-  const Json ids = view_ids(kPath, a);
+Made path_fields(const Object& object, const Json& a) {
+  const Json ids = ids_of(kPath, a);
   const auto field = field_of(object(text_of(a, "field", kPath)), kPath, "field");
   const auto on = manifold_under(field);
   if (!on || !on->made_by()) refuse(kPath, "`field` (" + field->name() + ") is not a field on a product of a surface and a line");
@@ -290,8 +288,8 @@ Made path_make(const Object& object, const Json& a) {
 //   power      C(x, x), real
 // From `spectrum`, a field on M x M (values [n n], the first factor fastest, C(x, y) at x + n y: read by region, so a factored one is never formed), or, until fields on products
 // are the flow's storage (#388), from `draws`: a complex field on M [n x D] (or [n]), the draws of the cross-spectrum, C(x, y) = sum_d z_d(x) conj z_d(y) (the adapter).
-Made seed_make(const Object& object, const Json& a) {
-  const Json ids = view_ids(kSeed, a);
+Made seed_fields(const Object& object, const Json& a) {
+  const Json ids = ids_of(kSeed, a);
   const double f = number_of(a, "frequency", kSeed);
   if (!(f > 0)) refuse(kSeed, "`frequency` is above 0 (Hz)");
   const std::int64_t seed = whole_of(a, "seed", kSeed);
@@ -358,8 +356,8 @@ Made seed_make(const Object& object, const Json& a) {
 // THE SHARP (L-R02) of a 1-form on the NAMED edges of a surface: `current` a real field on the edges [E] (its flow along each edge, tail to tip) of a surface manifold that
 // names its edges [E x 2]; made, a vector field on the vertices [n x 3]: x_v = A_v^-1 sum_e t_e (w_e / L_e) over the edges at v, in the vertex's tangent plane (the area-weighted
 // vertex normal's), A_v = sum_e t_e t_e^T: the formula of nxr::spectral::sharpOperator, on the manifold's own edges (that one is on the intrinsic triangulation's).
-Made sharp_make(const Object& object, const Json& a) {
-  const Json ids = view_ids(kSharp, a);
+Made sharp_fields(const Object& object, const Json& a) {
+  const Json ids = ids_of(kSharp, a);
   const auto current = field_of(object(text_of(a, "current", kSharp)), kSharp, "current");
   const auto surface = manifold_under(current);
   if (!surface || surface->kind() != std::optional<std::string>("surface")) refuse(kSharp, "`current` (" + current->name() + ") lies on no surface");
@@ -398,8 +396,8 @@ Made sharp_make(const Object& object, const Json& a) {
 // ── log_map (L-M21): the LOCAL CHART of a surface about the vertex `centre`: each vertex's geodesic polar coordinates (r, theta) about it, by the vector heat
 // method (geometry-central's log map, nxr::geometry::logMap), written as the chart's Cartesian coordinates (r cos theta, r sin theta) [V x 2] in the positions'
 // unit; theta 0 along the centre's reference edge. NaN off the centre's connected piece. `mesh`: intrinsic (mollified, Delaunay flips) or embedded (stated).
-Made chart_make(const Object& object, const Json& a) {
-  const Json ids = view_ids(kChart, a);
+Made chart_fields(const Object& object, const Json& a) {
+  const Json ids = ids_of(kChart, a);
   const auto surface = std::dynamic_pointer_cast<cl::Manifold>(object(text_of(a, "surface", kChart)));
   if (!surface || surface->kind() != std::optional<std::string>("surface")) refuse(kChart, "`surface` is a surface manifold");
   const std::vector<double> P = doubles_whole(*surface->array("positions"));
@@ -427,8 +425,8 @@ Made chart_make(const Object& object, const Json& a) {
 // description states for the positions' manifold under the mesh's name (`vertex_blocks`, io/templates.h); the made surface's positions are the field's rows of that block,
 // its faces the mesh's own (the same array, not copied), its frame the positions' manifold's coordinate system and its unit the field's. Refused, with the reason, when the
 // package states no block for the mesh, the block does not fit the mesh or the field, the manifold has no coordinate system, or the field has no unit.
-Made mesh_make(const Object& object, const Json& a) {
-  const Json ids = view_ids(kMesh, a);
+Made mesh_fields(const Object& object, const Json& a) {
+  const Json ids = ids_of(kMesh, a);
   const auto positions = field_of(object(text_of(a, "positions", kMesh)), kMesh, "positions");
   const auto mesh = std::dynamic_pointer_cast<cl::Manifold>(object(text_of(a, "mesh", kMesh)));
   if (!mesh || mesh->kind() != std::optional<std::string>("surface") || !mesh->array("faces")) refuse(kMesh, "`mesh` is a surface manifold with faces");
@@ -471,13 +469,24 @@ Made mesh_make(const Object& object, const Json& a) {
 
 }  // namespace
 
-Made view_make(const std::string& name, const Object& object, const Json& a) {
-  if (name == kPath) return path_make(object, a);
-  if (name == kSeed) return seed_make(object, a);
-  if (name == kSharp) return sharp_make(object, a);
-  if (name == kChart) return chart_make(object, a);
-  if (name == kMesh) return mesh_make(object, a);
-  throw std::invalid_argument(name + " is no view make");
+Made view_call(const std::string& name, const Object& object, const Json& a) {
+  if (name == kPath) return path_fields(object, a);
+  if (name == kSeed) return seed_fields(object, a);
+  if (name == kSharp) return sharp_fields(object, a);
+  if (name == kChart) return chart_fields(object, a);
+  if (name == kMesh) return mesh_fields(object, a);
+  throw std::invalid_argument(name + " is no view operation");
 }
 
-}  // namespace nxr::session::makes
+void bind_implementations() {
+  for (const char* function : {kPath, kSeed, kSharp, kChart, kMesh}) {
+    const std::string name = function;
+    ObjectCallable callable;
+    callable.roles = [name](const Json& a) { return roles_of(name, a); };
+    callable.ids = [name](const Json& a) { return ids_of(name, a); };
+    callable.call = [name](const Object& object, const Json& a) { return view_call(name, object, a); };
+    bind_object_callable(library_row(name), name, std::move(callable));
+  }
+}
+
+}  // namespace nxr::session::view_fields
