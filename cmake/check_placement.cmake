@@ -1,7 +1,7 @@
 # THE PLACEMENT GUARD (docs/system.md; PI, 2026-12-21: "IO is for interacting with the stored data. It can call on compute functions but it does not have
 # its own compute/toolbox functions"; "the session holds no per-operation code").
 # Run as a test:  cmake -DROOT=<repo> -DCHECK=io|session|compute [-DALLOW=<file>] [-DPERMITTED=<file>] [-DLIST=ON] -P cmake/check_placement.cmake
-#   CHECK=io       fails on mathematics in io's sources (Eigen, complex arithmetic, trigonometry and exponentials, resampling, a Jacobi solver, kurtosis, projectors,
+#   CHECK=io       fails on mathematics in io's sources (Eigen, complex arithmetic, trigonometry and exponentials, the definition of a resampling function, a Jacobi solver, kurtosis, projectors,
 #                  an eigensolve) in a file that is not in the allow list. io stores, finds and reads the four classes and may CALL compute; the maths is compute's.
 #   CHECK=session  fails on any file of session/src that is neither PERMITTED (state, check_fits and describe, replica, navigation, stored compositions, the one
 #                  generic dispatch) nor in the allow list. An operation, a Selection resolver or an engine is never added to the session.
@@ -37,7 +37,7 @@ if(CHECK STREQUAL "io")
     if(rel MATCHES "/(build|test|deps|extern)/" OR rel MATCHES "^io/(build|test)")
       continue()
     endif()
-    file(STRINGS ${f} hits REGEX "Eigen::|<Eigen/|<complex>|std::complex|std::(sin|cos|tan|atan2|atan|asin|acos|exp|sinh|cosh|tanh)\\(|[Rr]esampl|[Kk]aiser|firwin|[Jj]acobi|[Kk]urtosis|matmul|symmetricEigen|eigensolve")
+    file(STRINGS ${f} hits REGEX "Eigen::|<Eigen/|<complex>|std::complex|std::(sin|cos|tan|atan2|atan|asin|acos|exp|sinh|cosh|tanh)\\(|^[A-Za-z_:<>,0-9 &*]+[ *&][A-Za-z_0-9:]*[Rr]esampl[A-Za-z_0-9]*\\([^;]*$|[Kk]aiser|firwin|[Jj]acobi|[Kk]urtosis|matmul|symmetricEigen|eigensolve")
     set(code_hit FALSE)
     foreach(h ${hits})
       if(NOT h MATCHES "^[ \t]*(//|/\\*|\\*)")
