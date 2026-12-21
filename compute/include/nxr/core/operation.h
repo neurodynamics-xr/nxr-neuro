@@ -121,6 +121,8 @@ struct OperationParameter {
  *                     the read lists' lengths ("surfaces_count"), so its roles, and their ids, are known from the step's arguments alone. Empty: one object.
  *    channels         a made field's channels: a formula of the parameters and the reads' attributes ("3", "count"); empty: 3 for a vector3, else 1
  *    form             a made operator of layout "function": the declared form it applies (no array; the entries of its `record` are its parameters)
+ *    when             a made object that exists only for some parameters: "parameter" (the step states it) or "parameter=value" (its stated value, a whole
+ *                     number or a text, is that value). Two made objects of one role may differ by `when` (one exists at a time)
  *
  *  A MADE MANIFOLD'S KIND: surface (positions, faces; edges when named), points (positions [n] or [n x 3]: a line of coordinates is points of one coordinate),
  *  volume (a tetrahedral mesh: positions, volumes [m x 4]), lattice (`cells` the lattice's shape along its three axes, formulas; arrays: voxel_to_mm, the
@@ -150,13 +152,15 @@ struct OperationObject {
   std::string count;
   std::string channels;
   std::string form;
+  std::string when;
 };
 
 /** A FACE'S NAME of an implementation run as a step: the name the faces (command line, Python, WebAssembly, a pipeline) apply it by, declared in the library row
  *  itself (no table elsewhere).
  *    name       the face's name ("eigensolve", "flow_split")
  *    selector   "argument=key": the face's name runs this implementation when the argument `argument` is an object of the one key `key`, whose entries are
- *               then the step's parameters (a parametric surface's {"domain": {"lattice": {...}}}); empty: the name runs it alone
+ *               then the step's parameters (a parametric surface's {"domain": {"lattice": {...}}}), or when the argument is the text `key` (direction:
+ *               "forward"; the argument then names only the implementation); empty: the name runs it alone
  *    renames    an argument's name and the role it names ("intrinsic" -> "triangulation"), for a face whose older argument names differ from the roles */
 struct OperationFace {
   std::string name;
@@ -208,8 +212,12 @@ struct OperationArray {
   static OperationArray of(std::vector<T> values, std::vector<std::int64_t> shape);
 };
 using OperationArrays = std::map<std::string, OperationArray>;   // by "role/array"
-/** a parameter's value: a number (number, whole), a flag, a text, texts, numbers, or numbers by name */
-using OperationValue = std::variant<double, bool, std::string, std::vector<double>, std::vector<std::string>, std::map<std::string, double>>;
+/** one entry of a record: a number, a flag, a text, numbers, or numbers by name */
+using OperationEntry = std::variant<double, bool, std::string, std::vector<double>, std::map<std::string, double>>;
+/** a parameter of kind "records": a list of records, each its entries by name (a bank's members, each {shape, parameters, multiplier}) */
+using OperationRecords = std::vector<std::map<std::string, OperationEntry>>;
+/** a parameter's value: a number (number, whole), a flag, a text, texts, numbers, numbers by name, or records */
+using OperationValue = std::variant<double, bool, std::string, std::vector<double>, std::vector<std::string>, std::map<std::string, double>, OperationRecords>;
 using OperationParameters = std::map<std::string, OperationValue>;
 
 /** THE CALLABLE OF AN IMPLEMENTATION RUN AS A STEP: arrays in ("role/array"), parameters (stated, with the read objects' attributes the signature needs), arrays
@@ -229,6 +237,7 @@ const std::string& textOf(const OperationParameters& parameters, const std::stri
 const std::vector<double>& numbersOf(const OperationParameters& parameters, const std::string& name);
 const std::vector<std::string>& textsOf(const OperationParameters& parameters, const std::string& name);
 const std::map<std::string, double>& namedOf(const OperationParameters& parameters, const std::string& name);
+const OperationRecords& recordsOf(const OperationParameters& parameters, const std::string& name);
 bool flagOf(const OperationParameters& parameters, const std::string& name);
 /** whether the step states the parameter (a parameter whose fallback is "null" and that the step leaves out is not handed to the implementation) */
 bool hasParameter(const OperationParameters& parameters, const std::string& name);

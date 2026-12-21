@@ -1126,6 +1126,17 @@ Json stated(const nxr::operators::OperationParameter& d, const Json& params, con
   else if (d.kind == "frame") {
     fits = v.is_string() || (v.is_object() && v.contains("name") && v["name"].is_string());
     kind = "a coordinate system (its name, or {name, unit})";
+  } else if (d.kind == "records") {
+    fits = all([](const Json& e) {
+      if (!e.is_object()) return false;
+      for (const auto& [k, x] : e.items()) {
+        bool ok = x.is_number() || x.is_boolean() || x.is_string() || (x.is_object() && std::all_of(x.begin(), x.end(), [](const Json& y) { return y.is_number(); })) ||
+                  (x.is_array() && std::all_of(x.begin(), x.end(), [](const Json& y) { return y.is_number(); }));
+        if (!ok) return false;
+      }
+      return true;
+    });
+    kind = "a list of records (objects of numbers, flags, texts, lists of numbers or numbers by name)";
   } else if (d.kind == "named") {
     fits = v.is_object();
     for (const auto& [k, e] : v.items()) fits = fits && e.is_number();
@@ -1356,8 +1367,10 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
   };
   for (const auto& [key, value] : params.items()) {
     number(key, value);
-    if (value.is_array())
+    if (value.is_array()) {
       for (std::size_t k = 0; k < value.size(); ++k) number(key + std::to_string(k), value[k]);
+      if (!params.contains(key + "_count")) numbers[key + "_count"] = static_cast<double>(value.size());   // a list parameter's length (members_count)
+    }
   }
   // WHAT IT MAKES, each class with its attributes, by the id the step gives it (or a new one)
   const auto made = dispatch::made_roles(*sig, s);   // every role it makes, a list's entries role_0, role_1, ...
