@@ -28,6 +28,33 @@ export function segmentColors(paths: readonly ArrayLike<number>[], colors: reado
   return out
 }
 
+/** segments (x0 y0 z0 x1 y1 z1 …) cut to a box (Liang–Barsky); `colors` (r g b per end, 6 floats a segment) are interpolated at the cut. A segment wholly outside is dropped. Pure. */
+export function clipSegments(pairs: Float32Array, colors: Float32Array | null, xlim: Limits, ylim: Limits): { pairs: Float32Array; colors: Float32Array | null } {
+  const n = pairs.length / 6
+  const op = new Float32Array(n * 6), oc = colors ? new Float32Array(n * 6) : null
+  let m = 0
+  for (let k = 0; k < n; k++) {
+    const b = k * 6
+    const dx = pairs[b + 3]! - pairs[b]!, dy = pairs[b + 4]! - pairs[b + 1]!
+    let t0 = 0, t1 = 1, keep = true
+    const edge = (p: number, q: number) => {
+      if (p === 0) { if (q < 0) keep = false; return }
+      const r = q / p
+      if (p < 0) { if (r > t1) keep = false; else if (r > t0) t0 = r } else { if (r < t0) keep = false; else if (r < t1) t1 = r }
+    }
+    edge(-dx, pairs[b]! - xlim[0]); edge(dx, xlim[1] - pairs[b]!); edge(-dy, pairs[b + 1]! - ylim[0]); edge(dy, ylim[1] - pairs[b + 1]!)
+    if (!keep || t0 > t1) continue
+    const o = m * 6
+    for (let a = 0; a < 3; a++) {
+      const p0 = pairs[b + a]!, p1 = pairs[b + 3 + a]!
+      op[o + a] = p0 + (p1 - p0) * t0; op[o + 3 + a] = p0 + (p1 - p0) * t1
+      if (oc) { const c0 = colors![b + a]!, c1 = colors![b + 3 + a]!; oc[o + a] = c0 + (c1 - c0) * t0; oc[o + 3 + a] = c0 + (c1 - c0) * t1 }
+    }
+    m++
+  }
+  return { pairs: op.subarray(0, m * 6), colors: oc ? oc.subarray(0, m * 6) : null }
+}
+
 export interface PathLinesOptions {
   /** a CSS colour (default '#4d9cff'); with per-vertex colours it multiplies them */
   color?: string
@@ -64,6 +91,9 @@ export class PathLines extends Drawable {
   private _px = 1
   private _worldUnits = false
   private _key: Limits | null = null
+  private _paths: readonly ArrayLike<number>[] = []
+  private _colors: readonly ArrayLike<number>[] | undefined
+  private _box = ''
 
   constructor(axes: Axes, opts: PathLinesOptions = {}) {
     const material = new Line2NodeMaterial({ color: opts.color ?? '#4d9cff' } as any)
@@ -93,18 +123,31 @@ export class PathLines extends Drawable {
    *  range those colours were taken from through the axes colormap (kept when not given) */
   set(paths: readonly ArrayLike<number>[], colors?: readonly ArrayLike<number>[], colorKey?: Limits | null): void {
     if (colorKey !== undefined) this._key = colorKey
-    const pairs = segmentPairs(paths)
+    this._paths = paths; this._colors = colors
+    this.rebuild()
+  }
+  /** a 2-D axes box-clips the stroke on the CPU (see `reactsToLimits`); a 3-D one does not clip */
+  private rebuild(): void {
+    const flat = this.axes.projection === '2d'
+    this._box = flat ? `${this.axes.xlim},${this.axes.ylim}` : ''
+    let pairs = segmentPairs(this._paths)
+    let cols = this._colors ? segmentColors(this._paths, this._colors) : null
+    if (flat && pairs.length) ({ pairs, colors: cols } = clipSegments(pairs, cols, this.axes.xlim, this.axes.ylim))
     this._lines.visible = pairs.length > 0
     if (!pairs.length) return
     this._lines.geometry.dispose()
     const g = new LineSegmentsGeometry(); g.setPositions(pairs)
     const m = this._material as any
-    if (colors) g.setColors(segmentColors(paths, colors))
-    if (!!colors !== !!m.vertexColors) { m.vertexColors = !!colors; m.needsUpdate = true }
+    if (cols) g.setColors(cols)
+    if (!!cols !== !!m.vertexColors) { m.vertexColors = !!cols; m.needsUpdate = true }
     this._lines.geometry = g
     if (m.dashed) this._lines.computeLineDistances()
     this.invalidate()
   }
+  /** a 2-D stroke is cut to the axes box here, so it rebuilds when the limits change */
+  override get reactsToLimits(): boolean { return this.axes.projection === '2d' }
+  /** not under the axes' clipping group: its planes are tested at the position of the line's unit quad, not of the stroke, which cut a 2-D stroke to half its width (see `rebuild`) */
+  readonly clippedByAxes = false
   /** the value range the lines' colours were taken from through the axes colormap (the colorbar then states it); null: their colours are their own */
   setColorKey(clim: Limits | null): void { this._key = clim; this.invalidate() }
   /** the colorbar's range: the key, while the lines are drawn with per-vertex colours */
@@ -131,6 +174,6 @@ export class PathLines extends Drawable {
 
   clear(): void { this.set([]) }
   dataBounds(): Bounds | null { return null }
-  protected onUpdate(): void { /* live geometry */ }
-  dispose(): void { this._lines.geometry.dispose(); this._material.dispose(); super.dispose() }
+  protected onUpdate(): void { if (this.axes.projection === '2d' && this._box !== `${this.axes.xlim},${this.axes.ylim}`) this.rebuild() }
+  dispose(): void { this._lines.removeFromParent(); this._lines.geometry.dispose(); this._material.dispose(); super.dispose() }
 }

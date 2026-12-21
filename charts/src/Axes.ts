@@ -663,7 +663,10 @@ export class Axes extends GraphicsObject implements AxesLike {
    *  drawables disable depth to avoid z-fighting on the shared z=0 plane). */
   addDrawable<D extends Drawable>(d: D): D {
     d.node.renderOrder = this._drawables.length
-    this.add(d); this._drawables.push(d); this.invalidate(); return d
+    this.add(d); this._drawables.push(d)
+    /* a drawable that is not cut by the box's clipping group (its planes are tested at the wrong position for a fat line) hangs straight from the scene and clips itself */
+    if ((d as { clippedByAxes?: boolean }).clippedByAxes === false) this.scene.add(d.node)
+    this.invalidate(); return d
   }
 
   /**
