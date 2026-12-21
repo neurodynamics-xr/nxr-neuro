@@ -15,6 +15,7 @@
 #include "nxr/exterior_calculus/factorization.h"
 #include "nxr/exterior_calculus/dec.h"
 #include "nxr/spectral_geometry/dirac.h"
+#include "nxr/linear_algebra/normalize.h"   // normalize (moved to linear_algebra; the name and namespace are unchanged)
 
 namespace nxr::geometry {
 using core::Error;
@@ -108,18 +109,6 @@ EigenResult eigenSmallest(
     bool normalize                     = true,
     const CancellationToken& cancel    = {},
     const ProgressObserver& progress   = {}
-);
-
-/**
- * M-orthonormalize an eigenvector basis: U' * M * U = I.
- * Cholesky-whitening fast path with eigen-decomposition fallback.
- * Typically called via `eigensolve(..., normalize=true)`; this standalone
- * entry point is for transforming pre-computed bases (e.g. arriving
- * from MATLAB / Python).
- */
-Eigen::MatrixXd normalize(
-    const Eigen::MatrixXd& U,
-    const Eigen::SparseMatrix<double>& M
 );
 
 /**
