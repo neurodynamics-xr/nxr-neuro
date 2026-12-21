@@ -1,9 +1,5 @@
 # io files that still hold mathematics of their own (io stores and reads, compute computes). The list only shrinks: each leaves by moving its maths into compute behind a library entry. PI 2026-12-21.
-io/formats/include/nxr/formats/fif.h
-io/formats/include/nxr/formats/fif_write.h
 io/formats/src/brainvision.cpp
-io/formats/src/fif_raw.cpp
-io/formats/src/fif_write.cpp
 io/formats/src/kit.cpp
 io/include/nxr/bst/session.h
 io/include/nxr/io/eigen.h
