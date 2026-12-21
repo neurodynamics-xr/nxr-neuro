@@ -64,6 +64,9 @@ int main() {
   // ── the sphere, its modes, as a package is handed over ──
   std::vector<double> V; std::vector<int32_t> F;
   icosphere(2, V, F, 1.0);
+  // stretched to an ellipsoid of three different axes: a sphere's eigenvalues are multiple, and a kept count that cuts a multiple eigenvalue leaves which modes
+  // are kept to the solver (other compilers keep others); the ellipsoid's are simple, so the kept modes and every digest below are the same on every platform
+  for (std::size_t i = 0; i < V.size(); i += 3) { V[i + 1] *= 1.13; V[i + 2] *= 1.29; }
   const int nV = static_cast<int>(V.size() / 3), nF = static_cast<int>(F.size() / 3);
   const auto surface = nxr::geometry::surfaceArrays(V.data(), nV, F.data(), nF);
   const auto h = nxr::geometry::hodgedirac::assemble(surface);
@@ -182,17 +185,17 @@ int main() {
   const ng::Array& wm = flow.at("whole_modes"), &we = flow.at("whole_edges"), &pe = flow.at("pair_edges");
   // PARITY WITH THE FLOW READOUT BEFORE ITS CROSS-SPECTRUM WAS A FIELD ON THE PRODUCT (nxr/spectral_geometry/flow_readout.h's pairFlow read it): the six outputs' digests on this
   // synthetic subject (the sum, the sum of squares, and the sum weighted by 1 + index mod 7 of every value), equal to 1e-10 relative. The parity with pairFlow was shown when the
-  // readout moved to the product; the digests were taken again from this readout when the planted noise became portable (std::rand draws other numbers on another C library).
-  // The modes' outputs are each mode's coefficient: on this sphere, whose eigenvalues are multiple, the basis of a multiple eigenvalue (and each mode's sign) is the solver's
+  // readout moved to the product; the digests were taken again from this readout when the planted noise became portable and the sphere an ellipsoid (simple eigenvalues) (std::rand draws other numbers on another C library).
+  // The modes' outputs are each mode's coefficient, and each mode's sign is the solver's
   // choice and may differ between compilers, so for them only the sum of squares (the same in any orthonormal basis of the kept modes) is compared
   struct Digest { const char* name; std::int64_t rows, cols; double total, squares, weighted; };
   const Digest before[] = {
-      {"whole_vertices", 486, 6, 4843107.4912516261, 15723207254244.309, 21910429.315662269},
-      {"whole_edges", 1440, 1, -540088.75095682137, 885711257988.66138, -2308197.6613661335},
-      {"whole_modes", 120, 1, 478457.85746406048, 1012078170105.8242, 3784613.895502219},
-      {"pair_vertices", 1944, 6, 4843107.4912516288, 6430461583600.8838, 21443980.323681176},
-      {"pair_edges", 5760, 1, -540088.75095682079, 1130549238495.5916, -2518596.3405148084},
-      {"pair_modes", 480, 1, 478457.85746406007, 347848658326.16095, 2356398.1914016339}};
+      {"whole_vertices", 486, 6, 3422568.2780830329, 17949882902934.879, 16365099.918678386},
+      {"whole_edges", 1440, 1, -694032.60906997975, 1404857241765.8562, -3001258.8112598266},
+      {"whole_modes", 120, 1, 1048668.7248800329, 1389382173382.5474, 1961014.8079813023},
+      {"pair_vertices", 1944, 6, 3422568.2780830418, 7246422752168.5957, 16136802.038055638},
+      {"pair_edges", 5760, 1, -694032.60906998219, 1444455190414.469, -3040767.7720026611},
+      {"pair_modes", 480, 1, 1048668.7248800325, 465542650456.87909, 2907498.5053878836}};
   for (const Digest& d : before) {
     const ng::Array& a = flow.at(d.name);
     double total = 0, squares = 0, weighted = 0;

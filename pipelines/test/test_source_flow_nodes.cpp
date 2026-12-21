@@ -57,6 +57,8 @@ struct Sphere { std::vector<double> positions; std::vector<std::int32_t> faces; 
 Sphere sphere(int level, int modeCount, double xOffset) {
   Sphere s;
   icosphere(level, s.positions, s.faces, 1.0);
+  // an ellipsoid of three different axes, so its eigenvalues are simple and the kept modes do not depend on the solver (a sphere's multiple eigenvalues do)
+  for (std::size_t i = 0; i < s.positions.size(); i += 3) { s.positions[i + 1] *= 1.13; s.positions[i + 2] *= 1.29; }
   for (std::size_t i = 0; i < s.positions.size(); i += 3) s.positions[i] += xOffset;     // the right hemisphere moved along x
   const int nV = static_cast<int>(s.positions.size() / 3), nF = static_cast<int>(s.faces.size() / 3);
   const auto surface = nxr::geometry::surfaceArrays(s.positions.data(), nV, s.faces.data(), nF);
@@ -258,15 +260,15 @@ int main() {
   const ng::Arrays flowB = flow_of(optionB, spectraB), flowA = flow_of(optionA, spectraA);
   // PARITY WITH THE FLOW READOUT BEFORE ITS CROSS-SPECTRUM WAS A FIELD ON THE PRODUCT (pairFlow read it): the six outputs' digests (the sum, the sum of squares, and the sum weighted by 1 + index
   // mod 7 of every value) on this synthetic subject; the outputs are stored in single precision, so equal to 1e-5 relative. The parity with pairFlow was shown when the readout
-  // moved to the product; the digests were taken again from this readout when the planted noise became portable (std::normal_distribution draws other numbers on another library)
+  // moved to the product; the digests were taken again from this readout when the planted noise became portable and the sphere an ellipsoid (simple eigenvalues) (std::normal_distribution draws other numbers on another library)
   struct Digest { const char* name; std::int64_t rows, cols; double total, squares, weighted; };
   const Digest before[] = {
-      {"whole_vertices", 486, 8, 4786507.9710473279, 15784400690918.328, 19544676.404504124},
-      {"whole_edges", 1440, 1, -545052.92445140472, 889594479160.31348, -2367642.5866386062},
-      {"whole_modes", 126, 1, 508904174384.39001, 2.5868579557749429e+23, 1527249809014.615},
-      {"pair_vertices", 4374, 8, 4786507.8793251049, 9177887358991.8105, 15179730.406450652},
-      {"pair_edges", 12960, 1, -545052.97102266585, 1528935017820.2388, -1414314.2255576674},
-      {"pair_modes", 1134, 1, 1593479545995.2029, 5.5390035891758539e+23, 9334214564612.2266}};
+      {"whole_vertices", 486, 8, 3368279.0449966746, 18012105800203.785, 14220781.762481369},
+      {"whole_edges", 1440, 1, -697210.52689705393, 1410138329913.3186, -3008606.1488639088},
+      {"whole_modes", 126, 1, 699088317773.23132, 4.8754667171825601e+23, 2099321765553.126},
+      {"pair_vertices", 4374, 8, 3368279.1502792439, 8653639383309.7012, 11944159.714874096},
+      {"pair_edges", 12960, 1, -697210.56434229249, 1461330043391.6494, -2462691.0758925909},
+      {"pair_modes", 1134, 1, 1399087656176.4036, 3.996613749503971e+23, 8046109633413.2773}};
   for (const Digest& d : before) {
     const ng::Array& a = flowB.at(d.name);
     double total = 0, squares = 0, weighted = 0;
