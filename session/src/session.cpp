@@ -165,6 +165,11 @@ Operation Session::propose(std::string name, Json arguments) const {
     if (!op.arguments.contains("made")) try { op.arguments["made"] = dispatch::face_ids(op.name, op.arguments); } catch (const std::invalid_argument&) {}
     return op;
   }
+  // a stored composition run by name (stored_composition.h): its held outputs' ids from the derivation, the same in every copy
+  if (op.name == "run_stored_composition") {
+    if (!op.arguments.contains("made")) try { op.arguments["made"] = stored_run_ids(op.arguments); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
+    return op;
+  }
   // an operation that makes operators (makes.h): its made objects' ids, made here so every copy uses the same ones
   if (const auto roles = makes::roles(op.name, op.arguments, [this](const std::string& id) { return object(id); }); !roles.empty() && !op.arguments.contains("made")) {
     op.arguments["made"] = Json::object();
@@ -178,9 +183,6 @@ Operation Session::propose(std::string name, Json arguments) const {
     }
     if (op.name == "carry_by_transition") {
       try { op.arguments["made"] = makes::carry_by_transition_ids(op.arguments); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
-    }
-    if (op.name == "run_stored_composition") {
-      try { op.arguments["made"] = makes::run_stored_composition_ids(op.arguments); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
     }
     if (op.name == "repair_white_pial") {
       try { op.arguments["made"] = makes::repair_white_pial_ids(op.arguments); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
@@ -292,7 +294,7 @@ Operation Session::apply(Operation op) {
     state_ = std::move(next);
     // the made objects an operation that makes operators made here: listed (needs first) and kept, so the echo carries each once under its id
     // (the ids held in a named Json: a range-for over items() of the temporary value() returns reads freed memory, as C++17 ends the temporary before the loop)
-    if (const Json made = op.arguments.value("made", Json::object()); !following() && (dispatch::is_face_name(op.name) || !makes::roles(op.name, op.arguments).empty()))
+    if (const Json made = op.arguments.value("made", Json::object()); !following() && (dispatch::is_face_name(op.name) || op.name == "run_stored_composition" || !makes::roles(op.name, op.arguments).empty()))
       for (const auto& [role, id] : made.items())
         if (const auto it = made_objects_.find(id.get<std::string>()); it != made_objects_.end())
           for (auto& k : keep_made(it->second))

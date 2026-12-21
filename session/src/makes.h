@@ -105,9 +105,6 @@ Made carry_by_transition(const std::shared_ptr<io::classes::Operator>& transitio
 Json carry_by_transition_parameters(const Json& arguments);
 Json carry_by_transition_ids(const Json& arguments);
 std::vector<std::string> carry_by_transition_roles(const Json& arguments);
-/** the ids `run_stored_composition` makes its held outputs under (by role: `outputs`, else held_0 ... of `count`): derived from the subject, the composition, the
- *  registration's transition and the fields the run gives, so the same run has the same ids in every copy */
-Json run_stored_composition_ids(const Json& arguments);
 
 /** REPAIR_WHITE_PIAL (L-M29, nxr::geometry::surface_repair::repairWhitePial): `white` and `pial`, surface manifolds of one topology (the same faces); `gap` (> 0,
  *  in the positions' unit: it has no default). A pair with nothing to repair is made as it was; otherwise the white is untangled (`max_rounds`, 100, rounds of

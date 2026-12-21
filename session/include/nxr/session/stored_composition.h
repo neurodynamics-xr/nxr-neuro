@@ -18,6 +18,8 @@
 //                         patch's voxels, 16 numbers), `placement_weights` (3 x 3) and `placement_bias` (3) of a run.
 //   run_stored_composition  the whole run: read the definition, register the input volume on the package's registration target when the run gives none,
 //                         make the bindings, check_fits, execute. Returns the held outputs by label.
+//   stored_run_roles / stored_run_ids  the session's `run_stored_composition`: one role a held output (`outputs` in order, else held_0 ... of `count`), each made
+//                         under the id its derivation gives (the transition, the inputs, the subject, the composition and the moving input), the same in every copy
 //   describe_stored_composition  the same steps without executing: read the definition, make the bindings (the registration's when `moving_input` is named), check_fits,
 //                         describe. THE ONE ENTRY an engine that is not the C++ engine (the page's) takes: the document it runs, the operators' arrays by id and the
 //                         values of the fields the run reads (the inputs given and the package's), each read once.
@@ -56,6 +58,9 @@ struct StoredRun {
 StoredRun run_stored_composition(const std::shared_ptr<io::classes::Subject>& subject, const std::string& name,
                                  const std::map<std::string, std::shared_ptr<io::classes::Field>>& inputs, const std::string& moving_input,
                                  const std::vector<double>& transition);
+
+std::vector<std::string> stored_run_roles(const io::Json& arguments);
+io::Json stored_run_ids(const io::Json& arguments);
 
 /** what an engine needs to run a stored composition: the description, and the values of the fields it reads that no step makes (by field id) */
 struct StoredDescription {
