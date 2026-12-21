@@ -1,11 +1,13 @@
 # THE PLACEMENT GUARD (docs/system.md; PI, 2026-12-21: "IO is for interacting with the stored data. It can call on compute functions but it does not have
 # its own compute/toolbox functions"; "the session holds no per-operation code").
-# Run as a test:  cmake -DROOT=<repo> -DCHECK=io|session [-DALLOW=<file>] [-DPERMITTED=<file>] [-DLIST=ON] -P cmake/check_placement.cmake
+# Run as a test:  cmake -DROOT=<repo> -DCHECK=io|session|compute [-DALLOW=<file>] [-DPERMITTED=<file>] [-DLIST=ON] -P cmake/check_placement.cmake
 #   CHECK=io       fails on mathematics in io's sources (Eigen, complex arithmetic, trigonometry and exponentials, resampling, a Jacobi solver, kurtosis, projectors,
 #                  an eigensolve) in a file that is not in the allow list. io stores, finds and reads the four classes and may CALL compute; the maths is compute's.
 #   CHECK=session  fails on any file of session/src that is neither PERMITTED (state, check_fits and describe, replica, navigation, stored compositions, the one
 #                  generic dispatch) nor in the allow list. An operation, a Selection resolver or an engine is never added to the session.
-# Both allow lists only shrink: a listed file that no longer breaches (or no longer exists) fails too ("remove it from the list"). LIST=ON prints the breaches.
+#   CHECK=compute  fails on any I/O concern in compute's sources (a file stream, fopen, std::filesystem, SQLite, a JSON document type): compute is mathematics on
+#                  arrays; the session reads and writes through io and hands compute arrays.
+# The allow lists only shrink: a listed file that no longer breaches (or no longer exists) fails too ("remove it from the list"). LIST=ON prints the breaches.
 cmake_minimum_required(VERSION 3.20)
 if(NOT ROOT OR NOT CHECK)
   message(FATAL_ERROR "ROOT and CHECK (io|session) are required")
@@ -59,8 +61,24 @@ elseif(CHECK STREQUAL "session")
       list(APPEND breaches ${rel})
     endif()
   endforeach()
+elseif(CHECK STREQUAL "compute")
+  file(GLOB_RECURSE files ${ROOT}/compute/src/*.cpp ${ROOT}/compute/include/*.h ${ROOT}/compute/include/*.hpp)
+  foreach(f ${files})
+    file(RELATIVE_PATH rel ${ROOT} ${f})
+    file(STRINGS ${f} hits REGEX "<fstream>|std::[io]?fstream|fopen[ \t]*\\(|<filesystem>|std::filesystem|sqlite3|nlohmann")
+    set(code_hit FALSE)
+    foreach(h ${hits})
+      if(NOT h MATCHES "^[ \t]*(//|/\\*|\\*)")
+        set(code_hit TRUE)
+        break()
+      endif()
+    endforeach()
+    if(code_hit)
+      list(APPEND breaches ${rel})
+    endif()
+  endforeach()
 else()
-  message(FATAL_ERROR "CHECK is io or session")
+  message(FATAL_ERROR "CHECK is io, session or compute")
 endif()
 list(SORT breaches)
 if(LIST)
@@ -81,7 +99,9 @@ foreach(a ${allowed})
   endif()
 endforeach()
 if(bad)
-  if(CHECK STREQUAL "io")
+  if(CHECK STREQUAL "compute")
+    message(FATAL_ERROR "compute holds no I/O concern (files, databases, stored objects: the session reads and writes through io and hands compute arrays). New or stale: ${bad}")
+  elseif(CHECK STREQUAL "io")
     message(FATAL_ERROR "io holds no mathematics of its own (it stores and reads; compute computes). New or stale: ${bad}")
   else()
     message(FATAL_ERROR "the session holds no per-operation code (state, check_fits, describe, replica, navigation, the one generic dispatch). New or stale: ${bad}")

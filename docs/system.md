@@ -33,6 +33,8 @@ nxr-neuro is a general, domain-agnostic mathematics engine built on four classes
    buffer the engine wrote; it is read back to the CPU only when asked, by its field id, counted.
 8. **The chart reads the result.** The chart receives each object's description once, in the core's attribute names, and draws from the buffer
    that holds the result; nothing between the core and the chart re-derives an attribute.
+**Who does what.** compute is mathematics on arrays and holds no input or output concern (no files, no database, no stored objects). io stores, finds and reads the four classes and computes nothing; it may call compute. The session materialises the four classes: it fetches Operators from the library or from files through io, puts them together into a computation, runs it and holds the state; its controls are run, stop, redo and undo, like the cell controls of a notebook. A pipeline is a declared process, a composition definition (the code of the notebook): which Operators apply to which Fields and Selections. A session runs a pipeline; a pipeline never runs itself, and different pipelines define different sessions. (Guards: `layering_placement_io`, `_session`, `_compute`.)
+
 9. **One way only.** Every other route (registered nodes, the pipeline runner, the expression checker, hand-wired pipelines, "makes") is
    deprecated and refused for new code.
 
