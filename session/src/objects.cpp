@@ -13,9 +13,7 @@
 #include "nxr/io/task/handle.h"
 #include "nxr/io/writer.h"
 #include "nxr/pipelines/face.h"
-#include "nxr/expression/node.h"
 #include "nxr/pipelines/input.h"
-#include "nxr/pipelines/operator_steps.h"
 #include "nxr/grids/combine.h"
 #include "nxr/spectral_geometry/linear_forms.h"
 #include "nxr/spectral_geometry/mode_spectrum.h"
@@ -363,36 +361,26 @@ ApplyOverTime::ApplyOverTime(std::shared_ptr<cl::Operator> op, std::shared_ptr<c
     labels_checked = true;
   }
 
-  // ── composed ONCE: the operator after the selection's matching (operators.compose: second ∘ first) ──
-  namespace ng = nxr::expression;
-  nxr::pipelines::expression::register_operator_nodes();
-  const ng::NodeSpec& compose = ng::registry().at("operators.compose");
+  // ── composed ONCE: the operator after the selection's matching (second ∘ first, the first a selection of the operator's columns): the composition of a
+  //    selection is the selection of the second's columns, so it is formed by taking them (no product, no node registry) ──
   const std::int64_t S = static_cast<std::int64_t>(rows_.size());
-  ng::Arrays given;
-  ng::Array& first = given["first"];
-  first.rows = n_cols;
-  first.cols = S;
-  first.data.assign(static_cast<std::size_t>(n_cols * S), 0.0);
   std::map<std::int64_t, std::int64_t> column_of;
   for (std::int64_t j = 0; j < n_cols; ++j) column_of[own[static_cast<std::size_t>(j)]] = j;
-  for (std::int64_t i = 0; i < S; ++i) first.data[static_cast<std::size_t>(column_of.at(rows_[static_cast<std::size_t>(i)]) * S + i)] = 1.0;
-  first.meta = Json{{"name", channels->name()}, {"id", channels->id()}, {"from_value_type", "scalar"}, {"to_value_type", "scalar"}};
-  ng::Array& second = given["second"];
-  second.rows = n_rows;
-  second.cols = n_cols;
   {
     const auto values = op_->array("values");
     const auto f = floats_of(values->read(), values->dtype(), "'" + op_->name() + "'");
-    second.data.assign(f.begin(), f.end());
+    const Eigen::Map<const Eigen::Matrix<float, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>> second(f.data(), n_rows, n_cols);
+    composed_t_.resize(S, n_rows);   // the composed operator [n_rows x S], held transposed, in double as the composition was
+    for (std::int64_t i = 0; i < S; ++i) composed_t_.row(i) = second.col(column_of.at(rows_[static_cast<std::size_t>(i)])).transpose().cast<double>();
   }
-  second.meta = Json{{"name", op_->name()}, {"id", op_->id()}, {"from_value_type", "scalar"}, {"to_value_type", value_type_}};
-  ng::Shared shared;
-  const std::any prepared = compose.prepare({}, given, Json{{"first_cells", nullptr}}, shared);
-  given.erase("second");   // its copy is in `prepared`
-  ng::Arrays made = compose.run(prepared, given);
-  const ng::Array& composed = made.at("composed");
-  composed_t_ = Eigen::Map<const Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>>(composed.data.data(), composed.rows, composed.cols).transpose();
-  const Json composition = composed.meta.value("describe", Json::object());
+  const Json composition = Json{
+      {"description", "the composition " + op_->name() + " ∘ " + channels->name() + ": [" + std::to_string(n_rows) + " x " + std::to_string(S) + "], the operator's columns of the selected channels"},
+      {"precision", "float64"}, {"from_value_type", "scalar"}, {"to_value_type", value_type_},
+      {"params", Json{{"factors", Json::array({Json{{"applied", 0}, {"name", channels->name()}, {"id", channels->id()}, {"rows", "all"}},
+                                               Json{{"applied", 1}, {"name", op_->name()}, {"id", op_->id()}}})},
+                      {"meeting", "the selection's channels are the operator's source elements, matched by the channels manifold's ids"},
+                      {"sizes", Json{{"first", Json::array({n_cols, S})}, {"second", Json::array({n_rows, n_cols})}, {"composed", Json::array({n_rows, S})}, {"multiplications", 0},
+                                     {"order", "the second's columns taken at the selection (a selection composes by taking columns)"}}}}}};
 
   // ── the memory plan: every array alive for one chunk ──
   const std::int64_t first_row = *std::min_element(rows_.begin(), rows_.end()), read_rows = *std::max_element(rows_.begin(), rows_.end()) - first_row + 1;

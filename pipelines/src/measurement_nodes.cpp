@@ -93,7 +93,11 @@ StepSpec combine_by_param(const std::string& name, const std::string& param, std
   s.parameters = params;
   s.matches = matches;
   const std::string param_name = param;
-  if (!choose)                                                           // the part is named by the parameter itself: `out` names that part's outputs only
+  if (!choose) {                                                         // the part is named by the parameter itself: `out` names that part's outputs only
+    s.outputs_by = Json{{"parameter", param_name}, {"parts", Json::object()}};
+    for (const auto& [k, p] : *shared) s.outputs_by["parts"][k] = p.outputs;
+  }
+  if (!choose)
     s.outputs_for = [shared, param_name](const Json& with) {
       std::vector<std::string> all;
       std::set<std::string> seen;

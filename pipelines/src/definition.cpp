@@ -558,7 +558,7 @@ Definition parse(const Json& written, const std::string& source, const std::stri
       for (const auto& k : keys(s)) if (!kStepKeys.count(k)) bad.push_back(k);
       std::sort(bad.begin(), bad.end());
       if (!bad.empty()) err(w, "unknown key(s) " + join(bad));
-      const StepSpec& st = recorded_step(s[use_key].get<std::string>());
+      const StepSignature& st = recorded_step_signature(s[use_key].get<std::string>());
       w += " (" + st.name + ")";
       if (!allowed(sec, st.kind)) err(w, "a " + st.kind + " step cannot be in '" + section_label(sec) + "' (it belongs in " + home_of(st.kind) + ")");
       if (sec == "do" && st.kind == "accumulate") accumulates = true;
@@ -582,8 +582,8 @@ Definition parse(const Json& written, const std::string& source, const std::stri
       const std::vector<std::string> outs = names(s.value("out", Json()), w + ": out");
       std::vector<std::string> makes;                                      // what this use makes: every output, or the part its parameter chooses
       {
-        const std::vector<std::string> only = st.outputs_for ? st.outputs_for(with) : std::vector<std::string>();
-        for (const auto& o : st.outputs) if (!st.outputs_for || std::find(only.begin(), only.end(), o) != only.end()) makes.push_back(o);
+        const std::vector<std::string> only = st.outputs_for(with);
+        for (const auto& o : st.outputs) if (std::find(only.begin(), only.end(), o) != only.end()) makes.push_back(o);
       }
       if (outs.size() != makes.size())
         err(w, "out: it makes " + std::to_string(makes.size()) + " thing(s) (" + join(makes) + "), " + std::to_string(outs.size()) + " named");
@@ -834,7 +834,7 @@ void compose_make(Definition& e, const std::string& input, const Json& make, con
   if (!make.is_object() || !make.contains("node") || !make["node"].is_string()) err(w, "make: {node: select.*, in: {port: thing}, with: {parameter: value}, store: {type, on, name}}");
   if (make.contains("factors")) { compose_product(e, input, make, w); return; }
   for (const auto& [k, v] : make.items()) { (void)v; if (k != "node" && k != "in" && k != "with" && k != "store") err(w, "make: unknown key '" + k + "' (node, in, with, store, or factors for grid.product)"); }
-  const StepSpec& st = recorded_step(make["node"].get<std::string>());
+  const StepSignature& st = recorded_step_signature(make["node"].get<std::string>());
   const Json ins = make.contains("in") ? make["in"] : Json::object(), with = make.contains("with") ? make["with"] : Json::object();
   if (!ins.is_object() || !with.is_object()) err(w, "make: in and with are mappings");
   for (const auto& [port, thing] : ins.items()) {

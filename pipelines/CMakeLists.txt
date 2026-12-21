@@ -55,13 +55,27 @@ foreach(_l ${_renamed_lines})
   endif()
 endforeach()
 file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/gen/renamed_nodes.inc "${_renamed}")
+# the steps' signatures (step_signatures.jsonl: one step a line, test_step_signatures keeps it equal to the registry), compiled in as one string a line, so reading a
+# definition never links the steps' code (step_signature.h)
+set(_signatures_file ${CMAKE_CURRENT_SOURCE_DIR}/step_signatures.jsonl)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${_signatures_file})
+file(STRINGS ${_signatures_file} _signature_lines)
+set(_signatures "")
+foreach(_l ${_signature_lines})
+  if(NOT _l STREQUAL "")
+    string(APPEND _signatures "R\"NXRSIG(${_l})NXRSIG\",\n")
+  endif()
+endforeach()
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/gen/step_signatures.inc "${_signatures}")
 
 add_library(nxr_pipelines
+  src/step_signatures.cpp
   src/cache.cpp
   src/definition.cpp
   src/dispatch.cpp
   src/bound.cpp
   src/step_nodes.cpp
+  src/port_types.cpp
   src/welch_steps.cpp
   src/meeg_steps.cpp
   src/quadrature_steps.cpp
@@ -104,6 +118,8 @@ add_library(nxr_pipelines
   src/declared_outputs.cpp
   src/input.cpp
   src/eigen.cpp
+  src/grid_store.cpp
+  src/eigen_solve.cpp
   src/eigen_migrate.cpp
   src/eigen_steps.cpp
   src/lattice_steps.cpp
@@ -121,6 +137,7 @@ add_library(nxr_pipelines
   src/spatial_band.cpp
   src/group.cpp
   src/face.cpp
+  src/face_run.cpp
   src/commands.cpp
   src/compile.cpp
   src/selection_bridge.cpp
@@ -468,6 +485,10 @@ if(NXR_NEURO_BUILD_TESTS)
   target_include_directories(test_names_across_layers PRIVATE ${CMAKE_SOURCE_DIR}/io/test)
   target_compile_definitions(test_names_across_layers PRIVATE NXR_REPO_ROOT="${CMAKE_SOURCE_DIR}")
   add_test(NAME test_names_across_layers COMMAND test_names_across_layers)
+  add_executable(test_step_signatures test/test_step_signatures.cpp)   # the shipped table of the steps' signatures equals the registry (NXR_WRITE_STEP_SIGNATURES=1 writes it)
+  target_link_libraries(test_step_signatures PRIVATE nxr_pipelines)
+  target_compile_definitions(test_step_signatures PRIVATE NXR_STEP_SIGNATURES_FILE="${CMAKE_CURRENT_SOURCE_DIR}/step_signatures.jsonl")
+  add_test(NAME test_step_signatures COMMAND test_step_signatures)
   add_executable(test_renamed_nodes test/test_renamed_nodes.cpp)   # old node names appear only in renamed_nodes.tsv; a stored record naming one still reads
   target_link_libraries(test_renamed_nodes PRIVATE nxr_pipelines)
   target_include_directories(test_renamed_nodes PRIVATE ${CMAKE_SOURCE_DIR}/io/test)

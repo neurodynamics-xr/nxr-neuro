@@ -31,6 +31,8 @@ using Progress = std::function<void(const Json&)>;
  *  slots, pieces, occupied, measure[, lambda_max]}. Linking this library installs io's grid maker (nxr::io::set_grid_maker) with it, so every writer of a
  *  surface or a graph manifold stores the manifold's grid with it. */
 nxr::io::ManifoldGrid stored_grid(const nxr::grid::TreeGrid& grid);
+/** installs the maker the writers store a surface's or a graph manifold's grid with (stored_grid); idempotent, true */
+bool install_grid_maker();
 
 /** the producer stamp of what a face makes ("nxr-neuro <version> / C++17", as the command line's) */
 std::string stamp();

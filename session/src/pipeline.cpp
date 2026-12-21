@@ -598,14 +598,14 @@ std::shared_ptr<cl::Instance> remake_recipe(const std::shared_ptr<cl::Subject>& 
       if (io::library_operator(r.library_id).id() != der->operator_id) continue;
       bool takes = true;
       try {
-        const auto& ports = ex::step(node).inputs;
+        const auto& ports = ex::step_signature(node).inputs;
         for (const auto& [slot, ids] : der->inputs) takes = takes && std::find(ports.begin(), ports.end(), slot) != ports.end();
       } catch (const std::exception&) {}
       if (takes) realising.push_back(node);
     }
   if (!maker_use && realising.size() == 1) {
     try {
-      if (ex::step(realising.front()).outputs.size() == 1) { maker_use = ex::StepUse{}; maker_use->step = realising.front(); maker_use->outs = {*kept->output}; }
+      if (ex::step_signature(realising.front()).outputs.size() == 1) { maker_use = ex::StepUse{}; maker_use->step = realising.front(); maker_use->outs = {*kept->output}; }
     } catch (const std::exception&) {}
   }
   Json with = der->parameters;

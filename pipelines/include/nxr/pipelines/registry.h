@@ -28,6 +28,7 @@
 #include "nxr/expression/node.h"
 #include "nxr/expression/types.h"
 #include "nxr/io/finder.h"
+#include "nxr/pipelines/step_signature.h"
 #include "nxr/pipelines/bound.h"
 
 namespace nxr::pipelines::expression {
@@ -113,6 +114,8 @@ struct StepSpec {
   bool reads_shape_only = false;
   /** the outputs a use makes given its `with` (a step whose parameter chooses a part, each part making its own outputs); null: all of `outputs`. `out` names exactly these, in the order of `outputs`. */
   std::function<std::vector<std::string>(const Json& with)> outputs_for;
+  /** the same choice as data, for the signatures (step_signature.h): {"parameter": its name, "parts": {part: [its outputs]}}; null when `outputs_for` is */
+  Json outputs_by;
   /** true when the node computes in double on float32 input: the maintainers' rule (stored precision follows the input) makes such a node flagged. Blocks inside the loop are float32; arrays outside are double. */
   bool computes_double_on_float_input() const { return traits.computes_in == Precision::float64 && (kind == "chunk" || kind == "accumulate"); }
 };
@@ -164,9 +167,10 @@ class ExternalNodes {
  private:
   std::vector<nxr::expression::NodeSpec> nodes_;
   std::vector<StepSpec> steps_;
+  std::vector<StepSignature> signatures_;
   const ExternalNodes* previous_ = nullptr;
+  std::function<const StepSignature*(const std::string&)> previous_signatures_;
 };
-/** a plan's refusal: an Error (invalid_argument) with the message, raised before any data is read */
-[[noreturn]] void refuse(const std::string& message);
+// refuse (a plan's refusal: an Error, invalid_argument, raised before any data is read) is declared with the signatures (step_signature.h)
 
 }  // namespace nxr::pipelines::expression
