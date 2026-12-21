@@ -44,7 +44,7 @@ namespace {
 int run_main(const std::vector<std::string>& rest) {
   const std::string prog = "nxr-neuro run";
   const bool list = std::find(rest.begin(), rest.end(), "--list") != rest.end();
-  const cli::Args a = cli::parse(prog, rest, {"--dataset", "--subject", "--chunks", "--start", "--stop", "--block-samples", "--block-frames", "--projectors", "--store-default", "--store-intermediates", "--missing"}, {"--dry-run", "--list", "--replace"}, {}, list ? 0 : 1, {"--set", "--store"}, "DEFINITION");
+  const cli::Args a = cli::parse(prog, rest, {"--dataset", "--subject", "--chunks", "--start", "--stop", "--block-samples", "--block-frames", "--projectors", "--store-default", "--store-intermediates", "--missing", "--where"}, {"--dry-run", "--list", "--replace"}, {}, list ? 0 : 1, {"--set", "--store"}, "DEFINITION");
   if (a.flag.count("--list")) {
     Json defs = Json::array(), all = Json::array();
     for (const auto& n : g::available()) defs.push_back(n);
@@ -78,6 +78,7 @@ int run_main(const std::vector<std::string>& rest) {
     if (subjects.is_string()) { std::stringstream ss(subjects.get<std::string>()); std::string n; while (std::getline(ss, n, ',')) if (!n.empty()) rq.subjects.push_back(n); }
     else if (subjects.is_array()) for (const auto& n : subjects) rq.subjects.push_back(n.is_string() ? n.get<std::string>() : n.dump());
     if (set.contains("where") && set["where"].is_string()) rq.where = set["where"].get<std::string>();   // a filter on the participants table: the members it resolves to
+    if (const auto w = a.maybe("--where")) rq.where = *w;                  // the same, as the group definitions' own option
     if (rq.subjects.empty() && !rq.where) usage(prog, d.name + " is a group definition: name its members with --subjects A,B,C, a stored group with --subjects NAME, or a filter with --where (there is no default group)");
     if (!rq.subjects.empty()) set["subjects"] = rq.subjects;
     rq.parameters = set;

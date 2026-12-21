@@ -155,6 +155,12 @@ void add_definition(Table& t, const std::string& noun, const std::string& defini
     generic(name);
     c.options.push_back(u);
   }
+  if (d.scope == "group" && !params.count("where")) {   // a group definition's members may be chosen by a filter on the participants (run_group resolves it to its list)
+    OptionUse u;
+    u.name = "--where";
+    generic("--where");
+    c.options.push_back(u);
+  }
   if (!d.presets.empty()) {                       // `--set NAME` chooses a preset: every one listed with the values it sets
     std::string list;
     for (const auto& [pn, pv] : d.presets.items()) {

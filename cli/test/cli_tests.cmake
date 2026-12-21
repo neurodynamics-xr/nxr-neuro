@@ -361,6 +361,12 @@ elseif(CASE STREQUAL "packages")
   expect_rc(1 list subjects --dataset cohort --where "agee > 1")
   expect_in("the participants table has: age, group" "${OUT}" "unknown variable named")
   expect_rc(0 list subjects --dataset cohort --subjects S1,S2)
+  # a group run chooses its members by the same filter: one that chooses no subject is refused by name, before anything runs
+  expect_rc(1 run roll_up --dataset cohort --where "age > 100")
+  expect_in("matches no subject" "${OUT}" "a group run's filter that chooses no one")
+  expect_rc(1 run roll_up --dataset cohort --where "age >= 60")             # the filter resolves (S1); the run goes on to the cohort's template, which this dataset lacks
+  expect_in("no template subject" "${OUT}" "a group run's filter resolved")
+  expect_rc(2 run roll_up --dataset cohort)
 elseif(CASE STREQUAL "pipelines")
   # every pipeline is run with `run`: the hand-wired ones and the definitions; names are in one table only and no name has a dot
   expect_rc(0 __check-pipelines)
