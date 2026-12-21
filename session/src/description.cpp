@@ -1103,7 +1103,9 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
     if (!declared) fail("it reads no '" + role + "'");
   }
   Json reads = Json::object(), arrays_read = Json::object();
+  const auto derived = [](const nxr::operators::OperationObject& r) { return r.object == "manifold" && !r.on.empty(); };
   for (const auto& r : sig->reads) {
+    if (derived(r)) continue;
     const auto given = s.inputs.find(r.role);
     if (given == s.inputs.end()) {
       if (r.optional) continue;
@@ -1115,6 +1117,14 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
     if (kind != r.object) fail("its '" + r.role + "' is a " + kind + ", not a " + r.object);
     roles[r.role] = given->second;
     reads[r.role] = given->second;
+  }
+  // A DERIVED READ: a manifold the step is not given but reads through another object it reads (`on`: "role.on", "role.from", "role.to"), e.g. the manifold a field lies on
+  for (const auto& r : sig->reads) {
+    if (!derived(r)) continue;
+    if (s.inputs.count(r.role)) fail("its '" + r.role + "' is the manifold " + r.on + ", not given");
+    const std::string id = manifold_named(p, roles, r.on, where);
+    roles[r.role] = id;
+    reads[r.role] = id;
   }
   for (const auto& r : sig->reads) {
     if (!roles.count(r.role)) continue;
@@ -1255,7 +1265,7 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
         fail(std::string("its ") + g.role + ": " + e.what());
       }
       const std::string value_type = g.value == "labelling" ? "integer" : g.value;
-      Json doc = made_field_on(id, name, manifold, 1, value_type, ranks);
+      Json doc = made_field_on(id, name, manifold, g.value == "vector3" ? 3 : 1, value_type, ranks);
       doc["unit"] = "";
       doc["data_type"] = g.value == "labelling" ? "int32" : g.value == "complex" ? "complex128" : "float64";
       doc["made_by"] = index;

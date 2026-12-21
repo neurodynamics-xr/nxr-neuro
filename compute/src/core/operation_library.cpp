@@ -629,7 +629,7 @@ std::vector<OperationDeclaration> kLibrary = {
    {"surface", "1", "any"}, {"surface", "1", "any"}, true, "L-F02",
    {{"cells", "exact on the whole complex", {{"hodge", "compute/include/nxr/exterior_calculus/hodge_split.h"}}},
     {"spectral", "exact within the stored modes (needs the Hodge-Dirac solve stored); truncation smooths near a delta; the tail beyond the kept modes is a solve (GN-12)", {{"splitPhase", "compute/include/nxr/spectral_geometry/intrinsic_forms.h"}}}},
-   {{"C++", "flow_split", "session/src/product_operations.cpp"},
+   {{"C++", "flow_split", "compute/src/spectral_geometry/operation_implementations.cpp"},
     {"C++", "hodge", "compute/include/nxr/exterior_calculus/hodge_split.h"},
     {"C++", "splitPhase", "compute/include/nxr/spectral_geometry/intrinsic_forms.h"},
     {"C++", "splitPhases", "compute/include/nxr/spectral_geometry/intrinsic_forms.h"},
@@ -2298,6 +2298,23 @@ const std::vector<std::pair<std::string, OperationSignature>>& signatureTable() 
                             reads("kinds", "field", {"values"}, "eigenvectors.from", "0"), reads("eigenvectors", "operator", {"values"}, "", "0"),
                             reads("mass", "operator", {"data", "indices", "indptr"}, "", "0", "0")},
                            {givesField("filtered", "field.on", "0", "scalar")}}});
+    // L-E10: the Hodge split of an edge current on a surface's stored modes, the part beyond the kept modes by the two Poisson solves
+    {
+      OperationObject triangulation = reads("triangulation", "manifold", {"edges"});
+      triangulation.on = "current.on";   // derived: the surface the current lies on
+      OperationSignature s{"flow_split",
+                           {{"mollify", "number", "1e-6", "the solve's triangulation's mollification margin (as L-M06's)"},
+                            {"flip_eps", "number", "1e-6", "the solve's triangulation's flip tolerance (as L-M06's)"},
+                            {"star1_floor", "number", "0", "the floor of the star of rank 1 the solve was made with (0: none)"}},
+                           {reads("current", "field", {"values"}, "", "1"), reads("surface", "manifold", {"positions", "faces"}), reads("eigenvalues", "field", {"values"}, "eigenvectors.from", "0"),
+                            reads("kinds", "field", {"values"}, "eigenvectors.from", "0"), reads("eigenvectors", "operator", {"values"}, "", "0", "0+1+2"), triangulation},
+                           {givesField("potential", "current.on", "0", "scalar"), givesField("stream", "current.on", "0", "scalar"),
+                            givesField("gradient_part", "current.on", "1", "scalar"), givesField("rotational_part", "current.on", "1", "scalar"),
+                            givesField("vertex_current", "current.on", "0", "vector3"), givesField("magnitude", "current.on", "0", "scalar"),
+                            givesField("coefficients", "eigenvalues.on", "0", "scalar"), givesManifold("parts", "points", {"positions"}, {"4"}, ""),
+                            givesField("energies", "parts", "0", "scalar")}};
+      t.push_back({"L-E10", s});
+    }
     // L-C04: values from a stated seed and distribution, and a delta, on any manifold's cells of a stated rank
     t.push_back({"L-C04", {"noise_field",
                            {{"rank", "whole", "0", "the rank of the cells the values lie on"},

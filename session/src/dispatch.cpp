@@ -150,7 +150,7 @@ void run_operation(const Json& entry, std::map<std::string, std::shared_ptr<cl::
       const auto values = given(role, "values");
       if (made.at("value") == "labelling") object = cl::Field::labelling(on, values, made.at("labels").get<std::vector<std::string>>(), ranks.at(0), name, made_id);
       else if (ranks.size() > 1) object = cl::Field::stacked(on, values, ranks, name, "scalar", "", made_id);
-      else object = cl::Field::made(on, values, name, "scalar", "", made_id, ranks.at(0));
+      else object = cl::Field::made(on, values, name, made.at("value").get<std::string>(), "", made_id, ranks.at(0));
     } else {
       const auto from = as<cl::Manifold>(objects, made.at("from"), "manifold"), to = as<cl::Manifold>(objects, made.at("to"), "manifold");
       const std::string from_cell = made.at("from_cell"), to_cell = made.at("to_cell");

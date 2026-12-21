@@ -31,7 +31,7 @@ void bind_every_family() {
 // THE FACES' NAMES OF IMPLEMENTATIONS RUN AS STEPS: the name a face (Python, WebAssembly, a pipeline's node) applies, and the library row whose signature of the
 // function of that name runs it (nxr/core/operation.h). Only a mapping: what the step reads, states and makes is the signature's.
 const std::map<std::string, std::string>& step_names() {
-  static const std::map<std::string, std::string> names = {{"eigenmode_gain", "L-F02"}, {"noise_field", "L-C04"}, {"delta_field", "L-C04"}};
+  static const std::map<std::string, std::string> names = {{"eigenmode_gain", "L-F02"}, {"noise_field", "L-C04"}, {"delta_field", "L-C04"}, {"flow_split", "L-E10"}};
   return names;
 }
 
@@ -40,6 +40,7 @@ const std::map<std::string, std::string>& step_names() {
 io::Inputs step_inputs(const std::string& function, const operators::OperationSignature& signature, const io::Json& a) {
   io::Inputs inputs;
   for (const auto& r : signature.reads) {
+    if (r.object == "manifold" && !r.on.empty()) continue;   // derived by the plan from another object it reads
     if (a.contains(r.role) && a[r.role].is_string()) inputs[r.role] = {a[r.role].get<std::string>()};
     else if (!r.optional) throw std::invalid_argument(function + ": `" + r.role + "` names the " + r.object + " it reads (it has no default)");
   }

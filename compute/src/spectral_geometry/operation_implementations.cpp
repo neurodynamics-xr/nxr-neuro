@@ -3,6 +3,7 @@
 #include "nxr/spectral_geometry/operation_implementations.h"
 
 #include <cmath>
+#include <memory>
 #include <mutex>
 #include <stdexcept>
 #include <string>
@@ -15,6 +16,8 @@
 #include "nxr/signal/shapes.h"
 #include "nxr/spectral_geometry/dirac.h"
 #include "nxr/spectral_geometry/eigen.h"
+#include "nxr/spectral_geometry/flow_readout.h"
+#include "nxr/spectral_geometry/intrinsic_forms.h"
 #include "nxr/spectral_geometry/mode_spectrum.h"
 
 namespace nxr::spectral {
@@ -191,6 +194,86 @@ ops::OperationArrays eigenmodeGain(const ops::OperationArrays& reads, const ops:
   return out;
 }
 
+// L-E10 flow_split: THE HODGE SPLIT OF AN EDGE CURRENT on a surface's stored Hodge-Dirac modes. The complex is rebuilt from the surface with the solve's
+// construction options and must name the current's edges exactly (else refused: another triangulation). The parts from the stored edge rows (L-B05): the
+// coefficients c = 2 X1^T star1 j, the gradient potential alpha and the rotational stream function psi at the vertices (flowSplit); the part beyond the kept modes
+// by the two Poisson solves (L-E09: Neumann for alpha, Dirichlet for psi on an open surface), added. Gives alpha, psi, the gradient part d0 alpha and the rotational
+// part j - d0 alpha on the edges, the current at the vertices (the sharp, L-R02) and its magnitude, the coefficients, and the star1 energies of the whole, the
+// gradient part, the rotational part and the part beyond the kept modes. Cost: the complex and the two factorisations (once a call), then products.
+ops::OperationArrays flowSplitParts(const ops::OperationArrays& reads, const ops::OperationParameters& parameters) {
+  geometry::DelaunayOptions delaunay;
+  delaunay.mollify = ops::numberOf(parameters, "mollify");
+  delaunay.flipEps = ops::numberOf(parameters, "flip_eps");
+  const double star1_floor = ops::numberOf(parameters, "star1_floor");
+  if (delaunay.mollify < 0 || delaunay.flipEps < 0 || star1_floor < 0) throw std::invalid_argument("flow_split: mollify, flip_eps and star1_floor are numbers of at least 0");
+  const std::vector<double> positions = ops::realsOf(reads.at("surface/positions"), "the surface's positions");
+  const std::vector<std::int32_t> faces = indicesOf(reads.at("surface/faces"), "the surface's faces");
+  IntrinsicComplex complex;
+  try {
+    const geometry::SurfaceArrays arrays =
+        geometry::surfaceArrays(positions.data(), static_cast<int>(positions.size() / 3), faces.data(), static_cast<int>(faces.size() / 3), geometry::intrinsicOptions(true, delaunay));
+    complex = intrinsicComplex(arrays, star1_floor);
+  } catch (const std::exception& e) {
+    throw std::invalid_argument(std::string("flow_split: ") + e.what());
+  }
+  if (indicesOf(reads.at("triangulation/edges"), "the current's edges") != complex.edges)
+    throw std::invalid_argument("flow_split: the current's surface is not the triangulation the construction makes from the surface with these options (its edges differ)");
+  attachFaceToVertex(complex);
+  const Eigen::Index V = complex.nV, E = complex.nE, F = complex.nF;
+  const auto& stored = reads.at("eigenvectors/values");
+  if (stored.shape.size() != 2 || stored.shape[0] != V + E + F)
+    throw std::invalid_argument("flow_split: `eigenvectors` is not [(V + E + F) x K] mixed forms of this complex (" + std::to_string(V + E + F) + " rows)");
+  const Eigen::Index K = stored.shape[1];
+  const std::vector<double> lambda = ops::realsOf(reads.at("eigenvalues/values"), "the eigenvalues");
+  const std::vector<std::int64_t> kinds = ops::integersOf(reads.at("kinds/values"), "the kinds");
+  if (static_cast<Eigen::Index>(lambda.size()) != K || static_cast<Eigen::Index>(kinds.size()) != K)
+    throw std::invalid_argument("flow_split: the eigenvalues and the kinds are one value a mode (" + std::to_string(K) + " modes)");
+  Modes modes;
+  {
+    const std::vector<double> stacked = ops::realsOf(stored, "the eigenvectors");
+    const Eigen::Map<const RowMajor> forms(stacked.data(), V + E + F, K);
+    modes.P = forms.topRows(V);
+    modes.X1 = forms.middleRows(V, E).cast<float>();   // the stored edge rows, read as they are
+    modes.X2 = forms.bottomRows(F);
+  }
+  modes.mu = Eigen::Map<const Eigen::VectorXd>(lambda.data(), K).cwiseMax(0.0).cwiseSqrt();
+  modes.kind.resize(static_cast<std::size_t>(K));
+  for (Eigen::Index k = 0; k < K; ++k) {
+    const auto kind = static_cast<int>(kinds[static_cast<std::size_t>(k)]);
+    if (kind != 0 && kind != 2) throw std::invalid_argument("flow_split: mode " + std::to_string(k) + " is harmonic: the split reads exact and coexact modes (a surface with harmonic forms is not split here)");
+    if (!(modes.mu(k) > 0)) throw std::invalid_argument("flow_split: mode " + std::to_string(k) + " has mu 0");
+    modes.kind[static_cast<std::size_t>(k)] = kind;
+  }
+  const std::vector<double> values = ops::realsOf(reads.at("current/values"), "the current");
+  if (static_cast<Eigen::Index>(values.size()) != E) throw std::invalid_argument("flow_split: `current` is one value an edge (" + std::to_string(E) + ")");
+  const Eigen::Map<const Eigen::VectorXd> current(values.data(), E);
+  FlowSplit split;
+  std::unique_ptr<OneFormRemainderSplit> remainder;
+  try {
+    remainder = std::make_unique<OneFormRemainderSplit>(complex);
+    split = flowSplit(complex, modes, current, remainder.get());
+  } catch (const std::exception& e) {
+    throw std::invalid_argument(std::string("flow_split: ") + e.what());
+  }
+  const Eigen::VectorXd alpha = split.potential.col(0) + split.remainderPotential.col(0), psi = split.stream.col(0) + split.remainderStream.col(0);
+  const Eigen::VectorXd gradient = complex.d0 * alpha, rotational = current - gradient;
+  const Eigen::VectorXd vectors = sharpOperator(complex) * current;   // [3V] x y z a vertex
+  const Eigen::VectorXd magnitude = Eigen::Map<const RowMajor>(vectors.data(), V, 3).rowwise().norm();
+  const auto as_vector = [](const Eigen::VectorXd& x) { return std::vector<double>(x.data(), x.data() + x.size()); };
+  ops::OperationArrays out;
+  out["potential/values"] = ops::OperationArray::of(as_vector(alpha), {V});
+  out["stream/values"] = ops::OperationArray::of(as_vector(psi), {V});
+  out["gradient_part/values"] = ops::OperationArray::of(as_vector(gradient), {E});
+  out["rotational_part/values"] = ops::OperationArray::of(as_vector(rotational), {E});
+  out["vertex_current/values"] = ops::OperationArray::of(as_vector(vectors), {V, 3});
+  out["magnitude/values"] = ops::OperationArray::of(as_vector(magnitude), {V});
+  out["coefficients/values"] = ops::OperationArray::of(as_vector(split.coefficients.col(0)), {static_cast<std::int64_t>(split.coefficients.rows())});
+  out["parts/positions"] = ops::OperationArray::of(std::vector<double>{0, 0, 0, 1, 0, 0, 2, 0, 0, 3, 0, 0}, {4, 3});
+  out["energies/values"] = ops::OperationArray::of(
+      std::vector<double>{split.flowEnergy(0), gradient.cwiseAbs2().dot(complex.star1), rotational.cwiseAbs2().dot(complex.star1), split.remainderEnergy(0)}, {4});
+  return out;
+}
+
 void bindOne(const char* id, const char* function, ops::OperationArrays (*call)(const ops::OperationArrays&, const ops::OperationParameters&)) {
   auto callable = std::make_shared<ops::ArrayCallable>();
   callable->call = call;
@@ -206,6 +289,7 @@ void bindSpectralGeometryImplementations() {
     bindOne("L-B05", "modeAnalysis", analysis);
     bindOne("L-B05", "modeSynthesis", synthesis);
     bindOne("L-F02", "eigenmode_gain", eigenmodeGain);
+    bindOne("L-E10", "flow_split", flowSplitParts);
   });
 }
 
