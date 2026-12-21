@@ -1,0 +1,2 @@
+# compute files that still touch the system or files (compute is mathematics on arrays). parallel.cpp reads the CPU limit from the system: the thread count is the session's or an engine's to state. The list only shrinks. PI 2026-12-21.
+compute/src/core/parallel.cpp

@@ -1,0 +1,26 @@
+# session/src files that are not the session (operations, Selection resolvers, an engine, the retired route). The list only shrinks: each leaves by moving to compute (maths), the grid and Selection code, the engine library or the neuro package. PI 2026-12-21.
+session/src/array_values.cpp
+session/src/array_values.h
+session/src/cpu_engine.cpp
+session/src/distance_selection.cpp
+session/src/distance_selection.h
+session/src/filterbank_of.cpp
+session/src/grid_of.cpp
+session/src/lattice_operations.cpp
+session/src/lattice_operations.h
+session/src/makes.cpp
+session/src/makes.h
+session/src/makes_surface_fit.cpp
+session/src/makes_surface_fit.h
+session/src/objects.cpp
+session/src/operation_callables.cpp
+session/src/operation_callables.h
+session/src/pipeline.cpp
+session/src/product_operations.cpp
+session/src/product_operations.h
+session/src/runtime_fields.cpp
+session/src/runtime_fields.h
+session/src/view_fields.cpp
+session/src/view_fields.h
+session/src/volume_operations.cpp
+session/src/volume_operations.h

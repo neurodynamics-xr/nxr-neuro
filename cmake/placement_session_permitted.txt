@@ -1,0 +1,8 @@
+# files of session/src that belong there for good (the session: state, check_fits and describe, replica, navigation, stored compositions, the one generic dispatch)
+session/src/session.cpp
+session/src/description.cpp
+session/src/replica.cpp
+session/src/navigation.cpp
+session/src/stored_composition.cpp
+session/src/dispatch.h
+session/src/dispatch.cpp
