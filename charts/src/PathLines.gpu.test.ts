@@ -32,7 +32,7 @@ describe('PathLines on a 2-D axes', () => {
   /** red channel (0..255) of the read-back at (x, y) */
   async function render(ax: any): Promise<(x: number, y: number) => number> {
     const r = session.renderer
-    ax.syncFrame()
+    ax.syncFrame(); ax.update()   // as the figure's frame does
     r.setRenderTarget(target)
     r.clear()
     r.render(ax.scene, ax.camera)
@@ -40,6 +40,18 @@ describe('PathLines on a 2-D axes', () => {
     const px = await (r as any).readRenderTargetPixelsAsync(target, 0, 0, W, H)
     const scale = px instanceof Float32Array ? 255 : 1
     return (x, y) => px[(y * W + x) * 4] * scale
+  }
+
+  /** a stem from y = 0 to y = 3 on an axes limited to [0, 2] is cut at the limit: dark below it, clear above (the plot box is the whole target, so the limit is the top row) */
+  async function crossing() {
+    const fig = await createFigure({ container, session })
+    const ax = fig.axes()
+    ax.xlim = [0, 2]; ax.ylim = [0, 2]
+    fig.renderer.setClearColor(0xffffff, 1)
+    ax.pathLines([[1, 0, 0, 1, 3, 0]], { color: '#000000', width: 3 })
+    const at = await render(ax)
+    fig.dispose()
+    return at
   }
 
   /** log x and y; stems of the given x values (positions are log10 of the value on a log ruler), black, width 3, on a white clear colour */
@@ -69,5 +81,17 @@ describe('PathLines on a 2-D axes', () => {
     const single = await stems([5])
     const many = await stems([5, 5, 5])
     expect(many).toEqual(single)
+  })
+
+  it('a stroke crossing the limit is cut at it, by the GPU', async () => {
+    const at = await crossing()
+    const col = Array.from({ length: W }, (_, x) => at(x, H >> 1)).findIndex((v) => v < 10)
+    expect(col).toBeGreaterThan(0)
+    const dark = Array.from({ length: H }, (_, y) => at(col, y) < 10 ? 1 : 0)
+    const rows = dark.reduce((a, b) => a + b, 0)
+    /* the plot box leaves margins for the rulers, so the dark run is shorter than the target and has a clear row above and below it */
+    expect(rows).toBeGreaterThan(20)
+    expect(rows).toBeLessThan(H - 2)
+    expect(dark[0]).toBe(0); expect(dark[H - 1]).toBe(0)
   })
 })
