@@ -472,3 +472,7 @@ test_factored_field	unit
 test_chunk_spectra_region	unit
 test_unit_rollback	unit
 test_runtime_fields	unit
+layering_placement_io	guard
+layering_placement_session	guard
+layering_placement_io_catches	guard
+layering_placement_session_catches	guard
