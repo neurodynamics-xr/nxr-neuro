@@ -179,21 +179,34 @@ std::vector<std::uint8_t> FactoredSource::read(const std::vector<std::int64_t>& 
   if (start.size() != 1 || stop.size() != 1) throw std::invalid_argument("a region of a cross-spectrum is a range of the product's cells");
   const std::int64_t k0 = start[0], k1 = stop[0];
   if (k0 < 0 || k1 > n_ * m_ * field_.rest || k1 < k0) throw std::invalid_argument("a region outside the cross-spectrum");
-  if (field_.storage == pr::ProductField::Storage::dense) {   // read back from the store: the values themselves
-    std::vector<std::uint8_t> dense(static_cast<std::size_t>(16 * (k1 - k0)));
-    for (std::int64_t k = k0; k < k1; ++k) { const std::complex<double> v = field_.values.front()(k % n_, k / n_); std::memcpy(dense.data() + 16 * static_cast<std::size_t>(k - k0), &v, 16); }
-    return dense;
+  std::vector<std::uint8_t> out(static_cast<std::size_t>(16 * (k1 - k0)));
+  if (k1 == k0) return out;
+  if (field_.storage == pr::ProductField::Storage::dense) {   // read back from the store: the values themselves, [n x m] column-major, the region's own order
+    std::memcpy(out.data(), field_.values.front().data() + k0, out.size());
+    return out;
   }
   const MatrixXcd& l = field_.left;
   const MatrixXcd& r = field_.right.size() ? field_.right : field_.left;
-  // the product's cells in the first factor's fastest order: cell k is (x, y) = (k mod n, k div n); C(x, y) = sum_s w_s l_s(x) conj(r_s(y)) summed for the cells asked for alone
-  std::vector<std::uint8_t> out(static_cast<std::size_t>(16 * (k1 - k0)));
-  for (std::int64_t k = k0; k < k1; ++k) {
-    const std::int64_t x = k % n_, y = (k / n_) % m_, member = k / (n_ * m_);
-    std::complex<double> v = 0;
-    for (Eigen::Index s = 0; s < l.cols(); ++s)
-      if (field_.rest == 1 || field_.restOf[static_cast<std::size_t>(s)] == member) v += field_.weights(s) * l(x, s) * std::conj(r(y, s));
-    std::memcpy(out.data() + 16 * static_cast<std::size_t>(k - k0), &v, 16);
+  // C_member = (L w) R^H over the member's draws, for the columns y the region reaches: one product a member, column-major [n x columns], the first factor fastest
+  // as the product's cells are (cell k = x + n y + n m member); the region is a contiguous run of it
+  const std::int64_t block = n_ * m_, first_member = k0 / block, last_member = (k1 - 1) / block;
+  std::vector<std::vector<Eigen::Index>> draws_of(static_cast<std::size_t>(last_member - first_member + 1));
+  for (Eigen::Index s = 0; s < l.cols(); ++s) {
+    const std::int64_t member = field_.rest == 1 ? 0 : field_.restOf[static_cast<std::size_t>(s)];
+    if (member >= first_member && member <= last_member) draws_of[static_cast<std::size_t>(member - first_member)].push_back(s);
+  }
+  for (std::int64_t member = first_member; member <= last_member; ++member) {
+    const std::int64_t from = std::max(k0, member * block), to = std::min(k1, (member + 1) * block);   // the region's cells of this member
+    const std::int64_t y0 = (from - member * block) / n_, y1 = (to - 1 - member * block) / n_;          // the columns they reach
+    const auto& draws = draws_of[static_cast<std::size_t>(member - first_member)];
+    const Eigen::Index D = static_cast<Eigen::Index>(draws.size());
+    MatrixXcd weighted(n_, D), right(y1 - y0 + 1, D);
+    for (Eigen::Index j = 0; j < D; ++j) {
+      weighted.col(j) = field_.weights(draws[static_cast<std::size_t>(j)]) * l.col(draws[static_cast<std::size_t>(j)]);
+      right.col(j) = r.col(draws[static_cast<std::size_t>(j)]).segment(y0, y1 - y0 + 1);
+    }
+    const MatrixXcd values = D ? MatrixXcd(weighted * right.adjoint()) : MatrixXcd::Zero(n_, y1 - y0 + 1);
+    std::memcpy(out.data() + 16 * static_cast<std::size_t>(from - k0), values.data() + (from - member * block - y0 * n_), 16 * static_cast<std::size_t>(to - from));
   }
   return out;
 }

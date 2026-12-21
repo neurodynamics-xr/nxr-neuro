@@ -742,6 +742,24 @@ int main() {
       const Operation banded = s.run("cross_spectrum_band", {{"coefficients", coefficients}, {"member", 0}, {"events", events->id()}});
       CHECK(banded.applied());
       if (banded.applied()) {
+        {   // the held cross-spectra read as values: Hermitian per event, and a region across a column and an event's edge equal to the same cells of the whole read
+          const auto values = std::dynamic_pointer_cast<cl::Field>(s.object(banded.arguments["made"]["band"]))->array("values");
+          const auto all = values_of<std::complex<double>>(*values);
+          CHECK(static_cast<std::int64_t>(all.size()) == 2 * n * n);
+          double asymmetry = 0, scale = 0;
+          for (std::int64_t e = 0; e < 2; ++e) for (std::int64_t x = 0; x < n; ++x) for (std::int64_t y = 0; y < n; ++y) {
+            asymmetry = std::max(asymmetry, std::abs(all[e * n * n + x + n * y] - std::conj(all[e * n * n + y + n * x])));
+            scale = std::max(scale, std::abs(all[e * n * n + x + n * y]));
+          }
+          CHECK(scale > 0 && asymmetry <= 1e-12 * scale);
+          const std::int64_t from = n * n - n - 3, to = n * n + n + 2;   // the first event's last column but three cells, the second event's first column and two cells
+          const auto bytes = values->read({from}, {to});
+          std::vector<std::complex<double>> region(static_cast<std::size_t>(to - from));
+          std::memcpy(region.data(), bytes.data(), bytes.size());
+          bool same = bytes.size() == 16 * region.size();
+          for (std::int64_t k = from; k < to && same; ++k) same = std::abs(region[static_cast<std::size_t>(k - from)] - all[static_cast<std::size_t>(k)]) <= 1e-14 * scale;
+          CHECK(same);
+        }
         const Operation split = s.run("standing_patterns", {{"spectrum", banded.arguments["made"]["band"]}, {"count", 2}});
         CHECK(split.applied());
         if (split.applied()) {
