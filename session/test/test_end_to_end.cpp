@@ -73,7 +73,7 @@ int main() {
   Step solve;
   solve.operation = "L-M01";
   solve.inputs = {{"surface", sphere}, {"triangulation", triangulation}};
-  solve.params = Json{{"count", 2 * modes}, {"modes", modes}};
+  solve.params = Json{{"modes", 2 * modes}, {"keep", modes}, {"precision", "float64"}};
   solve.outputs = {{"line", line}, {"eigenvalues", eigenvalues}, {"kinds", kinds}, {"stars", stars}, {"eigenvectors", eigenvectors}};
   Step height;
   height.form = "expression";
