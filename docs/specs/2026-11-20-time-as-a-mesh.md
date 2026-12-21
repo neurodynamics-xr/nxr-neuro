@@ -48,7 +48,7 @@ only the coordinate system is read, and `time` is inferred from it. A `lattice` 
 
 ## 5. What it gives the other faces
 
-- **nxr-charts.** `Line` draws a field on M × (a line). Its x axis is the line's coordinate (origin, spacing, unit), its trace labels come from M's names, and
+- **@nxr/charts.** `Line` draws a field on M × (a line). Its x axis is the line's coordinate (origin, spacing, unit), its trace labels come from M's names, and
   a cycle can be drawn wrapped. No role is needed.
 - **The Studio.** `LinePort.role` (`time`, `spectral`, `parameter`) goes the same way when its ports are generated from this language.
 
