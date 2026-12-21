@@ -1,5 +1,5 @@
-// nxr::session — the makes of a runtime field (makes_runtime.h).
-#include "makes_runtime.h"
+// nxr::session — the runtime fields (runtime_fields.h).
+#include "runtime_fields.h"
 
 #include <list>
 #include <mutex>
@@ -21,11 +21,17 @@
 #include "nxr/signal/timefilterbank.h"
 #include "nxr/signal/wavelet.h"
 #include "nxr/spectral_geometry/mode_spectrum.h"
+#include "array_values.h"
+#include "operation_callables.h"
 
-namespace nxr::session::makes {
+namespace nxr::session::runtime_fields {
 
 namespace cl = io::classes;
-using Object = std::function<std::shared_ptr<cl::Instance>(const std::string&)>;
+using Object = ObjectFinder;
+using Made = Objects;
+
+// the ids the derivation gives the roles (defined below)
+Json ids_of(const std::string& name, const Json& a);
 
 namespace {
 
@@ -221,8 +227,8 @@ namespace {
 // (exterior_calculus's hodge0 of the same triangulation). The exact modes are normalised to unit mass norm and the constant is added (spectral::modeAnalysis, exact_and_constant), so the
 // analysis rows R [K' x V] and the synthesis S [V x K'] have S^T M S = I. The result is S diag(g(lambda_k)) R f: the gain at each kept mode's eigenvalue, applied to the K' coefficients once
 // (a [V x V] matrix is never formed), which is the analysis, the gains and the synthesis composed.
-Made gain_make(const Object& object, const Json& a) {
-  const Json ids = runtime_ids(kGain, a), parameters = gain_parameters(a);
+Made gain_field(const Object& object, const Json& a) {
+  const Json ids = ids_of(kGain, a), parameters = gain_parameters(a);
   const auto field = held<cl::Field>(object, a, "field", kGain, "a field");
   const auto on = manifold_under(field);
   if (!on) refuse(kGain, "`field` (" + field->name() + ") lies on no manifold");
@@ -273,8 +279,8 @@ Made gain_make(const Object& object, const Json& a) {
 // and distribution make the same values in every build and every copy. A cell is one draw, in the cells' order.
 double uniform_of(std::mt19937_64& g) { return static_cast<double>(g() >> 11) * (1.0 / 9007199254740992.0); }
 
-Made noise_make(const Object& object, const Json& a) {
-  const Json ids = runtime_ids(kNoise, a), p = noise_parameters(a);
+Made noise_field(const Object& object, const Json& a) {
+  const Json ids = ids_of(kNoise, a), p = noise_parameters(a);
   const auto on = held<cl::Manifold>(object, a, "manifold", kNoise, "a manifold");
   const int rank = p["rank"].get<int>();
   const auto cells = on->cells(rank);
@@ -299,8 +305,8 @@ Made noise_make(const Object& object, const Json& a) {
 }
 
 // ── delta_field ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-Made delta_make(const Object& object, const Json& a) {
-  const Json ids = runtime_ids(kDelta, a), p = delta_parameters(a);
+Made delta_field(const Object& object, const Json& a) {
+  const Json ids = ids_of(kDelta, a), p = delta_parameters(a);
   const auto on = held<cl::Manifold>(object, a, "manifold", kDelta, "a manifold");
   const int rank = p["rank"].get<int>();
   const auto cells = on->cells(rank);
@@ -347,8 +353,8 @@ bool is_time_line(const std::shared_ptr<cl::Manifold>& m) {
 // `overlap_samples` of its neighbours on each side (reflected where the recording ends), is transformed ONCE by the chunk transform of the pipeline rfft's node
 // (spectral::chunkTransform: one transform of `transform_samples`, no window, no taper, unscaled), every bin kept. A chunk is 2^n samples of the time line's grid
 // (`samples_a_chunk`), as the session's application over time chunks a made field. Made: `spectrum`, the field on sensors x sensors x frequency held as its draws.
-Made spectrum_make(const Object& object, const Json& a) {
-  const Json ids = runtime_ids(kSpectrum, a), p = spectrum_parameters(a);
+Made recording_spectrum(const Object& object, const Json& a) {
+  const Json ids = ids_of(kSpectrum, a), p = spectrum_parameters(a);
   const auto field = held<cl::Field>(object, a, "field", kSpectrum, "a field");
   const auto on = manifold_under(field);
   const auto factors = on && on->made_by() ? cl::factor(on) : std::vector<std::shared_ptr<cl::Manifold>>{};
@@ -395,8 +401,8 @@ Made spectrum_make(const Object& object, const Json& a) {
 // every decimation-th sample, not a filter), each chunk's own samples kept. Made: `coefficients`, complex, [S x B] on a time line of S = the recording's samples / decimation
 // (one channel: `channel`) or [S C x B] on the sensors x that line (every channel), `envelope` |coefficients| (L-T02), and `bands`, a points manifold, a point a band (its
 // centre sqrt(lo hi) Hz, then lo and hi), on which the columns lie.
-Made analysis_make(const Object& object, const Json& a) {
-  const Json ids = runtime_ids(kAnalysis, a), p = analysis_parameters(a);
+Made filterbank_analysis(const Object& object, const Json& a) {
+  const Json ids = ids_of(kAnalysis, a), p = analysis_parameters(a);
   const auto spectrum = held<cl::Field>(object, a, "spectrum", kAnalysis, "a field");
   const auto source = std::dynamic_pointer_cast<const ChunkSpectra>(spectrum->array("values"));
   if (!source) refuse(kAnalysis, "`spectrum` (" + spectrum->name() + ") is not a recording's spectrum made by recording_spectrum (its chunking places the coefficients)");
@@ -476,21 +482,15 @@ Made analysis_make(const Object& object, const Json& a) {
   return made;
 }
 
-}  // namespace
-
-bool is_runtime_make(const std::string& name) { return name == kGain || name == kNoise || name == kDelta || name == kSpectrum || name == kAnalysis; }
-
-std::vector<std::string> runtime_make_names() { return {kGain, kNoise, kDelta, kSpectrum, kAnalysis}; }
-
-std::string runtime_library_row(const std::string& name) {
+std::string library_row(const std::string& name) {
   if (name == kGain) return "L-F02";
   if (name == kNoise || name == kDelta) return "L-C04";
   if (name == kSpectrum) return "L-B01";
   if (name == kAnalysis) return "L-B02";
-  throw std::invalid_argument(name + " is no runtime make");
+  throw std::invalid_argument(name + " is no runtime field");
 }
 
-std::vector<std::string> runtime_roles(const std::string& name, const Json&) {
+std::vector<std::string> roles_of(const std::string& name) {
   if (name == kGain) return {"filtered"};
   if (name == kNoise) return {"noise"};
   if (name == kDelta) return {"delta"};
@@ -499,7 +499,10 @@ std::vector<std::string> runtime_roles(const std::string& name, const Json&) {
   return {};
 }
 
-Json runtime_ids(const std::string& name, const Json& a) {
+}  // namespace
+
+// the ids the derivation gives the roles (the inputs' ids, the options as stated with their defaults, the library row); a proposal naming every role's id keeps its own
+Json ids_of(const std::string& name, const Json& a) {
   io::Inputs inputs;
   Json parameters;
   if (name == kGain) {
@@ -515,11 +518,11 @@ Json runtime_ids(const std::string& name, const Json& a) {
     inputs["spectrum"] = {text_of(a, "spectrum", name, "a field")};
     parameters = analysis_parameters(a);
   } else {
-    throw std::invalid_argument(name + " is no runtime make");
+    throw std::invalid_argument(name + " is no runtime field");
   }
-  const std::string derivation = io::derivation_id(runtime_library_row(name), inputs, parameters, name + " 1");
+  const std::string derivation = io::derivation_id(library_row(name), inputs, parameters, name + " 1");
   Json made = Json::object();
-  for (const auto& role : runtime_roles(name, a)) made[role] = io::made_id(derivation, role);
+  for (const auto& role : roles_of(name)) made[role] = io::made_id(derivation, role);
   if (a.contains("made") && a["made"].is_object()) {   // a pipeline names the ids itself
     bool every = true;
     for (const auto& [role, id] : made.items()) every = every && a["made"].contains(role) && a["made"][role].is_string();
@@ -528,13 +531,18 @@ Json runtime_ids(const std::string& name, const Json& a) {
   return made;
 }
 
-Made runtime_make(const std::string& name, const Object& object, const Json& a) {
-  if (name == kGain) return gain_make(object, a);
-  if (name == kNoise) return noise_make(object, a);
-  if (name == kDelta) return delta_make(object, a);
-  if (name == kSpectrum) return spectrum_make(object, a);
-  if (name == kAnalysis) return analysis_make(object, a);
-  throw std::invalid_argument(name + " is no runtime make");
+void bind_implementations() {
+  using Call = Made (*)(const Object&, const Json&);
+  const std::vector<std::pair<const char*, Call>> implementations = {
+      {kGain, &gain_field}, {kNoise, &noise_field}, {kDelta, &delta_field}, {kSpectrum, &recording_spectrum}, {kAnalysis, &filterbank_analysis}};
+  for (const auto& [name, call] : implementations) {
+    const std::string function = name;
+    ObjectCallable callable;
+    callable.roles = [function](const Json&) { return roles_of(function); };
+    callable.ids = [function](const Json& a) { return ids_of(function, a); };
+    callable.call = [call](const Object& object, const Json& a) { return call(object, a); };
+    bind_object_callable(library_row(function), function, std::move(callable));
+  }
 }
 
 const Json* recording_chunking(const cl::ArraySource& values) {
@@ -542,4 +550,4 @@ const Json* recording_chunking(const cl::ArraySource& values) {
   return spectra ? &spectra->chunking() : nullptr;
 }
 
-}  // namespace nxr::session::makes
+}  // namespace nxr::session::runtime_fields

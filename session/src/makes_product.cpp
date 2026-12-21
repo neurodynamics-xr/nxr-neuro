@@ -1,6 +1,6 @@
 // nxr::session — the makes of a field on a product M x M (makes_product.h).
 #include "makes_product.h"
-#include "makes_runtime.h"
+#include "runtime_fields.h"
 
 #include <algorithm>
 #include <atomic>
@@ -20,6 +20,12 @@
 #include "nxr/spectral_geometry/intrinsic_forms.h"
 
 namespace nxr::session::makes {
+
+// the stored modes, the kept bindings and a recording spectrum's chunking, shared with the runtime fields (runtime_fields.h)
+using runtime_fields::kept_binding;
+using runtime_fields::recording_chunking;
+using runtime_fields::surface_modes;
+using runtime_fields::SurfaceModes;
 
 namespace cl = io::classes;
 namespace pr = geometry::product;

@@ -9,6 +9,7 @@
 #include <tuple>
 #include <vector>
 
+#include "array_values.h"
 #include "nxr/geometry/volume_registration.h"
 #include "nxr/io/classes/classes.h"
 #include "nxr/io/json_text.h"
@@ -18,10 +19,9 @@ namespace nxr::session::makes {
 using Json = io::Json;
 using Made = std::vector<std::shared_ptr<io::classes::Instance>>;
 
-/** AN ARRAY SOURCE'S VALUES, read whole once: widened to double (float32, float64, int32, int64, uint8) or narrowed to int32 (int32, int64); any other
- *  stored type is refused with the reason. The one reader every make and the pipeline use for a mesh's positions, faces and a field's values. */
-std::vector<double> doubles_of(const io::classes::ArraySource& src);
-std::vector<std::int32_t> ints_of(const io::classes::ArraySource& src);
+/** an array source's values, read whole once (array_values.h) */
+using nxr::session::doubles_of;
+using nxr::session::ints_of;
 
 /** A MANIFOLD'S BETTI NUMBERS by rank (compute's homology, L-M30), from the arrays it holds: a surface of triangles (its faces; the fast path of a triangle
  *  mesh), a tetrahedral mesh (its tetrahedra), a graph (its edges), points (their count). Nothing for a manifold that carries them already (a line, a volume),
