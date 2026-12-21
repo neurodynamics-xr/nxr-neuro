@@ -7,6 +7,7 @@
 #include "nxr/geometry/lattice_spectrum.h"
 #include "nxr/geometry/nonuniform_fourier.h"
 
+#include <algorithm>
 #include <cmath>
 #include <fstream>
 #include <sstream>

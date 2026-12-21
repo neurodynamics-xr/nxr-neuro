@@ -8,6 +8,7 @@
 //     the cells anchored at the line's sample 0 with their sample counts; both orders of the products agree; a chunk cut in two adds back to the uncut chunk;
 //   takeWholeCells: a chunk streamed in three parts gives the uncut chunk's whole cells, in order; the part cells at the line's ends are never returned;
 //   OneFormRemainderSplit: an exact 1-form d0 phi gives back phi and no stream; a coexact 1-form gives back its stream and no potential.
+#include <algorithm>
 #include <cmath>
 #include <complex>
 #include <cstdio>

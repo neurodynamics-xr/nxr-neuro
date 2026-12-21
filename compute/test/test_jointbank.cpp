@@ -8,6 +8,7 @@
 #include "nxr/signal/jointfilterbank.h"
 #include "golden_io.h"
 #include "mesh_helpers.h"
+#include <algorithm>
 #include <random>
 using namespace nxr::spectral::jointfilterbank;
 using Eigen::MatrixXcd;

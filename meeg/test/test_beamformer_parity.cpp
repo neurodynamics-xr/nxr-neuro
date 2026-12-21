@@ -1,6 +1,7 @@
 // Parity of the LCMV beamformer (nxr::meeg::lcmvKernel, fixed orientation, the pseudo neural activity index) and of the region's first principal component (nxr::meeg::scoutSignFlip,
 // regionComponent, regionComponentSign) with Brainstorm's release of 2018-10-12 (bst_inverse_linear_2016 and bst_scout_value 'pca' with the sign flip), on the synthetic case of
 // golden/gen_lcmv_golden.m: 200 sources on a sphere, 26 MEG channels of two types, a planted source, closed-form recordings. Error = max|a-b| / max|b|.
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>

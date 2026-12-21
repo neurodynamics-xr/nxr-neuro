@@ -6,6 +6,7 @@
 //   3. the declared result of an expression (components, value type, frame, unit, rank): the accepted cases with their attributes, and every refusal,
 //      each naming the attribute and checked against the manifold's own attributes before anything runs;
 //   4. a product offers its factors' coordinates together: sin(2 pi 10 time) exp(-x^2) on sensors x time, values checked (the first factor fastest).
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>

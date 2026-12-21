@@ -7,6 +7,7 @@
 //   log_map           the local chart about the patch's middle vertex: the make returns geometry::logMap's (r, theta) as (r cos theta, r sin theta), and on a flat patch
 //                     its radius is near the Euclidean distance (the vector heat method on this coarse, one-diagonal grid: within 25 percent two steps out)
 //   refusals          a part missing on a complex field, a path of one vertex, a field not on a surface x line, `draws` and `spectrum` both
+#include <algorithm>
 #include <cmath>
 #include <complex>
 #include <cstdio>

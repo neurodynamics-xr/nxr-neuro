@@ -1,6 +1,7 @@
 // nxr::stats sign_flip against numpy and nxr (golden sign_flip_golden.txt, gen_sign_flip_golden.py): NumpyGenerator's raw draws and random() equal numpy's
 // default_rng for three seeds bit for bit; signFlipConsistency on synthetic cells with default_rng(0) equals nxr's flip_test (R1, p, family-wise p, the median, its
 // null and p, the threshold); a refusal.
+#include <algorithm>
 #include <cmath>
 #include <fstream>
 #include <iostream>

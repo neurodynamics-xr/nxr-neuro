@@ -1,5 +1,6 @@
 // nxr_expression — the gauge in the executor (G5; spec docs/specs/2026-11-17-geometry-central-switch.md, section 5): two gauges never meet, and frame.rotate, frame.embed and
 // frame.project as pure nodes, checked on types and run on blocks against closed forms.
+#include <algorithm>
 #include <cmath>
 #include <complex>
 #include <memory>

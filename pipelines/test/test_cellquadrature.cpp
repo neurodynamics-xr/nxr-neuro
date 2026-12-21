@@ -4,6 +4,7 @@
 // Checks: the ingredients equal the dense T = B C B^T's squared norms (the trace formula) to round-off, for the fixed kernel and for the free one with area weights; the tile pairs and the bursts likewise (a burst's
 // quantity is on the SUM of its tiles' cross-spectra, not the sum of the cells' ingredients); travelling tiles read a high quadrature fraction and standing tiles ~0; a tile without a cross-spectrum reads NaN; the
 // fraction is derived at read; a rerun is a hit; the refusals (a grid that holds no cross-spectrum, bursts that are not events, a bad weight).
+#include <algorithm>
 #include <unistd.h>
 
 #include <cmath>

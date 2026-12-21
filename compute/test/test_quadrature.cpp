@@ -14,6 +14,7 @@
 #include "nxr/spectral_geometry/hodge_synthesis_weights.h"
 #include "golden_io.h"
 #include "mesh_helpers.h"
+#include <algorithm>
 #include <random>
 using namespace nxr::core;
 using namespace nxr::spectral;

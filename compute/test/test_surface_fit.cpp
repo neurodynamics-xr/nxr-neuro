@@ -8,6 +8,7 @@
 #include "nxr/geometry/surface_fit.h"
 #include "nxr/geometry/surface_measures.h"
 
+#include <algorithm>
 #include <cmath>
 #include <map>
 #include <stdexcept>

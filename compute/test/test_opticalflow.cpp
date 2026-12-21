@@ -2,6 +2,7 @@
 // (2) Horn–Schunck on a bump rotating on a sphere gives a velocity in the bump's direction;
 // (3) the Hodge–Dirac reading of a velocity field: a pure-divergence flow (-grad of an exact mode) reads only exact coefficients, a pure rotational one
 //     (n x grad of a coexact mode) only coexact ones, and the divergence / curl readouts agree in sign.
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 

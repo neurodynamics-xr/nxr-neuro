@@ -1,6 +1,7 @@
 // The Gabor bursts' compute functions against the reference detector the spec ports (golden/gabor_golden.txt, written by golden/gen_gabor_golden.py on a SYNTHETIC signal): the grid
 // (gaborGrid = widths + channel_atoms' frequencies), each of the reference's candidates fitted (gaborFit = refine: f, σ, amplitude, phase, |W|, cycles), the burst test (gaborWidthPeak and the cycles
 // = is_burst), the merge (suppress), and the tangent onset and offset of each merged burst (the envelope as the `edges` rule reads it, then tangentEdges = tangent_edges).
+#include <algorithm>
 #include <cmath>
 #include <complex>
 #include <iostream>

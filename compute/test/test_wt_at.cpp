@@ -5,6 +5,7 @@
 //   wtFromBins refuses bins that cut the member's gain.
 #include "nxr/signal/wavelet.h"
 #include "nxr/signal/fourier.h"
+#include <algorithm>
 #include <cmath>
 #include "mesh_helpers.h"
 #include <random>

@@ -3,6 +3,7 @@
 // Checks the wiring and the record, the maths being held to Brainstorm by meeg_test_beamformer_parity: the stored kernel is nxr::meeg::lcmvKernel's on the same inputs (oriented by the
 // cortex's normals), stored as a fixed-orientation kernel with its whiteners and the method's citation; the region map and offsets are the meeg functions' on the stored kernel and
 // covariance, the region signal is the first principal component of the region's sources, and the result does not depend on how the recording is chunked; the refusals name their reason.
+#include <algorithm>
 #include <unistd.h>
 
 #include <cmath>

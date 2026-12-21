@@ -2,6 +2,7 @@
 // it is Hermitian; known currents give known Stokes parameters (the cross-spectrum S + i Sq = X X^H of a current's complex amplitude X at the band):
 // turning from e1 to e2 (S3 = +S0), the other way (S3 = -S0), swinging along e1 (S1 = S0), along 45 degrees (S2 = S0), along the normal (normal power =
 // the trace, S0 = 0); and a turn of the frame by psi turns S1 + i S2 by 2 psi and leaves S0, S3 and |S1 + i S2| alone.
+#include <algorithm>
 #include <cmath>
 #include <complex>
 #include <random>

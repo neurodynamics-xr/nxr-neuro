@@ -7,6 +7,7 @@
 using nxr::spectral::wt; using nxr::spectral::iwt; using nxr::spectral::iwtComplex;
 #include "golden_io.h"
 #include "mesh_helpers.h"
+#include <algorithm>
 #include <random>
 using namespace nxr::spectral::timefilterbank;
 using Eigen::MatrixXcd;

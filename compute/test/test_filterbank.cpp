@@ -5,6 +5,7 @@
 #include "nxr/signal/band_energy.h"
 #include "nxr/signal/graphfilterbank.h"
 #include "mesh_helpers.h"
+#include <algorithm>
 #include <cstdlib>
 #include <fstream>
 #include <map>

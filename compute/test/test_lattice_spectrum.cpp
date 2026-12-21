@@ -4,6 +4,7 @@
 #include "check.h"
 #include "nxr/geometry/lattice_spectrum.h"
 
+#include <algorithm>
 #include <cmath>
 #include <random>
 

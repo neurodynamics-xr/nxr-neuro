@@ -5,6 +5,7 @@
 //   monogenic      amplitude 1 at level 0
 //   argmax         the best level is the first, its value the first level's
 //   ids            derived from the inputs and the options: held on a repeat; refusals say why
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>

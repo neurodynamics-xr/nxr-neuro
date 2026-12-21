@@ -15,6 +15,7 @@
 //     cosine as two statistics, equal to nxr::selection::track_crossings::repeat on the stored arrays, the cosine 1; with one run's vectors reversed it is -1; a rerun is a hit; the same recording twice, a missing run and a stage out of range
 //     are refused
 //   - the plan: a threshold made from another chain (the spatial shape) is refused, a field not on the frame tiling is refused, a percentile out of range is refused, a threshold that is no histogram is refused
+#include <algorithm>
 #include <unistd.h>
 
 #include <cmath>

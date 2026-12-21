@@ -3,6 +3,7 @@
 // Checks: the trace (the max over the spatial tiles of the joint cell amplitude) and the bursts found on it, whole brain (two global bursts, no channel) and per hemisphere (one burst on each
 // row, the row recorded); each burst's edges refined on SAMPLES by Rheome's risefall fit to within the planted sigmoids; the per-burst roll-up (amplitude, peak, duration) and fit measures and
 // their statistics stored; `min_r2` sets a fit NaN; a rerun a hit; the plan's refusals (the posterior model not built).
+#include <algorithm>
 #include <unistd.h>
 
 #include <cmath>

@@ -7,6 +7,7 @@
 #include "nxr/geometry/lattice_pointwise.h"
 #include "nxr/geometry/lattice_spectrum.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace lp = nxr::geometry::lattice_pointwise;
