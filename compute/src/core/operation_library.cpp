@@ -2016,7 +2016,9 @@ std::vector<OperationDeclaration> kLibrary = {
     {"C++", "delta_field", "compute/src/statistics/operation_implementations.cpp"},
     {"C++", "seededNormal", "compute/include/nxr/statistics/seeded_values.h"},
     {"C++", "seededUniform", "compute/include/nxr/statistics/seeded_values.h"},
-    {"C++", "delta", "compute/include/nxr/statistics/seeded_values.h"}}},
+    {"C++", "delta", "compute/include/nxr/statistics/seeded_values.h"},
+    {"C++", "synthetic_phases", "compute/include/nxr/signal/synthetic_oscillations.h"},
+    {"C++", "synthetic_block", "compute/include/nxr/signal/synthetic_oscillations.h"}}},
   // ── THE PRODUCT OF MANIFOLDS AS A COMPLEX and its operators (issue #388; proposals of 2026-12-18 until the library's owner agrees) ──
   {"L-M40", "product complex: the cells of M x N are products of cells (a vertex x an edge an edge, an edge x an edge a square, a triangle x an edge a prism, a triangle x a triangle a 4-cell), ranks add (the bidegree (p, q)), the boundary by the Leibniz rule, the Betti numbers by Kunneth (proposal 2026-12-18)", "manifold-op", 1, "exterior calculus",
    {"geometry", "spectral geometry"},
