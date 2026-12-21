@@ -321,8 +321,10 @@ int main() {
     const auto bins_line = cl::Manifold::line(F, 0.25, "Hz", 0, "bins", "frequency");
     const auto binned = cl::Field::made(cl::product({patch, patch, bins_line}), source, "binned spectrum", "complex", "a.u.^2");
     const char* tmp = std::getenv("TMPDIR");
-    const std::filesystem::path file = std::filesystem::path(tmp ? tmp : std::filesystem::temp_directory_path().string()) / ("nxr_binned_" + std::to_string(::getpid()) + ".field.zarr");
-    std::filesystem::remove_all(file);
+    const std::filesystem::path own = std::filesystem::path(tmp ? tmp : std::filesystem::temp_directory_path().string()) / ("nxr_binned_" + std::to_string(::getpid()));
+    const std::filesystem::path file = own / "binned.field.zarr";   // in a folder of its own: saving writes the folder's index
+    std::filesystem::remove_all(own);
+    std::filesystem::create_directories(own);
     cl::save_object(*binned, file);
     CHECK(!std::filesystem::exists(file / "values") && std::filesystem::exists(file / "draws"));
     const auto opened = std::dynamic_pointer_cast<cl::Field>(cl::open_object(file));
@@ -402,7 +404,7 @@ int main() {
         CHECK(!session.run("cross_spectrum_band", {{"spectrum", draws->id()}, {"bin", 0}}).applied());   // a field on M, not on M x M x F
       }
     }
-    std::filesystem::remove_all(file);
+    std::filesystem::remove_all(own);
   }
   std::printf(failures ? "FAIL test_make_product (%d)\n" : "PASS test_make_product\n", failures);
   return failures ? 1 : 0;

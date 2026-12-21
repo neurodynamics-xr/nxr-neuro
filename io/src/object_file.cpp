@@ -390,9 +390,36 @@ void write_folder_index(const fs::path& folder) {
   out << index.dump(1);
 }
 
+namespace {
+// The saved file's row added to its folder's index.json: the index is read and rewritten, the folder is never listed. Saving a file gives no leave to
+// scan the folder it sits in (a shared folder may hold anything, including children this process may not read); `write_folder_index` lists a folder
+// only when it is given one.
+void add_to_folder_index(const fs::path& folder, const std::string& name) {
+  const fs::path file = folder / kFolderIndexFile;
+  std::vector<std::string> names;
+  std::error_code ec;
+  if (fs::is_regular_file(file, ec)) {
+    std::ifstream in(file, std::ios::binary);
+    const Json old = Json::parse(in, nullptr, /*allow_exceptions=*/false);
+    if (old.is_object() && old.value("format", std::string()) == kFolderIndexFormat && old.contains("entries") && old.at("entries").is_array())
+      for (const Json& e : old.at("entries"))
+        if (e.is_object() && e.contains("name") && e.at("name").is_string()) names.push_back(e.at("name").get<std::string>());
+  }
+  if (std::find(names.begin(), names.end(), name) == names.end()) names.push_back(name);
+  std::sort(names.begin(), names.end());
+  Json entries = Json::array();
+  for (const auto& n : names) entries.push_back(Json{{"name", n}, {"kind", "directory"}});
+  const Json index{{"format", kFolderIndexFormat}, {"format_version", 1}, {"entries", entries}};
+  std::ofstream out(file, std::ios::binary | std::ios::trunc);
+  if (!out) throw Error(code::io, file.string() + ": cannot be written");
+  out << index.dump(1);
+}
+}  // namespace
+
 Json save_object(const Node& object, const fs::path& path, const SaveOptions& options) {
   Json attributes = save_object_file(object, path, options);
-  write_folder_index(path.has_parent_path() ? path.parent_path() : fs::path("."));   // the listing a read-only store over HTTP has (a static file)
+  // the listing a read-only store over HTTP has (a static file)
+  add_to_folder_index(path.has_parent_path() ? path.parent_path() : fs::path("."), path.filename().string());
   return attributes;
 }
 

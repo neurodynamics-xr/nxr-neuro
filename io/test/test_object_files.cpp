@@ -295,7 +295,8 @@ int main(int argc, char** argv) {
       read_all(argv[2]);
       return nxrtest::finish("test_object_files read");
     }
-    const fs::path dir = fs::temp_directory_path() / "nxr-test-object-files";
+    // the test's folders (the objects' folder and its -twin, -alone and -product siblings) inside one folder of its own, never beside the system's
+    const fs::path dir = fs::temp_directory_path() / "nxr-test-object-files" / "objects";
     write_all(dir);
     read_all(dir);
     product_and_replace(dir);
