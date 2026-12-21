@@ -1,21 +1,11 @@
 # Files that still use the make mechanism (session/src/makes*). Shrink-only: delete a line when its file is clean. Purge plan: docs/system.md item 2 (every operation is an Operator).
 compute/src/core/operation_library.cpp
-pipelines/src/lattice_steps.cpp
 pipelines/src/surface_fit_steps.cpp
 session/src/makes.cpp
-session/src/makes_lattice.cpp
-session/src/makes_lattice.h
 session/src/makes_surface_fit.cpp
 session/src/makes_surface_fit.h
-session/src/makes_volume.cpp
-session/src/makes_volume.h
 session/src/pipeline.cpp
 session/src/replica.cpp
 session/src/session.cpp
-session/test/test_make_lattice_bank.cpp
-session/test/test_make_lattice_conduction.cpp
-session/test/test_make_lattice_fourier.cpp
-session/test/test_make_volume.cpp
-session/test/test_pipeline_sheet.cpp
 session/test/test_pipeline_surface_fit.cpp
 session/test/test_session_types_makes.cpp

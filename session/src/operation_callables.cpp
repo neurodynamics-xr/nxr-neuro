@@ -4,9 +4,11 @@
 #include <map>
 #include <mutex>
 
+#include "lattice_operations.h"
 #include "product_operations.h"
 #include "runtime_fields.h"
 #include "view_fields.h"
+#include "volume_operations.h"
 
 namespace nxr::session {
 
@@ -17,6 +19,8 @@ void bind_every_family() {
   runtime_fields::bind_implementations();
   view_fields::bind_implementations();
   product_operations::bind_implementations();
+  lattice_operations::bind_implementations();
+  volume_operations::bind_implementations();
 }
 
 // the bound callables by function name, read from the library's entries after binding

@@ -1,4 +1,4 @@
-// THE MAKES OF A BANK READ ON A LATTICE AND THEIR POINTWISE STEPS (session/src/makes_lattice.h): lattice_bank (L-F02 on the frequency radius), lattice_symmetric_eigen (L-P12),
+// THE OPERATIONS OF A BANK READ ON A LATTICE AND THEIR POINTWISE STEPS (session/src/lattice_operations.h): lattice_bank (L-F02 on the frequency radius), lattice_symmetric_eigen (L-P12),
 // lattice_argmax_levels (L-P13) and lattice_monogenic (L-T02). Synthetic only: a plane wave on a 16 x 12 x 10 lattice of 0.5 mm voxels, read through two log-Gabor levels.
 //   bank order 1   level 0 centred on the wave: even part the wave, odd parts -(k_a / |k|) sin; level 1 (an octave up) holds the shape's gain there; a read at twice the points
 //   bank order 2   the Hessian of the wave: its eigenvalues (G, 0, 0 at a crest of the dark wave) and the largest's direction the wave's
@@ -150,6 +150,6 @@ int main() {
   CHECK(refusal("lattice_bank", {{"spectrum", spectrum}, {"volume", volume->id()}, {"riesz_order", 0}, {"members", Json::array({Json{{"shape", "no_such_shape"}, {"multiplier", 1.0}}})}}, "no_such_shape"));
   CHECK(refusal("lattice_bank", {{"spectrum", spectrum}, {"volume", volume->id()}, {"riesz_order", 0}, {"members", Json::array({Json{{"shape", "quadrature"}, {"multiplier", 1.0}}})}}, "complex"));
 
-  if (failures == 0) std::printf("PASS test_make_lattice_bank\n");
+  if (failures == 0) std::printf("PASS test_lattice_bank_operations\n");
   return failures == 0 ? 0 : 1;
 }

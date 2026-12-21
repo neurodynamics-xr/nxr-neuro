@@ -1,10 +1,8 @@
 // nxr::session — the session's operations that make operators (makes.h).
 #include "makes.h"
 #include "nxr/core/kunneth.h"
-#include "makes_lattice.h"
 #include "product_operations.h"
 #include "operation_callables.h"
-#include "makes_volume.h"
 #include "makes_surface_fit.h"
 
 #include <set>
@@ -95,7 +93,7 @@ std::vector<std::int64_t> members_of(const Json& a, std::int64_t size) {
 std::vector<std::string> make_names() {
   std::vector<std::string> names{"eigensolve", "filterbank_design", "exterior_calculus", "parametric", "slice", "register_affine", "carry_by_transition", "repair_white_pial", "repair_shells",
                                  "check_shells", "thickness", "interpolate_sensors", "fit_sphere", "homology", "run_stored_composition"};
-  for (auto* part : {&lattice_make_names, &product_operations::unlisted_operation_names, &library_callable_names, &volume_make_names, &surface_fit_make_names}) {
+  for (auto* part : {&product_operations::unlisted_operation_names, &library_callable_names, &surface_fit_make_names}) {
     const auto more = (*part)();
     names.insert(names.end(), more.begin(), more.end());
   }
@@ -103,10 +101,8 @@ std::vector<std::string> make_names() {
 }
 
 std::vector<std::string> roles(const std::string& operation, const Json& arguments, const Find& find) {
-  if (is_lattice_make(operation)) return lattice_roles(operation, arguments);
   if (product_operations::is_unlisted_operation(operation)) return product_operations::roles_of(operation, arguments);
   if (const auto run = library_callable(operation)) return run.callable->roles(arguments);
-  if (is_volume_make(operation)) return volume_roles(operation, arguments);
   if (is_surface_fit_make(operation)) return surface_fit_roles(operation, arguments);
   if (operation == "filterbank_design") {
     std::vector<std::int64_t> members;

@@ -1,5 +1,5 @@
-// THE EEG AND MEG FORWARD MODEL ON A CONFORMING TETRAHEDRAL MESH AS SESSION MAKES, against the nested-sphere series and against the lattice's cut cells
-// (synthetic only). The makes: lattice_tetrahedra (L-M45), expand_labelling (L-M15), volume_conduction (L-E09), volume_read_points (L-M25), volume_biot_savart
+// THE EEG AND MEG FORWARD MODEL ON A CONFORMING TETRAHEDRAL MESH AS SESSION OPERATIONS, against the nested-sphere series and against the lattice's cut cells
+// (synthetic only). The operations: lattice_tetrahedra (L-M45), expand_labelling (L-M15), volume_conduction (L-E09), volume_read_points (L-M25), volume_biot_savart
 // (L-M33); the lattice's: lattice_fill (L-M35), lattice_conduction with mixing cut_cell (L-E09), lattice_biot_savart (L-M33), lattice_read_points (L-M25).
 // The references: the multi-shell series (L-M32: meeg::eegSphereGain, 400 terms), first checked against its golden from MNE-Python's coefficients
 // (meeg/test/golden/gen_multishell_series_golden.py), and Sarvas (L-M31) for radial magnetometers 15 mm outside the scalp.
@@ -384,7 +384,7 @@ int main() {
                                        {"dipole_moment", {1e-8, 0, 0}}, {"tolerance", 1e-8}, {"max_iterations", 100}, {"source", "saint_venant"},
                                        {"reference_length", -1}}).applied());   // a reference length not above 0
   }
-  if (failures == 0) std::printf("PASS test_make_volume_conduction\n");
-  else std::printf("FAIL test_make_volume_conduction (%d)\n", failures);
+  if (failures == 0) std::printf("PASS test_volume_conduction_operations\n");
+  else std::printf("FAIL test_volume_conduction_operations (%d)\n", failures);
   return failures == 0 ? 0 : 1;
 }

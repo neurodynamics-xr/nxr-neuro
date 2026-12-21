@@ -1,5 +1,5 @@
 // nxr-pipelines — THE STEPS OF A VOLUME'S SPECTRAL READS AS REGISTERED NODES: what the definition `sheet_detection` is made of. Each is a node the SESSION runs (session/src/pipeline.cpp realises
-// it through the make of the same operation, session/src/makes_lattice.cpp); the runner of a recording has no use for them, so `run` says so. A node's outputs are its make's roles, in order.
+// it through the callable of the same operation's library entry, session/src/lattice_operations.cpp); the runner of a recording has no use for them, so `run` says so. A node's outputs are its operation's roles, in order.
 //
 //   geometry.lattice_fourier_forward   field -> frequencies, spectrum, radius                         L-B01   the half spectrum of a field on a volume and its frequency radius
 //   geometry.lattice_fourier_read      spectrum, volume -> lattice, values                            L-B01   the field read at a finer lattice (the spectrum zero padded): `read_shape`
@@ -40,7 +40,7 @@ StepSpec step_of(const Node& n) {
   s.inputs = n.inputs;
   s.outputs = n.outputs;
   s.parameters = n.parameters;
-  s.matches = "nxr::geometry::lattice_spectrum, lattice_pointwise, lattice_sheets (compute); the session's makes (session/src/makes_lattice.cpp)";
+  s.matches = "nxr::geometry::lattice_spectrum, lattice_pointwise, lattice_sheets (compute); the session's lattice operations (session/src/lattice_operations.cpp)";
   s.description = n.description;
   s.traits = nxr::expression::node_traits(nxr::expression::TimeBehaviour::pointwise, nxr::expression::Precision::float64, nxr::expression::OutputPrecision::float64,
                                           "arrays of a volume's voxels in double: precision follows the stored field");
