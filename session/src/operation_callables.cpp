@@ -4,6 +4,7 @@
 #include <map>
 #include <mutex>
 
+#include "product_operations.h"
 #include "runtime_fields.h"
 #include "view_fields.h"
 
@@ -15,6 +16,7 @@ namespace {
 void bind_every_family() {
   runtime_fields::bind_implementations();
   view_fields::bind_implementations();
+  product_operations::bind_implementations();
 }
 
 // the bound callables by function name, read from the library's entries after binding

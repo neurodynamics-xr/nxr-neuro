@@ -1,4 +1,4 @@
-// THE MAKES OF A FIELD ON A PRODUCT M x M (session/src/makes_product.h; L-M40, L-E14, L-M41, L-D12): a cross-spectrum held factored (its draws), the swap of its factors, the
+// THE OPERATIONS ON A FIELD ON A PRODUCT M x M (session/src/product_operations.h; L-M40, L-E14, L-M41, L-D12): a cross-spectrum held factored (its draws), the swap of its factors, the
 // pullback to the diagonal (the power) and the phase current on the factor's named edges. Synthetic only: a travelling plane wave on a flat patch of 5 x 4 vertices.
 //   cross_spectrum   a field on the product of the patch with itself, values [n n], C(x, y) at x + n y; a read of a region equals the dense draws' sum; Hermitian by construction
 //   diagonal         the power |z|^2 of each vertex, real
@@ -18,7 +18,7 @@
 #include <filesystem>
 #include <stdexcept>
 
-#include "makes_product.h"
+#include "product_operations.h"
 #include "nxr/exterior_calculus/product_fields.h"
 #include "nxr/io/classes/classes.h"
 #include "nxr/io/classes/object_file.h"
@@ -339,7 +339,7 @@ int main() {
       for (std::int64_t x = 0; x < n; ++x)
         for (std::int64_t y = 0; y < n; ++y) worst_read = std::max(worst_read, std::abs(read[static_cast<std::size_t>(x + n * y)] - reference(bin, x, y)));
       // the factored field behind it: one rest cell a bin; every bin against the reference, and a band g as sum_f g_f^2 C_f
-      const auto field = nxr::session::makes::factored_field_of(*opened->array("values"));
+      const auto field = nxr::session::product_operations::factored_field_of(*opened->array("values"));
       CHECK(field && field->rest == F && field->draws() == T * F);
       double worst_bins = 0, worst_band = 0;
       if (field) {
@@ -368,9 +368,9 @@ int main() {
       // cross_spectrum_band: a band g (bins 1 to 3) read from the stored draws by region as sum_f g_f^2 C_f, a cross-spectrum on M x M held as draws; it reads only the band's
       // bins' draws (T x 3 x n complex values) and the T weights, never bin 0; a single bin likewise; a band of no bin, gains of the wrong length and no band are refused
       {
-        const std::int64_t before = nxr::session::makes::cross_spectrum_band_bytes_read();
+        const std::int64_t before = nxr::session::product_operations::cross_spectrum_band_bytes_read();
         const Operation banded_op = session.run("cross_spectrum_band", {{"spectrum", opened->id()}, {"gains", Json::array({0.0, 0.5, 1.0, 0.5})}});
-        const std::int64_t read_band = nxr::session::makes::cross_spectrum_band_bytes_read() - before;
+        const std::int64_t read_band = nxr::session::product_operations::cross_spectrum_band_bytes_read() - before;
         CHECK(banded_op.applied());
         double worst = 1;
         if (banded_op.applied()) {
@@ -384,9 +384,9 @@ int main() {
               worst = std::max(worst, std::abs(c[static_cast<std::size_t>(x + n * y)] - expected));
             }
         }
-        const std::int64_t before_bin = nxr::session::makes::cross_spectrum_band_bytes_read();
+        const std::int64_t before_bin = nxr::session::product_operations::cross_spectrum_band_bytes_read();
         const Operation bin_op = session.run("cross_spectrum_band", {{"spectrum", opened->id()}, {"bin", 2}});
-        const std::int64_t read_bin = nxr::session::makes::cross_spectrum_band_bytes_read() - before_bin;
+        const std::int64_t read_bin = nxr::session::product_operations::cross_spectrum_band_bytes_read() - before_bin;
         double worst_bin = 1;
         if (bin_op.applied()) {
           const auto c = complexes(field_in(session, bin_op.arguments["made"], "band"));
@@ -406,6 +406,6 @@ int main() {
     }
     std::filesystem::remove_all(own);
   }
-  std::printf(failures ? "FAIL test_make_product (%d)\n" : "PASS test_make_product\n", failures);
+  std::printf(failures ? "FAIL test_product_operations (%d)\n" : "PASS test_product_operations\n", failures);
   return failures ? 1 : 0;
 }

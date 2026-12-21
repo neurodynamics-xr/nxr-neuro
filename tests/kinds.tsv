@@ -452,7 +452,7 @@ test_product_complex	unit
 test_product_fields	unit
 test_volume_complex	unit
 test_lattice_tetrahedra	unit
-test_make_product	unit
+test_product_operations	unit
 test_make_volume	unit
 test_pipeline_surface_fit	unit
 test_nonuniform_fourier	golden
