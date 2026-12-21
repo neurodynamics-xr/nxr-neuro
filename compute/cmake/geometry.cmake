@@ -23,6 +23,7 @@ target_sources(nxr_compute PRIVATE
   src/geometry/lattice_spectrum.cpp
   src/geometry/lattice_pointwise.cpp
   src/geometry/lattice_sheets.cpp
+  src/geometry/mesh_checks.cpp
   src/geometry/nearest.cpp
   src/geometry/nested_shells.cpp
   src/geometry/nonuniform_fourier.cpp
@@ -33,6 +34,7 @@ target_sources(nxr_compute PRIVATE
   src/geometry/cell_domains.cpp
   src/geometry/point_set_mesh.cpp
   src/geometry/point_transform.cpp
+  src/geometry/polylines.cpp
   src/geometry/query_measure.cpp
   src/geometry/regions.cpp
   src/geometry/riesz.cpp
@@ -157,6 +159,9 @@ if(NOT EMSCRIPTEN AND NXR_COMPUTE_BUILD_TESTS)
   add_executable(test_point_set_mesh test/test_point_set_mesh.cpp)
   target_link_libraries(test_point_set_mesh PRIVATE nxr_compute)
   add_test(NAME test_point_set_mesh COMMAND test_point_set_mesh)
+  add_executable(test_polylines test/test_polylines.cpp)   # points at equal arc length along polylines; the ones with no length left out
+  target_link_libraries(test_polylines PRIVATE nxr_compute)
+  add_test(NAME test_polylines COMMAND test_polylines)
   add_executable(test_point_transform test/test_point_transform.cpp)
   target_link_libraries(test_point_transform PRIVATE nxr_compute)
   add_test(NAME test_point_transform COMMAND test_point_transform)
@@ -223,6 +228,9 @@ if(NOT EMSCRIPTEN AND NXR_COMPUTE_BUILD_TESTS)
   target_link_libraries(test_surface_repair PRIVATE nxr_compute)
   target_compile_definitions(test_surface_repair PRIVATE NXR_TEST_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/golden")
   add_test(NAME test_surface_repair COMMAND test_surface_repair)
+  add_executable(test_mesh_checks test/test_mesh_checks.cpp)   # a tetrahedron wound inward then outward, the defects of known meshes, distinct edges, pieces
+  target_link_libraries(test_mesh_checks PRIVATE nxr_compute)
+  add_test(NAME test_mesh_checks COMMAND test_mesh_checks)
   add_executable(test_nested_shells test/test_nested_shells.cpp)
   target_link_libraries(test_nested_shells PRIVATE nxr_compute)
   target_compile_definitions(test_nested_shells PRIVATE NXR_TEST_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/golden")

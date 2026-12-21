@@ -10,67 +10,12 @@
 #include "nxr/io/errors.h"
 #include "nxr/io/layout.h"
 
+#include "nxr/linear_algebra/projection.h"
+
 namespace nxr::io {
 
 namespace {
 using Mat = std::vector<double>;   // row-major
-}  // namespace
-
-namespace {
-// the eigen decomposition of a small symmetric matrix g [k x k] (cyclic Jacobi): eigenvalues descending in `w`, eigenvectors as the columns of `e`
-void symmetric_eigen(Mat g, std::size_t k, std::vector<double>& w, Mat& e) {
-  e.assign(k * k, 0.0);
-  for (std::size_t i = 0; i < k; ++i) e[i * k + i] = 1.0;
-  for (int sweep = 0; sweep < 100; ++sweep) {
-    double off = 0, diag = 0;
-    for (std::size_t i = 0; i < k; ++i) for (std::size_t j = 0; j < k; ++j) (i == j ? diag : off) += g[i * k + j] * g[i * k + j];
-    if (off <= 1e-30 * diag) break;
-    for (std::size_t p = 0; p < k; ++p)
-      for (std::size_t q = p + 1; q < k; ++q) {
-        const double apq = g[p * k + q];
-        if (apq == 0.0) continue;
-        const double theta = (g[q * k + q] - g[p * k + p]) / (2 * apq);
-        const double t = (theta >= 0 ? 1.0 : -1.0) / (std::fabs(theta) + std::sqrt(theta * theta + 1));
-        const double c = 1 / std::sqrt(t * t + 1), sn = t * c;
-        for (std::size_t r = 0; r < k; ++r) {                       // g := J^T g J, columns then rows
-          const double gp = g[r * k + p], gq = g[r * k + q];
-          g[r * k + p] = c * gp - sn * gq;
-          g[r * k + q] = sn * gp + c * gq;
-        }
-        for (std::size_t r = 0; r < k; ++r) {
-          const double gp = g[p * k + r], gq = g[q * k + r];
-          g[p * k + r] = c * gp - sn * gq;
-          g[q * k + r] = sn * gp + c * gq;
-        }
-        for (std::size_t r = 0; r < k; ++r) {
-          const double ep = e[r * k + p], eq = e[r * k + q];
-          e[r * k + p] = c * ep - sn * eq;
-          e[r * k + q] = sn * ep + c * eq;
-        }
-      }
-  }
-  std::vector<std::size_t> idx(k);
-  for (std::size_t i = 0; i < k; ++i) idx[i] = i;
-  std::stable_sort(idx.begin(), idx.end(), [&](std::size_t a, std::size_t b) { return g[a * k + a] > g[b * k + b]; });
-  w.resize(k);
-  Mat es(k * k);
-  for (std::size_t j = 0; j < k; ++j) {
-    w[j] = g[idx[j] * k + idx[j]];
-    for (std::size_t r = 0; r < k; ++r) es[r * k + j] = e[r * k + idx[j]];
-  }
-  e = std::move(es);
-}
-// b := a b for [n x n] row-major
-Mat matmul(const Mat& a, const Mat& b, std::size_t n) {
-  Mat s(n * n, 0.0);
-  for (std::size_t i = 0; i < n; ++i)
-    for (std::size_t l = 0; l < n; ++l) {
-      const double x = a[i * n + l];
-      if (x == 0.0) continue;
-      for (std::size_t c = 0; c < n; ++c) s[i * n + c] += x * b[l * n + c];
-    }
-  return s;
-}
 }  // namespace
 
 std::vector<double> joint_projector(const std::vector<StoredProjector>& projectors, const ProjectorRule& rule, std::vector<std::string>* used) {
@@ -98,12 +43,6 @@ std::vector<double> joint_projector(const std::vector<StoredProjector>& projecto
         if (v.size() != m) throw nxr::io::Error(code::invalid_argument, p.name + ": a vector does not match its channels");
         std::vector<double> c(n);
         for (std::size_t r = 0; r < n; ++r) c[r] = v[ch[r]];
-        if (rule.renormalise) {
-          double s = 0;
-          for (double x : c) s += x * x;
-          s = std::sqrt(s);
-          if (s > 0) for (double& x : c) x /= s;
-        }
         cols.push_back(std::move(c));
       }
       if (!ssp_placed) { items.push_back(-1); ssp_placed = true; }
@@ -112,39 +51,18 @@ std::vector<double> joint_projector(const std::vector<StoredProjector>& projecto
       items.push_back(static_cast<int>(i));
     }
   }
-  Mat ssp;
-  bool any = false;
-  for (const auto& c : cols) for (double x : c) any = any || x != 0.0;
-  if (any) {
-    const std::size_t k = cols.size();
-    Mat g(k * k, 0.0);                                               // V^T V: its eigenvalues are V's squared singular values, its eigenvectors V's right singular vectors
-    for (std::size_t a = 0; a < k; ++a) for (std::size_t b = 0; b < k; ++b) { double s = 0; for (std::size_t r = 0; r < n; ++r) s += cols[a][r] * cols[b][r]; g[a * k + b] = s; }
-    std::vector<double> w;
-    Mat e;
-    symmetric_eigen(g, k, w, e);
-    const double s1 = std::sqrt(std::max(w[0], 0.0));
-    ssp.assign(n * n, 0.0);
-    for (std::size_t i = 0; i < n; ++i) ssp[i * n + i] = 1.0;
-    for (std::size_t j = 0; j < k; ++j) {
-      const double sj = std::sqrt(std::max(w[j], 0.0));
-      if (!(sj >= 0.01 * s1) || sj == 0.0) break;                    // the linearly dependent vectors: a singular value below 1% of the largest
-      std::vector<double> u(n, 0.0);                                 // U[:, j] = V e_j / s_j
-      for (std::size_t a = 0; a < k; ++a) for (std::size_t r = 0; r < n; ++r) u[r] += cols[a][r] * e[a * k + j];
-      for (double& x : u) { x /= sj; if (rule.zero_tiny && std::fabs(x) < 1e-15) x = 0.0; }
-      for (std::size_t r = 0; r < n; ++r) for (std::size_t c = 0; c < n; ++c) ssp[r * n + c] -= u[r] * u[c];
-    }
-  }
-  Mat out;
+  // the SSP operator I - U U^T over the stacked vectors (each rescaled to unit norm when the rule says): compute's (nxr/linear_algebra/projection.h, library L-E11);
+  // empty when every vector is zero
+  const Mat ssp = nxr::core::complement_projector(cols, n, rule.renormalise, 0.01, rule.zero_tiny ? 1e-15 : 0.0);
+  std::vector<Mat> in_order;                                         // the projectors in the file's order (the first applied first), composed by compute
   for (int it : items) {
-    Mat p;
-    if (it < 0) { if (ssp.empty()) continue; p = ssp; }
-    else {
-      const StoredProjector& q = *sel[static_cast<std::size_t>(it)];
-      p.assign(n * n, 0.0);
-      for (std::size_t r = 0; r < n; ++r) for (std::size_t c = 0; c < n; ++c) p[r * n + c] = q.matrix[ch[r] * m + ch[c]];
-    }
-    out = out.empty() ? p : matmul(p, out, n);
+    if (it < 0) { if (!ssp.empty()) in_order.push_back(ssp); continue; }
+    const StoredProjector& q = *sel[static_cast<std::size_t>(it)];
+    Mat p(n * n, 0.0);
+    for (std::size_t r = 0; r < n; ++r) for (std::size_t c = 0; c < n; ++c) p[r * n + c] = q.matrix[ch[r] * m + ch[c]];
+    in_order.push_back(std::move(p));
   }
+  Mat out = nxr::core::composed_projectors(in_order, n);
   bool identity = !out.empty();
   for (std::size_t r = 0; r < n && identity; ++r) for (std::size_t c = 0; c < n && identity; ++c) identity = out[r * n + c] == (r == c ? 1.0 : 0.0);
   if (identity) out.clear();

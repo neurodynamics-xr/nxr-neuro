@@ -1,4 +1,4 @@
-// nxr-io — `nxr-neuro migrate frame`: a subject's positions turned IN PLACE into another frame by a fixed rotation, nothing resampled and nothing solved.
+// nxr-io — `nxr-neuro migrate frame`: a subject's positions turned IN PLACE into another frame by a fixed rotation, no value interpolated and nothing solved.
 //
 // What turns (a rotation R, 3 x 3, orthogonal, det +1; p' = R p):
 //   * the POSITIONS of every manifold whose geometry is in one of the named coordinate systems (`systems`, by name: `fsaverage`, `freesurfer-tkr`) or that is

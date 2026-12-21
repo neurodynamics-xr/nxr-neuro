@@ -1,4 +1,4 @@
-// nxr-io — `nxr-neuro migrate frame` (migrate_frame.h): positions and vector values turned in place by a fixed rotation; nothing resampled, nothing solved.
+// nxr-io — `nxr-neuro migrate frame` (migrate_frame.h): positions and vector values turned in place by a fixed rotation; no value interpolated, nothing solved.
 #include "nxr/io/migrate_frame.h"
 
 #include <cmath>
@@ -14,6 +14,8 @@
 #include "nxr/io/errors.h"
 #include "nxr/io/subject_package.h"
 
+#include "nxr/geometry/point_transform.h"
+
 namespace nxr::io {
 
 namespace {
@@ -22,15 +24,9 @@ namespace {
 
 using R3 = std::array<double, 9>;
 
+// a rotation of the space, refused otherwise: compute's (geometry/point_transform.h)
 void check_rotation(const R3& R) {
-  for (int i = 0; i < 3; ++i)
-    for (int j = 0; j < 3; ++j) {
-      double d = 0;
-      for (int k = 0; k < 3; ++k) d += R[i * 3 + k] * R[j * 3 + k];
-      if (std::abs(d - (i == j ? 1.0 : 0.0)) > 1e-9) refuse("the matrix is not orthogonal (R Rᵀ != I)");
-    }
-  const double det = R[0] * (R[4] * R[8] - R[5] * R[7]) - R[1] * (R[3] * R[8] - R[5] * R[6]) + R[2] * (R[3] * R[7] - R[4] * R[6]);
-  if (std::abs(det - 1.0) > 1e-9) refuse("the matrix is not a rotation (det " + std::to_string(det) + ", a reflection would flip every frame's handedness)");
+  try { nxr::geometry::requireRotation(R); } catch (const std::invalid_argument& e) { refuse(e.what()); }
 }
 
 Json rotation_json(const R3& R) { return Json::array({Json::array({R[0], R[1], R[2]}), Json::array({R[3], R[4], R[5]}), Json::array({R[6], R[7], R[8]})}); }
@@ -72,43 +68,9 @@ void store_back(Store& store, const std::string& key, const Loaded& a) {
   }
 }
 
-// v' = R v on every group of three consecutive values `stride` apart: element e's components at base(e) + c * stride
-void rotate_vectors(std::vector<double>& v, std::size_t n_groups, std::size_t group, std::size_t stride, const std::vector<std::size_t>& bases, const R3& R) {
-  for (std::size_t g = 0; g < n_groups; ++g)
-    for (std::size_t b : bases) {
-      double* p = v.data() + g * group + b;
-      const double x = p[0], y = p[stride], z = p[2 * stride];
-      p[0] = R[0] * x + R[1] * y + R[2] * z;
-      p[stride] = R[3] * x + R[4] * y + R[5] * z;
-      p[2 * stride] = R[6] * x + R[7] * y + R[8] * z;
-    }
-}
-
-// a stored vector value turned: vector3 [3] / [3, 2]; matrix3 rows [3, 3] / [3, 3, 2]; hermitian3 [3, 3, 2] as R T Rᵀ
+// a stored vector value turned (vector3, matrix3 rows, hermitian3 as R T Rᵀ): compute's (geometry/point_transform.h)
 void rotate_values(std::vector<double>& v, const std::string& value_type, std::int64_t n_components, const R3& R, const std::string& what) {
-  const std::size_t nc = static_cast<std::size_t>(n_components);
-  if (nc == 0 || v.size() % nc) refuse(what + ": " + std::to_string(v.size()) + " values are not whole groups of " + std::to_string(nc));
-  const std::size_t n = v.size() / nc;
-  if (value_type == "vector3" && (nc == 3 || nc == 6)) {
-    const std::size_t parts = nc / 3;           // complex: [3, 2], the components 2 apart
-    std::vector<std::size_t> bases;
-    for (std::size_t p = 0; p < parts; ++p) bases.push_back(p);
-    rotate_vectors(v, n, nc, parts, bases, R);
-  } else if (value_type == "matrix3" && (nc == 9 || nc == 18)) {
-    const std::size_t parts = nc / 9;           // each ROW a vector: row i's components at (i * 3 + c) * parts + part
-    std::vector<std::size_t> bases;
-    for (std::size_t i = 0; i < 3; ++i) for (std::size_t p = 0; p < parts; ++p) bases.push_back(i * 3 * parts + p);
-    rotate_vectors(v, n, nc, parts, bases, R);
-  } else if (value_type == "hermitian3" && nc == 18) {
-    // T' = R T Rᵀ: the columns turned (each column a vector, components 3 * 2 apart), then the rows (components 2 apart)
-    std::vector<std::size_t> cols, rows;
-    for (std::size_t j = 0; j < 3; ++j) for (std::size_t p = 0; p < 2; ++p) cols.push_back(j * 2 + p);
-    rotate_vectors(v, n, nc, 6, cols, R);
-    for (std::size_t i = 0; i < 3; ++i) for (std::size_t p = 0; p < 2; ++p) rows.push_back(i * 6 + p);
-    rotate_vectors(v, n, nc, 2, rows, R);
-  } else {
-    refuse(what + ": a " + value_type + " of " + std::to_string(nc) + " components is not a layout this migration turns");
-  }
+  try { nxr::geometry::rotateValues(v, value_type, n_components, R); } catch (const std::invalid_argument& e) { refuse(what + ": " + e.what()); }
 }
 
 bool is_vector_type(const std::string& t) { return t == "vector3" || t == "matrix3" || t == "hermitian3"; }
@@ -229,7 +191,7 @@ Json migrate_frame(SubjectWriter& sub, const FrameTurn& turn, const std::functio
   for (const std::string& p : paths) {
     Loaded a = load(store, p);
     if (a.shape.empty() || a.shape.back() != 3) refuse(p + ": positions are not [n x 3]");
-    rotate_vectors(a.v, a.v.size() / 3, 3, 1, {0}, R);
+    rotate_values(a.v, "vector3", 3, R, p);   // p' = R p
     store_back(store, p, a);
     if (say) say(Json{{"stage", "positions"}, {"path", p}, {"points", a.v.size() / 3}});
   }

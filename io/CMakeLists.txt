@@ -123,7 +123,7 @@ if(NXR_IO_WASM)
     src/dataset.cpp src/array_reader.cpp src/json_text.cpp src/database.cpp src/records.cpp src/selection.cpp src/selection_store.cpp src/selection_measurement.cpp src/task.cpp src/replaced.cpp src/task_dataset.cpp src/named_paths.cpp src/layout.cpp src/writer_lock.cpp src/array_writer.cpp src/compact.cpp
     src/writer.cpp src/subject_writer.cpp src/mesh.cpp src/surface.cpp src/npy.cpp src/default_subject.cpp src/bundle.cpp src/cells.cpp src/measures.cpp src/selection_measurement_rows.cpp src/selection_reads.cpp src/subject_reads.cpp src/subject_api.cpp src/spatial_bands.cpp src/rollup.cpp src/measurement_query.cpp src/statistic.cpp src/coordinate_axes.cpp src/yaml.cpp src/finder.cpp src/hash.cpp src/identity.cpp src/object_store.cpp src/store_from_56.cpp src/made_objects.cpp src/commands_keep.cpp src/store_option.cpp
     src/bst_mat.cpp src/bst_protocol.cpp src/bst_subject.cpp src/entities.cpp src/projectors.cpp src/bst_sensors.cpp src/bst_projectors.cpp src/bst_mri.cpp src/bst_naming.cpp
-    src/bst_session.cpp src/bst_recording.cpp src/bst_events.cpp src/bst_resample.cpp src/frequency.cpp src/bst_inverse.cpp src/bst_covariance.cpp src/bst_maps.cpp src/bst_timefreq.cpp
+    src/bst_session.cpp src/bst_recording.cpp src/bst_events.cpp src/frequency.cpp src/bst_inverse.cpp src/bst_covariance.cpp src/bst_maps.cpp src/bst_timefreq.cpp
     src/bst_fibers.cpp src/fibers.cpp src/bst_templates.cpp src/chunk_loop.cpp src/constant_q.cpp src/store.cpp src/small_file_store.cpp
     src/subject_package.cpp src/copy_nodes.cpp src/subject_filter.cpp src/catalogue.cpp src/shared_vocabulary.cpp src/participants.cpp src/dataset_index.cpp src/migrate.cpp src/migrate_selection.cpp src/migrate_measurement.cpp src/migrate_frame.cpp src/templates.cpp
     src/commands.cpp src/commands_add.cpp src/commands_pieces.cpp src/commands_delete.cpp src/jobs.cpp src/commands_edit.cpp src/commands_query.cpp src/commands_import.cpp src/commands_import_data.cpp src/commands_export.cpp src/handle.cpp   # the commands (nxr/io/task/commands.h), which the JavaScript face calls
@@ -151,7 +151,7 @@ if(NXR_IO_WASM)
   target_compile_definitions(nxr_sqlite3 PRIVATE SQLITE_THREADSAFE=0 SQLITE_OMIT_LOAD_EXTENSION=1 SQLITE_ENABLE_MATH_FUNCTIONS=1 SQLITE_DEFAULT_FOREIGN_KEYS=0)
   target_compile_definitions(nxr_sqlite3 PUBLIC SQLITE_ENABLE_PREUPDATE_HOOK=1)
   target_compile_options(nxr_sqlite3 PRIVATE -w -fwasm-exceptions)
-  target_link_libraries(nxr_io PUBLIC nxr_io_formats nlohmann_json nxr_sqlite3 PRIVATE blosc_static matio)
+  target_link_libraries(nxr_io PUBLIC nxr_io_formats nlohmann_json nxr_sqlite3 PRIVATE blosc_static matio nxr_compute)   # io calls compute (its mathematics); compute never links io
   include(${CMAKE_CURRENT_SOURCE_DIR}/../compute/cmake/nxr_operations.cmake)   # the declarations an Operator copies its attributes from
   add_library(nxr_io_classes STATIC src/classes.cpp src/object_properties.cpp src/object_file.cpp)   # the classes, for the session in the module (bindings/wasm-io/src/core.cpp)
   target_link_libraries(nxr_io_classes PUBLIC nxr_io nxr_operations)
@@ -346,7 +346,6 @@ add_library(nxr_io
   src/bst_session.cpp
   src/bst_recording.cpp
   src/bst_events.cpp
-  src/bst_resample.cpp
   src/frequency.cpp
   src/bst_inverse.cpp
   src/bst_covariance.cpp
@@ -382,7 +381,7 @@ set_source_files_properties(src/yaml.cpp PROPERTIES COMPILE_OPTIONS "-w")   # ra
 target_include_directories(nxr_io
   PUBLIC  ${CMAKE_CURRENT_SOURCE_DIR}/include
   PRIVATE ${ZSTD_INCLUDE_DIR} ${c-blosc_SOURCE_DIR}/blosc)
-target_link_libraries(nxr_io PUBLIC nxr_io_formats nlohmann_json SQLite3::SQLite3 ZLIB::ZLIB PRIVATE ${ZSTD_LIBRARY} blosc_static matio)
+target_link_libraries(nxr_io PUBLIC nxr_io_formats nlohmann_json SQLite3::SQLite3 ZLIB::ZLIB PRIVATE ${ZSTD_LIBRARY} blosc_static matio nxr_compute)   # io calls compute (its mathematics); compute never links io
 if(MSVC)
   target_compile_options(nxr_io PRIVATE /W4)
 else()

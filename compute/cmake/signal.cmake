@@ -13,6 +13,7 @@ target_sources(nxr_compute PRIVATE
   src/signal/filters_fir.cpp
   src/signal/filters_fir_design.cpp
   src/signal/filters_iir.cpp
+  src/signal/filters_resample.cpp
   src/signal/fourier.cpp
   src/signal/graphfilterbank.cpp
   src/signal/graphtransforms.cpp
@@ -39,6 +40,9 @@ if(NOT EMSCRIPTEN AND NXR_COMPUTE_BUILD_TESTS)
   target_link_libraries(test_fingerprint_features PRIVATE nxr_compute)
   target_compile_definitions(test_fingerprint_features PRIVATE NXR_TEST_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/golden")
   add_test(NAME test_fingerprint_features COMMAND test_fingerprint_features)
+  add_executable(test_filters_resample test/test_filters_resample.cpp)   # resampling by up / down: ratio, length, the filter's DC gain and symmetry, a constant and a sinusoid onto the new times
+  target_link_libraries(test_filters_resample PRIVATE nxr_compute)
+  add_test(NAME test_filters_resample COMMAND test_filters_resample)
   add_executable(test_lag test/test_lag.cpp)
   target_link_libraries(test_lag PRIVATE nxr_compute)
   add_test(NAME test_lag COMMAND test_lag)

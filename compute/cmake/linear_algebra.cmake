@@ -9,9 +9,13 @@ target_sources(nxr_compute PRIVATE
   src/linear_algebra/pca.cpp
   src/linear_algebra/resolution.cpp
   src/linear_algebra/kernel_application.cpp
+  src/linear_algebra/projection.cpp
 )
 
 if(NOT EMSCRIPTEN AND NXR_COMPUTE_BUILD_TESTS)
+  add_executable(test_projection test/test_projection.cpp)   # the SSP projector of known subspaces, its composition, the factored projection of a block against the dense product
+  target_link_libraries(test_projection PRIVATE nxr_compute)
+  add_test(NAME test_projection COMMAND test_projection)
   add_executable(test_scaling test/test_scaling.cpp)
   target_link_libraries(test_scaling PRIVATE nxr_compute)
   add_test(NAME test_scaling COMMAND test_scaling)

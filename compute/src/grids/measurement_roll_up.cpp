@@ -15,16 +15,19 @@ constexpr double kInf = std::numeric_limits<double>::infinity();
 [[noreturn]] void refuse(const std::string& what) { throw std::invalid_argument("roll_up: " + what); }
 
 // groups of `n` fine members by a shift: member m goes to m >> shift (shift < 0: one group)
-Elements shifted(std::int64_t n, int shift) {
+Elements shifted(std::int64_t n, int shift) { return shift_groups(n, shift, 0); }
+
+// the groups from each fine member's group number (`group_of` [fine]), elements ascending within a group
+Elements grouped(const std::vector<std::int64_t>& group_of, std::int64_t groups) {
   Elements out;
-  const std::int64_t groups = shift < 0 ? 1 : ((n + (std::int64_t(1) << shift) - 1) >> shift);
+  const std::int64_t n = static_cast<std::int64_t>(group_of.size());
   out.size = n;
   out.offsets.assign(static_cast<std::size_t>(groups) + 1, 0);
-  for (std::int64_t m = 0; m < n; ++m) ++out.offsets[static_cast<std::size_t>(shift < 0 ? 0 : (m >> shift)) + 1];
+  for (const std::int64_t g : group_of) ++out.offsets[static_cast<std::size_t>(g) + 1];
   for (std::size_t g = 0; g < static_cast<std::size_t>(groups); ++g) out.offsets[g + 1] += out.offsets[g];
   out.elements.resize(static_cast<std::size_t>(n));
   std::vector<std::int64_t> at(out.offsets.begin(), out.offsets.end() - 1);
-  for (std::int64_t m = 0; m < n; ++m) out.elements[static_cast<std::size_t>(at[static_cast<std::size_t>(shift < 0 ? 0 : (m >> shift))]++)] = m;
+  for (std::int64_t m = 0; m < n; ++m) out.elements[static_cast<std::size_t>(at[static_cast<std::size_t>(group_of[static_cast<std::size_t>(m)])]++)] = m;
   return out;
 }
 
@@ -165,31 +168,112 @@ Eigen::MatrixXd roll_values(const Registry& registry, const std::string& measure
   const bool mean = s.merge == Merge::mean;
   if (mean && !weights) refuse("'" + measure + "' is a weighted mean: the values of its weight measure ('" + s.weight + "') are needed");
   if (mean && weights && ((weights->rows() != values.rows() && weights->rows() != 1) || weights->cols() != values.cols())) refuse("the weights must be rows x members (or 1 x members) like the values");
+  // row-major copies for the one fold (fold_values); a weight row shared by every row is repeated
+  const std::int64_t rows = values.rows(), cols = values.cols();
+  std::vector<double> flat(static_cast<std::size_t>(rows * cols)), flat_weights;
+  for (std::int64_t r = 0; r < rows; ++r) for (std::int64_t c = 0; c < cols; ++c) flat[static_cast<std::size_t>(r * cols + c)] = values(r, c);
+  if (mean) {
+    flat_weights.resize(flat.size());
+    for (std::int64_t r = 0; r < rows; ++r) for (std::int64_t c = 0; c < cols; ++c) flat_weights[static_cast<std::size_t>(r * cols + c)] = (*weights)(weights->rows() == 1 ? 0 : r, c);
+  }
+  const std::vector<double> folded = fold_values(flat, rows, groups, s.merge, mean ? &flat_weights : nullptr);
+  Eigen::MatrixXd out(rows, groups.members());
+  for (std::int64_t r = 0; r < rows; ++r) for (std::int64_t g = 0; g < groups.members(); ++g) out(r, g) = folded[static_cast<std::size_t>(r * groups.members() + g)];
+  return out;
+}
+
+Elements shift_groups(std::int64_t members, int shift, std::int64_t first_code) {
+  if (members < 0 || first_code < 0) refuse("shift groups of a negative member count or first code");
+  if (shift < 0) return grouped(std::vector<std::int64_t>(static_cast<std::size_t>(members), 0), 1);
+  const int s = std::min(shift, 62);
+  const std::int64_t base = first_code >> s, front = first_code - (base << s);
+  const std::int64_t groups = (front + members + (std::int64_t(1) << s) - 1) >> s;
+  std::vector<std::int64_t> group_of(static_cast<std::size_t>(members));
+  for (std::int64_t m = 0; m < members; ++m) group_of[static_cast<std::size_t>(m)] = ((m + first_code) >> s) - base;
+  return grouped(group_of, groups);
+}
+
+Elements factor_groups(const std::vector<std::int64_t>& radices, std::size_t factor, int shift, std::vector<std::int64_t>* rolled_radices) {
+  if (factor >= radices.size()) refuse("the factor is outside the radices");
+  if (shift < 0) refuse("the shift is 0 or more");
+  std::int64_t total = 1;
+  for (const std::int64_t r : radices) { if (r < 1) refuse("a radix is 1 or more"); total *= r; }
+  const int s = std::min(shift, 62);
+  std::vector<std::int64_t> rolled = radices;
+  rolled[factor] = ((radices[factor] - 1) >> s) + 1;
+  std::int64_t coarse = 1;
+  for (const std::int64_t r : rolled) coarse *= r;
+  std::vector<std::int64_t> group_of(static_cast<std::size_t>(total));
+  for (std::int64_t c = 0; c < total; ++c) {
+    std::int64_t rest = c, place = 1, to = 0;                              // unpack c (first factor fastest), roll the factor, repack with the rolled radices
+    for (std::size_t k = 0; k < radices.size(); ++k) {
+      std::int64_t member = rest % radices[k];
+      rest /= radices[k];
+      if (k == factor) member >>= s;
+      to += member * place;
+      place *= rolled[k];
+    }
+    group_of[static_cast<std::size_t>(c)] = to;
+  }
+  if (rolled_radices) *rolled_radices = rolled;
+  return grouped(group_of, coarse);
+}
+
+std::vector<double> fold_values(const std::vector<double>& values, std::int64_t rows, const Elements& groups, Merge op, const std::vector<double>* weights) {
+  if (op == Merge::none) refuse("this measure is never merged (a median, a member's own value): it cannot be rolled up");
+  if (op == Merge::mean && !weights) refuse("a weighted mean needs the weights");
+  if (rows < 0 || (rows > 0 && values.size() % static_cast<std::size_t>(rows) != 0) || (rows == 0 && !values.empty())) refuse("the values are rows x fine members");
+  const std::int64_t fine = rows > 0 ? static_cast<std::int64_t>(values.size()) / rows : groups.size, coarse = groups.members();
+  if (weights && weights->size() != values.size()) refuse("the weights must be rows x members like the values");
   const double nan = std::numeric_limits<double>::quiet_NaN();
-  Eigen::MatrixXd out(values.rows(), groups.members());
-  for (Eigen::Index r = 0; r < values.rows(); ++r)
-    for (std::int64_t g = 0; g < groups.members(); ++g) {
-      double acc = s.merge == Merge::max ? -kInf : (s.merge == Merge::min ? kInf : 0.0), w = 0;
-      bool bad = false, any = false;
+  const double neutral = op == Merge::max ? -kInf : op == Merge::min ? kInf : 0.0;
+  std::vector<double> out(static_cast<std::size_t>(rows * coarse));
+  for (std::int64_t r = 0; r < rows; ++r)
+    for (std::int64_t g = 0; g < coarse; ++g) {
+      double acc = neutral, summed_weight = 0.0;
       for (std::int64_t j = groups.offsets[static_cast<std::size_t>(g)]; j < groups.offsets[static_cast<std::size_t>(g) + 1]; ++j) {
         const std::int64_t m = groups.elements[static_cast<std::size_t>(j)];
-        if (m < 0 || m >= values.cols()) refuse("group " + std::to_string(g) + " holds member " + std::to_string(m) + ", outside the " + std::to_string(values.cols()) + " fine members");
-        const double v = values(r, m);
-        if (std::isnan(v)) { bad = true; break; }
-        any = true;
-        switch (s.merge) {
-          case Merge::sum: acc += v; break;
-          case Merge::max: acc = std::max(acc, v); break;
-          case Merge::min: acc = std::min(acc, v); break;
-          case Merge::mean: { const double wm = (*weights)(weights->rows() == 1 ? 0 : r, m); acc += v * wm; w += wm; break; }
-          case Merge::none: break;
-        }
+        if (m < 0 || m >= fine) refuse("group " + std::to_string(g) + " holds member " + std::to_string(m) + ", outside the " + std::to_string(fine) + " fine members");
+        const std::size_t at = static_cast<std::size_t>(r * fine + m);
+        const double v = values[at];
+        if (op == Merge::sum) acc += v;
+        else if (op == Merge::mean) {
+          const double weighted = v * (*weights)[at];                          // a product, then a sum: two statements, never one fused step
+          acc += weighted;
+          summed_weight += (*weights)[at];
+        } else if (std::isnan(acc) || std::isnan(v)) acc = nan;               // max and min propagate a NaN
+        else acc = op == Merge::max ? std::max(acc, v) : std::min(acc, v);
       }
-      if (bad) out(r, g) = nan;
-      else if (mean) out(r, g) = any && w > 0 ? acc / w : nan;
-      else out(r, g) = acc;
+      out[static_cast<std::size_t>(r * coarse + g)] = op == Merge::mean ? (summed_weight > 0 ? acc / summed_weight : nan) : acc;
     }
   return out;
+}
+
+std::vector<double> across_values(const std::vector<const std::vector<double>*>& subjects, Merge op, const std::vector<const std::vector<double>*>* weights) {
+  if (op == Merge::none) refuse("this measure is never merged (a median, a member's own value): it cannot be rolled up across subjects");
+  if (op == Merge::mean && (!weights || weights->size() != subjects.size())) refuse("a weighted mean across subjects needs one array of weights per subject");
+  if (subjects.empty() || !subjects[0]) refuse("across subjects: at least one subject");
+  const std::size_t n = subjects[0]->size();
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  std::vector<double> acc(n, op == Merge::max ? -kInf : op == Merge::min ? kInf : 0.0), summed_weight(op == Merge::mean ? n : 0, 0.0);
+  for (std::size_t s = 0; s < subjects.size(); ++s) {
+    const std::vector<double>* x = subjects[s];
+    if (!x || x->size() != n) refuse("across subjects: the subjects' arrays differ in shape");
+    const std::vector<double>* w = op == Merge::mean ? (*weights)[s] : nullptr;
+    if (op == Merge::mean && (!w || w->size() != n)) refuse("across subjects: the weights differ in shape from the values");
+    for (std::size_t i = 0; i < n; ++i) {
+      const double v = (*x)[i];
+      if (op == Merge::sum) { if (!std::isnan(v)) acc[i] += v; }
+      else if (op == Merge::mean) {
+        const double weighted = v * (*w)[i];
+        if (!std::isnan(weighted)) acc[i] += weighted;                         // an absent member adds nothing to the numerator,
+        if (!std::isnan((*w)[i])) summed_weight[i] += (*w)[i];                 // and its weight, when it has one, still counts
+      } else if (std::isnan(acc[i]) || std::isnan(v)) acc[i] = nan;
+      else acc[i] = op == Merge::max ? std::max(acc[i], v) : std::min(acc[i], v);
+    }
+  }
+  if (op == Merge::mean) for (std::size_t i = 0; i < n; ++i) acc[i] = summed_weight[i] > 0 ? acc[i] / summed_weight[i] : nan;
+  return acc;
 }
 
 }  // namespace nxr::selection

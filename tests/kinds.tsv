@@ -108,6 +108,7 @@ test_fibers	unit
 test_field_generators	unit
 test_field_registry	unit
 test_filter	golden
+test_filters_resample	unit
 test_filter_pipeline	integration
 test_filterbank	golden
 test_form_columns	golden
@@ -220,10 +221,13 @@ test_magnetic	golden
 test_mass_variants	unit
 test_measure_pipeline	integration
 test_measurement	golden
+test_mesh_checks	unit
 test_measurement_query	unit
 test_measure_declarations	unit
 test_measures	unit
 test_meeg_pipelines	integration
+test_polylines	unit
+test_projection	unit
 test_projector_choice	integration
 test_channels_by_name	integration
 test_member_analytic	integration
@@ -291,6 +295,8 @@ test_records	unit
 test_regions	unit
 test_registration	integration
 test_risefall	golden
+test_roll_up_values	unit
+test_stated_extent_points	unit
 test_rollup	golden
 test_rollup_parity	golden
 test_runner_execute	integration

@@ -64,7 +64,7 @@ Json import_events(nxr::io::SubjectWriter& sub, const std::filesystem::path& bst
 
 // ── recordings (nxr.convert.timeseries) ──
 // resample_poly (scipy), `step` channels at a time: read(c0, c1) -> [c1-c0, n_t] float64 row-major; returns [n_chan, ceil(n_t*to/fs)] float32
-std::vector<float> resample_rows(const std::function<std::vector<double>(std::int64_t, std::int64_t)>& read, std::int64_t n_chan, std::int64_t n_t, double fs, double to,  // time-domain: kept: declaration of the import's sample resampler (io/src/bst_resample.cpp), Brainstorm-parity resampling at import
+std::vector<float> resample_rows(const std::function<std::vector<double>(std::int64_t, std::int64_t)>& read, std::int64_t n_chan, std::int64_t n_t, double fs, double to,  // time-domain: kept: declaration of the import's sample resampler (io/src/bst_recording.cpp over compute's nxr/signal/filters_resample.h), Brainstorm-parity resampling at import
                                  std::int64_t& n_new, std::int64_t step = 16);
 // D168: what the recording's provenance keeps of the channel file's projectors (`projectors`, `ctf_compensation`). The samples are stored as recorded: no projector is
 // applied by an import; the chunk service applies the status-1 ones on load.

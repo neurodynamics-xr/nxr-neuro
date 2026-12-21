@@ -24,6 +24,8 @@
 #include "nxr/io/layout.h"
 #include "nxr/io/selection_store.h"
 
+#include "nxr/signal/filters_resample.h"
+
 namespace nxr::bst {
 using nxr::io::labelling;
 using nxr::io::flag_levels;
@@ -992,6 +994,30 @@ Json write_recording_blocks(SubjectWriter& sub, const BlockRecording& b) {
     }
   };
   return write_recording(sub, r);
+}
+
+// the import's sample-rate change (scipy.signal.resample_poly, the rate ratio in thousandths): the maths is compute's (nxr/signal/filters_resample.h); io reads `step`
+// channels at a time through `read`, hands each row to it and keeps the result as float32
+std::vector<float> resample_rows(const std::function<std::vector<double>(std::int64_t, std::int64_t)>& read, std::int64_t n_chan, std::int64_t n_t, double fs, double to,   // time-domain: kept: the import's rate change (scipy resample_poly)
+                                 std::int64_t& n_new, std::int64_t step) {
+  namespace filters = nxr::spectral::filters;
+  const auto [num, den] = filters::resampling_ratio(fs, to);
+  if (den > 1000 || num > 1000)
+    value_error("cannot resample " + float_repr(fs) + " Hz to " + float_repr(to) + " Hz: the ratio " + std::to_string(num) + (den == 1 ? "" : "/" + std::to_string(den)) +
+                " is not a small fraction");
+  n_new = filters::resampled_length(n_t, num, den);
+  std::vector<float> out(static_cast<std::size_t>(n_chan * n_new));
+  const Eigen::VectorXd filter = num == 1 && den == 1 ? Eigen::VectorXd() : filters::polyphase_filter(num, den);   // time-domain: kept: Brainstorm-parity resampling at import
+  std::vector<double> row(static_cast<std::size_t>(n_new));
+  for (std::int64_t c0 = 0; c0 < n_chan; c0 += step) {
+    const std::int64_t c1 = std::min(c0 + step, n_chan);
+    const std::vector<double> x = read(c0, c1);
+    for (std::int64_t c = c0; c < c1; ++c) {
+      filters::resample_polyphase(x.data() + (c - c0) * n_t, n_t, num, den, filter, row.data(), n_new);
+      for (std::int64_t k = 0; k < n_new; ++k) out[static_cast<std::size_t>(c * n_new + k)] = static_cast<float>(row[static_cast<std::size_t>(k)]);
+    }
+  }
+  return out;
 }
 
 }  // namespace nxr::bst
