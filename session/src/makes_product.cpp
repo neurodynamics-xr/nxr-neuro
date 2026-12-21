@@ -13,6 +13,7 @@
 #include "nxr/geometry/surface_arrays.h"
 #include "nxr/io/classes/made_objects.h"
 #include "nxr/io/identity.h"
+#include "nxr/linear_algebra/crossspectral_decomposition.h"
 #include "nxr/signal/mode_power.h"
 #include "nxr/signal/shapes.h"
 #include "nxr/spectral_geometry/flow_readout.h"
@@ -38,6 +39,7 @@ const char* kComplex = "product_complex";
 const char* kBand = "cross_spectrum_band";
 const char* kModePower = "mode_power";
 const char* kSplit = "flow_split";
+const char* kStanding = "standing_patterns";
 
 [[noreturn]] void refuse(const std::string& operation, const std::string& why) { throw std::invalid_argument(operation + ": " + why); }
 
@@ -261,10 +263,10 @@ std::vector<std::pair<std::string, std::shared_ptr<const io::classes::ArraySourc
 }
 
 bool is_product_make(const std::string& name) {
-  return name == kCross || name == kSwap || name == kDiagonal || name == kCurrent || name == kNear || name == kGain || name == kLaplacian || name == kComplex || name == kBand || name == kModePower || name == kSplit;
+  return name == kCross || name == kSwap || name == kDiagonal || name == kCurrent || name == kNear || name == kGain || name == kLaplacian || name == kComplex || name == kBand || name == kModePower || name == kSplit || name == kStanding;
 }
 
-std::vector<std::string> product_make_names() { return {kCross, kSwap, kDiagonal, kCurrent, kNear, kGain, kLaplacian, kComplex, kBand, kModePower, kSplit}; }
+std::vector<std::string> product_make_names() { return {kCross, kSwap, kDiagonal, kCurrent, kNear, kGain, kLaplacian, kComplex, kBand, kModePower, kSplit, kStanding}; }
 
 std::string product_library_row(const std::string& name) {
   if (name == kCross) return "L-M40";
@@ -277,6 +279,7 @@ std::string product_library_row(const std::string& name) {
   if (name == kComplex) return "L-M40";
   if (name == kModePower) return "L-ME06";   // power per mode (the spatial spectrum): the diagonal of A C A^H (L-M18), A the analysis (L-B05) composed with a map (L-O02)
   if (name == kSplit) return "L-E10";   // the Hodge split of an edge current: the coefficients on the stored edge rows (L-B05), the remainder by the two Poisson solves (L-E09)
+  if (name == kStanding) return "L-M04";   // the leading eigenvectors of the standing part Re C of a cross-spectrum (its eigensolve), with the standing and travelling parts' energies
   if (name == kBand) return "L-ME04";   // a cross-spectrum summed over a cell (a band is a cell in frequency): coarser reads are sums of the stored draws
   throw std::invalid_argument(name + " is no product make");
 }
@@ -292,6 +295,7 @@ std::vector<std::string> product_roles(const std::string& name, const Json&) {
   if (name == kComplex) return {"degrees", "cells", "betti", "residual"};
   if (name == kBand) return {"band"};
   if (name == kModePower) return {"modes", "eigenvalues", "power"};
+  if (name == kStanding) return {"patterns", "pattern_numbers", "eigenvalues", "shares", "parts", "energies", "balance"};
   if (name == kSplit) return {"potential", "stream", "gradient_part", "rotational_part", "vertex_current", "magnitude", "coefficients", "parts", "energies"};
   return {};
 }
@@ -338,6 +342,12 @@ Json band_parameters(const Json& a) {
   }
   return Json{{"shape", a["shape"].get<std::string>()}, {"parameters", parameters}};
 }
+// standing_patterns: how many leading patterns (no default: the caller states it)
+std::int64_t standing_count(const Json& a) {
+  if (!a.contains("count") || !a["count"].is_number_integer() || a["count"].get<std::int64_t>() < 1)
+    refuse(kStanding, "`count` is the number of leading patterns to give, an integer of at least 1 (no default)");
+  return a["count"].get<std::int64_t>();
+}
 // flow_split: the construction options of the solve's triangulation (the eigensolve's own, with its defaults), stated back
 Json split_parameters(const Json& a) {
   Json p{{"mollify", a.value("mollify", 1e-6)}, {"flip_eps", a.value("flip_eps", 1e-6)}, {"star1_floor", a.value("star1_floor", 0.0)}};
@@ -357,6 +367,7 @@ Json product_ids(const std::string& name, const Json& a) {
   else if (name == kLaplacian) from_inputs = derived(name, a, {"spectrum", "eigenvalues"});
   else if (name == kBand) from_inputs = derived(name, a, {"spectrum"}, band_parameters(a));
   else if (name == kModePower) from_inputs = derived(name, a, {"spectrum", "interpolation", "eigenvalues", "kinds", "eigenvectors", "mass"});
+  else if (name == kStanding) from_inputs = derived(name, a, {"spectrum"}, Json{{"count", standing_count(a)}});
   else if (name == kSplit) from_inputs = derived(name, a, {"current", "surface", "eigenvalues", "kinds", "eigenvectors"}, split_parameters(a));
   else if (name == kComplex) {
     io::Inputs inputs;
@@ -917,6 +928,70 @@ Made split_make(const Object& object, const Json& a) {
   return made;
 }
 
+// ── standing_patterns ────────────────────────────────────────────────────────────────────────────────────────────────────────
+// THE STANDING PART OF A CROSS-SPECTRUM, SPLIT FROM THE TRAVELLING PART AND ANALYSED APART (L-M04: the eigensolve of a cross-spectrum). `spectrum`: a Hermitian cross-spectrum C on
+// M x M of one cell of the rest (a bin or a band); `count`: how many leading patterns (no default). The standing part is Re C (symmetric, the in-phase coupling), the travelling part
+// Im C (antisymmetric, the quadrature coupling the phase current reads). C is made dense ONCE on M's cells (factored: one product L diag(w) L^H, O(n^2 D); a small factor such as the
+// sensors, the caller's choice), then: the leading `count` eigenvectors of Re C (spectral::leading, one dense symmetric eigensolve, O(n^3)), each real at unit norm with its largest
+// entry positive, and its eigenvalue's share of tr Re C (= tr C: the diagonal is the power and is real); and the two parts' energies over the off-diagonal pairs,
+// ||Re C||_F^2 - sum_x C(x, x)^2 and ||Im C||_F^2 (Im C has no diagonal), and their shares. Nothing else reaches the host: the outputs are [n x count] + 2 count + 4 numbers.
+// Made: `patterns` on M ([n x count], column i the pattern i + 1); `pattern_numbers` a line of count points (1, 2, ...) with `eigenvalues` (the spectrum's unit) and `shares` on it;
+// `parts` a line of two points (standing, travelling) with `energies` (the unit squared) and `balance` (their shares, summing to 1) on it.
+Made standing_make(const Object& object, const Json& a) {
+  const Json ids = product_ids(kStanding, a);
+  const std::int64_t count = standing_count(a);
+  const auto spectrum = field_of(object(text_of(a, "spectrum", kStanding)), kStanding, "spectrum");
+  std::shared_ptr<cl::Manifold> factor;
+  on_product(spectrum, kStanding, &factor);
+  const auto held = product_field_of(spectrum, factor, kStanding, "spectrum");
+  const pr::ProductField& c = *held;
+  if (c.rest != 1) refuse(kStanding, "`spectrum` (" + spectrum->name() + ") holds " + std::to_string(c.rest) + " cells of the rest: a bin or a band is read first (cross_spectrum_band)");
+  const MatrixXcd C = pr::denseValues(c)[0];   // [n x n], one product
+  const std::int64_t n = C.rows();
+  if (C.cols() != n) refuse(kStanding, "`spectrum` (" + spectrum->name() + ") is a cross-spectrum of a manifold with itself");
+  if (count > n) refuse(kStanding, "`count` (" + std::to_string(count) + ") is at most the cells of the spectrum's factor (" + std::to_string(n) + ")");
+  const Eigen::MatrixXd standing = 0.5 * (C.real() + C.real().transpose()), travelling = 0.5 * (C.imag() - C.imag().transpose());
+  nxr::spectral::Leading lead;
+  try { lead = nxr::spectral::leading(standing.cast<std::complex<double>>(), static_cast<int>(count)); } catch (const std::exception& e) { refuse(kStanding, e.what()); }
+  Eigen::MatrixXd patterns = lead.vectors.real();   // real up to rounding: the eigenvectors of a real symmetric matrix after their free phase is fixed
+  const Eigen::RowVectorXd norms = patterns.colwise().norm();
+  Eigen::RowVectorXd sign(count);
+  for (std::int64_t i = 0; i < count; ++i) {   // the sign convention a pattern (count numbers): its largest entry positive
+    Eigen::Index at = 0;
+    patterns.col(i).cwiseAbs().maxCoeff(&at);
+    sign(i) = (patterns(at, i) < 0 ? -1.0 : 1.0) / std::max(norms(i), 1e-300);
+  }
+  patterns = patterns * sign.asDiagonal();
+  const double trace = standing.trace();
+  const Eigen::VectorXd shares = lead.values / (trace > 0 ? trace : 1.0);
+  const double standing_energy = standing.squaredNorm() - standing.diagonal().squaredNorm(), travelling_energy = travelling.squaredNorm();
+  const double total = standing_energy + travelling_energy;
+  const std::string unit = spectrum->property("unit").is_string() ? spectrum->property("unit").get<std::string>() : std::string();
+  const std::string stem = spectrum->name();
+  using RowMajor = Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
+  const RowMajor rows = patterns;
+  std::vector<double> numbers(static_cast<std::size_t>(count));
+  for (std::int64_t i = 0; i < count; ++i) numbers[static_cast<std::size_t>(i)] = static_cast<double>(i + 1);
+  Made made;
+  made.push_back(cl::Field::made(factor, cl::memory_source(std::vector<double>(rows.data(), rows.data() + rows.size()), {n, count}), stem + ": standing patterns", "scalar", "",
+                                 ids["patterns"].get<std::string>()));
+  auto line = cl::Manifold::points(cl::memory_source(std::move(numbers), {count}), stem + ": standing pattern numbers", Json{{"name", "standing_patterns patterns"}},
+                                   ids["pattern_numbers"].get<std::string>());
+  made.push_back(line);
+  made.push_back(cl::Field::made(line, cl::memory_source(std::vector<double>(lead.values.data(), lead.values.data() + count), {count}), stem + ": standing pattern eigenvalues", "scalar", unit,
+                                 ids["eigenvalues"].get<std::string>()));
+  made.push_back(cl::Field::made(line, cl::memory_source(std::vector<double>(shares.data(), shares.data() + count), {count}), stem + ": standing pattern shares of the trace", "scalar", "",
+                                 ids["shares"].get<std::string>()));
+  auto parts = cl::Manifold::points(cl::memory_source(std::vector<double>{0, 1}, {2}), stem + ": parts (standing, travelling)", Json{{"name", "standing_patterns parts"}},
+                                    ids["parts"].get<std::string>());
+  made.push_back(parts);
+  made.push_back(cl::Field::made(parts, cl::memory_source(std::vector<double>{standing_energy, travelling_energy}, {2}), stem + ": off-diagonal energies of the standing and travelling parts",
+                                 "scalar", unit.empty() ? std::string() : "(" + unit + ")^2", ids["energies"].get<std::string>()));
+  made.push_back(cl::Field::made(parts, cl::memory_source(std::vector<double>{total > 0 ? standing_energy / total : 0.0, total > 0 ? travelling_energy / total : 0.0}, {2}),
+                                 stem + ": shares of the standing and travelling parts", "scalar", "", ids["balance"].get<std::string>()));
+  return made;
+}
+
 Made product_make(const std::string& name, const Object& object, const Json& a) {
   if (name == kCross) return cross_make(object, a);
   if (name == kSwap) return swap_make(object, a);
@@ -929,6 +1004,7 @@ Made product_make(const std::string& name, const Object& object, const Json& a) 
   if (name == kBand) return band_make(object, a);
   if (name == kModePower) return mode_power_make(object, a);
   if (name == kSplit) return split_make(object, a);
+  if (name == kStanding) return standing_make(object, a);
   throw std::invalid_argument(name + " is no product make");
 }
 

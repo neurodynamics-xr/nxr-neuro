@@ -326,6 +326,11 @@ export declare class Session {
    *  gradient_part, rotational_part (on the edges), vertex_current ([V x 3], the sharp), magnitude (|P| at the vertices), coefficients (on the solve's line), energies on the line parts (the star1 energies of the whole current, its gradient part, its rotational part, its part beyond the kept modes) */
   flow_split(current: Field | string, surface: Manifold | string, eigenvalues: Field | string, kinds: Field | string, eigenvectors: Operator | string,
              options?: { mollify?: number; flip_eps?: number; star1_floor?: number }): Applied;
+  /** THE STANDING PART OF A CROSS-SPECTRUM, split from the travelling part and analysed apart (L-M04, the eigensolve of a cross-spectrum): `spectrum` a Hermitian cross-spectrum of one
+   *  cell of the rest (a bin or a band), `count` the number of leading patterns (no default). The standing part is Re C, the travelling part Im C. `arguments.made`: patterns ([n x count] on the
+   *  spectrum's factor: the leading eigenvectors of Re C, unit norm, largest entry positive), pattern_numbers (a line of count points), eigenvalues and shares (of tr Re C) on it, parts (a line
+   *  of two points: standing, travelling), energies (||Re C||_F^2 over the off-diagonal pairs, ||Im C||_F^2) and balance (their shares) on it */
+  standing_patterns(spectrum: Field | string, count: number): Applied;
   /** the pairs of cells within `rings` edges of each other and the spectrum there (L-M42); `arguments.made`: pairs, values */
   near_diagonal(spectrum: Field | string, rings: number): Applied;
   /** a separable gain on the cells of a spectrum (L-E15); `arguments.made`: gained */

@@ -582,6 +582,8 @@ export function coreApi(M, NxrError) {
     diagonal_pullback(spectrum) { return this.run('diagonal_pullback', { spectrum: idOf(spectrum) }); }
     /** the phase current on the factor's named edges (L-D12); arguments.made: current */
     phase_current(spectrum, interpolation, triangulation) { return this.run('phase_current', interpolation === undefined ? { spectrum: idOf(spectrum) } : { spectrum: idOf(spectrum), interpolation: idOf(interpolation), triangulation: idOf(triangulation) }); }
+    /** the standing part Re C of a cross-spectrum analysed apart (L-M04): its leading patterns and their shares, and the standing and travelling parts' energies; arguments.made: patterns, pattern_numbers, eigenvalues, shares, parts, energies, balance */
+    standing_patterns(spectrum, count) { return this.run('standing_patterns', { spectrum: idOf(spectrum), count }); }
     flow_split(current, surface, eigenvalues, kinds, eigenvectors, options = {}) { return this.run('flow_split', { current: idOf(current), surface: idOf(surface), eigenvalues: idOf(eigenvalues), kinds: idOf(kinds), eigenvectors: idOf(eigenvectors), ...options }); }
     /** the spectrum at the pairs within `rings` edges of the diagonal (L-M42); arguments.made: pairs, values */
     near_diagonal(spectrum, rings) { return this.run('near_diagonal', { spectrum: idOf(spectrum), rings }); }

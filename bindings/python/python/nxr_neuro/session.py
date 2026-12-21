@@ -393,6 +393,12 @@ class Session:
         rotational, beyond the kept modes) as `energies` on the line `parts`"""
         return self.do("flow_split", current=_id(current), surface=_id(surface), eigenvalues=_id(eigenvalues), kinds=_id(kinds), eigenvectors=_id(eigenvectors), **options)
 
+    def standing_patterns(self, spectrum, count: int) -> dict:
+        """THE STANDING PART OF A CROSS-SPECTRUM, split from the travelling part and analysed apart (L-M04): the `count` leading eigenvectors of Re C (no default) with their shares of
+        its trace, and the off-diagonal energies of the standing part (Re C) and the travelling part (Im C) with their shares. `made`: patterns, pattern_numbers, eigenvalues, shares,
+        parts, energies, balance"""
+        return self.do("standing_patterns", spectrum=_id(spectrum), count=int(count))
+
     def near_diagonal(self, spectrum, rings: int) -> dict:
         """THE CROSS-SPECTRUM NEAR THE DIAGONAL (L-M42): the pairs of cells within `rings` edges of each other (no default; both orders, the diagonal included; M's named edges). `made`: `pairs`
         (a points manifold, positions (first cell, second cell, 0)) and `values` (a complex field on it)"""

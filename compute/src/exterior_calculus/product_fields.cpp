@@ -55,9 +55,30 @@ Eigen::SparseMatrix<cd> drawsToRest(const ProductField& f) {
 // dense coefficients [K_M x K_N] a rest cell of a factored field: sum w l r^H (O(K^2 D))
 std::vector<MatrixXcd> coefficientsOf(const ProductField& f) {
   if (f.storage == ProductField::Storage::dense) return f.values;
-  std::vector<MatrixXcd> out(static_cast<std::size_t>(f.rest), MatrixXcd::Zero(f.leftCoefficients(), f.rightCoefficients()));
+  // C_r = L_r diag(w_r) R_r^H: ONE product a rest cell over its draws (no rank-1 update a draw). The draws are grouped by rest cell first (a counting sort of the
+  // indices and one gather of the columns: data movement, O(K D)); then each cell's block is contiguous and is one GEMM, O(K_M K_N D) in all.
+  const std::size_t R = static_cast<std::size_t>(f.rest);
+  const Eigen::Index D = f.left.cols();
   const MatrixXcd& r = f.right.size() == 0 ? f.left : f.right;
-  for (Eigen::Index s = 0; s < f.left.cols(); ++s) out[static_cast<std::size_t>(f.restOf[static_cast<std::size_t>(s)])] += f.weights(s) * f.left.col(s) * r.col(s).adjoint();
+  std::vector<MatrixXcd> out(R, MatrixXcd::Zero(f.leftCoefficients(), f.rightCoefficients()));
+  if (R == 1) {
+    if (D > 0) out[0].noalias() = (f.left * f.weights.asDiagonal()) * r.adjoint();
+    return out;
+  }
+  std::vector<Eigen::Index> start(R + 1, 0);
+  for (Eigen::Index s = 0; s < D; ++s) ++start[static_cast<std::size_t>(f.restOf[static_cast<std::size_t>(s)]) + 1];
+  for (std::size_t c = 0; c < R; ++c) start[c + 1] += start[c];
+  MatrixXcd left(f.left.rows(), D), right(r.rows(), D);
+  std::vector<Eigen::Index> next(start.begin(), start.end() - 1);
+  for (Eigen::Index s = 0; s < D; ++s) {   // the gather (a column copy a draw, no arithmetic but the weight)
+    const Eigen::Index to = next[static_cast<std::size_t>(f.restOf[static_cast<std::size_t>(s)])]++;
+    left.col(to) = f.weights(s) * f.left.col(s);
+    right.col(to) = r.col(s);
+  }
+  for (std::size_t c = 0; c < R; ++c) {
+    const Eigen::Index count = start[c + 1] - start[c];
+    if (count > 0) out[c].noalias() = left.middleCols(start[c], count) * right.middleCols(start[c], count).adjoint();
+  }
   return out;
 }
 

@@ -1861,6 +1861,7 @@
             "cross_spectrum_band",
             "mode_power",
             "flow_split",
+            "standing_patterns",
             "run",
             "lattice_gain",
             "lattice_fill",

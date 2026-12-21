@@ -562,6 +562,58 @@ int main() {
     CHECK(refused(s, "recording_spectrum", {{"field", recording->id()}, {"samples_a_chunk", chunk}, {"overlap_samples", overlap}}, "`transform_samples`"));
   }
 
+  // ── standing_patterns (L-M04): the standing part Re C analysed apart, and the standing and travelling parts' energies ──
+  {
+    const std::int64_t n = 12, D = 6;
+    std::vector<double> at(static_cast<std::size_t>(n * 3));
+    for (std::int64_t i = 0; i < n; ++i) { at[3 * i] = std::cos(0.5 * i); at[3 * i + 1] = std::sin(0.5 * i); at[3 * i + 2] = 0.1 * i; }
+    const auto sensors = cl::Manifold::points(cl::memory_source(std::move(at), {n, 3}), "twelve sensors");
+    s.put_made(sensors);
+    std::vector<double> u(static_cast<std::size_t>(n)), w(static_cast<std::size_t>(n));
+    for (std::int64_t i = 0; i < n; ++i) { u[i] = std::sin(0.7 * i + 0.3) + 0.2; w[i] = std::cos(1.3 * i); }
+    const auto draws_of = [&](auto value, const char* name) {
+      auto draws = std::make_shared<std::vector<std::complex<double>>>(static_cast<std::size_t>(n * D));
+      for (std::int64_t i = 0; i < n; ++i) for (std::int64_t d = 0; d < D; ++d) (*draws)[static_cast<std::size_t>(i * D + d)] = value(i, d);
+      const void* data = draws->data();
+      auto z = cl::Field::made(sensors, cl::memory_source(std::shared_ptr<const void>(draws, data), data, "complex128", {n, D}), name, "complex", "fT");
+      s.put_made(z);
+      return s.run("cross_spectrum", {{"draws", z->id()}}).arguments["made"]["spectrum"];
+    };
+    // a pure standing source: one fixed pattern u oscillating in phase, its amplitude and phase free a draw
+    const Json standingSpectrum = draws_of([&](std::int64_t i, std::int64_t d) { return std::polar(1.0 + 0.3 * d, 0.9 * d) * u[i]; }, "a standing source");
+    const Operation standing = s.run("standing_patterns", {{"spectrum", standingSpectrum}, {"count", 3}});
+    CHECK(standing.applied());
+    if (standing.applied()) {
+      const auto patterns = field_values(s, standing.arguments["made"]["patterns"]);   // [n x 3], row-major
+      const auto shares = field_values(s, standing.arguments["made"]["shares"]);
+      const auto balance = field_values(s, standing.arguments["made"]["balance"]);
+      double dot = 0, norm = 0;
+      for (std::int64_t i = 0; i < n; ++i) { dot += patterns[static_cast<std::size_t>(i * 3)] * u[i]; norm += u[i] * u[i]; }
+      const double correlation = dot / std::sqrt(norm);
+      std::printf("standing_patterns, a standing source: standing share %.12f, pattern 1's share %.12f, its correlation with the planted pattern %.12f\n", balance[0], shares[0], correlation);
+      CHECK(patterns.size() == static_cast<std::size_t>(n * 3) && shares.size() == 3 && balance.size() == 2);
+      CHECK(std::abs(balance[0] - 1) < 1e-12 && balance[1] < 1e-12 && std::abs(shares[0] - 1) < 1e-12 && std::abs(correlation - 1) < 1e-12);
+    } else std::printf("  %s\n", standing.result.c_str());
+    // a turning source: u then w a quarter cycle later (z = u - i w); its energies are read against the dense C
+    const Json turningSpectrum = draws_of([&](std::int64_t i, std::int64_t d) { return std::polar(1.0 + 0.3 * d, 0.9 * d) * std::complex<double>(u[i], -w[i]); }, "a turning source");
+    const Operation turning = s.run("standing_patterns", {{"spectrum", turningSpectrum}, {"count", 2}});
+    CHECK(turning.applied());
+    if (turning.applied()) {
+      const auto energies = field_values(s, turning.arguments["made"]["energies"]);
+      const auto balance = field_values(s, turning.arguments["made"]["balance"]);
+      double a = 0, re = 0, im = 0;
+      for (std::int64_t d = 0; d < D; ++d) a += std::norm(std::polar(1.0 + 0.3 * d, 0.9 * d));
+      for (std::int64_t i = 0; i < n; ++i) for (std::int64_t j = 0; j < n; ++j) if (i != j) {
+        const std::complex<double> c = a * std::complex<double>(u[i], -w[i]) * std::conj(std::complex<double>(u[j], -w[j]));
+        re += c.real() * c.real(); im += c.imag() * c.imag();
+      }
+      std::printf("standing_patterns, a turning source: energies %.10g %.10g (expected %.10g %.10g), shares %.6f %.6f\n", energies[0], energies[1], re, im, balance[0], balance[1]);
+      CHECK(std::abs(energies[0] - re) < 1e-10 * re && std::abs(energies[1] - im) < 1e-10 * im && std::abs(balance[0] + balance[1] - 1) < 1e-12);
+    } else std::printf("  %s\n", turning.result.c_str());
+    CHECK(refused(s, "standing_patterns", {{"spectrum", standingSpectrum}}, "`count`"));
+    CHECK(refused(s, "standing_patterns", {{"spectrum", standingSpectrum}, {"count", 13}}, "at most"));
+  }
+
   std::printf(failures ? "FAILED: %d\n" : "all ok\n", failures);
   return failures ? 1 : 0;
 }

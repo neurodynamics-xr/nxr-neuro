@@ -886,6 +886,7 @@ const std::vector<OperationDeclaration> kLibrary = {
     {"C++", "hermitianFactor", "compute/include/nxr/linear_algebra/algebra.h"},
     {"C++", "symmetricSquareRoot", "compute/include/nxr/linear_algebra/algebra.h"},
     {"C++", "skewFactor", "compute/include/nxr/linear_algebra/algebra.h"},
+    {"C++", "standing_patterns", "session/src/makes_product.cpp"},
     {"TS CPU", "hermitianLeading / hermitianLeadingBy", ""},
     {"TS CPU", "patterns", ""},
     {"TS CPU", "leadingPattern / standingTravelling", ""},
