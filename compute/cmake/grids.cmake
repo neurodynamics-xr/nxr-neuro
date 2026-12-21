@@ -17,6 +17,7 @@ target_sources(nxr_compute PRIVATE
   src/grids/kernel_gains.cpp
   src/grids/ladder.cpp
   src/grids/levels.cpp
+  src/grids/operation_implementations.cpp
   src/grids/measurement_measures.cpp
   src/grids/measurement_reduce.cpp
   src/grids/measurement_roll_up.cpp

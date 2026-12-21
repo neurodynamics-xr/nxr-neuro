@@ -102,9 +102,9 @@ std::vector<OperationDeclaration> kLibrary = {
     {"C++", "diffgauss", "compute/include/nxr/signal/kernels.h"},
     {"C++", "readBank", "compute/include/nxr/geometry/lattice_spectrum.h"},
     {"C++", "bandGain", "compute/include/nxr/geometry/lattice_spectrum.h"},
-    {"C++", "lattice_bank", "session/src/lattice_operations.cpp"},
+    {"C++", "readBankOnLattice", "compute/src/geometry/operation_implementations.cpp"},
     {"C++", "applyGain", "compute/include/nxr/geometry/lattice_spectrum.h"},
-    {"C++", "lattice_gain", "session/src/lattice_operations.cpp"},
+    {"C++", "applyGainOnLattice", "compute/src/geometry/operation_implementations.cpp"},
     {"C++", "eigenmode_gain", "compute/src/spectral_geometry/operation_implementations.cpp"},
     {"WebGPU", "LiveEffects", ""},
     {"TS CPU", "waveField / deviceWave", ""},
@@ -419,7 +419,7 @@ std::vector<OperationDeclaration> kLibrary = {
     {"TSL", "multiply", ""},
     {"TSL", "maximum", ""},
     {"C++", "clip", "compute/include/nxr/geometry/lattice_sheets.h"},
-    {"C++", "lattice_clip", "session/src/lattice_operations.cpp"},
+    {"C++", "clipAbove", "compute/src/geometry/operation_implementations.cpp"},
     {"torch", "torch.add / torch.mul / torch.relu (the reconstruction network)", ""}}},
   {"L-P04", "cross-spectral normalisations: coherency, coherence, imaginary coherence, phase, delay, co/quad spectrum", "pointwise", 0, "signal processing",
    {"time-frequency"},
@@ -480,14 +480,14 @@ std::vector<OperationDeclaration> kLibrary = {
    {{"cells", "exact to rounding", {{"symmetricEigen", "compute/include/nxr/geometry/lattice_pointwise.h"}}},
     {"spectral", "n.a.", {{"symmetricEigen", "compute/include/nxr/geometry/lattice_pointwise.h"}}}},
    {{"C++", "symmetricEigen", "compute/include/nxr/geometry/lattice_pointwise.h"},
-    {"C++", "lattice_symmetric_eigen", "session/src/lattice_operations.cpp"}}},
+    {"C++", "symmetricEigenOfLevels", "compute/src/geometry/operation_implementations.cpp"}}},
   {"L-P13", "best level of a bank at every cell: argmax over the level axis with a parabolic refinement between levels", "pointwise", 0, "signal processing",
    {},
    {"any", "any", "real"}, {"any", "any", "real"}, false, "",
    {{"cells", "exact (a parabola, limited to half a step; the first and last level are not refined)", {{"argmaxLevels", "compute/include/nxr/geometry/lattice_pointwise.h"}}},
     {"spectral", "n.a.", {{"argmaxLevels", "compute/include/nxr/geometry/lattice_pointwise.h"}}}},
    {{"C++", "argmaxLevels", "compute/include/nxr/geometry/lattice_pointwise.h"},
-    {"C++", "lattice_argmax_levels", "session/src/lattice_operations.cpp"}}},
+    {"C++", "argmaxOverLevels", "compute/src/geometry/operation_implementations.cpp"}}},
   {"L-P10", "unit and spectral-scaling conversions", "pointwise", 0, "signal processing",
    {"time-frequency"},
    {"any", "any", "any"}, {"any", "any", "any"}, true, "",
@@ -619,14 +619,13 @@ std::vector<OperationDeclaration> kLibrary = {
     {"C++", "dipoleCurrent", "compute/include/nxr/exterior_calculus/lattice_conduction.h"},
     {"C++", "insideToConductivity", "compute/include/nxr/exterior_calculus/lattice_conduction.h"},
     {"C++", "cutCellEdgeStar", "compute/include/nxr/geometry/lattice_fill.h"},
-    {"C++", "lattice_conduction", "session/src/lattice_operations.cpp"},
     {"C++", "conductionOnLattice", "compute/src/exterior_calculus/operation_implementations.cpp"},
     {"C++", "stiffness", "compute/include/nxr/exterior_calculus/volume_conduction.h"},
     {"C++", "solveStiffness", "compute/include/nxr/exterior_calculus/volume_conduction.h"},
     {"C++", "dipoleSource", "compute/include/nxr/exterior_calculus/volume_conduction.h"},
     {"C++", "venantSource", "compute/include/nxr/exterior_calculus/volume_conduction.h"},
     {"C++", "subtractionSource", "compute/include/nxr/exterior_calculus/volume_conduction.h"},
-    {"C++", "volume_conduction", "session/src/volume_operations.cpp"}}},
+    {"C++", "conductionOnTetrahedra", "compute/src/exterior_calculus/operation_implementations.cpp"}}},
   {"L-E10", "the Hodge split of a 1-form into exact, coexact and harmonic parts", "endomorphism", 1, "exterior calculus",
    {"flow"},
    {"surface", "1", "any"}, {"surface", "1", "any"}, true, "L-F02",
@@ -702,7 +701,7 @@ std::vector<OperationDeclaration> kLibrary = {
     {"C++", "activation", "compute/include/nxr/spectral_geometry/opticalflow.h"},
     {"C++", "hilbert", "compute/include/nxr/spectral_geometry/opticalflow.h"},
     {"C++", "monogenic", "compute/include/nxr/geometry/lattice_pointwise.h"},
-    {"C++", "lattice_monogenic", "session/src/lattice_operations.cpp"}}},
+    {"C++", "monogenicOfRieszReads", "compute/src/geometry/operation_implementations.cpp"}}},
   {"L-T03", "resampling of samples by a rational factor up / down (polyphase FIR: zeros inserted, low-pass, decimated; scipy resample_poly)", "map", 0, "signal processing",
    {"time-frequency"},
    {"line", "0", "real"}, {"line", "0", "real"}, true, "",
@@ -728,7 +727,6 @@ std::vector<OperationDeclaration> kLibrary = {
     {"C++", "inverse", "compute/include/nxr/geometry/lattice_spectrum.h"},
     {"C++", "embed", "compute/include/nxr/geometry/lattice_spectrum.h"},
     {"C++", "frequencyRadius", "compute/include/nxr/geometry/lattice_spectrum.h"},
-    {"C++", "lattice_fourier", "session/src/lattice_operations.cpp"},
     {"C++", "spectral.rfft", "pipelines/src/welch_steps.cpp"},
     {"C++", "recording_spectrum", "session/src/runtime_fields.cpp"},
     {"C++", "rfft", "pipelines/definitions/rfft.yaml"},
@@ -1106,7 +1104,7 @@ std::vector<OperationDeclaration> kLibrary = {
    {},
    {"any", "any", "any"}, {"any", "any", "any"}, true, "",
    {{"cells", "exact", {{"cellMap", "compute/include/nxr/grids/levels.h"}, {"reductionOperator", "compute/include/nxr/grids/levels.h"}, {"expansionOperator", "compute/include/nxr/grids/levels.h"}}}},
-   {{"C++", "expand_labelling", "session/src/volume_operations.cpp"},
+   {{"C++", "expandByLabelling", "compute/src/grids/operation_implementations.cpp"},
     {"C++", "prolongation", "compute/include/nxr/linear_algebra/linear_operator.h"},
     {"C++", "cellMap", "compute/include/nxr/grids/levels.h"},
     {"C++", "reductionOperator", "compute/include/nxr/grids/levels.h"},
@@ -1291,8 +1289,8 @@ std::vector<OperationDeclaration> kLibrary = {
     {"torch", "torch.nn.functional.grid_sample (align_corners, border; the reconstruction network)", ""},
     {"WebGPU", "sampleVolume", ""},
     {"C++", "readAtPoints", "compute/include/nxr/exterior_calculus/lattice_conduction.h"},
-    {"C++", "lattice_read_points", "session/src/lattice_operations.cpp"},
-    {"C++", "volume_read_points", "session/src/volume_operations.cpp"}}},
+    {"C++", "readOnLattice", "compute/src/exterior_calculus/operation_implementations.cpp"},
+    {"C++", "readOnTetrahedra", "compute/src/exterior_calculus/operation_implementations.cpp"}}},
   {"L-M26", "triangulated lattice: the cells of a rectangle of vertices (two triangles a square) in coordinates u v; a parametric manifold gives them positions by formulas of u v", "manifold-op", 1, "geometry",
    {},
    {"any", "any", "any"}, {"surface", "0", "manifold"}, false, "",
@@ -1361,11 +1359,11 @@ std::vector<OperationDeclaration> kLibrary = {
    {{"spectral", "exact discrete convolution with the sampled kernel on twice the lattice (its mean over a cell at 0)", {{"freeSpacePotential", "compute/include/nxr/exterior_calculus/lattice_conduction.h"}, {"d1", "compute/include/nxr/exterior_calculus/lattice_conduction.h"}}, "biot_savart"}},
    {{"C++", "freeSpacePotential", "compute/include/nxr/exterior_calculus/lattice_conduction.h"},
     {"C++", "d1", "compute/include/nxr/exterior_calculus/lattice_conduction.h"},
-    {"C++", "lattice_biot_savart", "session/src/lattice_operations.cpp"},
+    {"C++", "biotSavartOnLattice", "compute/src/exterior_calculus/operation_implementations.cpp"},
     {"C++", "depositElements", "compute/include/nxr/exterior_calculus/lattice_conduction.h"},
     {"C++", "fieldOfElements", "compute/include/nxr/exterior_calculus/volume_conduction.h"},
     {"C++", "unboundedCurrentElements", "compute/include/nxr/exterior_calculus/volume_conduction.h"},
-    {"C++", "volume_biot_savart", "session/src/volume_operations.cpp"}}},
+    {"C++", "biotSavartOnTetrahedra", "compute/src/exterior_calculus/operation_implementations.cpp"}}},
   {"L-M34", "Geselowitz: the magnetic field of a primary current in a piecewise-constant conductor, B(r) = B0(r) - mu_0 / (4 pi) sum_j (sigma_inside - sigma_outside) oint_Sj phi n x grad_x (1 / |r - x|) dS, the primary field plus terms on every interface weighted by its conductivity jump (Geselowitz, Biophys. J. 10:46-53, 1970); a named realisation of L-M17", "map", 2, "MEG and EEG",
    {"source imaging"},
    {"points", "0", "vector3"}, {"points", "0", "real"}, true, "L-M17",
@@ -1379,7 +1377,7 @@ std::vector<OperationDeclaration> kLibrary = {
    {{"C++", "insideFractions", "compute/include/nxr/geometry/lattice_fill.h"},
     {"C++", "spectrum", "compute/include/nxr/geometry/nonuniform_fourier.h"},
     {"C++", "applyGain", "compute/include/nxr/geometry/lattice_spectrum.h"},
-    {"C++", "lattice_fill", "session/src/lattice_operations.cpp"}}},
+    {"C++", "insideFractionsOnLattice", "compute/src/geometry/operation_implementations.cpp"}}},
   {"L-ME01", "reduce a field over a selection's members (sum, mean, rule; levels; roll-up across levels or subjects)", "measure", 1, "grids and selections",
    {"measure"},
    {"any", "any", "any"}, {"points", "0", "measurements"}, true, "",
@@ -1652,7 +1650,7 @@ std::vector<OperationDeclaration> kLibrary = {
    {{"cells", "exact to the table's points", {{"sheetWidth", "compute/include/nxr/geometry/lattice_sheets.h"}}},
     {"spectral", "exact", {{"sheetWidth", "compute/include/nxr/geometry/lattice_sheets.h"}}}},
    {{"C++", "sheetWidth", "compute/include/nxr/geometry/lattice_sheets.h"},
-    {"C++", "sheet_width", "session/src/lattice_operations.cpp"},
+    {"C++", "sheetWidthAtPosition", "compute/src/geometry/operation_implementations.cpp"},
     {"C++", "geometry.lattice_sheet_width", "pipelines/src/lattice_steps.cpp"},
     {"numpy", "mass_lookup / the width at the reference scale (the gap-width study)", ""}}},
   {"L-S01", "threshold with hysteresis in time -> spans (merge, keep, stages)", "select", 3, "events",
@@ -1868,7 +1866,7 @@ std::vector<OperationDeclaration> kLibrary = {
    {{"cells", "exact to rounding", {{"sheetPosition", "compute/include/nxr/geometry/lattice_sheets.h"}}},
     {"spectral", "exact", {{"sheetPosition", "compute/include/nxr/geometry/lattice_sheets.h"}}}},
    {{"C++", "sheetPosition", "compute/include/nxr/geometry/lattice_sheets.h"},
-    {"C++", "sheet_position", "session/src/lattice_operations.cpp"},
+    {"C++", "sheetPositionOfRieszReads", "compute/src/geometry/operation_implementations.cpp"},
     {"C++", "geometry.lattice_sheet_position", "pipelines/src/lattice_steps.cpp"},
     {"C++", "sheet_detection", "pipelines/definitions/sheet_detection.yaml"},
     {"numpy", "monogenic_bank / ridge_mask (the gap-width study)", ""}}},
@@ -1911,12 +1909,14 @@ std::vector<OperationDeclaration> kLibrary = {
     {"C++", "follow_field", "session/src/navigation.cpp"},
     {"C++", "spectral.streamline", "bindings/wasm/src/nxr_compute_wasm.cpp"},
     {"C++", "streamlines", "compute/include/nxr/exterior_calculus/lattice_conduction.h"},
-    {"C++", "lattice_streamlines", "session/src/lattice_operations.cpp"},
+    {"C++", "streamlinesOnLattice", "compute/src/exterior_calculus/operation_implementations.cpp"},
     {"C++", "trace", "compute/include/nxr/exterior_calculus/volume_field_lines.h"},
     {"C++", "sphereSeeds", "compute/include/nxr/exterior_calculus/volume_field_lines.h"},
     {"C++", "circleSeeds", "compute/include/nxr/exterior_calculus/volume_field_lines.h"},
-    {"C++", "volume_streamlines", "session/src/volume_operations.cpp"},
-    {"C++", "volume_seeds", "session/src/volume_operations.cpp"}}},
+    {"C++", "streamlinesOfCurrent", "compute/src/exterior_calculus/operation_implementations.cpp"},
+    {"C++", "streamlinesOfMagneticField", "compute/src/exterior_calculus/operation_implementations.cpp"},
+    {"C++", "seedsOnSphere", "compute/src/exterior_calculus/operation_implementations.cpp"},
+    {"C++", "seedsOnCircles", "compute/src/exterior_calculus/operation_implementations.cpp"}}},
   {"L-O01", "operator forms and apply (identity, diagonal, dense, sparse, low rank; matvec / matmul)", "other", 0, "linear algebra",
    {},
    {"any", "any", "any"}, {"any", "any", "any"}, true, "",
@@ -2125,7 +2125,7 @@ std::vector<OperationDeclaration> kLibrary = {
    {"volume", "0", "real"}, {"volume", "any", "manifold"}, false, "L-M43",
    {{"cells", "conforming: every cut edge has one vertex on the surface (regula falsi on the exact distance), shared by its tetrahedra; the interface is the surface to O(h^2)",
      {{"cutLattice", "compute/include/nxr/geometry/lattice_tetrahedra.h"}}}},
-   {{"C++", "lattice_tetrahedra", "session/src/lattice_operations.cpp"},
+   {{"C++", "cutLatticeToTetrahedra", "compute/src/geometry/operation_implementations.cpp"},
     {"C++", "cutLattice", "compute/include/nxr/geometry/lattice_tetrahedra.h"},
     {"C++", "dihedralAngles", "compute/include/nxr/geometry/lattice_tetrahedra.h"}}},
   {"L-M46", "triangle mesh checks and orientation: each vertex-connected component wound outward by its signed volume; counts of non-manifold, boundary and inconsistently wound edges, duplicate and degenerate faces, vertices in no face; the distinct edges the faces span; the face-connected pieces; coincident vertices separated to the mean of their neighbours", "manifold-op", 1, "geometry",
@@ -2149,7 +2149,7 @@ std::vector<OperationDeclaration> kLibrary = {
    {"volume", "any", "real"}, {"volume", "any", "real"}, true, "L-H01",
    {{"cells", "Whitney: exact on tetrahedra and on prisms whose triangles are translates, else to the quadrature (degree 4 x three Gauss points); diagonal stars: exact for the chosen dual",
      {{"whitneyMass", "compute/include/nxr/exterior_calculus/volume_complex.h"}, {"diagonalStars", "compute/include/nxr/exterior_calculus/volume_complex.h"}}}},
-   {{"C++", "volume_calculus", "session/src/volume_operations.cpp"},
+   {{"C++", "calculusOfTetrahedra", "compute/src/exterior_calculus/operation_implementations.cpp"},
     {"C++", "calculusOfTetrahedra", "compute/src/exterior_calculus/operation_implementations.cpp"},
     {"C++", "whitneyMass", "compute/include/nxr/exterior_calculus/volume_complex.h"},
     {"C++", "diagonalStars", "compute/include/nxr/exterior_calculus/volume_complex.h"},
@@ -2354,16 +2354,33 @@ const std::vector<std::pair<std::string, OperationSignature>>& signatureTable() 
                             {"parameters", "named", "{}", "the shape's parameters by name (heat: t)"}},
                            {reads("coordinates", "field", {"values"}, "", "0")},
                            {givesOperator("gain", "csr", "coordinates.on", "0", "coordinates.on", "0")}}});
-    // L-B01: the Fourier transform of a field on a lattice (forward: its half spectrum on the lattice's frequencies; inverse: back on a lattice)
-    t.push_back({"L-B01", {"forward",
-                           {},
-                           {reads("x", "field", {"values"}, "", "0")},
-                           {givesManifold("frequencies", "points", {"positions"}, {"x_shape0 * x_shape1 * (floor(x_shape2 / 2) + 1)"}, "=frequency"),
-                            givesField("spectrum", "frequencies", "0", "complex")}}});
-    t.push_back({"L-B01", {"inverse",
-                           {},
-                           {reads("spectrum", "field", {"values"}, "", "0"), reads("volume", "manifold", {})},
-                           {givesField("x", "volume", "0", "scalar")}}});
+    // L-B01: the Fourier transform of a field on a lattice (forward: its half spectrum on the lattice's frequencies, and the frequency radius |k| of each bin;
+    // inverse: back on the lattice, or on a finer lattice of `read_shape` points); the face lattice_fourier is chosen by its argument `direction`
+    {
+      OperationObject frequencies = givesManifold("frequencies", "points", {"positions"}, {"x_shape0 * x_shape1 * (floor(x_shape2 / 2) + 1)"}, "=frequency");
+      frequencies.name = "{x} frequencies";
+      OperationObject spectrum = givesField("spectrum", "frequencies", "0", "complex");
+      spectrum.name = "{x} spectrum";
+      spectrum.unit = "{x.unit}";
+      OperationObject radius = givesField("radius", "frequencies", "0", "scalar");
+      radius.name = "{x} frequency radius";
+      radius.unit = "cycles/mm";
+      OperationSignature forward{"forward", {}, {reads("x", "field", {"values"}, "", "0")}, {frequencies, spectrum, radius}};
+      forward.faces = {{"lattice_fourier", "direction=forward", {{"field", "x"}}}};
+      t.push_back({"L-B01", forward});
+      OperationObject lattice = givesManifold("lattice", "lattice", {"voxel_to_mm"}, {"read_shape0", "read_shape1", "read_shape2"}, "");
+      lattice.name = "{volume} read";
+      lattice.when = "read_shape";
+      OperationObject values = givesField("values", "lattice|volume", "0", "scalar");
+      values.name = "{spectrum} inverse";
+      values.unit = "{spectrum.unit}";
+      OperationSignature inverse{"inverse",
+                                 {{"read_shape", "numbers", "null", "the three counts of a finer lattice to read at (each at least the volume's): the spectrum padded with zeros, band-limited interpolation; not stated: the volume's own points", 3}},
+                                 {reads("spectrum", "field", {"values"}, "", "0"), reads("volume", "manifold", {})},
+                                 {lattice, values}};
+      inverse.faces = {{"lattice_fourier", "direction=inverse", {}}};
+      t.push_back({"L-B01", inverse});
+    }
     // L-F02: one real gain of lambda applied to a field on the vertices through a surface's stored modes (the constant and the exact modes at unit mass norm)
     t.push_back({"L-F02", {"eigenmode_gain",
                            {{"shape", "text", "", "a real shape of lambda of the gain library (nxr/signal/shapes.h): heat, ..."},
@@ -2473,14 +2490,17 @@ const std::vector<std::pair<std::string, OperationSignature>>& signatureTable() 
         s.gives.back().name = name;
       }
       s.answer = {"solve{iterations,relative_residual,conductor_points}=solve"};
+      s.faces = {{"lattice_conduction", "", {}}};
       t.push_back({"L-E09", s});
     }
     // L-H04: the derivatives and metrics of a tetrahedral mesh (kind volume, its tetrahedra the array `volumes`)
     {
       OperationSignature s{"calculusOfTetrahedra",
                            {{"metric", "text", "", "circumcentric or barycentric (the diagonal stars of that dual) or whitney (the Whitney mass matrices)"}},
-                           {reads("manifold", "manifold", {"positions", "volumes"})},
+                           {reads("manifold", "manifold", {"positions", "volumes"}), reads("conductivity", "field", {"values"}, "manifold", "3")},
                            {}};
+      s.reads[1].optional = true;
+      s.faces = {{"volume_calculus", "", {}}};
       for (int k = 0; k < 3; ++k) {
         s.gives.push_back(givesOperator("d" + std::to_string(k), "csr", "manifold", std::to_string(k), "manifold", std::to_string(k + 1)));
         s.gives.back().name = "{manifold}_d" + std::to_string(k);
@@ -2490,6 +2510,357 @@ const std::vector<std::pair<std::string, OperationSignature>>& signatureTable() 
         s.gives.back().name = "{manifold}_{metric}_" + std::to_string(k);
       }
       t.push_back({"L-H04", s});
+    }
+    // THE FIELDS ON A LATTICE: a bank of the gain library read on a lattice's frequency radius, its pointwise steps and the sheet detector's stages (L-F02, L-P12,
+    // L-P13, L-T02, L-P02, L-S13, L-ME20). A bank's read is a field of [voxels x levels] values (a member a level: `members_count` channels).
+    {
+      const auto membersParameter = [] {
+        return OperationParameter{"members", "records", "", "the bank's members, each {shape: a real shape of the gain library, parameters: its named numbers, multiplier: no default, 1 for none}"};
+      };
+      const auto levelsOn = [](OperationObject o, const std::string& name, const std::string& unit) {
+        o.name = name;
+        o.unit = unit;
+        return o;
+      };
+      // L-F02 on a lattice's frequency radius: the bank read at the volume's points or at a finer lattice (read_shape); the roles by the Riesz order
+      {
+        OperationSignature s{"readBankOnLattice",
+                             {{"riesz_order", "whole", "", "is 0 (the band), 1 (the band and its three Riesz parts) or 2 (the Riesz transform twice: six components); it has no default"},
+                              membersParameter(),
+                              {"read_shape", "numbers", "null", "the three counts of a finer lattice to read at; not stated: the volume's own points", 3}},
+                             {reads("spectrum", "field", {"values"}, "", "0"), reads("volume", "manifold", {})},
+                             {}};
+        OperationObject lattice = givesManifold("lattice", "lattice", {"voxel_to_mm"}, {"read_shape0", "read_shape1", "read_shape2"}, "");
+        lattice.name = "{volume} read";
+        lattice.when = "read_shape";
+        s.gives.push_back(lattice);
+        const std::vector<std::pair<std::string, std::string>> components{{"band", "0"}, {"even", "1"}, {"odd_0", "1"}, {"odd_1", "1"}, {"odd_2", "1"},
+                                                                         {"h_00", "2"}, {"h_11", "2"}, {"h_22", "2"}, {"h_01", "2"}, {"h_02", "2"}, {"h_12", "2"}};
+        for (const auto& [role, order] : components) {
+          OperationObject o = levelsOn(givesField(role, "lattice|volume", "0", "scalar"), "{spectrum} " + role, "{spectrum.unit}");
+          o.channels = "members_count";
+          o.when = "riesz_order=" + order;
+          s.gives.push_back(o);
+        }
+        s.gives.push_back(levelsOn(givesManifold("levels", "points", {"positions"}, {"members_count"}, "=level"), "{spectrum} levels", ""));
+        s.gives.push_back(levelsOn(givesField("noise_gain", "levels", "0", "scalar"), "{spectrum} noise gain", ""));
+        s.faces = {{"lattice_bank", "", {}}};
+        t.push_back({"L-F02", s});
+      }
+      // L-F02 on a lattice's spectrum: the spectrum times a product of factors, each {kind, ...}; a stored factor's gain is a field of one value a bin
+      {
+        OperationObject gains = reads("gains", "field", {"values"}, "", "0");
+        gains.count = "*";
+        gains.optional = true;
+        OperationSignature s{"applyGainOnLattice",
+                             {{"factors", "records", "", "the factors, each {kind: shape (shape, parameters, multiplier as a bank's member) | riesz (axis) | derivative (axis) | inverse_laplacian | box (width: three lengths) | power (exponent) | stored (gain: the index of a field of the list `gains`)}"}},
+                             {reads("spectrum", "field", {"values"}, "", "0"), reads("volume", "manifold", {}), gains},
+                             {levelsOn(givesField("spectrum", "spectrum.on", "0", "complex"), "{spectrum} with a gain", "{spectrum.unit}")}};
+        s.faces = {{"lattice_gain", "", {}, {{"factors.gain", "gains"}}}};
+        t.push_back({"L-F02", s});
+      }
+      const auto levelsGive = [&](const std::string& role, const std::string& on, const std::string& name, const std::string& unit, const std::string& channels = "") {
+        OperationObject o = levelsOn(givesField(role, on, "0", "scalar"), name, unit);
+        o.channels = channels;
+        return o;
+      };
+      // L-P12: the eigenvalues and the eigenvector of the largest of a symmetric 3 x 3 field a voxel and level
+      {
+        const std::vector<std::string> h{"h_00", "h_11", "h_22", "h_01", "h_02", "h_12"};
+        OperationSignature s{"symmetricEigenOfLevels", {}, {}, {}};
+        for (std::size_t k = 0; k < h.size(); ++k) s.reads.push_back(reads(h[k], "field", {"values"}, k == 0 ? "" : "h_00.on", "0"));
+        for (const char* role : {"largest", "middle", "smallest", "direction_0", "direction_1", "direction_2"}) s.gives.push_back(levelsGive(role, "h_00.on", role, "{h_00.unit}", "h_00_channels"));
+        s.faces = {{"lattice_symmetric_eigen", "", {}}};
+        t.push_back({"L-P12", s});
+      }
+      // L-P13: the best level of a bank a voxel, refined by a parabola between levels
+      {
+        OperationSignature s{"argmaxOverLevels",
+                             {{"level_values", "numbers", "", "the value of each level, one number a level"},
+                              {"logarithmic", "flag", "", "whether the refinement between levels is on the logarithm of their values (no default)"}},
+                             {reads("score", "field", {"values"}, "", "0")},
+                             {levelsGive("best", "score.on", "best", "{score.unit}"), levelsGive("level", "score.on", "level", ""), levelsGive("index", "score.on", "level index", "")}};
+        s.faces = {{"lattice_argmax_levels", "", {}}};
+        t.push_back({"L-P13", s});
+      }
+      // L-T02: the monogenic signal of a bank's order-1 read
+      {
+        OperationSignature s{"monogenicOfRieszReads", {}, {reads("even", "field", {"values"}, "", "0")}, {}};
+        for (int d = 0; d < 3; ++d) s.reads.push_back(reads("odd_" + std::to_string(d), "field", {"values"}, "even.on", "0"));
+        s.gives = {levelsGive("amplitude", "even.on", "amplitude", "{even.unit}", "even_channels"), levelsGive("phase", "even.on", "phase", "rad", "even_channels")};
+        for (int d = 0; d < 3; ++d) s.gives.push_back(levelsGive("orientation_" + std::to_string(d), "even.on", "orientation " + std::to_string(d), "", "even_channels"));
+        s.faces = {{"lattice_monogenic", "", {}}};
+        t.push_back({"L-T02", s});
+      }
+      // L-P02: min(field, level)
+      {
+        OperationSignature s{"clipAbove",
+                             {{"level", "number", "", "the value above which the field is cut (the grey-matter level)"}},
+                             {reads("field", "field", {"values"}, "", "0")},
+                             {levelsGive("clipped", "field.on", "clipped", "{field.unit}", "field_channels")}};
+        s.faces = {{"lattice_clip", "", {}}};
+        t.push_back({"L-P02", s});
+      }
+      // L-S13: where a thin dark sheet lies
+      {
+        OperationSignature s{"sheetPositionOfRieszReads",
+                             {membersParameter(),
+                              {"noise_sigma", "number", "", "the standard deviation of the volume's noise, in its own units"},
+                              {"noise_multiple", "number", "", "how many noise levels an energy must exceed to count"},
+                              {"regularisation", "number", "", "added to the total amplitude so that quiet places read zero, above 0"},
+                              {"energy_tie_break", "number", "", "the share of the dark-even energy added to the score to order equal congruencies"},
+                              {"structure_sigma", "number", "", "the width of the Gaussian that smooths the structure tensor, in the lattice's length unit"},
+                              {"suppression_step", "number", "", "the distance along the normal at which a ridge is compared, in the lattice's length unit"},
+                              {"congruency_threshold", "number", "", "the congruency a ridge must exceed"}},
+                             {reads("even", "field", {"values"}, "", "0")},
+                             {}};
+        for (int d = 0; d < 3; ++d) s.reads.push_back(reads("odd_" + std::to_string(d), "field", {"values"}, "even.on", "0"));
+        s.reads.push_back(reads("noise_volume", "manifold", {}));
+        s.gives = {levelsGive("congruency", "even.on", "congruency", ""), levelsGive("score", "even.on", "score", ""), levelsGive("position", "even.on", "position", "")};
+        for (int d = 0; d < 3; ++d) s.gives.push_back(levelsGive("normal_" + std::to_string(d), "even.on", "normal " + std::to_string(d), ""));
+        s.faces = {{"sheet_position", "", {}}};
+        t.push_back({"L-S13", s});
+      }
+      // L-ME20: the width of a sheet at its position
+      {
+        OperationSignature s{"sheetWidthAtPosition",
+                             {{"reference_sigma", "number", "", "the width of the Gaussian the Hessian was read at, in the lattice's length unit"},
+                              {"blur_sigma", "number", "", "the width of the volume's own blur (its voxel and point spread), in the same unit"},
+                              {"outside_ratio", "number", "", "the intensity of the sheet's tissue over that around it (what the contrast is taken of), below 1"},
+                              {"probe_distance", "number", "", "how far either side along the normal the low-passed volume is read"},
+                              {"minimum_contrast", "number", "", "the smallest contrast divided by, above 0"},
+                              {"lookup_points", "whole", "", "the points of the mass-to-width table, at least 2"}},
+                             {reads("position", "field", {"values"}, "", "0")},
+                             {levelsGive("width", "position.on", "width", "mm")}};
+        for (const char* role : {"normal_0", "normal_1", "normal_2", "largest", "lowpass"}) s.reads.push_back(reads(role, "field", {"values"}, "position.on", "0"));
+        s.faces = {{"sheet_width", "", {}}};
+        t.push_back({"L-ME20", s});
+      }
+    }
+    // THE LATTICE AND THE TETRAHEDRAL MESH: fill, conduction, Biot-Savart, reads at points, field lines (L-M35, L-E09, L-M33, L-M25, L-DR04, L-M45, L-M15). One row an
+    // operation, an implementation by the kind of manifold it reads: finite integration on a lattice's cells, finite elements on a tetrahedral mesh (#495)
+    {
+      const auto named = [](OperationObject o, const std::string& name, const std::string& unit) {
+        o.name = name;
+        o.unit = unit;
+        return o;
+      };
+      const auto meshRead = [](const std::string& from) { return reads("mesh", "manifold", {"positions", "volumes"}, from); };
+      const auto optionalRead = [](OperationObject o) {
+        o.optional = true;
+        return o;
+      };
+      // L-M35: each surface's inside fraction a cube
+      {
+        OperationObject surfaces = reads("surfaces", "manifold", {"positions", "faces"});
+        surfaces.count = "*";
+        OperationObject inside = named(givesField("inside", "volume", "3", "scalar"), "inside fraction", "1");
+        inside.count = "surfaces_count";
+        OperationSignature s{"insideFractionsOnLattice",
+                             {{"supersampling", "whole", "", "the sub-points along each axis of a cube (s^3 a cube), a whole number of at least 1"}},
+                             {reads("volume", "manifold", {}), surfaces},
+                             {inside}};
+        s.faces = {{"lattice_fill", "", {}}};
+        t.push_back({"L-M35", s});
+      }
+      // L-M33 on a lattice: the vector potential and the magnetic flux of a current on the 1-cells
+      {
+        OperationSignature s{"biotSavartOnLattice",
+                             {{"permeability", "number", "", "mu_0, T.m/A"}},
+                             {reads("current", "field", {"values"}, "", "1")},
+                             {named(givesField("vector_potential", "current.on", "1", "scalar"), "vector potential", "Wb"), named(givesField("magnetic", "current.on", "2", "scalar"), "magnetic flux", "Wb")}};
+        s.faces = {{"lattice_biot_savart", "", {}}};
+        t.push_back({"L-M33", s});
+      }
+      // L-M25 on a lattice: a form read at points as its density
+      {
+        OperationSignature s{"readOnLattice",
+                             {{"measure", "text", "", "point (trilinear on the points), or the density over the cell's measure: edge (per m), dual_face or face (per m^2)"}},
+                             {reads("field", "field", {"values"}), reads("points", "manifold", {"positions"})},
+                             {}};
+        OperationObject point = named(givesField("values", "points", "0", "scalar"), "{field} at points", "{field.unit}");
+        point.when = "measure=point";
+        s.gives.push_back(point);
+        for (const char* measure : {"edge", "dual_face", "face"}) {
+          OperationObject o = named(givesField("values", "points", "0", "vector3"), "{field} at points", std::string("{field.unit}") + (std::string(measure) == "edge" ? "/m" : "/m^2"));
+          o.when = std::string("measure=") + measure;
+          s.gives.push_back(o);
+        }
+        s.faces = {{"lattice_read_points", "", {}}};
+        t.push_back({"L-M25", s});
+      }
+      // L-DR04 on a lattice: the lines of a form's density from the seeds
+      {
+        OperationObject paths = givesManifold("paths", "points", {"positions"}, {}, "volume");
+        paths.name = "{field} lines";
+        OperationSignature s{"streamlinesOnLattice",
+                             {{"measure", "text", "", "edge (per m), dual_face or face (per m^2): the density the lines follow"},
+                              {"step", "number", "", "the step along a line, mm"},
+                              {"max_steps", "whole", "", "the most steps each way from a seed"},
+                              {"stop_fraction", "number", "", "a line ends where the density falls below this fraction of its seed's"}},
+                             {reads("field", "field", {"values"}), reads("seeds", "manifold", {"positions"}), reads("volume", "manifold", {}, "field.on")},
+                             {paths, named(givesField("line", "paths", "0", "labelling"), "{field} line", ""), named(givesField("magnitude", "paths", "0", "scalar"), "{field} density along the lines", "")}};
+        s.faces = {{"lattice_streamlines", "", {}}};
+        t.push_back({"L-DR04", s});
+      }
+      // L-M45: the conforming tetrahedral mesh cut from a lattice at nested closed surfaces
+      {
+        OperationObject surfaces = reads("surfaces", "manifold", {"positions", "faces"});
+        surfaces.count = "*";
+        OperationObject mesh = givesManifold("mesh", "volume", {"positions", "volumes"}, {}, "");
+        mesh.name = "{volume} tetrahedra";
+        OperationObject tissue = named(givesField("tissue", "mesh", "3", "labelling"), "tissue", "");
+        tissue.labels = {"@region_names"};
+        OperationObject quality = named(givesField("quality", "mesh", "3", "scalar"), "dihedral angles (least, greatest)", "degree");
+        quality.channels = "2";
+        OperationSignature s{"cutLatticeToTetrahedra",
+                             {{"snap", "number", "", "a fraction of the least spacing in [0, 0.5): vertices nearer a surface than it move onto the surface"},
+                              {"outside", "text", "", "keep or drop: the region outside the last surface"},
+                              {"region_names", "texts", "null", "one name a region, inside the first surface first and the outside last"}},
+                             {reads("volume", "manifold", {}), surfaces},
+                             {mesh, tissue, quality}};
+        s.answer = {"cut{snapped,snaps_refused,cut_vertices,cut_tetrahedra}=cut"};
+        s.faces = {{"lattice_tetrahedra", "", {}}};
+        t.push_back({"L-M45", s});
+      }
+      // L-M15: a value for each cell from the code of the part it lies in
+      {
+        OperationSignature s{"expandByLabelling",
+                             {{"values", "numbers", "", "one value a code of the labelling, code 0 first"}, {"unit", "text", "", "the values' unit"}},
+                             {reads("labelling", "field", {"values"})},
+                             {named(givesField("values", "labelling.on", "=labelling", "scalar"), "{labelling} expanded", "{unit}")}};
+        s.faces = {{"expand_labelling", "", {}}};
+        t.push_back({"L-M15", s});
+      }
+      // L-E09 on a tetrahedral mesh: the conduction of a current dipole by finite elements. The head-model source models (saint_venant, partial_integration,
+      // multipolar_venant, subtraction) are parameters of this operation until the neuro package takes the head model (#493)
+      {
+        OperationSignature s{"conductionOnTetrahedra",
+                             {{"dipole_position", "numbers", "", "the dipole's position, mm", 3},
+                              {"dipole_moment", "numbers", "", "the dipole's moment, A.m", 3},
+                              {"tolerance", "number", "", "the relative residual the conjugate gradients stop at"},
+                              {"max_iterations", "whole", "", "the most conjugate-gradient iterations"},
+                              {"source", "text", "\"saint_venant\"", "the source model: saint_venant, partial_integration, multipolar_venant or subtraction"},
+                              {"reference_length", "number", "20", "the Venant moments' length scale, mm"},
+                              {"weighting_exponent", "whole", "1", "the exponent of the monopoles' distance weights"},
+                              {"relaxation", "number", "1e-6", "the weight of the monopoles' size against the moments' misfit"},
+                              {"restrict", "flag", "true", "monopoles only on the tetrahedra of the dipole's conductivity"},
+                              {"moments", "whole", "3", "saint_venant: each axis's exponent below it (3: orders 0 to 2)"},
+                              {"mixed_moments", "flag", "true", "saint_venant: moments of exponents on several axes at once"},
+                              {"boundary_quadrature", "whole", "4", "subtraction: the Gauss points an axis on each boundary face"}},
+                             {reads("manifold", "manifold", {"positions", "volumes"}), reads("conductivity", "field", {"values"}, "manifold", "3")},
+                             {named(givesField("source_density", "manifold", "0", "scalar"), "source density", "A"), named(givesField("potential", "manifold", "0", "scalar"), "potential", "V"),
+                              named(givesField("volume_current", "manifold", "3", "vector3"), "volume current", "A/m^2")}};
+        OperationObject correction = named(givesField("correction_current", "manifold", "3", "vector3"), "correction current (subtraction: -sigma grad w)", "A/m^2");
+        correction.when = "source=subtraction";
+        s.gives.push_back(correction);
+        s.answer = {"solve{iterations,relative_residual,conductor_vertices}=solve"};
+        s.faces = {{"volume_conduction", "", {}}};
+        t.push_back({"L-E09", s});
+      }
+      // L-M25 on a tetrahedral mesh: a 0-form read at points
+      {
+        OperationSignature s{"readOnTetrahedra",
+                             {{"outside_distance", "number", "0", "how far outside the mesh a point is still read (at the nearest point of the nearest tetrahedron), mm; 0: NaN outside the mesh"}},
+                             {reads("field", "field", {"values"}, "", "0"), reads("points", "manifold", {"positions"}), meshRead("field.on")},
+                             {named(givesField("values", "points", "0", "scalar"), "{field} at points", "{field.unit}"), named(givesField("inside", "points", "0", "scalar"), "inside the mesh", "")}};
+        s.faces = {{"volume_read_points", "", {}}};
+        t.push_back({"L-M25", s});
+      }
+      // L-M33 on a tetrahedral mesh: B of a volume current at points
+      {
+        OperationObject conductivity = optionalRead(reads("conductivity", "field", {"values"}, "mesh", "3"));
+        OperationObject normals = optionalRead(reads("normals", "field", {"values"}, "points", "0"));
+        OperationSignature s{"biotSavartOnTetrahedra",
+                             {{"permeability", "number", "", "mu_0, T.m/A"},
+                              {"dipole_position", "numbers", "null", "the primary dipole's position, mm (with dipole_moment): added as a current element", 3},
+                              {"dipole_moment", "numbers", "null", "the primary dipole's moment, A.m (with dipole_position)", 3},
+                              {"boundary_quadrature", "whole", "4", "with a conductivity: the Gauss points an axis on each face where the conductivity jumps"},
+                              {"field", "text", "\"direct\"", "how B is summed: grid (B once on a lattice by the FFT, then read at each point) or direct (every element at every point)"},
+                              {"grid_spacing", "number", "3", "grid: the lattice's spacing, mm"},
+                              {"grid_padding", "number", "20", "grid: mm of lattice round the current and the points"},
+                              {"grid_exact_within", "number", "0", "grid: the tetrahedra within this many lattice spacings of a point are summed in closed form (0: none)"},
+                              {"exact_within", "number", "5", "direct: the tetrahedra within this many of their longest edges of a point are summed in closed form"}},
+                             {reads("current", "field", {"values"}, "", "3"), reads("points", "manifold", {"positions"}), meshRead("current.on"), conductivity, normals},
+                             {named(givesField("magnetic", "points", "0", "vector3"), "magnetic field", "T")}};
+        OperationObject along = named(givesField("normal_component", "points", "0", "scalar"), "magnetic field along the normals", "T");
+        along.when = "+normals";
+        s.gives.push_back(along);
+        s.faces = {{"volume_biot_savart", "", {}}};
+        t.push_back({"L-M33", s});
+      }
+      // L-DR04 on a tetrahedral mesh: the lines of a vector on the tetrahedra (kind current), or of the field of a volume current (kind magnetic); and the seeds round a
+      // source (kind source_sphere, moment_circles)
+      const auto lineGives = [&](const std::string& unit) {
+        OperationObject paths = givesManifold("paths", "points", {"positions"}, {}, "mesh");
+        paths.name = "{vector} lines";
+        std::vector<OperationObject> gives{paths, named(givesField("line", "paths", "0", "labelling"), "line of each point", ""), named(givesField("magnitude", "paths", "0", "scalar"), "magnitude along the lines", unit),
+                                           named(givesField("closed", "seeds", "0", "scalar"), "line returned to its seed", ""), named(givesField("length", "seeds", "0", "scalar"), "line length", "mm"),
+                                           named(givesField("ends_undefined", "seeds", "0", "scalar"), "line ends where the field is undefined", "")};
+        return gives;
+      };
+      const auto traceParameters = [] {
+        return std::vector<OperationParameter>{{"step", "number", "", "mm of arc a Runge-Kutta step"},
+                                               {"max_length", "number", "", "mm of arc a way from the seed, at most"},
+                                               {"closing", "flag", "true", "a forward way that returns to its seed ends there, the line closed"}};
+      };
+      {
+        OperationSignature s{"streamlinesOfCurrent",
+                             traceParameters(),
+                             {reads("field", "field", {"values"}, "", "3"), reads("seeds", "manifold", {"positions"}), meshRead("field.on"), optionalRead(reads("conductivity", "field", {"values"}, "mesh", "3"))},
+                             lineGives("A/m^2")};
+        s.parameters.push_back({"interpolation", "text", "\"recovered\"", "recovered (second order: the patch recovery of the vectors at the vertices, linear between them), cell (the vector of the tetrahedron) or vertex (linear between the vertices' volume-weighted means)"});
+        for (auto& g : s.gives) g.name = g.name.empty() ? g.name : g.name;
+        s.gives[0].name = "{field} lines";
+        s.faces = {{"volume_streamlines", "kind=current", {}}};
+        t.push_back({"L-DR04", s});
+      }
+      {
+        OperationSignature s{"streamlinesOfMagneticField",
+                             traceParameters(),
+                             {reads("current", "field", {"values"}, "", "3"), reads("seeds", "manifold", {"positions"}), meshRead("current.on"), optionalRead(reads("conductivity", "field", {"values"}, "mesh", "3"))},
+                             lineGives("T")};
+        s.gives[0].name = "{current} lines";
+        s.parameters.push_back({"permeability", "number", "", "mu_0, T.m/A"});
+        s.parameters.push_back({"dipole_position", "numbers", "null", "the primary dipole's position, mm (with dipole_moment)", 3});
+        s.parameters.push_back({"dipole_moment", "numbers", "null", "the primary dipole's moment, A.m (with dipole_position)", 3});
+        s.parameters.push_back({"boundary_quadrature", "whole", "4", "with a conductivity: the Gauss points an axis on each face where the conductivity jumps"});
+        s.parameters.push_back({"field", "text", "\"grid\"", "how B is summed: grid (B once on a lattice by the FFT, read at every stage) or direct (every element at every point)"});
+        s.parameters.push_back({"grid_spacing", "number", "3", "grid: the lattice's spacing, mm"});
+        s.parameters.push_back({"grid_padding", "number", "20", "grid: mm of lattice round the current and the seeds (at most `max_length`)"});
+        s.parameters.push_back({"grid_exact_within", "number", "0", "grid: the tetrahedra within this many lattice spacings of a point are summed in closed form (0: none)"});
+        s.parameters.push_back({"exact_within", "number", "5", "direct: the tetrahedra within this many of their longest edges of a point are summed in closed form"});
+        s.faces = {{"volume_streamlines", "kind=magnetic", {}}};
+        t.push_back({"L-DR04", s});
+      }
+      {
+        OperationObject seeds = givesManifold("seeds", "points", {"positions"}, {}, "mesh");
+        seeds.name = "seeds";
+        OperationSignature s{"seedsOnSphere",
+                             {{"dipole_position", "numbers", "", "the source's position, mm", 3},
+                              {"radius", "number", "", "the sphere's radius, mm"},
+                              {"count", "whole", "", "the seeds to take, a whole number of at least 1"},
+                              {"candidates", "whole", "4096", "the points of equal area read: at least `count`"},
+                              {"interpolation", "text", "\"recovered\"", "recovered, cell or vertex (as the lines')"}},
+                             {reads("field", "field", {"values"}, "", "3"), meshRead("field.on"), optionalRead(reads("conductivity", "field", {"values"}, "mesh", "3"))},
+                             {seeds, named(givesField("weight", "seeds", "0", "scalar"), "outflow at the seeds", "A/m^2")}};
+        s.faces = {{"volume_seeds", "kind=source_sphere", {}}};
+        t.push_back({"L-DR04", s});
+      }
+      {
+        OperationObject seeds = givesManifold("seeds", "points", {"positions"}, {}, "");
+        seeds.name = "seeds";
+        OperationSignature s{"seedsOnCircles",
+                             {{"dipole_position", "numbers", "", "the source's position, mm", 3},
+                              {"dipole_moment", "numbers", "", "the moment, A.m: the circles' axis", 3},
+                              {"radii", "numbers", "", "the circles' radii from the axis, mm"},
+                              {"heights", "numbers", "", "the circles' heights along the axis from the source, mm"},
+                              {"around", "whole", "1", "the points round each circle, at least 1"}},
+                             {},
+                             {seeds, named(givesField("weight", "seeds", "0", "scalar"), "outflow at the seeds", "")}};
+        s.faces = {{"volume_seeds", "kind=moment_circles", {}}};
+        t.push_back({"L-DR04", s});
+      }
     }
     // L-ME06: the power of a Hermitian cross-spectrum on a surface's modes: the kept modes' line (its count known only when the step runs), lambda and p on it
     {

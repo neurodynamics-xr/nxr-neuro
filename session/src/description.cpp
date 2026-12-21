@@ -176,6 +176,7 @@ Json field_doc(const cl::Field& f) {
   const Json bidegree = bidegree_in(f.property("cells"));   // a product's cells of one bidegree: the rank is their sum (above 3 possible)
   Json doc{{"id", f.id()}, {"name", f.name()}, {"manifold", manifold_doc(*m)}, {"rank", 0},
            {"channels", channels}, {"components", channels}, {"value_type", f.property("value_type")}, {"data_type", f.array("values")->dtype()}};
+  if (f.property("unit").is_string()) doc["unit"] = f.property("unit");   // a signature's "{role.unit}" names it
   if (bidegree.empty()) {
     set_cells(doc, ranks_in(f.property("cells"), "the field '" + f.name() + "'"));
   } else {
@@ -1183,6 +1184,15 @@ std::string named_by(const std::string& pattern, const Planned& p, const std::ma
 }
 
 // AN IMPLEMENTATION RUN AS A STEP, planned from its signature and the attributes of what it reads: what it makes, by id, with their attributes
+// a made labelling's names of its codes: the signature's, or the texts of a parameter ("@region_names"; none stated: no names)
+Json labels_of(const nxr::operators::OperationObject& g, const Json& params) {
+  if (g.labels.size() == 1 && !g.labels[0].empty() && g.labels[0][0] == '@') {
+    const std::string name = g.labels[0].substr(1);
+    return params.contains(name) && params[name].is_array() ? params[name] : Json::array();
+  }
+  return g.labels;
+}
+
 void plan_operation(Planned& p, const Step& s, std::size_t index) {
   namespace ops = nxr::operators;
   const std::string at = "step " + std::to_string(index) + " (" + s.operation + ")";
@@ -1465,7 +1475,13 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
     } else if (g.object == "field") {
       const std::string on = manifold_named(p, roles, g.on, where);
       const Json& manifold = p.objects.at(on).at("doc");
-      const std::string key = key_with(g.cell, params, where);
+      std::string key;
+      if (!g.cell.empty() && g.cell[0] == '=') {   // the cells of a read field: "=labelling" is the ranks the field `labelling` lies on
+        if (!roles.count(g.cell.substr(1)) || p.objects.at(roles.at(g.cell.substr(1))).at("class") != "field") fail("its " + role + " lies on the cells of '" + g.cell.substr(1) + "', which is no field it reads");
+        key = key_of_ranks(ranks_of(p.objects.at(roles.at(g.cell.substr(1))).at("doc")));
+      } else {
+        key = key_with(g.cell, params, where);
+      }
       const Json ranks = ranks_of_key(key, where);
       try {   // the count of its cells must be recorded; one an earlier step makes and leaves to the run is null here, and waits
         const Json& stated = manifold.contains("cells") && manifold["cells"].is_array() ? manifold["cells"] : Json::array();
@@ -1502,7 +1518,7 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
                          : value == "complex"                  ? "complex128"
                                                                : "float64";
       doc["made_by"] = index;
-      entry.update(Json{{"on", on}, {"cell", key}, {"value", value}, {"labels", g.labels}, {"arrays", g.arrays}, {"unit", doc["unit"]}, {"channels", channels}});
+      entry.update(Json{{"on", on}, {"cell", key}, {"value", value}, {"labels", labels_of(g, params)}, {"arrays", g.arrays}, {"unit", doc["unit"]}, {"channels", channels}});
       if (const auto m = p.given.count(on) ? std::dynamic_pointer_cast<cl::Manifold>(p.given.at(on)) : nullptr; m && m->made_by()) {   // a product: the run makes it again from its factors
         Json factors = Json::array();
         for (const auto& f : cl::factor(m)) factors.push_back(f->id());

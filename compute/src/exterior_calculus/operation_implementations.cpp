@@ -2,8 +2,10 @@
 // (surface_arrays.h, dec.h) between the arrays its signature declares.
 #include "nxr/exterior_calculus/operation_implementations.h"
 
+#include <algorithm>
 #include <cmath>
 #include <complex>
+#include <limits>
 #include <mutex>
 #include <stdexcept>
 #include <string>
@@ -16,6 +18,9 @@
 #include "nxr/exterior_calculus/lattice_conduction.h"
 #include "nxr/exterior_calculus/product_fields.h"
 #include "nxr/exterior_calculus/volume_complex.h"
+#include "nxr/exterior_calculus/volume_conduction.h"
+#include "nxr/exterior_calculus/volume_field_lines.h"
+#include "nxr/exterior_calculus/volume_magnetic.h"
 #include "nxr/geometry/lattice_fill.h"
 #include "nxr/geometry/surface_arrays.h"
 
@@ -280,18 +285,18 @@ ops::OperationArrays productLaplacian(const ops::OperationArrays& reads, const o
 }
 
 
-// L-E09 conductionOnLattice: THE CONDUCTION OF A CURRENT DIPOLE ON A LATTICE (lattice_conduction.h, conduct): the cubes' conductivity mixed from the inside
-// fractions of S nested surfaces (the list `inside`, one value a cube each, innermost first; insideToConductivity, arithmetic or harmonic), or, mixing cut_cell,
-// each edge's conductance from the sub-points of its dual face (lattice_fill.h cutCellEdgeStar; the list `surfaces`, the same surfaces, read as positions and
-// faces); then the potential and every current of the dipole. The lattice is the read volume's own (its voxel-to-mm axis-aligned: spacing on the diagonal, the
-// origin in the last column). Gives the conductivity (3-cells), the primary current, the electric field, the volume and total currents (1-cells), the source
-// density and the potential (0-cells); the solve's iterations, relative residual and conductor points as its answer. Cost: one conjugate-gradient solve.
-ops::OperationArrays conductionOnLattice(const ops::OperationArrays& reads, const ops::OperationParameters& parameters) {
-  namespace lcd = nxr::geometry::lattice_conduction;
-  const std::string op = "conduction on a lattice: ";
-  const std::vector<double>& shape = ops::numbersOf(parameters, "volume_shape");
-  const std::vector<double>& transform = ops::numbersOf(parameters, "volume_voxel_to_mm");
-  if (shape.size() != 3 || transform.size() != 16) throw std::invalid_argument(op + "`volume` is a lattice of three axes with its voxel-to-mm transform");
+
+namespace lcd = nxr::geometry::lattice_conduction;
+namespace vcd = nxr::geometry::volume_conduction;
+namespace vfl = nxr::geometry::volume_field_lines;
+
+// the cell complex of the lattice a role lies on, as the dispatch states a read lattice's attributes (`<role>_shape`, `<role>_voxel_to_mm`): its voxel-to-mm axis-aligned
+// (the spacing on the diagonal, the origin in the last column)
+lcd::Lattice latticeOfRole(const ops::OperationParameters& parameters, const std::string& role, const std::string& op) {
+  if (!ops::hasParameter(parameters, role + "_shape") || !ops::hasParameter(parameters, role + "_voxel_to_mm")) throw std::invalid_argument(op + "`" + role + "` lies on no lattice (a volume manifold)");
+  const std::vector<double>& shape = ops::numbersOf(parameters, role + "_shape");
+  const std::vector<double>& transform = ops::numbersOf(parameters, role + "_voxel_to_mm");
+  if (shape.size() != 3 || transform.size() != 16) throw std::invalid_argument(op + "`" + role + "` is a lattice of three axes with its voxel-to-mm transform");
   lcd::Lattice g;
   for (int a = 0; a < 3; ++a) {
     for (int c = 0; c < 3; ++c)
@@ -301,6 +306,309 @@ ops::OperationArrays conductionOnLattice(const ops::OperationArrays& reads, cons
     g.spacing[static_cast<std::size_t>(a)] = transform[static_cast<std::size_t>(5 * a)];
     g.origin[static_cast<std::size_t>(a)] = transform[static_cast<std::size_t>(4 * a + 3)];
   }
+  return g;
+}
+
+// the values of an array as doubles: a real or an integer dtype
+std::vector<double> numbersOfArray(const ops::OperationArray& a, const std::string& what) {
+  if (a.dtype == "int32" || a.dtype == "int64") {
+    const auto v = ops::integersOf(a, what);
+    return std::vector<double>(v.begin(), v.end());
+  }
+  return ops::realsOf(a, what);
+}
+
+lcd::Measure measureOf(const ops::OperationParameters& parameters, const std::string& op, bool pointAllowed) {
+  const std::string& m = ops::textOf(parameters, "measure");
+  if (m == "point" && pointAllowed) return lcd::Measure::Point;
+  if (m == "edge") return lcd::Measure::Edge;
+  if (m == "dual_face") return lcd::Measure::DualFace;
+  if (m == "face") return lcd::Measure::Face;
+  throw std::invalid_argument(op + "`measure` is one of " + (pointAllowed ? "point, " : "") + "edge, dual_face, face, not " + m);
+}
+
+// L-M33 on a lattice: B = mu_0 curl (G * J) for a current on the 1-cells (a flux through each dual face): the vector potential A = mu_0 G * J (1-cells; free space by
+// zero padding to twice the lattice) and its curl B = d1 A (2-cells). Cost: two FFTs of the padded lattice.
+ops::OperationArrays biotSavartOnLattice(const ops::OperationArrays& reads, const ops::OperationParameters& parameters) {
+  const std::string op = "lattice_biot_savart: ";
+  return refusingAs("lattice_biot_savart", [&] {
+    const lcd::Lattice g = latticeOfRole(parameters, "current", "");
+    const std::vector<double> current = ops::realsOf(reads.at("current/values"), "`current`");
+    if (static_cast<std::int64_t>(current.size()) != lcd::edges(g)) throw std::invalid_argument("`current` is one value an edge of the volume (a flux through each dual face)");
+    std::vector<double> potential = lcd::freeSpacePotential(g, current, ops::numberOf(parameters, "permeability"));
+    std::vector<double> flux = lcd::d1(g, potential);
+    ops::OperationArrays out;
+    out["vector_potential/values"] = ops::OperationArray::of(std::move(potential), {lcd::edges(g)});
+    out["magnetic/values"] = ops::OperationArray::of(std::move(flux), {lcd::faces(g)});
+    return out;
+  });
+}
+
+// L-M25 on a lattice: a form's values read at points (mm) as its density: trilinear on the points (point) or each axis' component on its own staggered sub-lattice over
+// the cell's measure (edge, dual_face, face). Cost: O(points).
+ops::OperationArrays readOnLattice(const ops::OperationArrays& reads, const ops::OperationParameters& parameters) {
+  return refusingAs("lattice_read_points", [&] {
+    const lcd::Lattice g = latticeOfRole(parameters, "field", "");
+    const lcd::Measure measure = measureOf(parameters, "", true);
+    const std::vector<double> at = ops::realsOf(reads.at("points/positions"), "the points' positions");
+    std::vector<double> values = lcd::readAtPoints(g, numbersOfArray(reads.at("field/values"), "`field`"), measure, at);
+    const auto n = static_cast<std::int64_t>(at.size() / 3);
+    ops::OperationArrays out;
+    out["values/values"] = measure == lcd::Measure::Point ? ops::OperationArray::of(std::move(values), {n}) : ops::OperationArray::of(std::move(values), {n, 3});
+    return out;
+  });
+}
+
+// L-DR04 on a lattice: lines everywhere tangent to a form's density, from each seed both ways (midpoint rule). Cost: O(steps) a seed.
+ops::OperationArrays streamlinesOnLattice(const ops::OperationArrays& reads, const ops::OperationParameters& parameters) {
+  return refusingAs("lattice_streamlines", [&] {
+    const lcd::Lattice g = latticeOfRole(parameters, "field", "");
+    const lcd::Measure measure = measureOf(parameters, "", false);
+    const std::vector<double> seeds = ops::realsOf(reads.at("seeds/positions"), "the seeds' positions");
+    lcd::Streamlines s = lcd::streamlines(g, numbersOfArray(reads.at("field/values"), "`field`"), measure, seeds, ops::numberOf(parameters, "step"), static_cast<int>(ops::numberOf(parameters, "max_steps")),
+                                          ops::numberOf(parameters, "stop_fraction"));
+    const auto n = static_cast<std::int64_t>(s.line.size());
+    if (n == 0) throw std::invalid_argument("no line starts at the seeds (the density is 0 there, or they are outside the lattice)");
+    ops::OperationArrays out;
+    out["paths/positions"] = ops::OperationArray::of(std::move(s.positions), {n, 3});
+    out["line/values"] = ops::OperationArray::of(std::move(s.line), {n});
+    out["magnitude/values"] = ops::OperationArray::of(std::move(s.magnitude), {n});
+    return out;
+  });
+}
+
+// ── A TETRAHEDRAL MESH (kind volume: positions [n x 3], tetrahedra `volumes` [m x 4]) and the fields on its cells ──
+
+struct Tetrahedra {
+  std::vector<double> positions;
+  std::vector<std::int32_t> cells;
+  std::int64_t vertices() const { return static_cast<std::int64_t>(positions.size() / 3); }
+  std::int64_t count() const { return static_cast<std::int64_t>(cells.size() / 4); }
+};
+Tetrahedra tetrahedraOf(const ops::OperationArrays& reads, const std::string& role) {
+  Tetrahedra t;
+  t.positions = ops::realsOf(reads.at(role + "/positions"), "the mesh's positions");
+  for (const auto i : ops::integersOf(reads.at(role + "/volumes"), "the mesh's tetrahedra")) t.cells.push_back(static_cast<std::int32_t>(i));
+  if (t.positions.size() % 3 != 0 || t.cells.size() % 4 != 0) throw std::invalid_argument("a tetrahedral mesh's positions are [n x 3] and its tetrahedra [m x 4]");
+  return t;
+}
+// the conductivity on the tetrahedra (one value each, S/m; air as NaN is 0)
+std::vector<double> conductivityOf(const ops::OperationArrays& reads, const Tetrahedra& mesh) {
+  std::vector<double> sigma = ops::realsOf(reads.at("conductivity/values"), "`conductivity`");
+  if (static_cast<std::int64_t>(sigma.size()) != mesh.count()) throw std::invalid_argument("`conductivity` has one value a tetrahedron (" + std::to_string(mesh.count()) + ")");
+  for (auto& x : sigma)
+    if (std::isnan(x)) x = 0;
+  return sigma;
+}
+std::array<double, 3> tripleOf(const ops::OperationParameters& parameters, const std::string& name) {
+  const std::vector<double>& v = ops::numbersOf(parameters, name);
+  if (v.size() != 3) throw std::invalid_argument("`" + name + "` is three numbers");
+  return {v[0], v[1], v[2]};
+}
+
+// L-E09 on a tetrahedral mesh: the conduction of a current dipole by finite elements, the stiffness d0^T M1 d0 with the Whitney mass weighted by the conductivity, the
+// dipole's source a saint_venant, partial_integration, multipolar_venant or subtraction source model (volume_conduction.h: the head-model source models are
+// parameters of this one operation), conjugate gradients to a relative residual. Cost: one assembly and one solve.
+ops::OperationArrays conductionOnTetrahedra(const ops::OperationArrays& reads, const ops::OperationParameters& parameters) {
+  return refusingAs("volume_conduction", [&] {
+    const Tetrahedra mesh = tetrahedraOf(reads, "manifold");
+    const std::vector<double> sigma = conductivityOf(reads, mesh);
+    vcd::ConductionOptions options;
+    options.source = vcd::sourceOf(ops::textOf(parameters, "source"));
+    options.tolerance = ops::numberOf(parameters, "tolerance");
+    options.maxIterations = static_cast<int>(ops::numberOf(parameters, "max_iterations"));
+    options.venant.referenceLength = ops::numberOf(parameters, "reference_length");
+    options.venant.weightingExponent = static_cast<int>(ops::numberOf(parameters, "weighting_exponent"));
+    options.venant.relaxation = ops::numberOf(parameters, "relaxation");
+    options.venant.restrict = ops::flagOf(parameters, "restrict");
+    options.venant.moments = static_cast<int>(ops::numberOf(parameters, "moments"));
+    options.venant.mixedMoments = ops::flagOf(parameters, "mixed_moments");
+    options.boundaryQuadrature = static_cast<int>(ops::numberOf(parameters, "boundary_quadrature"));
+    vcd::Conduction solved = vcd::conduct(mesh.positions, mesh.cells, sigma, tripleOf(parameters, "dipole_position"), tripleOf(parameters, "dipole_moment"), options);
+    ops::OperationArrays out;
+    out["source_density/values"] = ops::OperationArray::of(std::move(solved.sourceDensity), {mesh.vertices()});
+    out["potential/values"] = ops::OperationArray::of(std::move(solved.potential), {mesh.vertices()});
+    out["volume_current/values"] = ops::OperationArray::of(std::move(solved.current), {mesh.count(), 3});
+    if (options.source == vcd::Source::subtraction) out["correction_current/values"] = ops::OperationArray::of(std::move(solved.correction), {mesh.count(), 3});
+    out["answer/solve"] = ops::OperationArray::of(std::vector<double>{static_cast<double>(solved.iterations), solved.relativeResidual, static_cast<double>(solved.conductorVertices)}, {3});
+    return out;
+  });
+}
+
+// L-M25 on a tetrahedral mesh: a 0-form read at points, linear in the tetrahedron holding each point; NaN farther than `outside_distance` outside the mesh (within it,
+// read at the nearest point of the nearest tetrahedron). Gives `inside`: 1 where a value was read. Cost: a locator search a point.
+ops::OperationArrays readOnTetrahedra(const ops::OperationArrays& reads, const ops::OperationParameters& parameters) {
+  return refusingAs("volume_read_points", [&] {
+    const Tetrahedra mesh = tetrahedraOf(reads, "mesh");
+    const std::vector<double> values = ops::realsOf(reads.at("field/values"), "`field`");
+    if (static_cast<std::int64_t>(values.size()) != mesh.vertices()) throw std::invalid_argument("`field` has one value a vertex of the mesh");
+    const double outside = ops::numberOf(parameters, "outside_distance");
+    if (!(outside >= 0)) throw std::invalid_argument("`outside_distance` is a distance in mm, 0 or more (default 0: NaN outside the mesh)");
+    const std::vector<double> at = ops::realsOf(reads.at("points/positions"), "the points' positions");
+    const vcd::Locator locator(mesh.positions, mesh.cells);
+    std::vector<std::uint8_t> held;
+    std::vector<double> read = vcd::readAtPoints(locator, mesh.cells, values, at, outside, &held);
+    const auto n = static_cast<std::int64_t>(at.size() / 3);
+    ops::OperationArrays out;
+    out["values/values"] = ops::OperationArray::of(std::move(read), {n});
+    out["inside/values"] = ops::OperationArray::of(std::vector<double>(held.begin(), held.end()), {n});
+    return out;
+  });
+}
+
+// the magnetic field of a current on the mesh (volume_magnetic.h): the tetrahedra's current elements, the primary dipole's own element when `dipole_position` is stated,
+// and, when a `conductivity` is read (a subtraction's correction current), the unbounded dipole's currents through the interfaces (Geselowitz's surface form, L-M34)
+vcd::MagneticField magneticFieldOf(const ops::OperationArrays& reads, const ops::OperationParameters& parameters, const Tetrahedra& mesh, const std::vector<double>& current) {
+  vcd::MagneticField field(mesh.positions, mesh.cells, current, ops::numberOf(parameters, "permeability"));
+  const bool dipole = ops::hasParameter(parameters, "dipole_position") || ops::hasParameter(parameters, "dipole_moment");
+  if (dipole) {
+    if (!ops::hasParameter(parameters, "dipole_position") || !ops::hasParameter(parameters, "dipole_moment")) throw std::invalid_argument("`dipole_position` and `dipole_moment` are stated together");
+    field.addDipole(tripleOf(parameters, "dipole_position"), tripleOf(parameters, "dipole_moment"));
+  }
+  if (reads.count("conductivity/values")) {
+    if (!dipole) throw std::invalid_argument("with a `conductivity` the current is a subtraction's correction current: the primary dipole (`dipole_position`, `dipole_moment`) is required");
+    field.addUnboundedCurrents(mesh.positions, mesh.cells, conductivityOf(reads, mesh), static_cast<int>(ops::numberOf(parameters, "boundary_quadrature")));
+  }
+  return field;
+}
+// how B is summed over the elements: grid (B once on a lattice, by the FFT, then read at each point) or direct (the sum over every element at every point)
+void sumHow(vcd::MagneticField& field, const ops::OperationParameters& parameters, const std::vector<double>& points, double longestWay) {
+  const std::string& how = ops::textOf(parameters, "field");
+  if (how == "grid") {
+    const double spacing = ops::numberOf(parameters, "grid_spacing"), padding = ops::numberOf(parameters, "grid_padding"), near = ops::numberOf(parameters, "grid_exact_within");
+    if (!(spacing > 0) || !(padding >= 0) || !(near >= 0)) throw std::invalid_argument("`grid_spacing` is above 0, `grid_padding` and `grid_exact_within` at least 0");
+    field.useGrid(spacing, std::min(padding, longestWay), points, near);
+  } else if (how == "direct") {
+    const double near = ops::numberOf(parameters, "exact_within");
+    if (!(near >= 0)) throw std::invalid_argument("`exact_within` is at least 0 (0: every tetrahedron a point element at its centroid)");
+    field.useDirect(near);
+  } else {
+    throw std::invalid_argument("`field` is grid (B once on a lattice by the FFT, read at the points) or direct (the sum over every element at every point), not " + how);
+  }
+}
+
+// L-M33 on a tetrahedral mesh: B of a volume current on the tetrahedra at points (mm), by the Biot-Savart sum over the elements; with `normals` also the component along
+// each point's normal (a coil's reading). Cost: grid: one FFT and O(1) a point; direct: O(tetrahedra) a point.
+ops::OperationArrays biotSavartOnTetrahedra(const ops::OperationArrays& reads, const ops::OperationParameters& parameters) {
+  return refusingAs("volume_biot_savart", [&] {
+    const Tetrahedra mesh = tetrahedraOf(reads, "mesh");
+    const std::vector<double> current = ops::realsOf(reads.at("current/values"), "`current`");
+    if (static_cast<std::int64_t>(current.size()) != 3 * mesh.count()) throw std::invalid_argument("`current` is a current density on the mesh's tetrahedra ([m x 3], A/m^2)");
+    const std::vector<double> at = ops::realsOf(reads.at("points/positions"), "the points' positions");
+    vcd::MagneticField magnetic = magneticFieldOf(reads, parameters, mesh, current);
+    sumHow(magnetic, parameters, at, std::numeric_limits<double>::infinity());
+    std::vector<double> B = magnetic.at(at);
+    const auto n = static_cast<std::int64_t>(at.size() / 3);
+    ops::OperationArrays out;
+    if (reads.count("normals/values")) {
+      const std::vector<double> d = ops::realsOf(reads.at("normals/values"), "`normals`");
+      if (d.size() != 3 * static_cast<std::size_t>(n)) throw std::invalid_argument("`normals` is a vector [P x 3], one a point");
+      try {
+        out["normal_component/values"] = ops::OperationArray::of(vcd::componentAlongDirections(B, d), {n});
+      } catch (const std::invalid_argument& e) {
+        throw std::invalid_argument(std::string("`normals` ") + e.what());
+      }
+    }
+    out["magnetic/values"] = ops::OperationArray::of(std::move(B), {n, 3});
+    return out;
+  });
+}
+
+// the lines of a vector field through the seeds, as the signature gives them: the points of every line, the line each belongs to, |field| there, and for each seed
+// whether its line closed, its length and whether it ended where the field is undefined
+ops::OperationArrays givenLines(vfl::Lines lines, const std::string& operation) {
+  const auto n = static_cast<std::int64_t>(lines.line.size()), seeds = static_cast<std::int64_t>(lines.length.size());
+  bool any = false;
+  for (const double length : lines.length) any = any || length > 0;
+  if (!any) throw std::invalid_argument(operation + ": no line starts at the seeds (the field is 0 or undefined there: outside the mesh or the conductor)");
+  ops::OperationArrays out;
+  out["paths/positions"] = ops::OperationArray::of(std::move(lines.positions), {n, 3});
+  out["line/values"] = ops::OperationArray::of(std::move(lines.line), {n});
+  out["magnitude/values"] = ops::OperationArray::of(std::move(lines.magnitude), {n});
+  out["closed/values"] = ops::OperationArray::of(std::vector<double>(lines.closed.begin(), lines.closed.end()), {seeds});
+  out["length/values"] = ops::OperationArray::of(std::move(lines.length), {seeds});
+  out["ends_undefined/values"] = ops::OperationArray::of(std::vector<double>(lines.undefinedEnds.begin(), lines.undefinedEnds.end()), {seeds});
+  return out;
+}
+vfl::TraceOptions traceOptionsOf(const ops::OperationParameters& parameters) {
+  vfl::TraceOptions options;
+  options.step = ops::numberOf(parameters, "step");
+  options.maxLength = ops::numberOf(parameters, "max_length");
+  options.closing = ops::flagOf(parameters, "closing");
+  if (!(options.step > 0) || !(options.maxLength > 0)) throw std::invalid_argument("`step` and `max_length` are above 0");
+  return options;
+}
+
+// L-DR04 on a tetrahedral mesh, kind current: the lines of a vector on the tetrahedra (the patch recovery of the vectors at the vertices, or the tetrahedron's own vector,
+// or the volume-weighted means), regions kept apart by an optional conductivity. Cost: a locator search a step.
+ops::OperationArrays streamlinesOfCurrent(const ops::OperationArrays& reads, const ops::OperationParameters& parameters) {
+  return refusingAs("volume_streamlines", [&] {
+    const Tetrahedra mesh = tetrahedraOf(reads, "mesh");
+    std::vector<double> values = ops::realsOf(reads.at("field/values"), "`field`");
+    if (static_cast<std::int64_t>(values.size()) != 3 * mesh.count()) throw std::invalid_argument("the field is a vector on the mesh's tetrahedra ([m x 3])");
+    const std::vector<double> seeds = ops::realsOf(reads.at("seeds/positions"), "the seeds' positions");
+    const std::vector<double> regions = reads.count("conductivity/values") ? conductivityOf(reads, mesh) : std::vector<double>{};
+    const vfl::CellVectorField reader(mesh.positions, mesh.cells, std::move(values), vfl::interpolationOf(ops::textOf(parameters, "interpolation")), regions);
+    return givenLines(vfl::trace(reader.reader(), seeds, traceOptionsOf(parameters)), "volume_streamlines");
+  });
+}
+
+// L-DR04 on a tetrahedral mesh, kind magnetic: the lines of B of a volume current (the Biot-Savart sum read at every Runge-Kutta stage, the grid by default).
+ops::OperationArrays streamlinesOfMagneticField(const ops::OperationArrays& reads, const ops::OperationParameters& parameters) {
+  return refusingAs("volume_streamlines", [&] {
+    const Tetrahedra mesh = tetrahedraOf(reads, "mesh");
+    const std::vector<double> current = ops::realsOf(reads.at("current/values"), "`current`");
+    if (static_cast<std::int64_t>(current.size()) != 3 * mesh.count()) throw std::invalid_argument("the field is a vector on the mesh's tetrahedra ([m x 3])");
+    const std::vector<double> seeds = ops::realsOf(reads.at("seeds/positions"), "the seeds' positions");
+    const vfl::TraceOptions options = traceOptionsOf(parameters);
+    vcd::MagneticField magnetic = magneticFieldOf(reads, parameters, mesh, current);
+    sumHow(magnetic, parameters, seeds, options.maxLength);   // the lattice covers the elements and the seeds and, round them, what a line can reach: at most `max_length` mm of arc
+    const vfl::Reader reader = [&magnetic](const std::vector<double>& points, std::vector<double>& vectors, std::vector<std::uint8_t>& defined) { vectors = magnetic.at(points, &defined); };
+    return givenLines(vfl::trace(reader, seeds, options), "volume_streamlines");
+  });
+}
+
+ops::OperationArrays givenSeeds(vfl::Seeds seeds) {
+  const auto n = static_cast<std::int64_t>(seeds.weight.size());
+  ops::OperationArrays out;
+  out["seeds/positions"] = ops::OperationArray::of(std::move(seeds.positions), {n, 3});
+  out["weight/values"] = ops::OperationArray::of(std::move(seeds.weight), {n});
+  return out;
+}
+
+// L-DR04 seeds round a source, kind source_sphere: points of a sphere about the dipole, each carrying the same outflow of the field (volume_field_lines.h, sphereSeeds)
+ops::OperationArrays seedsOnSphere(const ops::OperationArrays& reads, const ops::OperationParameters& parameters) {
+  return refusingAs("volume_seeds", [&] {
+    const Tetrahedra mesh = tetrahedraOf(reads, "mesh");
+    std::vector<double> values = ops::realsOf(reads.at("field/values"), "`field`");
+    if (static_cast<std::int64_t>(values.size()) != 3 * mesh.count()) throw std::invalid_argument("`field` is a vector on the mesh's tetrahedra ([m x 3])");
+    const double radius = ops::numberOf(parameters, "radius"), count = ops::numberOf(parameters, "count"), candidates = ops::numberOf(parameters, "candidates");
+    if (!(radius > 0) || count < 1 || candidates < count) throw std::invalid_argument("`radius` is above 0, `count` at least 1, `candidates` (default 4096) at least `count`");
+    const std::vector<double> regions = reads.count("conductivity/values") ? conductivityOf(reads, mesh) : std::vector<double>{};
+    const vfl::CellVectorField reader(mesh.positions, mesh.cells, std::move(values), vfl::interpolationOf(ops::textOf(parameters, "interpolation")), regions);
+    return givenSeeds(vfl::sphereSeeds(reader.reader(), tripleOf(parameters, "dipole_position"), radius, static_cast<std::int64_t>(count), static_cast<std::int64_t>(candidates)));
+  });
+}
+
+// L-DR04 seeds round a source, kind moment_circles: points round circles about the dipole's moment axis (volume_field_lines.h, circleSeeds)
+ops::OperationArrays seedsOnCircles(const ops::OperationArrays&, const ops::OperationParameters& parameters) {
+  return refusingAs("volume_seeds", [&] {
+    const double around = ops::numberOf(parameters, "around");
+    if (!(around >= 1)) throw std::invalid_argument("`around` (points round each circle, default 1) is at least 1");
+    return givenSeeds(vfl::circleSeeds(tripleOf(parameters, "dipole_position"), tripleOf(parameters, "dipole_moment"), ops::numbersOf(parameters, "radii"), ops::numbersOf(parameters, "heights"),
+                                       static_cast<std::int64_t>(around)));
+  });
+}
+
+// L-E09 conductionOnLattice: THE CONDUCTION OF A CURRENT DIPOLE ON A LATTICE (lattice_conduction.h, conduct): the cubes' conductivity mixed from the inside
+// fractions of S nested surfaces (the list `inside`, one value a cube each, innermost first; insideToConductivity, arithmetic or harmonic), or, mixing cut_cell,
+// each edge's conductance from the sub-points of its dual face (lattice_fill.h cutCellEdgeStar; the list `surfaces`, the same surfaces, read as positions and
+// faces); then the potential and every current of the dipole. The lattice is the read volume's own (its voxel-to-mm axis-aligned: spacing on the diagonal, the
+// origin in the last column). Gives the conductivity (3-cells), the primary current, the electric field, the volume and total currents (1-cells), the source
+// density and the potential (0-cells); the solve's iterations, relative residual and conductor points as its answer. Cost: one conjugate-gradient solve.
+ops::OperationArrays conductionOnLattice(const ops::OperationArrays& reads, const ops::OperationParameters& parameters) {
+  const std::string op = "conduction on a lattice: ";
+  const lcd::Lattice g = latticeOfRole(parameters, "volume", op);
   const auto surfaces = static_cast<std::int64_t>(ops::numberOf(parameters, "inside_count"));
   const std::int64_t cubes = lcd::cubes(g);
   std::vector<double> inside(static_cast<std::size_t>(cubes * surfaces));   // [cubes x S], the surface fastest
@@ -357,7 +665,22 @@ ops::OperationArrays calculusOfTetrahedra(const ops::OperationArrays& reads, con
   const std::vector<std::int64_t> cells = ops::integersOf(reads.at("manifold/volumes"), "the mesh's tetrahedra");
   if (positions.size() % 3 != 0 || cells.size() % 4 != 0) throw std::invalid_argument("calculus of tetrahedra: positions are [n x 3] and tetrahedra [m x 4]");
   const vol::Positions at = Eigen::Map<const vol::Positions>(positions.data(), static_cast<Eigen::Index>(positions.size() / 3), 3);
-  const vol::TetrahedralCalculus calculus = vol::tetrahedralCalculus(at, std::vector<std::int32_t>(cells.begin(), cells.end()), ops::textOf(parameters, "metric"));
+  // the conductivity, optional: a field on the tetrahedra, a scalar [n_3] or a symmetric tensor [n_3 x 6] (xx, xy, xz, yy, yz, zz), weighting the 1-form metric
+  vol::Conductivity sigma;
+  if (reads.count("conductivity/values")) {
+    const ops::OperationArray& values = reads.at("conductivity/values");
+    const std::int64_t n3 = static_cast<std::int64_t>(cells.size() / 4);
+    if (values.shape.empty() || values.shape[0] != n3) throw std::invalid_argument("calculus of tetrahedra: `conductivity` has a value for each of the " + std::to_string(n3) + " tetrahedra");
+    const std::int64_t components = values.shape.size() == 1 ? 1 : values.shape[1];
+    if (components != 1 && components != 6) throw std::invalid_argument("calculus of tetrahedra: `conductivity` is a scalar [n_3] or a symmetric tensor [n_3 x 6] (xx, xy, xz, yy, yz, zz)");
+    sigma = components == 1 ? vol::Conductivity::scalar(ops::realsOf(values, "`conductivity`")) : vol::Conductivity::tensor(ops::realsOf(values, "`conductivity`"));
+  }
+  const vol::TetrahedralCalculus calculus = vol::tetrahedralCalculus(at, std::vector<std::int32_t>(cells.begin(), cells.end()), ops::textOf(parameters, "metric"), sigma);
+  if (ops::hasParameter(parameters, "manifold_cells")) {   // the counts of edges and faces the manifold states, when it states them
+    const auto& stated = ops::numbersOf(parameters, "manifold_cells");
+    if (stated.size() >= 3 && ((std::isfinite(stated[1]) && static_cast<std::int64_t>(stated[1]) != calculus.complex.count(1)) || (std::isfinite(stated[2]) && static_cast<std::int64_t>(stated[2]) != calculus.complex.count(2))))
+      throw std::invalid_argument("calculus of tetrahedra: `manifold` states counts of edges and faces its tetrahedra do not have");
+  }
   ops::OperationArrays out;
   const auto give = [&](const vol::Sparse& matrix, const std::string& role) {
     vol::CompressedRows rows = vol::compressedRows(matrix);
@@ -394,6 +717,16 @@ void bindExteriorCalculusImplementations() {
     bind("L-E13", "product_laplacian", productLaplacian);
     bind("L-E09", "conductionOnLattice", conductionOnLattice);
     bind("L-H04", "calculusOfTetrahedra", calculusOfTetrahedra);
+    bind("L-M33", "biotSavartOnLattice", biotSavartOnLattice);
+    bind("L-M25", "readOnLattice", readOnLattice);
+    bind("L-DR04", "streamlinesOnLattice", streamlinesOnLattice);
+    bind("L-E09", "conductionOnTetrahedra", conductionOnTetrahedra);
+    bind("L-M25", "readOnTetrahedra", readOnTetrahedra);
+    bind("L-M33", "biotSavartOnTetrahedra", biotSavartOnTetrahedra);
+    bind("L-DR04", "streamlinesOfCurrent", streamlinesOfCurrent);
+    bind("L-DR04", "streamlinesOfMagneticField", streamlinesOfMagneticField);
+    bind("L-DR04", "seedsOnSphere", seedsOnSphere);
+    bind("L-DR04", "seedsOnCircles", seedsOnCircles);
   });
 }
 

@@ -143,9 +143,9 @@ int main() {
     if (!found) std::printf("  wanted a refusal with \"%s\", got: %s\n", words.c_str(), r.result.c_str());
     return found;
   };
-  CHECK(refusal("lattice_bank", {{"spectrum", spectrum}, {"volume", volume->id()}, {"members", members}}, "`riesz_order` is 0"));
+  CHECK(refusal("lattice_bank", {{"spectrum", spectrum}, {"volume", volume->id()}, {"members", members}}, "the parameter `riesz_order`"));
   CHECK(refusal("lattice_bank", {{"spectrum", spectrum}, {"volume", volume->id()}, {"members", members}, {"riesz_order", 3}}, "0, 1 or 2, not 3"));
-  CHECK(refusal("lattice_bank", {{"spectrum", spectrum}, {"volume", volume->id()}, {"riesz_order", 0}}, "`members` is a list"));
+  CHECK(refusal("lattice_bank", {{"spectrum", spectrum}, {"volume", volume->id()}, {"riesz_order", 0}}, "the parameter `members`"));
   CHECK(refusal("lattice_bank", {{"spectrum", spectrum}, {"volume", volume->id()}, {"riesz_order", 0}, {"members", Json::array({Json{{"shape", "log_gabor"}, {"parameters", {{"centre", k}}}}})}}, "`multiplier`"));
   CHECK(refusal("lattice_bank", {{"spectrum", spectrum}, {"volume", volume->id()}, {"riesz_order", 0}, {"members", Json::array({Json{{"shape", "no_such_shape"}, {"multiplier", 1.0}}})}}, "no_such_shape"));
   CHECK(refusal("lattice_bank", {{"spectrum", spectrum}, {"volume", volume->id()}, {"riesz_order", 0}, {"members", Json::array({Json{{"shape", "quadrature"}, {"multiplier", 1.0}}})}}, "complex"));

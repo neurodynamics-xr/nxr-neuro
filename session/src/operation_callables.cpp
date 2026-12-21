@@ -7,13 +7,11 @@
 #include <stdexcept>
 
 #include "dispatch.h"
-#include "lattice_operations.h"
 #include "nxr/io/identity.h"
 #include "nxr/session/describe.h"
 #include "product_operations.h"
 #include "runtime_fields.h"
 #include "view_fields.h"
-#include "volume_operations.h"
 
 namespace nxr::session {
 
@@ -24,8 +22,6 @@ void bind_every_family() {
   runtime_fields::bind_implementations();
   view_fields::bind_implementations();
   product_operations::bind_implementations();
-  lattice_operations::bind_implementations();
-  volume_operations::bind_implementations();
 }
 
 // AN IMPLEMENTATION RUN AS A STEP, applied by a face's name the library rows declare (OperationSignature::faces): its roles and ids from the one derivation

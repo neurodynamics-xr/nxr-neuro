@@ -19,6 +19,7 @@
 #include "nxr/io/identity.h"
 #include "nxr/io/uuid.h"
 #include "nxr/linear_algebra/expression.h"
+#include "nxr/grids/operation_implementations.h"
 #include "nxr/signal/operation_implementations.h"
 #include "nxr/spectral_geometry/operation_implementations.h"
 #include "nxr/statistics/operation_implementations.h"
@@ -35,6 +36,7 @@ void bind_implementations() {
   nxr::spectral::bindSpectralGeometryImplementations();
   nxr::spectral::bindSignalImplementations();
   nxr::statistics::bindStatisticsImplementations();
+  nxr::grid::bindGridImplementations();
 }
 
 namespace {
@@ -360,6 +362,7 @@ namespace {
 // whether a made object's `when` holds: the parameter is stated (no "="), or its stated value equals the text after "="
 bool when_holds(const ops::OperationSignature& signature, const ops::OperationObject& made, const Step& step) {
   if (made.when.empty()) return true;
+  if (made.when[0] == '+') return step.inputs.count(made.when.substr(1)) > 0;   // the step reads the object `role`
   const auto eq = made.when.find('=');
   const std::string name = made.when.substr(0, eq);
   bool declared = false;
@@ -553,6 +556,18 @@ Step face_step(const std::string& name, const Json& arguments) {
   }
   if (!key.empty() && !by_text)
     for (const auto& [k, v] : arguments.at(selector).begin().value().items()) params[k] = v;
+  for (const auto& [path, role] : chosen->face->lifts) {   // an object id inside a record: lifted into the list read `role`, the entry its index
+    const std::string parameter = path.substr(0, path.find('.')), entry = path.substr(path.find('.') + 1);
+    if (!params.contains(parameter) || !params[parameter].is_array()) continue;
+    std::size_t next = 0;
+    while (step.inputs.count(role + "_" + std::to_string(next))) ++next;
+    for (auto& record : params[parameter]) {
+      if (!record.is_object() || !record.contains(entry)) continue;
+      if (!record[entry].is_string()) throw std::invalid_argument(name + ": `" + parameter + "` entry `" + entry + "` is an object's id, not " + record[entry].dump());
+      step.inputs[role + "_" + std::to_string(next)] = record[entry].get<std::string>();
+      record[entry] = next++;
+    }
+  }
   step.params = params;
   if (arguments.contains("made") && arguments["made"].is_object())
     for (const auto& [role, id] : arguments["made"].items())
