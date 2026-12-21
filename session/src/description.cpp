@@ -1384,9 +1384,12 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
       const Json& manifold = p.objects.at(on).at("doc");
       const std::string key = key_with(g.cell, params, where);
       const Json ranks = ranks_of_key(key, where);
-      std::int64_t rows = 0;
-      try {
-        rows = cells_on_ranks(manifold, ranks);
+      try {   // the count of its cells must be recorded; one an earlier step makes and leaves to the run is null here, and waits
+        const Json& stated = manifold.contains("cells") && manifold["cells"].is_array() ? manifold["cells"] : Json::array();
+        bool left_to_the_run = false;
+        for (const auto& r : ranks)
+          if (static_cast<std::size_t>(r.get<int>()) < stated.size() && stated[static_cast<std::size_t>(r.get<int>())].is_null() && !p.given.count(on)) left_to_the_run = true;   // only a manifold this plan makes can leave a count to the run
+        if (!left_to_the_run) (void)cells_on_ranks(manifold, ranks);
       } catch (const std::invalid_argument& e) {
         fail(std::string("its ") + g.role + ": " + e.what());
       }
@@ -1403,7 +1406,6 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
                          : value == "complex"                  ? "complex128"
                                                                : "float64";
       doc["made_by"] = index;
-      (void)rows;
       entry.update(Json{{"on", on}, {"cell", key}, {"value", value}, {"labels", g.labels}, {"arrays", g.arrays}, {"unit", doc["unit"]}});
       if (const auto m = p.given.count(on) ? std::dynamic_pointer_cast<cl::Manifold>(p.given.at(on)) : nullptr; m && m->made_by()) {   // a product: the run makes it again from its factors
         Json factors = Json::array();
