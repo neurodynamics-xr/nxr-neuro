@@ -395,8 +395,9 @@ class Session:
 
     def standing_patterns(self, spectrum, count: int) -> dict:
         """THE STANDING PART OF A CROSS-SPECTRUM, split from the travelling part and analysed apart (L-M04): the `count` leading eigenvectors of Re C (no default) with their shares of
-        its trace, and the off-diagonal energies of the standing part (Re C) and the travelling part (Im C) with their shares. `made`: patterns, pattern_numbers, eigenvalues, shares,
-        parts, energies, balance"""
+        its trace, and the off-diagonal energies of the standing part (Re C) and the travelling part (Im C) with their shares; per member (cross_spectrum_band's `events`) the
+        same energies and shares, and the travelling energy summed over the members against the net. `made`: patterns, pattern_numbers, eigenvalues, shares,
+        parts, energies, balance, events, event_energies, event_balance, sums, travelling_energies"""
         return self.do("standing_patterns", spectrum=_id(spectrum), count=int(count))
 
     def near_diagonal(self, spectrum, rings: int) -> dict:
@@ -417,10 +418,12 @@ class Session:
         and `betti` (integers) and `residual` (the largest entry of d d)"""
         return self.do("product_complex", factors=[_id(f) for f in factors])
 
-    def cross_spectrum_band(self, spectrum, *, bin: int | None = None, gains=None, shape: str | None = None, parameters: dict | None = None) -> dict:
+    def cross_spectrum_band(self, spectrum, *, bin: int | None = None, gains=None, shape: str | None = None, parameters: dict | None = None, events=None,
+                            event_chunks: str | None = None) -> dict:
         """A BIN OR A BAND OF A CROSS-SPECTRUM ON M x M x F (L-E15, a weighting of the bins), held as its draws: sum_f g(f)^2 C(f), a cross-spectrum on M x M, still held as draws.
         The band is exactly one of `bin` (a bin's index), `gains` (g(f), one a bin) or `shape` with `parameters` (a shape of the gain library at each bin's frequency); no default.
-        Only the band's bins are read from the draws. `made`: `band`"""
+        Only the band's bins are read from the draws. `made`: `band`. With `events` (a selection of spans on the recording's time line) and `event_chunks` (centre, overlapping
+        or inside: which chunks an event holds; no default), one member an event (the sum over its chunks), and `made` adds `members`."""
         given = [k for k, v in (("bin", bin), ("gains", gains), ("shape", shape)) if v is not None]
         if len(given) != 1:
             raise ValueError("cross_spectrum_band: the band is exactly one of `bin`, `gains` or `shape`")
@@ -432,6 +435,10 @@ class Session:
         else:
             arguments["shape"] = str(shape)
             arguments["parameters"] = {k: float(v) for k, v in (parameters or {}).items()}
+        if events is not None:
+            arguments["events"] = _id(events)
+            if event_chunks is not None:
+                arguments["event_chunks"] = str(event_chunks)
         return self.do("cross_spectrum_band", **arguments)
 
     def mode_power(self, spectrum, interpolation, eigenvalues, kinds, eigenvectors, mass) -> dict:

@@ -162,22 +162,23 @@ Eigen::VectorXd real_values_of(const std::shared_ptr<cl::Field>& field, const st
   return out;
 }
 
-std::shared_ptr<cl::Field> spectrum_field(const std::shared_ptr<cl::Manifold>& on_m, pr::ProductField field, const std::string& name, const std::string& unit, const std::string& id) {
-  const auto product = cl::product({on_m, on_m});
+std::shared_ptr<cl::Field> spectrum_field(const std::shared_ptr<cl::Manifold>& on_m, pr::ProductField field, const std::string& name, const std::string& unit, const std::string& id,
+                                          const std::shared_ptr<cl::Manifold>& members = nullptr) {
+  const auto product = members ? cl::product({on_m, on_m, members}) : cl::product({on_m, on_m});
   return cl::Field::made(product, std::make_shared<FactoredSource>(std::move(field)), name, "complex", unit, id);
 }
 
 }  // namespace
 
 FactoredSource::FactoredSource(pr::ProductField field) : field_(std::move(field)), n_(field_.leftCells()), m_(field_.rightCells()) {
-  if (field_.rest != 1 || field_.leftBasis.size() || field_.rightBasis.size())
-    throw std::invalid_argument("a cross-spectrum source holds the draws (or the dense values) of one cross-spectrum, on the cells themselves");
+  if (field_.rest < 1 || (field_.rest != 1 && field_.storage != pr::ProductField::Storage::factored) || field_.leftBasis.size() || field_.rightBasis.size())
+    throw std::invalid_argument("a cross-spectrum source holds the draws (or the dense values) of one cross-spectrum, or the draws of one a member, on the cells themselves");
 }
 
 std::vector<std::uint8_t> FactoredSource::read(const std::vector<std::int64_t>& start, const std::vector<std::int64_t>& stop) const {
   if (start.size() != 1 || stop.size() != 1) throw std::invalid_argument("a region of a cross-spectrum is a range of the product's cells");
   const std::int64_t k0 = start[0], k1 = stop[0];
-  if (k0 < 0 || k1 > n_ * m_ || k1 < k0) throw std::invalid_argument("a region outside the cross-spectrum");
+  if (k0 < 0 || k1 > n_ * m_ * field_.rest || k1 < k0) throw std::invalid_argument("a region outside the cross-spectrum");
   if (field_.storage == pr::ProductField::Storage::dense) {   // read back from the store: the values themselves
     std::vector<std::uint8_t> dense(static_cast<std::size_t>(16 * (k1 - k0)));
     for (std::int64_t k = k0; k < k1; ++k) { const std::complex<double> v = field_.values.front()(k % n_, k / n_); std::memcpy(dense.data() + 16 * static_cast<std::size_t>(k - k0), &v, 16); }
@@ -188,9 +189,10 @@ std::vector<std::uint8_t> FactoredSource::read(const std::vector<std::int64_t>& 
   // the product's cells in the first factor's fastest order: cell k is (x, y) = (k mod n, k div n); C(x, y) = sum_s w_s l_s(x) conj(r_s(y)) summed for the cells asked for alone
   std::vector<std::uint8_t> out(static_cast<std::size_t>(16 * (k1 - k0)));
   for (std::int64_t k = k0; k < k1; ++k) {
-    const std::int64_t x = k % n_, y = k / n_;
+    const std::int64_t x = k % n_, y = (k / n_) % m_, member = k / (n_ * m_);
     std::complex<double> v = 0;
-    for (Eigen::Index s = 0; s < l.cols(); ++s) v += field_.weights(s) * l(x, s) * std::conj(r(y, s));
+    for (Eigen::Index s = 0; s < l.cols(); ++s)
+      if (field_.rest == 1 || field_.restOf[static_cast<std::size_t>(s)] == member) v += field_.weights(s) * l(x, s) * std::conj(r(y, s));
     std::memcpy(out.data() + 16 * static_cast<std::size_t>(k - k0), &v, 16);
   }
   return out;
@@ -208,11 +210,12 @@ std::shared_ptr<const cl::ArraySource> draws_source(const MatrixXcd& m) {
 std::shared_ptr<const pr::ProductField> factored_field_of(const io::classes::ArraySource& values) {
   const auto parts = values.parts();
   if (parts.empty()) return nullptr;
-  std::shared_ptr<const cl::ArraySource> draws, right, weights;
+  std::shared_ptr<const cl::ArraySource> draws, right, weights, members;
   for (const auto& [part, source] : parts) {
     if (part == "draws") draws = source;
     else if (part == "right_draws") right = source;
     else if (part == "weights") weights = source;
+    else if (part == "members") members = source;
   }
   if (!draws) throw std::invalid_argument("a factored layout without its draws");
   // [T x F x n] (or [T x n]) complex, or with a last axis of two parts, as [n x T F]: column t F + f
@@ -239,6 +242,19 @@ std::shared_ptr<const pr::ProductField> factored_field_of(const io::classes::Arr
   MatrixXcd left = as_columns(*draws, "draws"), r;
   if (right) r = as_columns(*right, "right draws");
   Eigen::VectorXd w = Eigen::VectorXd::Ones(chunks * bins);
+  if (members) {   // one member a draw (a field on M x M x members, held by FactoredSource): the weights are one a draw
+    if (bins != 1 || members->shape() != std::vector<std::int64_t>{chunks}) throw std::invalid_argument("its members are one a draw of [draws x cells] draws");
+    std::vector<std::int64_t> member_of;
+    for (const auto v : ints_of(*members)) member_of.push_back(v);
+    std::int64_t count = 0;
+    for (const auto m : member_of) count = std::max(count, m + 1);
+    if (weights) {
+      if (weights->shape() != std::vector<std::int64_t>{chunks}) throw std::invalid_argument("its weights are one a draw");
+      const auto per = doubles_of(*weights);
+      w = Eigen::Map<const Eigen::VectorXd>(per.data(), chunks);
+    }
+    return std::make_shared<const pr::ProductField>(pr::factoredField(std::move(left), std::move(r), std::move(w), std::move(member_of), count));
+  }
   if (weights) {
     if (weights->shape() != std::vector<std::int64_t>{chunks} || weights->dtype() != "float64") throw std::invalid_argument("its weights are float64, one a draw");
     const auto bytes = weights->read();
@@ -259,6 +275,7 @@ std::vector<std::pair<std::string, std::shared_ptr<const io::classes::ArraySourc
   bool ones = true;
   for (Eigen::Index s = 0; s < field_.weights.size(); ++s) ones = ones && field_.weights(s) == 1.0;
   if (!ones) out.emplace_back("weights", cl::memory_source(std::vector<double>(field_.weights.data(), field_.weights.data() + field_.weights.size()), {field_.weights.size()}));
+  if (field_.rest != 1) out.emplace_back("members", cl::memory_source(std::vector<std::int64_t>(field_.restOf), {static_cast<std::int64_t>(field_.restOf.size())}));
   return out;
 }
 
@@ -284,7 +301,7 @@ std::string product_library_row(const std::string& name) {
   throw std::invalid_argument(name + " is no product make");
 }
 
-std::vector<std::string> product_roles(const std::string& name, const Json&) {
+std::vector<std::string> product_roles(const std::string& name, const Json& a) {
   if (name == kCross) return {"spectrum"};
   if (name == kSwap) return {"swapped"};
   if (name == kDiagonal) return {"power"};
@@ -293,9 +310,10 @@ std::vector<std::string> product_roles(const std::string& name, const Json&) {
   if (name == kGain) return {"gained"};
   if (name == kLaplacian) return {"laplacian"};
   if (name == kComplex) return {"degrees", "cells", "betti", "residual"};
-  if (name == kBand) return {"band"};
+  if (name == kBand) return a.contains("events") ? std::vector<std::string>{"band", "members"} : std::vector<std::string>{"band"};
   if (name == kModePower) return {"modes", "eigenvalues", "power"};
-  if (name == kStanding) return {"patterns", "pattern_numbers", "eigenvalues", "shares", "parts", "energies", "balance"};
+  if (name == kStanding) return {"patterns", "pattern_numbers", "eigenvalues", "shares", "parts", "energies", "balance", "events", "event_energies", "event_balance", "sums",
+                                 "travelling_energies"};
   if (name == kSplit) return {"potential", "stream", "gradient_part", "rotational_part", "vertex_current", "magnitude", "coefficients", "parts", "energies"};
   return {};
 }
@@ -342,6 +360,20 @@ Json band_parameters(const Json& a) {
   }
   return Json{{"shape", a["shape"].get<std::string>()}, {"parameters", parameters}};
 }
+// cross_spectrum_band with `events`: which chunks an event (a span) holds (no default: the caller states it). centre: a chunk whose own samples' centre lies in the span;
+// overlapping: a chunk whose own samples meet the span; inside: a chunk whose own samples lie wholly in the span
+std::string band_event_chunks(const Json& a) {
+  if (!a.contains("events")) {
+    if (a.contains("event_chunks")) refuse(kBand, "`event_chunks` is read with `events` only");
+    return {};
+  }
+  if (!a["events"].is_string()) refuse(kBand, "`events` is the id of a selection of spans on the recording's time line (each span an event)");
+  const std::string rule = a.value("event_chunks", std::string());
+  if (rule != "centre" && rule != "overlapping" && rule != "inside")
+    refuse(kBand, "`event_chunks` says which chunks an event holds: centre (a chunk whose own samples' centre lies in the span), overlapping (a chunk whose own samples meet it) or inside "
+                  "(a chunk whose own samples lie wholly in it); it has no default");
+  return rule;
+}
 // standing_patterns: how many leading patterns (no default: the caller states it)
 std::int64_t standing_count(const Json& a) {
   if (!a.contains("count") || !a["count"].is_number_integer() || a["count"].get<std::int64_t>() < 1)
@@ -365,7 +397,13 @@ Json product_ids(const std::string& name, const Json& a) {
   else if (name == kNear) from_inputs = derived(name, a, {"spectrum"}, Json{{"rings", rings_of(a)}});
   else if (name == kGain) from_inputs = derived(name, a, {"spectrum", "left_gain", "right_gain"});
   else if (name == kLaplacian) from_inputs = derived(name, a, {"spectrum", "eigenvalues"});
-  else if (name == kBand) from_inputs = derived(name, a, {"spectrum"}, band_parameters(a));
+  else if (name == kBand) {
+    Json parameters = band_parameters(a);
+    if (a.contains("events")) {
+      parameters["event_chunks"] = band_event_chunks(a);
+      from_inputs = derived(name, a, {"spectrum", "events"}, parameters);
+    } else from_inputs = derived(name, a, {"spectrum"}, parameters);
+  }
   else if (name == kModePower) from_inputs = derived(name, a, {"spectrum", "interpolation", "eigenvalues", "kinds", "eigenvectors", "mass"});
   else if (name == kStanding) from_inputs = derived(name, a, {"spectrum"}, Json{{"count", standing_count(a)}});
   else if (name == kSplit) from_inputs = derived(name, a, {"current", "surface", "eigenvalues", "kinds", "eigenvectors"}, split_parameters(a));
@@ -641,7 +679,10 @@ Made complex_make(const Object& object, const Json& a) {
 // ── cross_spectrum_band (L-ME04: a cross-spectrum summed over a cell, here a band of frequency bins): a bin or a band of a cross-spectrum on M x M x F (one a frequency bin, held as its draws [T x F x n]), a cross-spectrum on
 // M x M: C_g(x, y) = sum_f g(f)^2 C(x, y, f) = sum_t sum_f w_t g(f)^2 z_t(x, f) conj z_t(y, f). Only the band's bins are read from the draws, by region (one region a run of bins with a
 // gain), never the whole part and never a dense K x K x F; the result stays factored (its draws: T times the band's bins). The band: `bin` (gain 1 there), `gains` (g(f), one a bin) or
-// `shape` with its `parameters` (a shape of the gain library at each bin's frequency, the line's origin + f spacing)
+// `shape` with its `parameters` (a shape of the gain library at each bin's frequency, the line's origin + f spacing).
+// EVENTS (a selection's members as a level of the rest, as the bins are: L-ME04 summed over a time selection): with `events` (spans on the recording's time line) and `event_chunks`
+// (no default), C_e = sum over the event's chunks t and the band's bins of w_t g(f)^2 z z^H: the same stored draws, each kept once a member it belongs to (geometry::product::reduceRest
+// with gains [E x chunks*bins]), on M x M x members. A chunk in no event is not read into any member; an event holding no chunk is refused.
 static std::atomic<std::int64_t> band_bytes_read{0};
 
 std::int64_t cross_spectrum_band_bytes_read() { return band_bytes_read.load(); }
@@ -738,17 +779,63 @@ Made band_make(const Object& object, const Json& a) {
     std::memcpy(per_chunk.data(), bytes.data(), bytes.size());
     for (std::int64_t t = 0; t < chunks; ++t) w.segment(t * width, width).setConstant(per_chunk[static_cast<std::size_t>(t)]);
   }
+  Eigen::RowVectorXd band_gains(width);
+  for (std::int64_t k = 0; k < width; ++k) band_gains(k) = g[static_cast<std::size_t>(kept[static_cast<std::size_t>(k)])];
   std::vector<std::int64_t> rest_of(static_cast<std::size_t>(chunks * width));
-  for (std::int64_t c = 0; c < chunks * width; ++c) rest_of[static_cast<std::size_t>(c)] = c % width;
-  Eigen::MatrixXd gains(1, width);
-  for (std::int64_t k = 0; k < width; ++k) gains(0, k) = g[static_cast<std::size_t>(kept[static_cast<std::size_t>(k)])];
+  Eigen::MatrixXd gains;
+  std::int64_t rest = width;
+  std::shared_ptr<cl::Selection> events;
+  if (!a.contains("events")) {   // the whole run: one member, the band's gains on the kept bins (rest cell: the bin)
+    for (std::int64_t c = 0; c < chunks * width; ++c) rest_of[static_cast<std::size_t>(c)] = c % width;
+    gains = band_gains;
+  } else {
+    // THE EVENTS AS MEMBERS (a level of the rest, as the bins are): each draw its own rest cell (chunk t, bin k) and the gains [E x chunks*width] g_e(t, k) = g(k) when the chunk t
+    // belongs to the event e, so that reduceRest gives C_e = sum over the event's chunks and the band's bins of g(k)^2 z z^H: the sums of the stored draws, never recomputed.
+    const std::string rule = band_event_chunks(a);
+    events = std::dynamic_pointer_cast<cl::Selection>(object(text_of(a, "events", kBand)));
+    if (!events || events->row().value("type", std::string()) != "spans") refuse(kBand, "`events` is a selection of spans on the recording's time line (each span an event)");
+    const Json* chunking = recording_chunking(*values);
+    if (!chunking) refuse(kBand, "`spectrum` (" + spectrum->name() + ") is not a recording's spectrum made by recording_spectrum: its chunks have no times to place the events");
+    const auto spans_source = events->array("values");
+    const auto spans = doubles_of(*spans_source);
+    const std::int64_t E = static_cast<std::int64_t>(spans.size() / 2);
+    if (E < 1) refuse(kBand, "`events` (" + events->name() + ") holds no span");
+    const double rate = (*chunking)["rate"].get<double>(), origin = (*chunking)["origin"].get<double>();
+    const std::int64_t chunk = (*chunking)["samples_a_chunk"].get<std::int64_t>(), samples = (*chunking)["samples"].get<std::int64_t>();
+    // each chunk's own samples [start, stop) in seconds (the last chunk may be short); membership [E x chunks] by the caller's rule: E x chunks comparisons, no arithmetic on data
+    Eigen::MatrixXd member = Eigen::MatrixXd::Zero(E, chunks);
+    for (std::int64_t t = 0; t < chunks; ++t) {
+      const double start = origin + static_cast<double>(t * chunk) / rate, stop = origin + static_cast<double>(std::min((t + 1) * chunk, samples)) / rate, centre = 0.5 * (start + stop);
+      for (std::int64_t e = 0; e < E; ++e) {
+        const double a0 = spans[static_cast<std::size_t>(2 * e)], a1 = spans[static_cast<std::size_t>(2 * e + 1)];
+        const bool in = rule == "centre" ? (centre >= a0 && centre < a1) : rule == "overlapping" ? (start < a1 && stop > a0) : (start >= a0 && stop <= a1);
+        if (in) member(e, t) = 1.0;
+      }
+    }
+    for (std::int64_t e = 0; e < E; ++e)
+      if (member.row(e).sum() == 0)
+        refuse(kBand, "the event " + std::to_string(e) + " of `events` (" + events->name() + ", " + std::to_string(spans[static_cast<std::size_t>(2 * e)]) + " to " +
+                          std::to_string(spans[static_cast<std::size_t>(2 * e + 1)]) + ") holds no chunk of the spectrum under `event_chunks` " + rule);
+    for (std::int64_t c = 0; c < chunks * width; ++c) rest_of[static_cast<std::size_t>(c)] = c;
+    gains.resize(E, chunks * width);
+    for (std::int64_t t = 0; t < chunks; ++t) gains.middleCols(t * width, width) = member.col(t) * band_gains;   // placement: the outer product of membership and gains
+    rest = chunks * width;
+  }
   pr::ProductField out;
   try {
-    out = pr::reduceRest(pr::factoredField(std::move(left), std::move(r), std::move(w), std::move(rest_of), width), gains);
+    out = pr::reduceRest(pr::factoredField(std::move(left), std::move(r), std::move(w), std::move(rest_of), rest), gains);
   } catch (const std::invalid_argument& e) { refuse(kBand, e.what()); }
   Made made;
-  made.push_back(spectrum_field(factor, std::move(out), spectrum->name() + " band", spectrum->property("unit").is_string() ? spectrum->property("unit").get<std::string>() : std::string(),
-                                ids["band"].get<std::string>()));
+  std::shared_ptr<cl::Manifold> members;
+  if (events) {   // the members' line: one point an event, at the event's index (the field lies on M x M x members, the members slowest)
+    std::vector<double> at(static_cast<std::size_t>(out.rest));
+    for (std::int64_t e = 0; e < out.rest; ++e) at[static_cast<std::size_t>(e)] = static_cast<double>(e);
+    members = cl::Manifold::points(cl::memory_source(std::move(at), {out.rest}), spectrum->name() + " band: the events of " + events->name(),
+                                   Json{{"name", "cross_spectrum_band members"}}, ids["members"].get<std::string>());
+    made.push_back(members);
+  }
+  made.push_back(spectrum_field(factor, std::move(out), spectrum->name() + (events ? " band, one member an event of " + events->name() : " band"), spectrum->property("unit").is_string() ? spectrum->property("unit").get<std::string>() : std::string(),
+                                ids["band"].get<std::string>(), members));
   return made;
 }
 
@@ -937,18 +1024,41 @@ Made split_make(const Object& object, const Json& a) {
 // ||Re C||_F^2 - sum_x C(x, x)^2 and ||Im C||_F^2 (Im C has no diagonal), and their shares. Nothing else reaches the host: the outputs are [n x count] + 2 count + 4 numbers.
 // Made: `patterns` on M ([n x count], column i the pattern i + 1); `pattern_numbers` a line of count points (1, 2, ...) with `eigenvalues` (the spectrum's unit) and `shares` on it;
 // `parts` a line of two points (standing, travelling) with `energies` (the unit squared) and `balance` (their shares, summing to 1) on it.
+// THE EVENT-RESOLVED SPLIT (the whole-run C keeps only the net quadrature: motion that cancels between events appears standing). `spectrum` may hold one cross-spectrum a member on
+// M x M x members (cross_spectrum_band's `events`: C_e the sum of the event's chunks); the patterns and `parts` are then of C = sum_e C_e, and per member: `events` (a line of the
+// members) with `event_energies` and `event_balance` on parts x events; `sums` (a line: summed, net) with `travelling_energies` sum_e ||Im C_e||_F^2 and ||Im C||_F^2. With one member
+// (the whole run) summed = net.
 Made standing_make(const Object& object, const Json& a) {
   const Json ids = product_ids(kStanding, a);
   const std::int64_t count = standing_count(a);
   const auto spectrum = field_of(object(text_of(a, "spectrum", kStanding)), kStanding, "spectrum");
   std::shared_ptr<cl::Manifold> factor;
-  on_product(spectrum, kStanding, &factor);
+  {   // a cross-spectrum on M x M, or one a member on M x M x members (cross_spectrum_band's `events`)
+    const auto under = manifold_under(spectrum);
+    const auto factors = under && under->made_by() ? cl::factor(under) : std::vector<std::shared_ptr<cl::Manifold>>{};
+    const auto by_draws = std::dynamic_pointer_cast<const FactoredSource>(spectrum->array("values"));
+    const bool by_member = factors.size() == 3 && factors[0]->id() == factors[1]->id() && by_draws && by_draws->field().rest > 1;
+    if (by_member) factor = factors[0];
+    else on_product(spectrum, kStanding, &factor);
+  }
   const auto held = product_field_of(spectrum, factor, kStanding, "spectrum");
   const pr::ProductField& c = *held;
-  if (c.rest != 1) refuse(kStanding, "`spectrum` (" + spectrum->name() + ") holds " + std::to_string(c.rest) + " cells of the rest: a bin or a band is read first (cross_spectrum_band)");
-  const MatrixXcd C = pr::denseValues(c)[0];   // [n x n], one product
-  const std::int64_t n = C.rows();
-  if (C.cols() != n) refuse(kStanding, "`spectrum` (" + spectrum->name() + ") is a cross-spectrum of a manifold with itself");
+  // THE MEMBERS C_e (one a cell of the rest: the whole run, or the events of cross_spectrum_band's `events`), each the sum of its stored draws: denseValues' one GEMM a member
+  // (draws grouped by member, geometry::product::coefficientsOf), stacked as the columns of ONE [n^2 x E] array; every reduction below is over that array at once (column norms, a
+  // row sum), no loop over the members doing arithmetic. Alive: the E slices and the stack, 2 x 16 n^2 E bytes (n = 102 sensors: 0.33 MB a member).
+  const std::vector<MatrixXcd> members = pr::denseValues(c);
+  const std::int64_t E = static_cast<std::int64_t>(members.size());
+  const std::int64_t n = members[0].rows();
+  if (members[0].cols() != n) refuse(kStanding, "`spectrum` (" + spectrum->name() + ") is a cross-spectrum of a manifold with itself");
+  MatrixXcd stack(n * n, E);
+  for (std::int64_t e = 0; e < E; ++e) stack.col(e) = Eigen::Map<const Eigen::VectorXcd>(members[static_cast<std::size_t>(e)].data(), n * n);   // placement (a copy a member)
+  const Eigen::VectorXcd summed = stack.rowwise().sum();                       // C = sum over the members of C_e
+  const MatrixXcd C = Eigen::Map<const MatrixXcd>(summed.data(), n, n);
+  // per member: the standing part's energy off the diagonal ||Re C_e||^2 - sum_x Re C_e(x, x)^2, the travelling part's ||Im C_e||^2 (column norms of the stack; the diagonal
+  // rows x (n + 1) of the stack picked by one strided map)
+  const Eigen::MatrixXd re = stack.real(), im = stack.imag();
+  const Eigen::Map<const Eigen::MatrixXd, 0, Eigen::Stride<Eigen::Dynamic, Eigen::Dynamic>> diagonal_rows(re.data(), n, E, Eigen::Stride<Eigen::Dynamic, Eigen::Dynamic>(re.rows(), n + 1));
+  const Eigen::RowVectorXd member_standing = re.colwise().squaredNorm() - diagonal_rows.colwise().squaredNorm(), member_travelling = im.colwise().squaredNorm();
   if (count > n) refuse(kStanding, "`count` (" + std::to_string(count) + ") is at most the cells of the spectrum's factor (" + std::to_string(n) + ")");
   const Eigen::MatrixXd standing = 0.5 * (C.real() + C.real().transpose()), travelling = 0.5 * (C.imag() - C.imag().transpose());
   nxr::spectral::Leading lead;
@@ -989,6 +1099,32 @@ Made standing_make(const Object& object, const Json& a) {
                                  "scalar", unit.empty() ? std::string() : "(" + unit + ")^2", ids["energies"].get<std::string>()));
   made.push_back(cl::Field::made(parts, cl::memory_source(std::vector<double>{total > 0 ? standing_energy / total : 0.0, total > 0 ? travelling_energy / total : 0.0}, {2}),
                                  stem + ": shares of the standing and travelling parts", "scalar", "", ids["balance"].get<std::string>()));
+  // THE EVENT-RESOLVED SPLIT: per member [E x 2] (standing, travelling) energies and shares; and the travelling energy that cancels between members: summed = sum_e ||Im C_e||^2
+  // against net = ||Im sum_e C_e||^2 (both off the diagonal: Im C has none). With one member (the whole run) the two are equal.
+  std::vector<double> event_numbers(static_cast<std::size_t>(E)), event_energies(static_cast<std::size_t>(2 * E)), event_balance(static_cast<std::size_t>(2 * E));
+  const Eigen::RowVectorXd member_total = member_standing + member_travelling;
+  for (std::int64_t e = 0; e < E; ++e) {   // placement into [E x 2] row-major (E numbers each), no arithmetic beyond the share's one division
+    const auto k = static_cast<std::size_t>(e);
+    event_numbers[k] = static_cast<double>(e);
+    event_energies[2 * k] = member_standing(e); event_energies[2 * k + 1] = member_travelling(e);
+    event_balance[2 * k] = member_total(e) > 0 ? member_standing(e) / member_total(e) : 0.0;
+    event_balance[2 * k + 1] = member_total(e) > 0 ? member_travelling(e) / member_total(e) : 0.0;
+  }
+  auto event_line = cl::Manifold::points(cl::memory_source(std::move(event_numbers), {E}), stem + ": members (events, or the whole run)", Json{{"name", "standing_patterns members"}},
+                                         ids["events"].get<std::string>());
+  made.push_back(event_line);
+  // on members x parts (the parts fastest: [E x 2] row-major), the four classes' way of a table of numbers
+  const auto by_member = cl::product({parts, event_line});
+  made.push_back(cl::Field::made(by_member, cl::memory_source(std::move(event_energies), {2 * E}), stem + ": each member's off-diagonal energies of the standing and travelling parts",
+                                 "scalar", unit.empty() ? std::string() : "(" + unit + ")^2", ids["event_energies"].get<std::string>()));
+  made.push_back(cl::Field::made(by_member, cl::memory_source(std::move(event_balance), {2 * E}), stem + ": each member's shares of the standing and travelling parts", "scalar", "",
+                                 ids["event_balance"].get<std::string>()));
+  auto sums = cl::Manifold::points(cl::memory_source(std::vector<double>{0, 1}, {2}), stem + ": travelling energy (summed over the members, net of their sum)",
+                                   Json{{"name", "standing_patterns sums"}}, ids["sums"].get<std::string>());
+  made.push_back(sums);
+  made.push_back(cl::Field::made(sums, cl::memory_source(std::vector<double>{member_travelling.sum(), travelling_energy}, {2}),
+                                 stem + ": the travelling part's energy summed over the members and net (of the members' sum)", "scalar", unit.empty() ? std::string() : "(" + unit + ")^2",
+                                 ids["travelling_energies"].get<std::string>()));
   return made;
 }
 

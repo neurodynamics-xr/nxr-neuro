@@ -614,6 +614,78 @@ int main() {
     CHECK(refused(s, "standing_patterns", {{"spectrum", standingSpectrum}, {"count", 13}}, "at most"));
   }
 
+  // ── the event-resolved standing and travelling split: cross_spectrum_band's `events` (each event's C_e the sum of its chunks' stored draws), read by standing_patterns ──
+  // Two bursts of one dipole pattern turning one way (u cos + w sin, at 2 s) and then the other (u cos - w sin, at 6 s), 16 Hz at 128 Hz, chunks of 1 s; the events the spans
+  // [1, 3) and [5, 7) s by the chunks' centres (chunks 1, 2 and 5, 6). PREDICTION: C_2 = conj(C_1) (the second burst is the first shifted by a whole number of cycles and chunks,
+  // its sine reversed), so each event has the turning source's shares (from u and w alone), the summed travelling energy is twice one event's, and the net (of C_1 + C_2) is 0.
+  {
+    const std::int64_t n = 12, T = 1024;
+    const double rate = 128, f = 16;
+    std::vector<double> at(static_cast<std::size_t>(n * 3)), u(static_cast<std::size_t>(n)), w(static_cast<std::size_t>(n));
+    for (std::int64_t i = 0; i < n; ++i) {
+      at[3 * i] = std::cos(0.5 * i); at[3 * i + 1] = std::sin(0.5 * i); at[3 * i + 2] = 0.1 * i;
+      u[i] = std::sin(0.7 * i + 0.3) + 0.2; w[i] = std::cos(1.3 * i);
+    }
+    const auto sensors = cl::Manifold::points(cl::memory_source(std::move(at), {n, 3}), "twelve sensors (events)");
+    const auto time = cl::Manifold::line(T, 1.0 / rate, "s", 0.0, "time (events)", "time");
+    s.put_made(sensors); s.put_made(time);
+    std::vector<double> values(static_cast<std::size_t>(T * n));   // [T x n], the sensors fastest
+    for (std::int64_t t = 0; t < T; ++t) {
+      const double x = t / rate, c = std::cos(2 * M_PI * f * x), sn = std::sin(2 * M_PI * f * x);
+      const double one = std::exp(-(x - 2) * (x - 2) / 0.125), two = std::exp(-(x - 6) * (x - 6) / 0.125);
+      for (std::int64_t i = 0; i < n; ++i) values[static_cast<std::size_t>(t * n + i)] = one * (c * u[i] + sn * w[i]) + two * (c * u[i] - sn * w[i]);
+    }
+    const auto recording = cl::Field::made(cl::product({sensors, time}), cl::memory_source(std::move(values), {T * n}), "a reversing dipole", "scalar", "fT");
+    s.put_made(recording);
+    const Operation spec = s.run("recording_spectrum", {{"field", recording->id()}, {"samples_a_chunk", 128}, {"overlap_samples", 64}, {"transform_samples", 256}});
+    CHECK(spec.applied());
+    const auto events = cl::Selection::spans(time, cl::memory_source(std::vector<double>{1, 3, 5, 7}, {2, 2}), {}, "two bursts");
+    s.put_made(events);
+    const Json band = {{"spectrum", spec.arguments["made"]["spectrum"]}, {"shape", "morlet_band"}, {"parameters", {{"lo", 12}, {"hi", 20}}}};
+    const auto with = [](Json j, const Json& extra) { j.update(extra); return j; };
+    Json byEvents = band;
+    byEvents["events"] = events->id();
+    byEvents["event_chunks"] = "centre";
+    const Operation banded = s.run("cross_spectrum_band", byEvents);
+    CHECK(banded.applied());
+    CHECK(refused(s, "cross_spectrum_band", with(band, {{"events", events->id()}}), "no default"));
+    if (banded.applied()) {
+      const Operation split = s.run("standing_patterns", {{"spectrum", banded.arguments["made"]["band"]}, {"count", 2}});
+      CHECK(split.applied());
+      if (split.applied()) {
+        const auto member = field_values(s, split.arguments["made"]["event_balance"]);         // [2 x 2] (standing, travelling) a member
+        const auto energies = field_values(s, split.arguments["made"]["event_energies"]);
+        const auto sums = field_values(s, split.arguments["made"]["travelling_energies"]);    // summed, net
+        const auto whole = field_values(s, split.arguments["made"]["balance"]);
+        double re = 0, im = 0;
+        for (std::int64_t i = 0; i < n; ++i) for (std::int64_t j = 0; j < n; ++j) if (i != j) {
+          const std::complex<double> c = std::complex<double>(u[i], -w[i]) * std::conj(std::complex<double>(u[j], -w[j]));
+          re += c.real() * c.real(); im += c.imag() * c.imag();
+        }
+        std::printf("event-resolved split: event shares (standing, travelling) %.6f %.6f | %.6f %.6f (predicted from u and w: %.6f %.6f); travelling energy summed %.6g, net %.6g "
+                    "(net / summed %.2e, one event's %.6g); the events' sum: standing %.6f, travelling %.2e\n", member[0], member[1], member[2], member[3], re / (re + im), im / (re + im),
+                    sums[0], sums[1], sums[1] / sums[0], energies[1], whole[0], whole[1]);
+        CHECK(member.size() == 4 && sums.size() == 2);
+        CHECK(std::abs(member[1] - im / (re + im)) < 1e-3 && std::abs(member[3] - im / (re + im)) < 1e-3);
+        CHECK(std::abs(sums[0] - 2 * energies[1]) < 1e-3 * sums[0] && std::abs(energies[1] - energies[3]) < 1e-4 * energies[1]);
+        CHECK(sums[1] < 1e-6 * sums[0] && whole[0] > 1 - 1e-6);
+      } else std::printf("  %s\n", split.result.c_str());
+    } else std::printf("  %s\n", banded.result.c_str());
+    // the whole run (no events) keeps one member: summed = net
+    const Operation all = s.run("cross_spectrum_band", band);
+    if (all.applied()) {
+      const Operation split = s.run("standing_patterns", {{"spectrum", all.arguments["made"]["band"]}, {"count", 2}});
+      CHECK(split.applied());
+      if (split.applied()) {
+        const auto sums = field_values(s, split.arguments["made"]["travelling_energies"]);
+        CHECK(std::abs(sums[0] - sums[1]) < 1e-12 * std::max(sums[0], 1e-300));
+      }
+    }
+    const auto empty = cl::Selection::spans(time, cl::memory_source(std::vector<double>{3.2, 3.4}, {1, 2}), {}, "a short span");
+    s.put_made(empty);
+    CHECK(refused(s, "cross_spectrum_band", with(band, {{"events", empty->id()}, {"event_chunks", "centre"}}), "holds no chunk"));
+  }
+
   std::printf(failures ? "FAILED: %d\n" : "all ok\n", failures);
   return failures ? 1 : 0;
 }
