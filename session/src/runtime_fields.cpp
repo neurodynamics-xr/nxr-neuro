@@ -223,6 +223,8 @@ Made recording_spectrum(const Object& object, const Json& a) {
   const std::vector<double> x = doubles_of(*values);   // [T x C]
   const std::int64_t chunks = (T + chunk - 1) / chunk, bins = transform / 2 + 1;
   auto draws = std::make_shared<std::vector<std::complex<float>>>(static_cast<std::size_t>(chunks * bins * C));
+  // STOPPED HERE (issues #491/#492): a PRIVATE CHUNK PARTITION looped on the host. The maths of each chunk is compute's; the partition belongs to the shared chunk service
+  // and is not reproduced as a step. This loop stays until that service runs it.
   for (std::int64_t k = 0; k < chunks; ++k) {
     // the chunk with the overlap its neighbours give, then THE chunk transform the pipeline rfft's node makes (nxr/signal/chunk_transform.h), handed on in float32 as it stores it
     const std::int64_t start = k * chunk, own = std::min(chunk, T - start), left = std::min(overlap, start), right = std::min(transform - overlap - own, T - start - own);
@@ -295,6 +297,8 @@ Made filterbank_analysis(const Object& object, const Json& a) {
   const std::int64_t S = (T + D - 1) / D;
   std::vector<std::complex<double>> out(static_cast<std::size_t>(S * K * B));   // [S K x B], the bands fastest
   std::int64_t s0 = 0;
+  // STOPPED HERE (issues #491/#492): a PRIVATE CHUNK PARTITION looped on the host. The maths of each chunk is compute's; the partition belongs to the shared chunk service
+  // and is not reproduced as a step. This loop stays until that service runs it.
   for (std::int64_t t = 0; t < chunks; ++t) {
     // the chunk's bins of the kept sensors, read by region
     const auto bytes = one ? source->draws().read({t, 0, channel}, {t + 1, bins, channel + 1}) : source->draws().read({t, 0, 0}, {t + 1, bins, C});
