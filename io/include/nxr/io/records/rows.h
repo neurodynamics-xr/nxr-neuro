@@ -485,13 +485,14 @@ struct CoordinateSystemRow {
   std::string space_id;
   std::string name;
   std::optional<std::string> unit;
+  std::optional<std::string> axes;
   std::int64_t is_reference;
   std::string transition;
   Json transition_json;
   std::optional<std::string> description;
   static constexpr const char* kTable = "coordinate_system";
   static const std::vector<std::string>& columns() {
-    static const std::vector<std::string> c = {"id", "space_id", "name", "unit", "is_reference", "transition", "transition_json", "description"};
+    static const std::vector<std::string> c = {"id", "space_id", "name", "unit", "axes", "is_reference", "transition", "transition_json", "description"};
     return c;
   }
   static CoordinateSystemRow from_row(const Row& r) {
@@ -500,6 +501,7 @@ struct CoordinateSystemRow {
     x.space_id = detail::take<std::string>(r, "space_id");
     x.name = detail::take<std::string>(r, "name");
     x.unit = detail::take_opt<std::string>(r, "unit");
+    x.axes = detail::take_opt<std::string>(r, "axes");
     x.is_reference = detail::take<std::int64_t>(r, "is_reference");
     x.transition = detail::take<std::string>(r, "transition");
     x.transition_json = detail::take_json(r, "transition_json");
@@ -512,6 +514,7 @@ struct CoordinateSystemRow {
     x.space_id = detail::get<std::string>(j, "space_id");
     x.name = detail::get<std::string>(j, "name");
     x.unit = detail::get_opt<std::string>(j, "unit");
+    x.axes = detail::get_opt<std::string>(j, "axes");
     x.is_reference = detail::get<std::int64_t>(j, "is_reference");
     x.transition = detail::get<std::string>(j, "transition");
     x.transition_json = detail::get_json(j, "transition_json");
@@ -524,6 +527,7 @@ struct CoordinateSystemRow {
     detail::put(j, "space_id", space_id);
     detail::put(j, "name", name);
     detail::put(j, "unit", unit);
+    detail::put(j, "axes", axes);
     detail::put(j, "is_reference", is_reference);
     detail::put(j, "transition", transition);
     detail::put_json(j, "transition_json", transition_json);
@@ -1260,9 +1264,10 @@ struct FieldRow {
   std::optional<std::string> created_by;
   std::optional<std::string> modified_utc;
   std::optional<std::string> modified_by;
+  Json parts_json;
   static constexpr const char* kTable = "field";
   static const std::vector<std::string>& columns() {
-    static const std::vector<std::string> c = {"id", "status", "subject_id", "name", "path", "kind", "label", "acquisition_id", "description", "manifold_id", "cell", "value_type", "n_components", "unit", "data_type", "layout", "nnz", "chunk_shape_json", "codecs_json", "fill_value_json", "of_field_id", "of_operator_id", "by_operator_id", "function", "derived_from_id", "comment", "source", "producer_json", "created_utc", "created_by", "modified_utc", "modified_by"};
+    static const std::vector<std::string> c = {"id", "status", "subject_id", "name", "path", "kind", "label", "acquisition_id", "description", "manifold_id", "cell", "value_type", "n_components", "unit", "data_type", "layout", "nnz", "chunk_shape_json", "codecs_json", "fill_value_json", "of_field_id", "of_operator_id", "by_operator_id", "function", "derived_from_id", "comment", "source", "producer_json", "created_utc", "created_by", "modified_utc", "modified_by", "parts_json"};
     return c;
   }
   static FieldRow from_row(const Row& r) {
@@ -1299,6 +1304,7 @@ struct FieldRow {
     x.created_by = detail::take_opt<std::string>(r, "created_by");
     x.modified_utc = detail::take_opt<std::string>(r, "modified_utc");
     x.modified_by = detail::take_opt<std::string>(r, "modified_by");
+    x.parts_json = detail::take_json(r, "parts_json");
     return x;
   }
   static FieldRow from_json(const Json& j) {
@@ -1335,6 +1341,7 @@ struct FieldRow {
     x.created_by = detail::get_opt<std::string>(j, "created_by");
     x.modified_utc = detail::get_opt<std::string>(j, "modified_utc");
     x.modified_by = detail::get_opt<std::string>(j, "modified_by");
+    x.parts_json = detail::get_json(j, "parts_json");
     return x;
   }
   Json to_json() const {
@@ -1371,6 +1378,7 @@ struct FieldRow {
     detail::put(j, "created_by", created_by);
     detail::put(j, "modified_utc", modified_utc);
     detail::put(j, "modified_by", modified_by);
+    detail::put_json(j, "parts_json", parts_json);
     return j;
   }
 };

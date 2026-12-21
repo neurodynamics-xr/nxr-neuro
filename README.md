@@ -1,30 +1,47 @@
 # nxr-neuro
 
-A C++ toolkit and command line, `nxr-neuro`, for **measuring the spatiotemporal patterns of cortical activity from MEG and EEG**: travelling, rotating and
-standing patterns, in physical units, at declared scales, on each person's own cortex.
+A set of libraries for **spatiotemporal dynamics and flow**: a general scientific analysis toolbox first, with an attached domain module for
+neuroimaging, primarily MEG and EEG. It measures how values organised in space, time and scale move, rotate and stand, in physical units, at declared
+scales, and stores every result with its full provenance.
+
+## What makes it distinct
+
+1. **Four classes, from storage to rendering.** Everything is a manifold (a space and its cells), a field (values on a manifold's cells), an operator (a
+   map between cells) or a selection (a set of cells). The same four classes, with the same attributes, are stored, computed on and drawn.
+2. **Zarr storage.** Arrays are files of a Zarr v3 tree; the databases hold rows only, for search and discovery.
+3. **The compute chain is compiled without loading data.** An object's attributes come from its rows and its relationships to other objects in the object
+   store, so a chain of operators is checked, composed and described before any array is read.
+4. **Several bindings.** Python, MATLAB, Node and WebAssembly are faces of the same libraries, with no maths of their own.
+5. **Several compute engines.** A description runs on the CPU (C++) or on a GPU through PyTorch, TSL or WebGPU.
+6. **Interactive charts as the flagship.** nxr charts draws dynamic, animated and interactive scientific charts that are at once a GPU compute engine and
+   a renderer: a chart reads the result where the engine wrote it. It is developed beside these libraries and will be published with them.
+7. **A neuro toolbox.** The domain module for neuroimaging, primarily MEG and EEG: file formats and importers, anatomy, head models and source imaging,
+   and the pipelines that measure travelling, rotating and standing patterns of cortical activity on each subject's own cortex.
 
 ## Why
 
 Brain activity is organised in space, time and scale: patterns move across the cortex as waves, rotate around cores and stand in place. These patterns are
 proposed to underlie perception, memory, action and cognition, and to change with development, ageing and disease. The field cannot yet measure them
-reliably. Patterns often lack physical units and are hard to detect in single events; the measuring instrument (sensors, source estimation) can manufacture
+reliably. Patterns often lack physical units and are hard to detect in single events; the measurement (sensors, source estimation) can manufacture
 apparent waves; ground truth is rare; scales do not link; and results are hard to compare across people.
 
-nxr-neuro is a measurement toolkit for that problem. It measures size, direction, speed, path, divergence and rotation in physical units at declared scales,
-places every measurement on a shared space-time atlas, and stores each result with its full provenance. Every method has a named reference implementation it
-reproduces (nxr in Python, the Cortical Flow Studio, Brainstorm, MNE-Python, SciPy) and a test that proves the match on synthetic data. The toolkit says what
-the instrument cannot resolve; it does not claim more than it measures.
+The general toolbox measures size, direction, speed, path, divergence and rotation of any field on any manifold; the neuro toolbox applies it to the cortex,
+places every measurement on a shared space-time atlas and says what limits the measurement. Every method reproduces a named reference (the published
+method, or an external implementation such as Brainstorm, MNE-Python or SciPy), and a test on synthetic data proves the match. The toolbox does not claim
+more than it measures.
 
 ## What is in it
 
 | Folder | Library | What it does |
 |---|---|---|
 | `compute/` | `nxr_compute` | the maths on a cortical surface: operators, eigenmodes, filterbanks, flow, events (Eigen, Spectra, geometry-central, pocketfft; no file I/O) |
-| `io/` | `nxr_io` | the nxr dataset format (SQLite rows plus Zarr v3 arrays; a subject is a self-contained package, store format 53, a dataset a catalogue of packages, and a template a released, versioned package found on a search path), a chunked recording reader, and a Brainstorm protocol importer |
-| `meeg/` | `nxr_instrument` | MEG/EEG source imaging: head models, noise covariance, minimum-norm kernels |
+| `io/` | `nxr_io` | the nxr dataset format (SQLite rows plus Zarr v3 arrays; a subject is a self-contained package (rows in `subject.sqlite` and in the object store `store.sqlite`, format 103; arrays in Zarr v3), a dataset a catalogue of packages, and a template a released, versioned package found on a search path), a chunked recording reader, and a Brainstorm protocol importer |
+| `meeg/` | `nxr_meeg` | MEG/EEG source imaging: head models, noise covariance, minimum-norm kernels |
 | `pipelines/` | `nxr_pipelines` | the glue: read with `io`, compute with `compute` and `meeg`, write with `io`, cached |
+| `session/` | `nxr_session` | the objects in play (manifolds, fields, selections, operators, made or stored), `check_fits`, `describe`, the engines that run a description, and the copies of a session kept identical |
 | `cli/` | `nxr-neuro` | the command |
-| `bindings/` | | MATLAB MEX, Node and WebAssembly bindings of `compute` |
+| `charts/` | `@nxr/charts` | the rendering and GPU face (TypeScript, three.js WebGPU): figures, axes, drawables; being refactored onto the four classes |
+| `bindings/` | | the faces of every library: Python, MATLAB, Node and WebAssembly; no maths or logic of their own |
 
 The architecture is strict and documented in [ARCHITECTURE.md](ARCHITECTURE.md): data loading, preparation and type checks, a graph of pure functions, and
 read-back, with reductions done only through partition measurements. Every verb and method is described in [the documentation](#documentation); the
@@ -58,24 +75,47 @@ The macOS binary is **not signed or notarised yet**, so Gatekeeper may refuse a 
 verified"). After checking the SHA-256 sum, remove the quarantine mark once with `xattr -d com.apple.quarantine nxr-neuro`, or allow it in System Settings,
 Privacy & Security.
 
-## Python (a first slice: the wheel)
+## Python (the wheel)
 
-A Python face over the same C++ library as the command: pure functions on NumPy arrays and the readers of the field's file formats. It is a first
-slice (the dataset, `compute` verbs and exporters come with the dataset format). Wheels for Linux x86_64 (manylinux_2_28) and macOS arm64 (13.3 or newer)
-are built by the `wheels` workflow (Actions, "wheels", on a version tag or by hand) and attached to the run as artefacts; nothing is published to PyPI yet.
-One wheel per platform serves every Python 3.12 or newer. Only NumPy is required.
+A Python face over the same C++ library as the command: the four classes of the object store (manifolds, fields, selections, operators), compositions of
+operators run through `nxr_neuro.operations`, every command of the command line as a function, and the readers of the field's file formats (see
+`bindings/python/README.md`). Wheels for Linux x86_64 (manylinux_2_28) and macOS arm64 (13.3 or newer) are built by the `wheels` workflow (Actions,
+"wheels", on a version tag or by hand) and attached to the run as artefacts; nothing is published to PyPI yet. One wheel per platform serves every
+Python 3.12 or newer. Only NumPy is required.
 
     pip install wheel-linux-x86_64/nxr_neuro-<version>-cp312-abi3-manylinux_2_28_x86_64.whl      # or the macOS wheel
 
-    import nxr_neuro as nn
-    r = nn.compute.spectral.psd(x, sfreq=1000.0)                 # x: [channels, samples]; r.frequencies, r.psd (scipy.signal.welch's values)
-    y = nn.compute.spectral.bandpass(x, 8, 13, sfreq=1000.0)
-    c = nn.compute.statistics.pca(table)                             # observations x features
-    rec = nn.io.open_edf("rest.edf")                      # header now, samples by block; the span is always yours
-    block = rec.read(start=0, stop=10_000)                # [channels, samples], SI units
-    volume, header = nn.io.read_nifti("t1.nii.gz")
+Every computation is a composition of operators applied to fields, checked on attributes before anything is read, described as one document, and run by
+an engine. The gradient of a field on a cortical surface:
 
-The functions, their options and the readers are listed in [docs/reference.md](docs/reference.md), section "The Python face".
+```python
+import numpy as np
+import nxr_neuro as nn
+
+# the objects: built from their rows, no array read to learn what they are
+cortex = nn.open_dataset("study").subject("sub-01").manifold("cortex")
+cortex.kind, cortex.n_vertices                                  # "surface", its count of vertices
+
+# a session; geometry and sparse operators are made in it on the CPU (procured before anything is compiled)
+session = nn.Session()
+session.open_subject("study", "sub-01")
+made = session.exterior_calculus(cortex, mesh="embedded")["arguments"]["made"]
+d0 = session.object(made["d0"])                                 # the exterior derivative: values on vertices -> values on edges
+mesh = d0.from_manifold                                         # the cortex's own vertices, edges and faces
+
+# a field made at runtime (not stored): one value a vertex
+f = nn.Field.made(mesh, np.asarray(mesh.array("positions"))[:, 0], name="f")
+
+# a composition: Operators applied to Fields by id; `held` names the results kept
+composition = {"fields": [f], "steps": [{"operator": d0, "inputs": {"x": f.id}, "output": "gradient"}], "held": ["gradient"]}
+nn.operations.check_fits(composition)                           # checked on attributes, nothing read: the gradient lies on the edges
+description, arrays = nn.operations.describe(composition)       # the document every engine runs (C++, PyTorch, TSL, WGSL)
+gradient = nn.operations.execute(composition)["gradient"]       # run by the C++ engine: a Field, one value an edge (tip minus tail)
+```
+
+Pipelines run on a subject: `nn.run("eigensolve", "study", "sub-01", surface="cortex", modes=300)`. The readers: `nn.io.open_edf("rest.edf")` (the header
+now, samples by block, the span always yours), `nn.io.read_nifti("t1.nii.gz")`. The bare functions on arrays (`nn.compute.*`) and `Operator @ Field`
+compute outside the description and are deprecated. Everything is listed in [docs/reference.md](docs/reference.md), section "The Python face".
 
 ## JavaScript (WebAssembly, Node)
 
@@ -108,6 +148,8 @@ One command, verb first: `nxr-neuro <verb> <what> [options]`.
 | `show dataset\|subject`, `read`, `query`, `export` | one thing in detail (`show dataset` counts each class of node; `read subject` describes every node of a subject, no arrays), stored arrays, measurements, a table for statistics |
 | `import <what>` | from a Brainstorm protocol |
 | `migrate measurements` | bring a dataset made before schema 53 to one measurement table (in place, resumable, `--dry-run`; the old statistics are kept) |
+| `migrate store` | make or remake the object store (`store.sqlite`, format 103) of a package written before it (`--dry-run`, `--replace`) |
+| `migrate transitions` | repair a subject's transitions in place: numbers in the target coordinate system's unit over voxel indices counted from 0 (`--dry-run`) |
 | `create`, `delete`, `compact`, `recover`, `add` | a dataset's and a subject's housekeeping (`delete subject --node CLASS:NAME` removes one node with what it owns and refuses one others depend on; `add field\|statistic --begin\|--append\|--commit` writes large values in pieces as one unit; `run` and `import` leave a job row, read by `list jobs`) (a group's reduce is `run roll_up`); `add` stores what was computed elsewhere (a field, selection, operator, line, product, dictionary, ...) |
 | `edit manifold\|dictionary` | change a manifold's label, description and primary flag, or a dictionary's entries, without touching any array |
 

@@ -41,7 +41,9 @@ parameters:
   seed: {default: 0, meaning: "the draw (a whole number >= 0): its own node, its own cache key", unit: "-"}
   band: {default: "8-12 Hz", meaning: "the temporal band as a quantity (the frames and the time grid are resolved from it)", unit: Hz, chart: linear}
   shape: {default: morlet, meaning: "the temporal band's shape: morlet | meyer", unit: "-"}
+  half_width: {default: 0.3333333333333333, meaning: "a meyer band's transition half-width (read for shape meyer; the node has no default)", unit: octaves}
   spatial_shape: {default: mexhat, meaning: "the spatial level's gain: mexhat | meyer", unit: "-"}
+  spatial_half_width: {default: 0.3333333333333333, meaning: "a meyer spatial level's transition half-width (read for spatial_shape meyer; the node has no default)", unit: octaves}
   spatial_scale: {default: "parts 32", meaning: "the spatial band as a quantity", unit: mm, chart: wavelength}
   method: {default: MNE, meaning: "the kernel's inverse method (its params.inverse.measure)", unit: "-"}
   transform: {default: auto, meaning: "the spatial band's transform: auto | eigen | chebyshev | exact", unit: "-"}
@@ -77,10 +79,10 @@ steps:
     do:
       - node: statistics.lagfree
         in:   {x: recording, psd: psd, psd_channel_mean: psd_channel_mean, cross_spectrum: cross_spectrum, power_series: power_series}
-        with: {band: $band, shape: $shape, taps_half: $taps_half, seed: $seed}
+        with: {band: $band, shape: $shape, half_width: $half_width, taps_half: $taps_half, seed: $seed}
         out:  y
-      - {node: spectral.analytic_frames, in: {x: y, tiling: grid, within: bursts}, with: {band: $band, shape: $shape, frames_per_cycle: $frames_per_cycle, frames_per_tile: $frames_per_tile, origin: $origin}, out: z_frames}
-      - {node: operators.apply_kernel, in: {x: z_frames, kernel: kernel, tiles: tiles, glued: glued, pre_operator: mixing}, with: {spatial_scale: $spatial_scale, transform: $transform, modes: $modes, order: $order, tolerance: $tolerance, spatial_shape: $spatial_shape, form: curl_tan}, out: curl_frames}
+      - {node: spectral.analytic_frames, in: {x: y, tiling: grid, within: bursts}, with: {band: $band, shape: $shape, half_width: $half_width, frames_per_cycle: $frames_per_cycle, frames_per_tile: $frames_per_tile, origin: $origin}, out: z_frames}
+      - {node: operators.apply_kernel, in: {x: z_frames, kernel: kernel, tiles: tiles, glued: glued, pre_operator: mixing}, with: {spatial_scale: $spatial_scale, transform: $transform, modes: $modes, order: $order, tolerance: $tolerance, spatial_shape: $spatial_shape, spatial_half_width: $spatial_half_width, form: curl_tan}, out: [curl_frames, fused_operator]}
       - node: selection.events.cores
         in:   {x: curl_frames, threshold: threshold, exclude: bad}
         with: {percentile: $percentile, block_frames: $block_frames, bad_segments: $bad_segments}

@@ -14,13 +14,13 @@
 #include <cmath>
 #include <memory>
 
-#include "nxr/selection/cores.h"
+#include "nxr/geometry/cores.h"
 #include "nxr/statistics/histogram.h"
-#include "nxr/grid/dyadic.h"
+#include "nxr/grids/dyadic.h"
 #include "nxr/pipelines/point_events.h"
 #include "nxr/pipelines/select_nodes.h"
-#include "nxr/core/algebra.h"
-#include "nxr/grid/scale_selection.h"
+#include "nxr/linear_algebra/algebra.h"
+#include "nxr/grids/scale_selection.h"
 #include "nxr/pipelines/input.h"
 #include "nxr/pipelines/spatial_band.h"
 #include "nxr/pipelines/registry.h"
@@ -50,7 +50,7 @@ Json power_chain(const Value& x) {
   Json c = Json::object();
   c["band"] = x.facts.contains("band") ? x.facts["band"] : Json();
   c["form"] = x.facts.contains("form") ? x.facts["form"] : Json();
-  c["spatial_band"] = x.facts.contains("spatial_band") ? Json{{"level", x.facts["spatial_band"].value("level", Json())}, {"levels", x.facts["spatial_band"].value("levels", Json())}, {"spatial_shape", x.facts["spatial_band"].value("spatial_shape", Json())}} : Json();
+  c["spatial_band"] = x.facts.contains("spatial_band") ? Json{{"level", x.facts["spatial_band"].value("level", Json())}, {"levels", x.facts["spatial_band"].value("levels", Json())}, {"spatial_shape", x.facts["spatial_band"].value("spatial_shape", Json())}, {"spatial_half_width", x.facts["spatial_band"].value("spatial_half_width", Json())}} : Json();
   c["glued"] = x.facts.value("glued", false);
   c["tiling"] = x.facts.contains("frames") ? x.facts["frames"]["tiling"] : Json();
   return c;
@@ -307,6 +307,7 @@ void add_spatial_events_steps(std::vector<StepSpec>& r) {
         nxr::pipelines::SpatialBandOptions bo;
         bo.transform = p["transform"].get<std::string>(); bo.modes = p["modes"].get<int>(); bo.order = p["order"].get<int>(); bo.tolerance = p["tolerance"].get<double>();
         bo.spatial_shape = x.facts["spatial_band"].value("spatial_shape", std::string("mexhat"));
+        if (x.facts["spatial_band"].contains("spatial_half_width") && x.facts["spatial_band"]["spatial_half_width"].is_number()) bo.spatial_half_width = x.facts["spatial_band"]["spatial_half_width"].get<double>();
         bo.glued = true;
         const nxr::pipelines::SpatialBand band = c.bound.make_spatial_band(S, L, bo);
         if (Vg == 0) Vg = band.glued_vertices;
@@ -480,7 +481,7 @@ void add_spatial_events_steps(std::vector<StepSpec>& r) {
                        {"levels", sc.facts["scale"]["levels"]}, {"size_cm", st.size_cm}, {"size_rule", "2*pi/sqrt(lambda_c), lambda_c the hat's geometric centre of the level's Weyl band (level 0: hi/sqrt2), in cm"},
                        {"diameter_rule", "2*sqrt(area/pi), cm"}, {"reference", "nxr::selection::corePatches (nxr vortex._core_patches) on relative power"},
                        {"warnings", Json::array({"a patch is a connected region of band power above the threshold (a percentile of the relative power outside the bursts, or a multiple of the baseline) inside a burst: it describes where the band is strong, not that a local generator is there (volume conduction and the inverse spread power over the cortex)",
-                                                 "the size is the hat level of the largest L2-normalised response at the patch's centre: octave-spaced, one level per patch, the instrument's blur inside it"})}};
+                                                 "the size is the hat level of the largest L2-normalised response at the patch's centre: octave-spaced, one level per patch, the inverse's point spread inside it"})}};
       for (auto it = rule.begin(); it != rule.end(); ++it) st.record[it.key()] = it.value();
       return std::any(std::make_shared<PatchState>(std::move(st)));
     };

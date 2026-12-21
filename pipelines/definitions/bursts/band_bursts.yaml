@@ -24,6 +24,7 @@ parameters:
   recording: {default: none, meaning: "the recording's name, or none: every recording of the subject, one run each", unit: "-"}
   band: {default: "8-16 Hz", meaning: "the band as a quantity: its time level is resolved from it; alpha at the hertz anchor", unit: Hz, chart: linear}
   shape: {default: morlet, meaning: "the temporal band's shape: morlet | meyer (compact edges: bands that add up)", unit: "-"}
+  half_width: {default: 0.3333333333333333, meaning: "a meyer band's transition half-width (read for shape meyer; the node has no default)", unit: octaves}
   combine: {default: each, meaning: "each: per channel (detect.spindle) | mean: one trace, the mean over channels", unit: "-"}
   enter_sd: {default: 1.5, meaning: "robust SDs above the median to enter (labelalpha's hiSD)", unit: "robust SD"}
   exit_sd: {default: 1.0, meaning: "robust SDs above the median to extend a burst (labelalpha's loSD)", unit: "robust SD"}
@@ -41,7 +42,7 @@ steps:
   chunks:
     over: recording
     do:
-      - {node: spectral.envelope, in: {x: recording}, with: {band: $band, shape: $shape}, out: amp}
+      - {node: spectral.envelope, in: {x: recording}, with: {band: $band, shape: $shape, half_width: $half_width}, out: amp}
       - {node: selection.reduce, in: {x: amp, over: grid, exclude: bad}, with: {measures: [amplitude, envelope_max], bad_segments: $bad_segments}, out: [tiles, tiles_ingredients]}
   after:
     - {node: statistics.summarize, in: {x: tiles}, with: {measure: amplitude, summaries: [median, mad], combine: $combine}, out: baseline}

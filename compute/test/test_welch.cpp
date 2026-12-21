@@ -1,8 +1,8 @@
 // nxr::welch: parity with scipy.signal.welch, nxr (qc.sensors.psd and spectral.chain._welch) and Brainstorm's bst_psd output (goldens from golden/gen_welch_golden.py
 // and .m, synthetic signals), chunk-size invariance (identical to the last bit), the known levels (a sine of amplitude A, white noise of variance s^2),
 // a bad span left out, and the refusals.
-#include "nxr/spectral/line/spectral.h"
-#include "nxr/operators/linear_map.h"
+#include "nxr/signal/spectral.h"
+#include "nxr/linear_algebra/linear_map.h"
 #include "golden_io.h"
 #include "chunked_feed.h"
 #include "mesh_helpers.h"

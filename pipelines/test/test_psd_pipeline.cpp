@@ -13,10 +13,11 @@
 #include "check.h"
 #include "nxr/io/task/task.h"
 #include "store_at.h"
-#include "nxr/bst/entities.h"
+#include "nxr/io/entities.h"
 #include "nxr/io/statistic.h"
 #include "psd_run.h"
-#include "nxr/operators/linear_map.h"
+#include "nxr/pipelines/runner.h"
+#include "nxr/linear_algebra/linear_map.h"
 
 // the pair of rows (x, y) of a rotation plane as ONE complex weight row w = x + i y (the operator nxr::operators::linearMap applies)
 static Eigen::MatrixXcd pairWeights(const Eigen::MatrixXd& rows) {
@@ -80,7 +81,7 @@ int main() {
       m.geometry = g;
       m.populate = [&](nxr::io::Store&, const std::string&) { sub.write_array("sensor/sensors", view(pos, {M, 3}), {}, std::nullopt, "manifold", cid); };
       sub.manifold(std::move(m));
-      nxr::bst::label_set(sub, "sensor/sensors_labels", {{"type", {0, 0, 1}, {"MEG MAG", "EEG"}, {}}, {"unit", {0, 0, 1}, {"T", "V"}, {}}, {"quality", {0, 0, 1}, {"good", "bad"}, {}}}, cid, "the montage families", std::nullopt,
+      nxr::io::label_set(sub, "sensor/sensors_labels", {{"type", {0, 0, 1}, {"MEG MAG", "EEG"}, {}}, {"unit", {0, 0, 1}, {"T", "V"}, {}}, {"quality", {0, 0, 1}, {"good", "bad"}, {}}}, cid, "the montage families", std::nullopt,
                           [](const std::string& fam) { return std::make_pair(fam, std::string("app")); });
       ManifoldSpec tm;
       tm.name = "rest_time";
@@ -118,11 +119,11 @@ int main() {
         rec.cols.json("producer_json", Json{{"kind", "recording"}, {"projectors", Json::array({Json{{"order", 1}, {"comment", "SSP"}, {"method", "SSP"}, {"status", 1}, {"applied", "applied by the import"}, {"operator", "ch_projector_1"}},
                                                                                              Json{{"order", 2}, {"comment", "off"}, {"method", "SSP"}, {"status", 0}, {"applied", "not applied"}, {"operator", "ch_projector_2"}}})}});
         const std::string rid = sub.field(std::move(rec));
-        nxr::bst::TimeSpansOptions so;
+        nxr::io::TimeSpansOptions so;
         so.line_id = tid;
         so.of_field_id = rid;
         so.description = "bad segments";
-        nxr::bst::time_spans(sub, "time/" + name + "_bad_segments", {{bad_start, bad_stop, 0}}, {"BAD"}, so);
+        nxr::io::time_spans(sub, "time/" + name + "_bad_segments", {{bad_start, bad_stop, 0}}, {"BAD"}, so);
       }
       // two stored Operators over the three channels: a rotation plane [2 x 3] (rows fx, fy) and a [3 x 3] that is no pair
       std::vector<std::int32_t> chans = {0, 1, 2};
@@ -133,7 +134,7 @@ int main() {
         OperatorSpec op;
         op.name = oname; op.path = oname; op.kind = "rotation plane"; op.from_manifold_id = cid; op.layout = "dense"; op.n_rows = nrows; op.n_cols = M;
         op.data = view(pf, {nrows, M}); op.array.compress = false;
-        op.cols.set("to_manifold_id", cid).set("from_selection_id", psel);
+        op.cols.set("from_selection_id", psel);   // its rows (a pair, three rows) are no stored manifold: no to_manifold_id (#435)
         op.cols.json("params_json", Json{{"band", Json::array({8.0, 12.0})}});
         sub.operator_(std::move(op));
       }
@@ -281,6 +282,31 @@ int main() {
     const nxr::spectral::welch::ComplexWelchResult mw = nxr::spectral::welch::psd(nxr::operators::linearMap(pairWeights(Am), X), expect, &good);
     for (int k = 1; k < 200; ++k) CHECK(std::abs(mw.psd(0, k) / rw.psd(0, 200 - k) - 1) < 1e-9);
     CHECK(nxrtest::run_definition("rotary_psd", ds, sub, "rest", rset, "brainstorm").hit);
+    {   // #432: the compiled graph types the two-sided PSD (a statistic of Welch on [pair x the signed frequency line from -fs/2], of the recording) and the projector
+        // (an operator from the recording's channels to the same channels, real to real)
+      Json set = rset; set["recording"] = "rest";
+      const auto plans = expression::plan_runs(expression::load("rotary_psd"), sub, set, "brainstorm");
+      CHECK(plans.size() == 1 && plans[0].checked);
+      if (!plans.empty() && plans[0].checked) {
+        const auto& values = plans[0].checked->values;
+        const nxr::expression::PortType& psd = values.at("psd");
+        CHECK(psd.typed && psd.cls == nxr::expression::PortClass::statistic && psd.quantity == "welch" && psd.domain.factors.size() == 2);
+        if (psd.domain.factors.size() == 2) {
+          CHECK(psd.domain.factors[0]->label == "pair");
+          CHECK(psd.domain.factors[1]->label == "frequency" && psd.domain.factors[1]->origin && std::abs(*psd.domain.factors[1]->origin + 50.0) < 1e-9);   // -floor(200 / 2) x 100 / 200
+        }
+        // the projector step the definition's `project: true` adds before the loop (definition.cpp: <input>_projector)
+        const nxr::expression::PortType& projector = values.at("recording_projector");
+        CHECK(projector.cls == nxr::expression::PortClass::operator_ && projector.typed && projector.domain.factors.size() == 1 && nxr::expression::same(projector.domain, projector.target));
+        CHECK(projector.domain.factors.size() == 1 && projector.domain.factors[0]->label == "sensors");
+        // #435: a stored operator whose rows are no stored manifold (a rotation plane: 2 rows over the channels, no to_manifold_id) is NOT typed onto its own domain: its target is left untyped
+        const nxr::expression::PortType& plane = values.at("plane");
+        CHECK(plane.cls == nxr::expression::PortClass::operator_ && !plane.typed && plane.target.empty());
+        std::printf("  the plane's type: %s\n", nxr::expression::print(plane).c_str());
+        std::printf("  the projector's type: %s\n", nxr::expression::print(projector).c_str());
+        std::printf("  the rotary psd's type: %s\n", nxr::expression::print(psd).c_str());
+      }
+    }
     CHECK(!refusal([&] { nxrtest::run_definition("rotary_psd", ds, sub, "rest", Json{{"segment_seconds", 2.0}, {"operator", "nope"}}, "brainstorm"); }).empty());
     CHECK(has(refusal([&] { nxrtest::run_definition("rotary_psd", ds, sub, "rest", Json{{"segment_seconds", 2.0}, {"operator", "not_a_pair"}, {"name", "x"}}, "brainstorm"); }), "two rows"));
   }

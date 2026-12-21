@@ -25,7 +25,7 @@ parameters:
   sigma_max: {default: 0.64, meaning: "the widest atom's width sigma (the reference detector's 640 ms)", unit: s}
   per_octave: {default: 4, meaning: "widths an octave (the reference detector's 4)", unit: widths/octave}
   min_f_sigma: {default: 0.5, meaning: "the smallest f x sigma of an atom (0.5: about 1.2 cycles at half maximum; the Gaussian kept off DC)", unit: "-"}
-  tolerance: {default: 1.0e-6, meaning: "the share of the widest atom's response (L1) left outside the halo: the halo the chunks are read with", unit: fraction}
+  tolerance: {default: 1.0e-6, meaning: "the share of the widest atom's response (L1) left outside the overlap: the overlap the chunks are read with", unit: fraction}
   decimation: {default: own, meaning: "own: each width at its own rate (every D-th sample, D the largest power of two keeping 3 samples a sigma; the reference detector's) | none: every width at the recording's rate (for checks: memory as the full block)", unit: "-", choices: [own, none]}
   k: {default: 4.0, meaning: "robust SDs above each atom's median |W| over time for a candidate (the reference detector's 4)", unit: "robust SD"}
   edge: {default: 0.5, meaning: "candidates within max(edge, 3 sigma) of the run's ends are left out (the reference detector's 0.5 s)", unit: s, chart: clock}
@@ -33,6 +33,7 @@ parameters:
   min_cycles: {default: 2.0, meaning: "a burst holds at least this many cycles at half maximum (the reference detector's mincyc 2)", unit: cycles}
   min_r2: {default: 0.7, meaning: "a burst is an atom whose R² against the band's signal in its half-maximum window is at least this (the reference detector's 0.7)", unit: "-"}
   r2_shape: {default: morlet_ladder, meaning: "the band's signal R² is measured against: morlet_ladder (the reference detector's: the squared gains of a Morlet ladder's members in the band) | meyer (flat in the band, compact edges) | morlet", unit: "-", choices: [morlet_ladder, meyer, morlet]}
+  half_width: {default: 0.3333333333333333, meaning: "a meyer band's transition half-width (read for r2_shape meyer; the node has no default)", unit: octaves}
   ladder_min: {default: 1.0, meaning: "r2_shape morlet_ladder: the ladder's lowest centre (the reference detector's 1 Hz)", unit: Hz}
   ladder_max: {default: 64.0, meaning: "r2_shape morlet_ladder: the ladder's highest centre (the reference detector's 64 Hz)", unit: Hz}
   ladder_voices: {default: 8, meaning: "r2_shape morlet_ladder: the ladder's members an octave (the reference detector's 8)", unit: voices/octave}
@@ -49,7 +50,7 @@ steps:
       - {node: spectral.gabor, in: {x: recording, exclude: bad}, with: {band: $band, sigma_min: $sigma_min, sigma_max: $sigma_max, per_octave: $per_octave, min_f_sigma: $min_f_sigma, tolerance: $tolerance, decimation: $decimation, bad_segments: $bad_segments}, out: magnitude}
       # the samples the atoms are fitted on, and the band's signal their R² is measured against
       - {node: selection.collect, in: {x: recording}, out: series}
-      - {node: spectral.band_filter, in: {x: recording}, with: {band: $band, shape: $r2_shape, ladder_min: $ladder_min, ladder_max: $ladder_max, voices: $ladder_voices}, out: band_signal}
+      - {node: spectral.band_filter, in: {x: recording}, with: {band: $band, shape: $r2_shape, half_width: $half_width, ladder_min: $ladder_min, ladder_max: $ladder_max, voices: $ladder_voices}, out: band_signal}
       - {node: selection.collect, in: {x: band_signal}, out: band_series}
   after:
     # each atom's own level: the median and robust SD of its |W| over its width's frames (a statistic, never computed inside a node)

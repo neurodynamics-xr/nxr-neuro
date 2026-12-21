@@ -1,3 +1,6 @@
+// DEPRECATED (2026-12-16): the expression checker and executor are no longer the route for computation. Computation is the session's
+// (session/): its operations on the four classes, checked from the objects' attributes, their arrays held where they live (the GPU source).
+// Kept until the session's operations replace what calls it; nothing new is built on it.
 // nxr-expression — THE TYPES AS DATA: the structured JSON form of a type (both directions), node signatures given as JSON (external nodes, compile only), and a checked
 // expression as JSON (the COMPILED EXPRESSION). The JSON form is for programs that build on nxr-neuro's types (a renderer, a notebook); the printed form (types.h `print`,
 // `parse_type`) stays the one people read, and the two say the same thing: `print(port_type_from_json(to_json(t))) == print(t)` (test_expression_type_json).
@@ -55,13 +58,13 @@ std::vector<NodeSpec> external_nodes(const Json& doc);
  *  read from its names (`to_string`), each with its meaning; the closed vocabulary of quantities (`quantities()`); the members `to_json` writes. Shipped as
  *  io/schema/nxr.types.schema.json (written by `nxr-neuro show types --out`); test_expression_type_json fails when the file differs from it, or when `to_json` writes a member or a
  *  value the schema does not allow. A change to the types bumps `kTypeSchemaVersion`. */
-inline constexpr const char* kTypeSchemaVersion = "1.4";
+inline constexpr const char* kTypeSchemaVersion = "1.6";
 Json type_schema();
 
-/** THE COMPILED EXPRESSION of a checked expression: {name, parameters, inputs: [{name, type}], nodes: [{index, label, section, node, kind, time, parameters, in, out, halo, keep}],
- *  edges: [{from: {input} | {node, port}, value, to: {node, port}}], values: {name: type}, outputs: [{name, type}], halo, align, retime}. Types in the structured form. */
+/** THE COMPILED EXPRESSION of a checked expression: {name, parameters, inputs: [{name, type}], nodes: [{index, label, section, node, kind, time, parameters, in, out, overlap, keep}],
+ *  edges: [{from: {input} | {node, port}, value, to: {node, port}}], values: {name: type}, outputs: [{name, type}], overlap, align, retime}. Types in the structured form. */
 Json compiled_json(const Checked& c);
-/** the same for an expression typed by signatures alone (`type_check`): no plan ran, so `halo` and `align` are null and each node's `halo` is absent */
+/** the same for an expression typed by signatures alone (`type_check`): no plan ran, so `overlap` and `align` are null and each node's `overlap` is absent */
 Json compiled_json(const Expression& g, const TypedExpression& typed, const Json& params,
                    const std::function<const Signature*(const std::string&)>& signatures = builtin_signature);
 

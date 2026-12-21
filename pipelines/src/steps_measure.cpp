@@ -13,16 +13,16 @@
 
 #include <Eigen/Dense>
 
-#include "nxr/grid/extent.h"
+#include "nxr/grids/extent.h"
 #include "nxr/geometry/intrinsic_surface.h"
 #include "nxr/io/finder.h"
-#include "nxr/grid/dyadic.h"
+#include "nxr/grids/dyadic.h"
 #include "nxr/pipelines/registry.h"
 #include "nxr/pipelines/select_nodes.h"
 #include "nxr/core/quantity.h"
-#include "nxr/grid/addresses.h"
+#include "nxr/grids/addresses.h"
 #include "nxr/pipelines/spatial_band.h"
-#include "nxr/grid/scale_selection.h"
+#include "nxr/grids/scale_selection.h"
 
 namespace nxr::pipelines::expression {
 

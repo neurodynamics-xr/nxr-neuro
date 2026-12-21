@@ -1,4 +1,4 @@
-// nxr_neuro._core, the pure functions: Welch's PSD and cross-spectrum, the filters, PCA, the Laplace-Beltrami eigenmodes. Each is one call into nxr_compute
+// nxr_neuro._core, the pure functions: Welch's PSD and cross-spectrum, PCA, the Laplace-Beltrami eigensolve. Each is one call into nxr_compute
 // on arrays; the maths is the library's. Strings name the library's enums (the option names are the library's, as on the command line).
 #include <nanobind/stl/optional.h>
 #include <nanobind/stl/pair.h>
@@ -12,10 +12,10 @@
 #include <string>
 
 #include "arrays.h"
-#include "nxr/spectral/line/fourier.h"
+#include "nxr/signal/fourier.h"
 #include "nxr/geometry/transport.h"
 #include "nxr/geometry/parametrization.h"
-#include "nxr/spectral/surface/surface_calculus.h"
+#include "nxr/exterior_calculus/surface_calculus.h"
 #include "nxr/geometry/intrinsic_surface.h"
 #include "nxr/geometry/surface_arrays.h"
 #include "nxr/geometry/mesh.h"
@@ -23,19 +23,17 @@
 #include "nxr/geometry/frames.h"
 #include "nxr/geometry/geodesics.h"
 #include "nxr/geometry/direction_fields.h"
-#include "nxr/geometry/trivial_connection.h"
-#include "nxr/geometry/factorization.h"
-#include "nxr/geometry/dec.h"
-#include "nxr/geometry/dirac.h"
-#include "nxr/geometry/laplacians.h"
-#include "nxr/geometry/eigen.h"
-#include "nxr/spectral/surface/hodge_decomposition.h"
-#include "nxr/geometry/assembled.h"
-#include "nxr/geometry/fields.h"
-#include "nxr/spectral/line/decimation.h"
-#include "nxr/spectral/line/filters.h"
-#include "nxr/statistics/pca.h"
-#include "nxr/spectral/line/spectral.h"
+#include "nxr/exterior_calculus/trivial_connection.h"
+#include "nxr/exterior_calculus/factorization.h"
+#include "nxr/exterior_calculus/dec.h"
+#include "nxr/spectral_geometry/dirac.h"
+#include "nxr/exterior_calculus/laplacians.h"
+#include "nxr/spectral_geometry/eigen.h"
+#include "nxr/exterior_calculus/hodge_split.h"
+#include "nxr/exterior_calculus/assembled.h"
+#include "nxr/spectral_geometry/fields.h"
+#include "nxr/linear_algebra/pca.h"
+#include "nxr/signal/spectral.h"
 
 namespace nxrpy {
 
@@ -66,16 +64,6 @@ nxr::spectral::welch::Scaling parse_scaling(const std::string& s) {
   if (s == "spectrum") return Scaling::Spectrum;
   if (s == "chain") return Scaling::Chain;
   bad_name("scaling", s, "density, spectrum, chain");
-}
-nxr::spectral::filters::Method parse_method(const std::string& s) {
-  if (s == "fir") return nxr::spectral::filters::Method::Fir;
-  if (s == "iir") return nxr::spectral::filters::Method::Iir;
-  bad_name("method", s, "fir, iir");
-}
-nxr::spectral::filters::Edge parse_edge(const std::string& s) {
-  if (s == "mean_of_transient") return nxr::spectral::filters::Edge::MeanOfTransient;
-  if (s == "zeros") return nxr::spectral::filters::Edge::Zeros;
-  bad_name("edge", s, "mean_of_transient, zeros");
 }
 
 nxr::spectral::welch::WelchOptions welch_options(double sfreq, size_t segment_samples, double overlap, const std::string& window, bool periodic,
@@ -136,50 +124,6 @@ nb::tuple welch_cross_spectrum(const Array2<T>& x, double sfreq, size_t segment_
   return nb::make_tuple(hand_over(std::move(r.frequencies)), give_stack<T>(r.S, c, c), imag, r.segments, r.segmentsSkipped);
 }
 
-// ---- filters ----
-
-// nxr::spectral::decimate: [channels x kept] in the input's precision (the own columns [left, left + width), the kept ones from `offset`, every q-th)
-template <class T>
-nb::object decimate_rows(const Array2<T>& x, int q, Eigen::Index left, Eigen::Index width, Eigen::Index offset, int order) {
-  const Eigen::MatrixXd X = to_matrix<T>(x);
-  Eigen::MatrixXd Y;
-  {
-    nb::gil_scoped_release release;
-    Y = nxr::spectral::decimate(X, q, left, width, offset, order);
-  }
-  return give<T>(std::move(Y));
-}
-
-template <class T>
-nb::object filter_apply(const std::string& kind, const Array2<T>& x, double sfreq, double lower, double upper, const std::vector<double>& frequencies,
-                        const std::optional<std::string>& method, double ripple, const std::optional<double>& transition_bandwidth,
-                        const std::string& edge, double transient_energy, const std::optional<size_t>& transient_samples, bool remove_mean,
-                        const std::optional<double>& notch_bandwidth, int bandstop_order) {
-  nxr::spectral::filters::FilterOptions o = nxr::spectral::filters::brainstormFilterOptions(sfreq);
-  o.sfreq = sfreq;
-  if (method) o.method = parse_method(*method);
-  o.ripple = ripple;
-  o.transitionBandwidth = transition_bandwidth;
-  o.edge = parse_edge(edge);
-  o.transientEnergy = transient_energy;
-  o.transientSamples = transient_samples;
-  o.removeMean = remove_mean;
-  o.notchBandwidth = notch_bandwidth;
-  o.bandstopOrder = bandstop_order;
-  Eigen::MatrixXd X = to_matrix<T>(x);
-  Eigen::MatrixXd Y;
-  {
-    nb::gil_scoped_release release;
-    if (kind == "lowpass") Y = nxr::spectral::filters::lowpass(X, upper, o);
-    else if (kind == "highpass") Y = nxr::spectral::filters::highpass(X, lower, o);
-    else if (kind == "bandpass") Y = nxr::spectral::filters::bandpass(X, lower, upper, o);
-    else if (kind == "bandstop") Y = nxr::spectral::filters::bandstop(X, lower, upper, o);
-    else if (kind == "notch") Y = nxr::spectral::filters::notch(X, frequencies, o);
-    else throw std::invalid_argument("filter kind '" + kind + "' is not one of lowpass, highpass, bandpass, bandstop, notch");
-  }
-  return give<T>(std::move(Y));
-}
-
 // ---- PCA ----
 
 template <class T>
@@ -230,7 +174,7 @@ nb::tuple manifold_eigenmodes(const Array2<double>& vertices, const Array2<int32
     const nxr::geometry::SurfaceArrays surface =
         nxr::geometry::surfaceArrays(vertices.data(), static_cast<int>(nV), f, static_cast<int>(nF), nxr::geometry::intrinsicOptions(intrinsic_delaunay));
     auto ops = nxr::geometry::assembleManifoldOperators(surface);
-    r = nxr::geometry::eigen(ops.cotanLaplacian, ops.mass, k, sigma ? *sigma : nxr::geometry::kShiftLadder, normalize, remove_dc);
+    r = nxr::geometry::eigensolve(ops.cotanLaplacian, ops.mass, k, sigma ? *sigma : nxr::geometry::kShiftLadder, normalize, remove_dc);
   }
   return nb::make_tuple(hand_over(std::move(r.eigenvalues)), hand_over(std::move(r.eigenvectors)), r.nConverged);
 }
@@ -266,15 +210,10 @@ void bind_compute(nb::module_& m) {
            arg("periodic"), arg("detrend"), arg("scaling"), arg("good").none());
   def_both(m, "spectral_xpsd", &welch_cross_spectrum<double>, &welch_cross_spectrum<float>, arg("x"), arg("sfreq"), arg("segment_samples"),
            arg("overlap"), arg("window"), arg("periodic"), arg("detrend"), arg("scaling"), arg("bins"), arg("mean"), arg("quadrature"), arg("good").none());
-  def_both(m, "spectral_filter", &filter_apply<double>, &filter_apply<float>, arg("kind"), arg("x"), arg("sfreq"), arg("lower"), arg("upper"), arg("frequencies"),
-           arg("method").none(), arg("ripple"), arg("transition_bandwidth").none(), arg("edge"), arg("transient_energy"), arg("transient_samples").none(),
-           arg("remove_mean"), arg("notch_bandwidth").none(), arg("bandstop_order"));
-  def_both(m, "spectral_decimate", &decimate_rows<double>, &decimate_rows<float>, arg("x"), arg("q"), arg("left"), arg("width"), arg("offset"), arg("order"));
-  m.def("spectral_decimationHalo", &nxr::spectral::decimationHalo, arg("q"), arg("order"));
   m.def("spectral_bandSignal", &band_signal, arg("re"), arg("im"), arg("first_bin"), arg("gain"), arg("transform"), arg("overlap"), arg("samples"), arg("analytic"));
   def_both(m, "statistics_pca", &pca_fit<double>, &pca_fit<float>, arg("x"), arg("scale"));
   def_both(m, "statistics_reconstruct", &pca_reconstruct<double>, &pca_reconstruct<float>, arg("scores"), arg("components"), arg("mean"), arg("scale"), arg("k"));
-  m.def("geometry_eigen", &manifold_eigenmodes, arg("vertices"), arg("faces"), arg("k"), arg("sigma").none(), arg("normalize"), arg("remove_dc"),
+  m.def("geometry_eigensolve", &manifold_eigenmodes, arg("vertices"), arg("faces"), arg("k"), arg("sigma").none(), arg("normalize"), arg("remove_dc"),
         arg("intrinsic_delaunay"));
 }
 

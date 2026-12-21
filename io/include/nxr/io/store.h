@@ -130,6 +130,9 @@ class FolderStore : public Store {
   std::filesystem::path root_;
 };
 
+// The files a FolderStore has opened to read a value (get, get_range), in this process: what a cold read from a slow disk pays for, one seek and lookup each.
+std::uint64_t files_read();
+
 // A key must be relative and stay inside its store: no leading '/', no `..` segment. Throws invalid_argument.
 void check_store_key(const std::string& key);
 

@@ -310,11 +310,14 @@ CREATE TABLE space (
 -- exists its parameters sit here in `transition_json`; they move to `transition_operator_id`
 -- then, so they have one home. A system that is not an isometry (log, power) presents the
 -- space in other numbers; it does not change any manifold's metric.
+-- A TRANSITION operator's numbers are in its target system's unit, over the source system's numbers (a lattice's indices count from 0).
 CREATE TABLE coordinate_system (
   id              TEXT PRIMARY KEY,      -- UUID
   space_id        TEXT NOT NULL REFERENCES space (id) ON DELETE CASCADE,
   name            TEXT NOT NULL,         -- 'scs' · 'ncs' · 'voxel:T1_volume' · 'clock' · 'linear' · 'log10' · 'eigenvalue' · 'wavelength' · 'scene'
   unit            TEXT,                  -- of this system's numbers: 'm' · 'mm' · 'voxel' · 's' · 'Hz'
+  axes            TEXT CHECK (axes IS NULL OR axes GLOB '[RLAPSI][RLAPSI][RLAPSI]'),
+                                         -- a frame of the head: the positive direction of x, y, z ('ALS': SCS; 'RAS': scanner, NCS, MNI); NULL for indices, lines, spectra
   is_reference    INTEGER NOT NULL DEFAULT 0 CHECK (is_reference IN (0, 1)),
   transition      TEXT NOT NULL DEFAULT 'identity'
                     CHECK (transition IN ('identity', 'affine', 'log', 'power', 'operator')),
@@ -722,7 +725,8 @@ CREATE TABLE field (
   n_components    INTEGER NOT NULL CHECK (n_components >= 1),
   unit            TEXT,
   data_type       TEXT NOT NULL,         -- the stored dtype: 'float32', 'uint8'
-  layout          TEXT NOT NULL DEFAULT 'dense' CHECK (layout IN ('dense', 'csc')),  -- D160: csc = a group of data · indices · indptr (SPEC §5)
+  layout          TEXT NOT NULL DEFAULT 'dense' CHECK (layout IN ('dense', 'csc', 'factored')),  -- D160: csc = a group of data · indices · indptr (SPEC §5);
+                                         -- factored = several parts whose product is the value (a cross-spectrum kept as its draws), each where parts_json says
   nnz             INTEGER,               -- a csc field's stored values
   chunk_shape_json TEXT,                 -- the chunk grid, in the array's dimension order
   codecs_json     TEXT,                  -- the codec pipeline, verbatim from zarr.json (O21): [bytes] · [bytes, blosc]
@@ -737,9 +741,12 @@ CREATE TABLE field (
   source          TEXT,
   producer_json   TEXT,
   created_utc TEXT, created_by TEXT, modified_utc TEXT, modified_by TEXT,
+  parts_json      TEXT,                  -- a factored field's parts, each at its store-relative path: {"draws": .., "right_draws": .., "weights": ..}
+                                         -- (last: an older package gains it in place, as ALTER TABLE ADD COLUMN puts it; allow_factored_layout)
   UNIQUE (subject_id, path),
   CHECK (cell <> '' AND cell NOT GLOB '*[^0-3,*]*'),
-  CHECK ((layout = 'csc') = (nnz IS NOT NULL))
+  CHECK ((layout = 'csc') = (nnz IS NOT NULL)),
+  CHECK ((layout = 'factored') = (parts_json IS NOT NULL))
 ) STRICT;
 CREATE INDEX field_subject ON field (subject_id, kind);
 CREATE INDEX field_manifold ON field (manifold_id);
@@ -1346,7 +1353,7 @@ SELECT x.id, json_object('class', 'selection', 'id', x.id, 'status', x.status, '
 ) AS attributes FROM selection x;
 
 CREATE VIEW field_attributes AS
-SELECT f.id, json_object('class', 'field', 'id', f.id, 'status', f.status, 'subject_id', f.subject_id, 'name', f.name, 'path', f.path, 'kind', f.kind, 'label', f.label, 'acquisition', f.acquisition_id, 'description', f.description, 'manifold_id', f.manifold_id, 'cell', f.cell, 'value_type', f.value_type, 'n_components', f.n_components, 'unit', f.unit, 'data_type', f.data_type, 'layout', f.layout, 'nnz', f.nnz, 'chunk_shape_json', f.chunk_shape_json, 'codecs_json', f.codecs_json, 'fill_value_json', f.fill_value_json, 'of_field_id', f.of_field_id, 'of_operator_id', f.of_operator_id, 'by_operator_id', f.by_operator_id, 'function', f.function, 'derived_from_id', f.derived_from_id, 'comment', f.comment, 'source', f.source, 'producer_json', f.producer_json, 'created_utc', f.created_utc, 'created_by', f.created_by, 'modified_utc', f.modified_utc, 'modified_by', f.modified_by,
+SELECT f.id, json_object('class', 'field', 'id', f.id, 'status', f.status, 'subject_id', f.subject_id, 'name', f.name, 'path', f.path, 'kind', f.kind, 'label', f.label, 'acquisition', f.acquisition_id, 'description', f.description, 'manifold_id', f.manifold_id, 'cell', f.cell, 'value_type', f.value_type, 'n_components', f.n_components, 'unit', f.unit, 'data_type', f.data_type, 'layout', f.layout, 'nnz', f.nnz, 'chunk_shape_json', f.chunk_shape_json, 'codecs_json', f.codecs_json, 'fill_value_json', f.fill_value_json, 'of_field_id', f.of_field_id, 'of_operator_id', f.of_operator_id, 'by_operator_id', f.by_operator_id, 'function', f.function, 'derived_from_id', f.derived_from_id, 'comment', f.comment, 'source', f.source, 'producer_json', f.producer_json, 'parts_json', f.parts_json, 'created_utc', f.created_utc, 'created_by', f.created_by, 'modified_utc', f.modified_utc, 'modified_by', f.modified_by,
   'contributions', (SELECT json_group_array(json_object('field_id', c.field_id, 'subject_id', c.subject_id, 'source_field_id', c.source_field_id, 'weight', c.weight, 'ordinal', c.ordinal) ORDER BY c.ordinal) FROM field_contribution c WHERE c.field_id = f.id)
 ) AS attributes FROM field f;
 

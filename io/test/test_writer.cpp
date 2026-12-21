@@ -162,7 +162,12 @@ int main() {
   CHECK_EQ(folder_for("surface", "scalp"), std::string("mri"));
   CHECK_EQ(folder_for("points", "", std::nullopt, std::string("laplace")), std::string("eigenvalue"));
   CHECK_EQ(safe_name("  cortex pial/tiles L8 "), std::string("cortex_pial_tiles_L8"));
-  CHECK_EQ(sanitize_node_name("tess cortex.pial"), std::string("tess_cortex.pial"));
+  CHECK_EQ(safe_name("tess cortex.pial"), std::string("tess_cortex.pial"));
+  // ONE rule for every node name (issue #467): the ends lose `_ . -`, a name with nothing left is refused (never an empty folder)
+  CHECK_EQ(safe_name("-a-"), std::string("a"));
+  CHECK_EQ(safe_name(".hidden_"), std::string("hidden"));
+  CHECK_EQ(safe_name("rest run span x cortex"), std::string("rest_run_span_x_cortex"));
+  CHECK_EQ(code_of([&] { (void)safe_name("!!"); }), std::string(code::invalid_argument));
   const FVector pc = product_counts({{2562, 7680, 5120, std::nullopt, 2}, {100, 99, std::nullopt, std::nullopt, 1}});
   CHECK_EQ(pc.rank, 3);
   CHECK_EQ(*pc.n_vertices, 256200);

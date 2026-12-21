@@ -10,8 +10,8 @@
 #include <string>
 
 #include "nxr/io/json_text.h"
-#include "nxr/spectral/line/spectral_scaling.h"
-#include "nxr/spectral/line/spectral.h"
+#include "nxr/signal/spectral_scaling.h"
+#include "nxr/signal/spectral.h"
 
 namespace nxr::pipelines {
 

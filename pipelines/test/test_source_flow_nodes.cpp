@@ -15,18 +15,19 @@
 #include <random>
 
 #include "check.h"
+#include "portable_normal.h"
 #include "mesh_helpers.h"
 #include "nxr/geometry/surface_arrays.h"
 #include "nxr/expression/dispatch.h"
 #include "nxr/expression/node.h"
-#include "nxr/geometry/dirac.h"
-#include "nxr/geometry/eigen.h"
+#include "nxr/spectral_geometry/dirac.h"
+#include "nxr/spectral_geometry/eigen.h"
 #include "nxr/pipelines/sensor_flow_steps.h"
 #include "nxr/pipelines/source_flow_steps.h"
 #include "nxr/pipelines/spectral_steps.h"
-#include "nxr/spectral/line/fourier.h"
-#include "nxr/spectral/surface/intrinsic_forms.h"
-#include "nxr/spectral/joint/spectral_flow.h"
+#include "nxr/signal/fourier.h"
+#include "nxr/spectral_geometry/intrinsic_forms.h"
+#include "nxr/signal/spectral_flow.h"
 
 namespace ng = nxr::expression;
 using ng::Json;
@@ -56,12 +57,14 @@ struct Sphere { std::vector<double> positions; std::vector<std::int32_t> faces; 
 Sphere sphere(int level, int modeCount, double xOffset) {
   Sphere s;
   icosphere(level, s.positions, s.faces, 1.0);
+  // an ellipsoid of three different axes, so its eigenvalues are simple and the kept modes do not depend on the solver (a sphere's multiple eigenvalues do)
+  for (std::size_t i = 0; i < s.positions.size(); i += 3) { s.positions[i + 1] *= 1.13; s.positions[i + 2] *= 1.29; }
   for (std::size_t i = 0; i < s.positions.size(); i += 3) s.positions[i] += xOffset;     // the right hemisphere moved along x
   const int nV = static_cast<int>(s.positions.size() / 3), nF = static_cast<int>(s.faces.size() / 3);
   const auto surface = nxr::geometry::surfaceArrays(s.positions.data(), nV, s.faces.data(), nF);
   const auto h = nxr::geometry::hodgedirac::assemble(surface);
   nxr::geometry::HodgeSolveOptions so; so.limit = 40;
-  s.modes = nxr::spectral::modesOf(nxr::geometry::hodgeDiracModes(h, modeCount, false, so), h.nV, h.nE, h.nF);
+  s.modes = nxr::spectral::modesOf(nxr::geometry::hodgeDiracEigensolve(h, modeCount, false, so), h.nV, h.nE, h.nF);
   s.complex = nxr::spectral::intrinsicComplex(surface);
   const int K = static_cast<int>(s.modes.mu.size());
   ng::Array& H = s.package;
@@ -88,14 +91,13 @@ int main() {
   nxr::pipelines::expression::register_spectral_nodes();
   nxr::pipelines::expression::register_source_flow_nodes();
   for (const char* name : {"spectral.source_mode_operator", "spectral.cortical_flow", "spectral.cortical_time_cells"}) CHECK(ng::registry().at(name).traits.declared());
-  std::mt19937 rng(17);
-  std::normal_distribution<double> normal(0, 1);
+  nxr_test::PortableNormal normal(17);   // the same numbers on every platform (std::normal_distribution is implementation-defined)
 
   // ── the cortex: two spheres as hemispheres of one surface ──
   Sphere left = sphere(2, 80, 0.0), right = sphere(2, 80, 3.0);
   const int nV = static_cast<int>(left.positions.size() / 3);
-  left.package.meta["input_component_of"] = "cortex"; left.package.meta["input_from_index"] = 0; left.package.meta["name"] = "left";
-  right.package.meta["input_component_of"] = "cortex"; right.package.meta["input_from_index"] = nV; right.package.meta["name"] = "right";
+  left.package.meta["input_component_of"] = "cortex"; left.package.meta["input_from_index"] = 0; left.package.meta["name"] = "left"; left.package.meta["input_surface_id"] = "left_input";
+  right.package.meta["input_component_of"] = "cortex"; right.package.meta["input_from_index"] = nV; right.package.meta["name"] = "right"; right.package.meta["input_surface_id"] = "right_input";
 
   // ── the sensor sheet: 42 channels, a complete mass-orthonormal coordinate set (synthesis Psi = mass^-1/2 x an orthogonal matrix), the constant first ──
   const int channels = 42;
@@ -103,7 +105,7 @@ int main() {
   for (int c = 0; c < channels; ++c) sensorMass(c) = 0.5 + 0.01 * c;
   Eigen::MatrixXd orth = Eigen::MatrixXd::Zero(channels, channels);
   orth.col(0) = sensorMass.cwiseSqrt() / std::sqrt(sensorMass.sum());
-  for (int j = 1; j < channels; ++j) for (int c = 0; c < channels; ++c) orth(c, j) = normal(rng);
+  for (int j = 1; j < channels; ++j) for (int c = 0; c < channels; ++c) orth(c, j) = normal();
   const Eigen::HouseholderQR<Eigen::MatrixXd> qr(orth);
   Eigen::MatrixXd orthonormal = qr.householderQ() * Eigen::MatrixXd::Identity(channels, channels);
   if (orthonormal.col(0).dot(orth.col(0)) < 0) orthonormal.col(0) *= -1;
@@ -126,7 +128,7 @@ int main() {
 
   // ── the kernel: 3 x (2 nV) rows, the left hemisphere's x current cos(2 z) / sin(2 z) from channels 0 / 1 ──
   Eigen::MatrixXd W(3 * 2 * nV, channels);
-  for (Eigen::Index i = 0; i < W.size(); ++i) W.data()[i] = 1e-3 * normal(rng);
+  for (Eigen::Index i = 0; i < W.size(); ++i) W.data()[i] = 1e-3 * normal();
   for (int v = 0; v < nV; ++v) { const double z = left.positions[static_cast<std::size_t>(3 * v + 2)]; W(3 * v, 0) = std::cos(2 * z); W(3 * v, 1) = std::sin(2 * z); }
   ng::Array kernel;
   kernel.rows = W.rows(); kernel.cols = W.cols();
@@ -143,7 +145,7 @@ int main() {
     // the right hemisphere's operator from its own rows: the mode analysis of rows [3 nV, 6 nV) alone
     ng::Array alone = kernel;
     alone.rows = 3 * nV; alone.data.assign(kernel.data.begin() + 3 * nV * channels, kernel.data.end());
-    alone.meta.erase("to_manifold_id");
+    alone.meta["to_manifold_id"] = "right_input";
     ng::Array own = right.package; own.meta.erase("input_from_index");
     const ng::Array direct = run_array("spectral.mode_analysis", ng::Arrays{{"package", own}, {"kernel", alone}}, modeChoice).at("operator");
     CHECK((matrix_of(direct) - matrix_of(cortexRight)).cwiseAbs().maxCoeff() == 0);
@@ -154,13 +156,33 @@ int main() {
     glued.meta["keep"] = keep; glued.meta.erase("input_from_index");
     std::vector<double> inputPositions(left.positions.begin(), left.positions.begin() + 3 * (nV - 2));
     glued.meta["input_positions"] = inputPositions;
-    ng::Array wall = kernel; wall.rows = 3 * (nV - 2); wall.data.assign(kernel.data.begin(), kernel.data.begin() + 3 * (nV - 2) * channels); wall.meta.erase("to_manifold_id");
+    ng::Array wall = kernel; wall.rows = 3 * (nV - 2); wall.data.assign(kernel.data.begin(), kernel.data.begin() + 3 * (nV - 2) * channels); wall.meta["to_manifold_id"] = "left_input";
     const ng::Array g = run_array("spectral.mode_analysis", ng::Arrays{{"package", glued}, {"kernel", wall}}, modeChoice).at("operator");
     // its operator equals the analysis of the kernel with the bridge rows zero: compare with a kernel whose bridge-source rows (the wall's) are 1e6 — nothing changes
     ng::Array loud = wall;
     for (std::size_t i = static_cast<std::size_t>(3 * (nV - 5) * channels); i < loud.data.size(); ++i) loud.data[i] = 1e6;
     const ng::Array g2 = run_array("spectral.mode_analysis", ng::Arrays{{"package", glued}, {"kernel", loud}}, modeChoice).at("operator");
     CHECK((matrix_of(g) - matrix_of(g2)).cwiseAbs().maxCoeff() == 0);
+    // a kernel on the glued package's OWN surface (bridge rows included, as stored): taken as it is, row v for vertex v
+    {
+      ng::Array own = left.package; own.meta["surface_id"] = "glued"; own.meta.erase("input_from_index"); own.meta.erase("input_component_of");
+      ng::Array onGlued = kernel; onGlued.rows = 3 * nV; onGlued.data.assign(kernel.data.begin(), kernel.data.begin() + 3 * nV * channels); onGlued.meta["to_manifold_id"] = "glued";
+      const ng::Array direct = run_array("spectral.mode_analysis", ng::Arrays{{"package", own}, {"kernel", onGlued}}, modeChoice).at("operator");
+      CHECK((matrix_of(direct) - matrix_of(cortexLeft)).cwiseAbs().maxCoeff() == 0);
+      onGlued.meta["to_manifold_id"] = "elsewhere";
+      own.meta["input_positions"] = std::vector<double>(left.positions.begin(), left.positions.begin() + 3 * (nV - 2));
+      CHECK(refused([&] { run_array("spectral.mode_analysis", ng::Arrays{{"package", own}, {"kernel", onGlued}}, modeChoice); }));
+    }
+    // surfaces are related by ids only: a kernel with the input surface's vertex count but another surface's id is refused; so is one recording no surface;
+    // an id match with the wrong vertex count is a corrupt store, refused
+    {
+      ng::Array other = alone; other.meta["to_manifold_id"] = "another_surface";
+      CHECK(refused([&] { run_array("spectral.mode_analysis", ng::Arrays{{"package", own}, {"kernel", other}}, modeChoice); }));
+      ng::Array none = alone; none.meta.erase("to_manifold_id");
+      CHECK(refused([&] { run_array("spectral.mode_analysis", ng::Arrays{{"package", own}, {"kernel", none}}, modeChoice); }));
+      ng::Array shorter = alone; shorter.rows = 3 * (nV - 1); shorter.data.resize(static_cast<std::size_t>(3 * (nV - 1) * channels));
+      CHECK(refused([&] { run_array("spectral.mode_analysis", ng::Arrays{{"package", own}, {"kernel", shorter}}, modeChoice); }));
+    }
     std::printf("  hemispheres selected by vertex range; a glued package's bridge rows zero (a wall at 1e6 changes nothing)\n");
     CHECK(refused([&] { ng::Array bad = right.package; bad.meta["input_component_of"] = "other"; run_array("spectral.mode_analysis", ng::Arrays{{"package", bad}, {"kernel", kernel}}, modeChoice); }));
   }
@@ -198,7 +220,7 @@ int main() {
   const double fs = 128.0, f0 = 10.0;
   const std::int64_t chunk = 256, overlap = 128, transform = 512, total = 3 * chunk;
   Eigen::MatrixXd x(channels, total);
-  for (int c = 0; c < channels; ++c) for (std::int64_t t = 0; t < total; ++t) x(c, t) = 0.01 * normal(rng);
+  for (int c = 0; c < channels; ++c) for (std::int64_t t = 0; t < total; ++t) x(c, t) = 0.01 * normal();
   for (std::int64_t t = 0; t < total; ++t) { x(0, t) += std::cos(2 * M_PI * f0 * t / fs); x(1, t) += std::sin(2 * M_PI * f0 * t / fs); }
   const std::int64_t bins = static_cast<std::int64_t>(40.0 / (fs / transform));
   auto spectra_through = [&](const ng::Array& serving) {
@@ -236,6 +258,26 @@ int main() {
                                                          {"frequency", kernel_set(atoms)}, {"scale", kernel_set(bands)}}, fp);
   };
   const ng::Arrays flowB = flow_of(optionB, spectraB), flowA = flow_of(optionA, spectraA);
+  // PARITY WITH THE FLOW READOUT BEFORE ITS CROSS-SPECTRUM WAS A FIELD ON THE PRODUCT (pairFlow read it): the six outputs' digests (the sum, the sum of squares, and the sum weighted by 1 + index
+  // mod 7 of every value) on this synthetic subject; the outputs are stored in single precision, so equal to 1e-5 relative. The parity with pairFlow was shown when the readout
+  // moved to the product; the digests were taken again from this readout when the planted noise became portable and the sphere an ellipsoid (simple eigenvalues) (std::normal_distribution draws other numbers on another library)
+  struct Digest { const char* name; std::int64_t rows, cols; double total, squares, weighted; };
+  const Digest before[] = {
+      {"whole_vertices", 486, 8, 3368279.0449966746, 18012105800203.785, 14220781.762481369},
+      {"whole_edges", 1440, 1, -697210.52689705393, 1410138329913.3186, -3008606.1488639088},
+      {"whole_modes", 126, 1, 699088317773.23132, 4.8754667171825601e+23, 2099321765553.126},
+      {"pair_vertices", 4374, 8, 3368279.1502792439, 8653639383309.7012, 11944159.714874096},
+      {"pair_edges", 12960, 1, -697210.56434229249, 1461330043391.6494, -2462691.0758925909},
+      {"pair_modes", 1134, 1, 1399087656176.4036, 3.996613749503971e+23, 8046109633413.2773}};
+  for (const Digest& d : before) {
+    const ng::Array& a = flowB.at(d.name);
+    double total = 0, squares = 0, weighted = 0;
+    for (std::size_t k = 0; k < a.single.size(); ++k) { const double v = a.single[k]; total += v; squares += v * v; weighted += v * static_cast<double>(k % 7 + 1); }
+    const double scale = std::sqrt(d.squares * static_cast<double>(a.single.size()));
+    const bool same = a.rows == d.rows && a.cols == d.cols && std::abs(total - d.total) <= 1e-5 * scale && std::abs(squares - d.squares) <= 1e-5 * d.squares && std::abs(weighted - d.weighted) <= 1e-5 * scale * 7;
+    if (!same) std::printf("  %s: %lld x %lld, total %.17g squares %.17g weighted %.17g\n", d.name, static_cast<long long>(a.rows), static_cast<long long>(a.cols), total, squares, weighted);
+    CHECK(same);
+  }
   // the frequency members on 1 and on 2 threads (OMP_NUM_THREADS): bit-identical, the members' order and the energies' sums unchanged
   {
     setenv("OMP_NUM_THREADS", "1", 1);

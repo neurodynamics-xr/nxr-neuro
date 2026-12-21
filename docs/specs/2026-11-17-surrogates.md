@@ -7,7 +7,7 @@ spatial events (`2026-11-14-spatial-events.md`, "Statistics and nulls"), the typ
 ## 1. What a surrogate is for
 
 A vortex core, a direction consistency in a tile, a repeat between two runs, a patch of high relative power or a lagged share of a burst's second
-moment is evidence of a travelling pattern only against what the instrument and the signal's own zero-lag structure produce without one. The
+moment is evidence of a travelling pattern only against what the sensors, the inverse and the signal's own zero-lag structure produce without one. The
 **lag-free surrogate** is that reference: Gaussian noise with the data's own spectrum, mixed by the square root of the band's real (zero-lag)
 covariance, scaled to the data's band envelope. It keeps the zero-lag covariance, the spectrum and the envelope, and nothing else. A result beyond
 it is beyond what mixing and amplitude modulation produce; it is never by itself proof of a wave (every output says so in its warnings).
@@ -174,7 +174,7 @@ The data's chain uses the same node and the same fusion (kernel · form · spati
 The recording input of a draw is declared `read: shape` in the definition (`recording: {field: recording, each: true, where: …, read: shape}`).
 The runner then asks the chunk service for the recording's SHAPE only (`nxr::io::ChunkSource` in `Reading::shape`): its channels, rate, span
 and chunk grid, and each chunk's good-sample mask; no sample is read (the array's header gives the shape). The blocks handed to the graph have
-zero rows and the chunk's width and halo. Only a node that declares it reads no sample of its streamed input (`StepSpec::reads_shape_only`:
+zero rows and the chunk's width and overlap. Only a node that declares it reads no sample of its streamed input (`StepSpec::reads_shape_only`:
 `synthesis.lagfree`) may take such a value; any other is refused at plan with the reason. The draw's values are a function of the sample index
 (the counter-based generator), so the result is the same as before.
 

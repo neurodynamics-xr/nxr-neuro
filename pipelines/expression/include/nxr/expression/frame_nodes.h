@@ -1,3 +1,6 @@
+// DEPRECATED (2026-12-16): the expression checker and executor are no longer the route for computation. Computation is the session's
+// (session/): its operations on the four classes, checked from the objects' attributes, their arrays held where they live (the GPU source).
+// Kept until the session's operations replace what calls it; nothing new is built on it.
 // nxr-expression — the gauge's nodes (G5; spec docs/specs/2026-11-17-geometry-central-switch.md, sections 5.2 and 5.3). Pure, pointwise, on arrays: no surface, no file.
 //
 //   frame.rotate   x [V x time] complex spin k, to [V] real (radians)   -> y = x e^(-i k to): the value in the frame whose reference is at angle `to` in x's gauge

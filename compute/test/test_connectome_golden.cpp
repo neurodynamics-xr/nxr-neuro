@@ -8,7 +8,7 @@
 
 #include "connectome_helpers.h"
 #include "golden_io.h"
-#include "nxr/geometry/connectome.h"
+#include "nxr/anatomy/connectome.h"
 #include "nxr/geometry/surface_maps.h"
 
 #ifndef NXR_TEST_GOLDEN_DIR

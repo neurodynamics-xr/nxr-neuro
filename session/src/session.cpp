@@ -1,5 +1,16 @@
 // nxr::session — the session, first cut (nxr/session/session.h): ported from the Python prototype's behaviour.
 #include "nxr/session/session.h"
+#include "nxr/io/templates.h"
+#include "makes.h"
+#include "makes_lattice.h"
+#include "nxr/session/stored_composition.h"
+#include "nxr/session/objects.h"
+#include "nxr/session/pipeline.h"
+#include "makes_views.h"
+#include "makes_product.h"
+#include "makes_runtime.h"
+#include "makes_volume.h"
+#include "makes_surface_fit.h"
 
 #include <set>
 #include <algorithm>
@@ -9,14 +20,17 @@
 #include <stdexcept>
 
 #include "nxr/io/errors.h"
+#include "nxr/io/classes/made_objects.h"
+#include "nxr/io/classes/object_file.h"
 #include "nxr/io/task/commands.h"
 #include "nxr/io/task/handle.h"
 #include "nxr/io/uuid.h"
+#include "distance_selection.h"
 #include "nxr/geometry/geodesics.h"
 #include "nxr/geometry/surface_arrays.h"
 #include "nxr/expression/type_json.h"
 #include "nxr/pipelines/face.h"
-#include "nxr/selection/combine.h"
+#include "nxr/grids/combine.h"
 
 namespace nxr::session {
 
@@ -51,11 +65,6 @@ std::optional<std::int64_t> whole_of(const Json& args, const char* key) {
 constexpr const char* kNoTimeCell = "no time cell: the clock's time is outside the address's line";
 /** the sample of a line that holds time t (absolute s): the line's origin honoured; outside [0, count) when t is outside the line */
 std::int64_t sample_at(const g::LineGrid& line, double t) { return static_cast<std::int64_t>(std::floor((t - line.origin()) / line.spacing() + 1e-9)); }
-/** the time the address reads: the playhead, unless a cell is selected that does not hold it (then the cell's centre) */
-double addressed_time(const Clock& c) {
-  if (c.cell_span && !(c.time >= c.cell_span->first && c.time < c.cell_span->second)) return (c.cell_span->first + c.cell_span->second) / 2;
-  return c.time;
-}
 /** the time cell holding a sample at a level; -1 (none) for a sample outside the line */
 std::int64_t time_cell_of(const g::FactorGrid& time, int level, std::int64_t sample) { return sample >= 0 && sample < time.elements() ? time.cellOf(level, sample) : -1; }
 /** a time line's [start, stop) (s) from its properties, no grid built (a product: its time factor's); none for anything else */
@@ -141,26 +150,88 @@ Operation Session::propose(std::string name, Json arguments) const {
   op.name = std::move(name);
   op.arguments = arguments.is_object() ? std::move(arguments) : Json::object();
   if ((op.name == "make_selection" || op.name == "combine_selections" || op.name == "add_display_layer") && !op.arguments.contains("id")) op.arguments["id"] = io::uuid7();
-  if (op.name == "make_selection") op.arrays = {op.arguments["id"].is_string() ? op.arguments["id"].get<std::string>() : std::string()};
+  if (op.name == "make_selection" && !op.arguments.contains("distance")) op.arrays = {op.arguments["id"].is_string() ? op.arguments["id"].get<std::string>() : std::string()};
+  // an operation that makes operators (makes.h): its made objects' ids, made here so every copy uses the same ones
+  if (const auto roles = makes::roles(op.name, op.arguments, [this](const std::string& id) { return object(id); }); !roles.empty() && !op.arguments.contains("made")) {
+    op.arguments["made"] = Json::object();
+    for (const auto& r : roles) op.arguments["made"][r] = io::uuid7();
+    if (op.name == "slice") {   // the same volume, axis and index make the same slice: its ids are derived from them (the volume's attributes only)
+      try { op.arguments["made"] = makes::slice_ids(std::dynamic_pointer_cast<cl::Manifold>(object(op.arguments.value("volume", std::string()))), op.arguments); }
+      catch (const std::invalid_argument&) {}   // refused when applied, with the reason
+    }
+    if (op.name == "register_affine") {   // the same inputs and options make the same objects: ids from the derivation (the inputs' ids and the options with their defaults stated)
+      try { Json given = op.arguments; given.erase("made"); op.arguments["made"] = makes::register_affine_ids(given); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
+    }
+    if (op.name == "carry_by_transition") {
+      try { op.arguments["made"] = makes::carry_by_transition_ids(op.arguments); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
+    }
+    if (op.name == "run_stored_composition") {
+      try { op.arguments["made"] = makes::run_stored_composition_ids(op.arguments); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
+    }
+    if (op.name == "repair_white_pial") {
+      try { op.arguments["made"] = makes::repair_white_pial_ids(op.arguments); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
+    }
+    if (op.name == "repair_shells") {
+      try { op.arguments["made"] = makes::repair_shells_ids(op.arguments); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
+    }
+    if (op.name == "check_shells") {
+      try { op.arguments["made"] = makes::check_shells_ids(op.arguments); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
+    }
+    if (op.name == "thickness") {
+      try { op.arguments["made"] = makes::thickness_ids(op.arguments); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
+    }
+    if (op.name == "interpolate_sensors") {   // the same sensors, target and options make the same operator
+      try { op.arguments["made"] = makes::interpolate_sensors_ids(op.arguments); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
+    }
+    if (makes::is_lattice_make(op.name)) {   // a volume's spectrum (makes_lattice.h): the same inputs and options make the same objects
+      try { Json given = op.arguments; given.erase("made"); op.arguments["made"] = makes::lattice_ids(op.name, given); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
+    }
+    if (makes::is_view_make(op.name)) {   // the space-time views (makes_views.h): the same inputs and options make the same objects
+      try { Json given = op.arguments; given.erase("made"); op.arguments["made"] = makes::view_ids(op.name, given); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
+    }
+    if (makes::is_product_make(op.name)) {   // a field on a product M x M (makes_product.h): the same inputs make the same objects
+      try { Json given = op.arguments; given.erase("made"); op.arguments["made"] = makes::product_ids(op.name, given); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
+    }
+    if (makes::is_runtime_make(op.name)) {   // a runtime field (makes_runtime.h): the same inputs and options make the same objects
+      try { Json given = op.arguments; given.erase("made"); op.arguments["made"] = makes::runtime_ids(op.name, given); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
+    }
+    if (makes::is_volume_make(op.name)) {   // a volume complex's calculus (makes_volume.h): the same mesh, conductivity and metric make the same objects
+      try { Json given = op.arguments; given.erase("made"); op.arguments["made"] = makes::volume_ids(op.name, given); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
+    }
+    if (makes::is_surface_fit_make(op.name)) {   // the generative surface fit and its steps (makes_surface_fit.h): the same inputs and options make the same objects
+      try { Json given = op.arguments; given.erase("made"); op.arguments["made"] = makes::surface_fit_ids(op.name, given); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
+    }
+    if (op.name == "homology") {   // the same field and threshold make the same record
+      try { op.arguments["made"] = makes::homology_ids(op.arguments); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
+    }
+    if (op.name == "parametric") {   // no inputs: the same domain and formulas make the same surface, with the same id in every copy and run
+      try { op.arguments["made"]["surface"] = makes::parametric_id(op.arguments); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
+    }
+  }
   return op;
 }
 
 std::vector<Operation> Session::resolve(Operation op) {
   static const std::set<std::string> moves{"set_address", "address_coarser", "address_finer", "address_move", "address_level", "set_navigation_preset", "step_forward", "step_backward"};
-  if (!moves.count(op.name)) return {op};
-  State next = state_;   // a dry run on a copy: what this copy's camera makes of it
+  const auto camera_free = [](Operation o) {   // what is sent carries no screen directions (but the preset's change, below): every copy applies the same operations
+    for (const char* key : {"right", "up", "view"}) o.arguments.erase(key);
+    return o;
+  };
+  const Operation sent = camera_free(op);
+  if (!moves.count(op.name)) return {sent};   // (a turn reads no preset: it is sent as it is)
+  State next = state_;   // a dry run on a copy: what the screen directions given make of it
   note_.clear();
   try { dispatch(op, next); } catch (const std::exception&) { return {op}; }   // refused: sent as it is, so the refusal is logged with its reason
-  if (!next.address || next.address->preset != "screen") return {op};
+  if (!next.address || next.address->preset != "screen") return {sent};
   const Address& to = *next.address;
   const Address* from = state_.address ? &*state_.address : nullptr;
   const bool moved = !from || from->manifold != to.manifold || from->vertex != to.vertex;
-  if (!moved && op.name != "set_navigation_preset") return {op};
+  if (!moved && op.name != "set_navigation_preset") return {sent};
   Operation heading = propose("set_heading", {{"angle", to.heading}});
   heading.gesture = op.gesture;
-  heading.note = "resolved from " + op.name + " " + op.arguments.dump() + " (the screen preset reads the proposing copy's camera)";
-  if (op.name == "set_navigation_preset") return {op, heading};
-  Operation move = propose("set_address", {{"manifold", to.manifold}, {"vertex", to.vertex}, {"space_level", to.space_level}, {"time_level", to.time_level}, {"time_cell", op.name == "set_address" ? op.arguments.value("time_cell", Json()) : to.time_cell < 0 ? Json() : Json(to.time_cell)}});   // a set_address's own time: its cell given, else the clock's
+  heading.note = "resolved from " + op.name + " " + sent.arguments.dump() + " (the screen preset reads the screen directions the move was given)";
+  if (op.name == "set_navigation_preset") return {op, heading};   // the preset reads the directions it was given (its heading is then the one sent): it keeps them, every copy reads the same
+  Operation move = propose("set_address", {{"manifold", to.manifold}, {"vertex", to.vertex}, {"space_level", to.space_level}, {"time_level", to.time_level}, {"heading_follows", true}, {"time_cell", op.name == "set_address" ? op.arguments.value("time_cell", Json()) : to.time_cell < 0 ? Json() : Json(to.time_cell)}});   // a set_address's own time: its cell given, else the clock's
   move.gesture = op.gesture;
   return {move, heading};
 }
@@ -182,29 +253,18 @@ void Session::put_array(const std::string& id, std::vector<std::int64_t> values)
 }
 
 Operation Session::apply(Operation op) {
-  if (op.name == "set_camera") {   // LOCAL to this copy: not numbered, not logged, not told to the subscribers (so never sent to another copy)
-    op.sequence = 0;
-    try {
-      if (op.origin != origin_) throw Refused("the camera is local to each copy: another copy's set_camera is never applied");
-      const Json& a = op.arguments;
-      camera_ = Camera{vector_of(a, "right").normalized(), vector_of(a, "up").normalized(), vector_of(a, "view").normalized()};
-      op.result = "applied";
-    } catch (const std::exception& e) {
-      op.result = std::string("refused: ") + e.what();
-    }
-    return op;
-  }
+  // the made objects an operation names (a made manifold, a made field a display layer shows ...): listed, needs first, and kept, so their properties and
+  // arrays travel once under their id before the operation (Replica): a follower's before its proposal, the sequencer's before its echo; the other copies
+  // adopt them under the same id
+  std::function<void(const Json&)> named = [&](const Json& j) {
+    if (j.is_structured()) { for (const auto& v : j) named(v); return; }
+    if (!j.is_string()) return;
+    const auto it = made_objects_.find(j.get<std::string>());
+    if (it == made_objects_.end()) return;
+    for (auto& id : keep_made(it->second))
+      if (std::find(op.arrays.begin(), op.arrays.end(), id) == op.arrays.end()) op.arrays.push_back(id);
+  };
   if (follow_.propose && op.sequence == 0) {   // a follower's own proposal: sent; applied when its sequencer echoes it
-    // the made objects it names (a made manifold, a made field a display layer shows ...): listed, needs first, and kept, so their properties and arrays
-    // travel once under their id before the proposal (Replica); the sequencer adopts them under the same id
-    std::function<void(const Json&)> named = [&](const Json& j) {
-      if (j.is_structured()) { for (const auto& v : j) named(v); return; }
-      if (!j.is_string()) return;
-      const auto it = made_objects_.find(j.get<std::string>());
-      if (it == made_objects_.end()) return;
-      for (auto& id : keep_made(it->second))
-        if (std::find(op.arrays.begin(), op.arrays.end(), id) == op.arrays.end()) op.arrays.push_back(id);
-    };
     named(op.arguments);
     follow_.propose(op);
     op.result = "proposed";
@@ -222,6 +282,8 @@ Operation Session::apply(Operation op) {
   sequence_ = op.sequence;
   if (op.name == "store" && !following() && op.arguments.contains("id") && op.arguments["id"].is_string()) {   // made objects: listed, kept for the copies
     if (const auto it = made_objects_.find(op.arguments["id"].get<std::string>()); it != made_objects_.end()) op.arrays = keep_made(it->second);
+  } else if (!following() && op.arrays.empty() && op.name != "make_selection") {   // the sequencer's own operation naming a made object (a display layer over it)
+    named(op.arguments);
   }
   const Undoable before = undoable();
   State next = state_;                                            // applied on a copy: a refusal leaves the state as it was
@@ -229,6 +291,13 @@ Operation Session::apply(Operation op) {
   try {
     const bool undo_entry = dispatch(op, next);
     state_ = std::move(next);
+    // the made objects an operation that makes operators made here: listed (needs first) and kept, so the echo carries each once under its id
+    // (the ids held in a named Json: a range-for over items() of the temporary value() returns reads freed memory, as C++17 ends the temporary before the loop)
+    if (const Json made = op.arguments.value("made", Json::object()); !following() && !makes::roles(op.name, op.arguments).empty())
+      for (const auto& [role, id] : made.items())
+        if (const auto it = made_objects_.find(id.get<std::string>()); it != made_objects_.end())
+          for (auto& k : keep_made(it->second))
+            if (std::find(op.arrays.begin(), op.arrays.end(), k) == op.arrays.end()) op.arrays.push_back(k);
     if (undo_entry) {
       // one undo step per gesture: a gesture's later operations join its step and change the present in place, keeping the redo (a gesture an undo or a
       // redo opened, joined: the redo stays); any other operation is a new step, drops the redo and, past the limit, the oldest step
@@ -299,8 +368,14 @@ void Session::release(const std::vector<Undoable>& leaving) {
   if (state_.address) reached.insert(state_.address->manifold);
   for (const auto& id : left) {
     if (reached.count(id)) continue;
+    // its device arrays freed by their engine (nothing reaches it: no state, step or display layer), unless a made manifold, which stays
+    for (const auto& u : leaving)
+      if (const auto o = u.objects.find(id); o != u.objects.end() && !std::dynamic_pointer_cast<cl::Manifold>(o->second)) free_device_arrays(*o->second);
     // a made manifold stays: other made objects and the copy's grids lie on it (it is small beside the fields on it)
-    if (const auto it = made_objects_.find(id); it != made_objects_.end() && !std::dynamic_pointer_cast<cl::Manifold>(it->second)) made_objects_.erase(it);
+    if (const auto it = made_objects_.find(id); it != made_objects_.end() && !std::dynamic_pointer_cast<cl::Manifold>(it->second)) {
+      free_device_arrays(*it->second);
+      made_objects_.erase(it);
+    }
     values_.erase(id);
     fields_.erase(id);
   }
@@ -316,14 +391,32 @@ void Session::restore(const Undoable& u, State& s) const {
   s.active_display_layer = u.active_display_layer;
 }
 
+std::shared_ptr<cl::Subject> Session::subject(const std::string& id_or_name) const {
+  for (const auto& o : state_.subjects) if (o.subject->id() == id_or_name || o.subject->name() == id_or_name) return o.subject;
+  return nullptr;
+}
+
+std::shared_ptr<cl::Instance> Session::in_play(const std::string& id) const {
+  if (const auto it = state_.objects.find(id); it != state_.objects.end()) return it->second;
+  if (const auto it = made_objects_.find(id); it != made_objects_.end()) return it->second;
+  return nullptr;
+}
+
 std::shared_ptr<cl::Instance> Session::object(const std::string& id) const {
   if (const auto it = state_.objects.find(id); it != state_.objects.end()) return it->second;
   if (const auto it = made_objects_.find(id); it != made_objects_.end()) return it->second;
+  if (const auto it = remade_.find(id); it != remade_.end()) return it->second;
   for (const auto& o : state_.subjects) {
     for (auto get : std::vector<std::function<std::shared_ptr<cl::Instance>()>>{[&] { return o.subject->manifold(id); }, [&] { return o.subject->field(id); },
                                                                                  [&] { return o.subject->selection(id); }, [&] { return o.subject->operator_(id); }}) {
       try {
-        if (auto p = get(); p && p->id() == id) return p;
+        if (auto p = get(); p && p->id() == id) {
+          if (o.subject->stored_state(id) != io::StoredState::recipe) return p;
+          // A RECIPE (not written): made again from its derivation, or refused, by this copy's `missing`; held for the session's length
+          auto made = remake_recipe(o.subject, id, "the object " + id + " (" + p->name() + ")", missing_, derivations_);
+          remade_[id] = made;
+          return made;
+        }
       } catch (const io::Error&) {}
     }
   }
@@ -368,16 +461,43 @@ Json Session::cell_record(const std::string& manifold_id) {
   }
   return Json{{"grid_tree", tree}, {"grid_mode", Json{{"kind", grid_mode_.kind}, {"ratio", grid_mode_.ratio}, {"grid_cell_vertices", grid_mode_.grid_cell_vertices}, {"grid_cell_samples", grid_mode_.grid_cell_samples}}}};
 }
-void Session::follow_clock(State& s) {
+void Session::follow_clock(State& s, std::optional<double> at) {
   if (!s.address) return;
   const auto line = std::dynamic_pointer_cast<const g::LineGrid>(joint(s.address->manifold, s)->timePtr());
   if (!line) return;   // a manifold with no time line: no time cell to follow
-  const double t = addressed_time(s.clock);   // the time cell follows the playhead (or the selected cell), read from the address's line by its origin and spacing
+  const double t = at.value_or(s.clock.time);   // read from the address's line by its origin and spacing
   s.address->sample = sample_at(*line, t);
   s.address->time_cell = time_cell_of(*line, s.address->time_level, s.address->sample);
   if (s.address->time_cell < 0)
     note_ = "time " + std::to_string(t) + " s is outside the address's line [" + std::to_string(line->origin()) + ", " + std::to_string(line->origin() + line->duration()) + ") s: no time cell";
 }
+Json Session::chunk(const std::string& id, const std::string& name, std::optional<std::int64_t> index) const {
+  const auto field = std::dynamic_pointer_cast<cl::Field>(object(id));
+  if (!field) throw std::invalid_argument(id + " is no field in play or stored in the subjects open");
+  std::shared_ptr<cl::Manifold> line;
+  try { line = field->time_line(); } catch (const std::exception&) {}
+  const auto extent = line_extent(line);
+  if (!extent) throw std::invalid_argument(field->name() + ": no time line, so no time chunks");
+  const std::int64_t samples = line->property("n_vertices").get<std::int64_t>();
+  const double spacing = line->property("spacing").get<double>();
+  const auto shape = field->array(name)->shape();   // an attribute of the source: nothing read
+  // the time axis: the second of a field [elements x samples ...] (a recording), else the first
+  const std::size_t axis = shape.size() >= 2 && shape[1] == samples ? 1 : !shape.empty() && shape[0] == samples ? 0 : shape.size();
+  if (axis == shape.size()) throw std::invalid_argument(field->name() + ": no axis of its " + name + " holds its time line's " + std::to_string(samples) + " samples");
+  const Json stated = field->property("chunk_shape");
+  const std::int64_t width = stated.is_array() && stated.size() == shape.size() && stated[axis].is_number_integer() ? stated[axis].get<std::int64_t>() : samples;
+  const std::int64_t chunks = (samples + width - 1) / width;
+  if (!index) {   // the playhead's chunk
+    const std::int64_t sample = static_cast<std::int64_t>(std::floor((state_.clock.time - extent->first) / spacing + 1e-9));
+    if (sample >= 0 && sample < samples) index = sample / width;
+  } else if (*index < 0 || *index >= chunks) {
+    throw std::invalid_argument(field->name() + ": chunk " + std::to_string(*index) + " is not one of its " + std::to_string(chunks));
+  }
+  std::vector<std::int64_t> start(shape.size(), 0), stop = shape;
+  if (index) { start[axis] = *index * width; stop[axis] = std::min(samples, start[axis] + width); }
+  return Json{{"axis", axis}, {"chunk_samples", width}, {"chunks", chunks}, {"index", index ? Json(*index) : Json()}, {"start", start}, {"stop", stop}};
+}
+
 std::optional<std::pair<double, double>> Session::extent() const {
   std::optional<std::pair<double, double>> out;
   auto take = [&](const std::shared_ptr<cl::Instance>& o) {
@@ -430,13 +550,21 @@ std::shared_ptr<const std::vector<double>> Session::field_values(const std::stri
   if (!field) throw Refused("no field " + id + " in play or in the subjects open");
   const std::string mid = field->row().value("manifold_id", std::string());
   if (!on.empty() && manifold(mid, s)->name() != on) throw Refused("the field '" + field->name() + "' lies on '" + manifold(mid, s)->name() + "', not on '" + on + "'");
-  nxr::pipelines::face::ReadNodeRequest rq;
-  rq.dataset = field->holder()->dataset_instance()->folder().string();
-  rq.subject = field->holder()->name();
-  rq.name = field->name();
-  const auto r = nxr::pipelines::face::read_field(rq);
-  if (r.arrays.empty()) throw Refused("the field '" + field->name() + "' has no values");
-  const auto& a = r.arrays.front();
+  struct { std::string dtype; std::vector<std::uint8_t> bytes; } a;
+  if (remade_.count(id)) {   // a recipe made again (`object`): its values are its own array, held here; nothing stored to read
+    const auto src = field->array("values");
+    a.dtype = src->dtype();
+    a.bytes = src->read();
+  } else {
+    nxr::pipelines::face::ReadNodeRequest rq;
+    rq.dataset = field->holder()->dataset_instance()->folder().string();
+    rq.subject = field->holder()->name();
+    rq.name = field->name();
+    auto r = nxr::pipelines::face::read_field(rq);
+    if (r.arrays.empty()) throw Refused("the field '" + field->name() + "' has no values");
+    a.dtype = r.arrays.front().dtype;
+    a.bytes = std::move(r.arrays.front().bytes);
+  }
   auto values = std::make_shared<std::vector<double>>();
   if (a.dtype == "float64") { values->resize(a.bytes.size() / 8); std::memcpy(values->data(), a.bytes.data(), a.bytes.size()); }
   else if (a.dtype == "float32") {
@@ -453,8 +581,8 @@ Forward Session::forward(const Address& a, const SurfaceNavigation& nav, const S
     case Preset::geodesic: return {};
     case Preset::anatomical: return anatomical_forward(nav);
     case Preset::screen:
-      if (!camera_) return [](std::int64_t) -> std::optional<Eigen::Vector3d> { return std::nullopt; };   // no camera set: undefined everywhere
-      return screen_forward(nav, *camera_, a.preset_threshold);
+      if (!screen_) return [](std::int64_t) -> std::optional<Eigen::Vector3d> { return std::nullopt; };   // no screen directions given: undefined everywhere
+      return screen_forward(nav, *screen_, a.preset_threshold);
     case Preset::field: return field_forward(nav, field_values(a.preset_field, "", 3, nav.vertices(), s), a.preset_threshold);
   }
   return {};
@@ -464,7 +592,7 @@ void Session::reanchor(Address& a, std::int64_t vertex, const State& s) {
   const auto sf = surface_of(*joint(a.manifold, s));
   if (sf) {
     const auto nav = navigation(sf);
-    const Carried c = carry(*nav, a.vertex, vertex, a.heading, forward(a, *nav, s), a.preset + (a.preset == "screen" && !camera_ ? " (no camera set)" : ""));
+    const Carried c = carry(*nav, a.vertex, vertex, a.heading, forward(a, *nav, s), a.preset + (a.preset == "screen" && !screen_ ? " (no screen directions given)" : ""));
     a.heading = c.heading;
     note_ = c.note;
   }
@@ -474,12 +602,37 @@ void Session::reanchor(Address& a, std::int64_t vertex, const State& s) {
 bool Session::dispatch(const Operation& op, State& s) {
   const Json& a = op.arguments;
   const std::string& n = op.name;
+  // the screen directions a move is given (right, up, view: the host's), read by the screen preset while this operation is applied
+  struct ScreenScope {
+    std::optional<ScreenDirections>& slot;
+    ~ScreenScope() { slot.reset(); }
+  } screen_scope{screen_};
+  if (a.contains("right") || a.contains("up") || a.contains("view"))
+    screen_ = ScreenDirections{vector_of(a, "right").normalized(), vector_of(a, "up").normalized(), vector_of(a, "view").normalized()};
 
   // ── subjects ──
   if (n == "open_subject") {
-    const std::string dataset = text_of(a, "dataset");
-    const auto described = remote_subjects_.find(dataset + "\n" + text_of(a, "subject"));   // a copy with no dataset: the subject its sequencer described
-    auto subject = described != remote_subjects_.end() ? described->second : cl::Dataset::open(dataset)->subject(text_of(a, "subject"));
+    // BY REFERENCE: `release` {name, version, content_hash, edition?, templates?: [folders]} names a released package (a template, a model) through the search path;
+    // the package is opened where it is found, read only, and its one subject is the subject opened (no copy, nothing imported)
+    std::string dataset = a.contains("dataset") && a["dataset"].is_string() ? a["dataset"].get<std::string>() : std::string();
+    std::string subject_name = a.contains("subject") && a["subject"].is_string() ? a["subject"].get<std::string>() : std::string();
+    if (a.contains("release") && a["release"].is_object()) {
+      const Json& r = a["release"];
+      io::TemplateRef ref;
+      ref.name = r.value("name", std::string());
+      ref.version = r.value("version", std::string());
+      ref.edition = r.value("edition", std::string("full"));
+      ref.content_hash = r.value("content_hash", std::string());
+      io::TemplateSearch search;
+      for (const auto& p : r.value("templates", Json::array())) search.command_paths.push_back(p.get<std::string>());
+      const io::ResolvedTemplate found = io::resolve_template(ref, search);
+      dataset = found.folder.string();
+      if (subject_name.empty()) subject_name = found.record.name;
+    }
+    if (dataset.empty()) throw Refused("open_subject: name a dataset, or a release");
+    const std::string subject_key = subject_name;
+    const auto described = remote_subjects_.find(dataset + "\n" + subject_key);   // a copy with no dataset: the subject its sequencer described
+    auto subject = described != remote_subjects_.end() ? described->second : cl::Dataset::open(dataset)->subject(subject_key);
     for (const auto& o : s.subjects)
       if (o.subject->id() == subject->id()) throw Refused(subject->name() + " is open already");
     s.subjects.push_back(State::Open{subject, dataset});
@@ -494,14 +647,359 @@ bool Session::dispatch(const Operation& op, State& s) {
     return false;
   }
 
+  if (n == "run") {   // a description run on a device: by the copy with an engine for it (set_engine); the others record it
+    const std::string device = text_of(a, "device");
+    if (!a.contains("description") || !a["description"].is_object() || a["description"].value("kind", std::string()) != "description" ||
+        a["description"].value("version", 0) != 1)
+      throw Refused("run: a description of version 1 (describe)");
+    const Json& d = a["description"];
+    const auto engine = engines_.find(device);
+    if (engine == engines_.end()) { note_ = "run on " + device + " by the copy that holds its buffers"; return false; }
+    bool done = true;   // echoed to the copy that ran it: its outputs are held already
+    for (const auto& h : d.value("held", Json::array())) done = done && h.is_string() && made_objects_.count(h.get<std::string>());
+    if (done) return false;
+    try { admit_run(device, d); } catch (const std::invalid_argument& e) { throw Refused(e.what()); }
+    std::vector<std::shared_ptr<cl::Field>> outputs = engine->second(d);
+    for (const auto& h : d.value("held", Json::array())) {
+      const auto it = std::find_if(outputs.begin(), outputs.end(), [&](const auto& f) { return f && f->id() == h.get<std::string>(); });
+      if (it == outputs.end()) throw Refused("run: the engine on " + device + " gave no field " + h.get<std::string>());
+      put_made(*it);
+    }
+    return false;
+  }
+
+  // ── operations that make operators (makes.h): the made objects are held by this copy (put_made), never in the undo state; storing them is `store` ──
+  if (n == "eigensolve") {
+    const Json ids = a.value("made", Json::object());
+    if (ids.empty()) throw Refused("eigensolve: its made objects have no ids (propose it first)");
+    bool held = true;   // a copy told by its sequencer: the made objects arrived before the echo, nothing is computed again
+    for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
+    if (held) return false;
+    const auto surface = manifold(text_of(a, "surface"), s);
+    const auto intrinsic = a.contains("intrinsic") && a["intrinsic"].is_string() ? manifold(a["intrinsic"].get<std::string>(), s) : nullptr;
+    for (auto& m : makes::eigensolve(surface, intrinsic, a)) put_made(std::move(m));
+    return false;
+  }
+
+  if (n == "parametric") {
+    const Json ids = a.value("made", Json::object());
+    if (ids.empty()) throw Refused("parametric: its made objects have no ids (propose it)");
+    bool held = true;   // the same domain and formulas made it before, or the sequencer's echo brought it
+    for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
+    if (held) return false;
+    for (auto& m : makes::parametric(a)) put_made(std::move(m));
+    return false;
+  }
+  if (n == "slice") {
+    const Json ids = a.value("made", Json::object());
+    if (ids.empty()) throw Refused("slice: its made objects have no ids (propose it)");
+    bool held = true;   // the same slice was made before, or the sequencer's echo brought it
+    for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
+    if (held) return false;
+    for (auto& m : makes::slice(manifold(text_of(a, "volume"), s), a)) put_made(std::move(m));
+    return false;
+  }
+  if (n == "register_affine") {
+    const Json ids = a.value("made", Json::object());
+    if (ids.empty()) throw Refused(n + ": its made objects have no ids (propose it)");
+    bool held = true;   // the same inputs and options made them before, or the sequencer's echo brought them
+    for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
+    if (held) return false;
+    const auto field = [&](const char* key) {
+      const auto f = std::dynamic_pointer_cast<cl::Field>(object(text_of(a, key)));
+      if (!f) throw Refused(n + ": no field " + text_of(a, key) + " (`" + key + "`) in this copy");
+      return f;
+    };
+    // the image may be stored in another subject than the template (a released package opened by reference): read as made, as the pipeline node reads it
+    for (auto& m : makes::register_affine(detached_field(field("moving")), field("template"), field("brain"), a)) put_made(std::move(m));
+    return false;
+  }
+  if (n == "carry_by_transition") {
+    const Json ids = a.value("made", Json::object());
+    if (ids.empty()) {   // the arguments that gave no ids: refused with their reason
+      try { makes::carry_by_transition_ids(a); } catch (const std::invalid_argument& e) { throw Refused(e.what()); }
+      throw Refused(n + ": its made objects have no ids (propose it, naming a transition and surfaces, a field or both)");
+    }
+    bool held = true;   // the same inputs and options made them before, or the sequencer's echo brought them
+    for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
+    if (held) return false;
+    const auto transition = std::dynamic_pointer_cast<cl::Operator>(object(text_of(a, "transition")));
+    if (!transition) throw Refused(n + ": no operator " + text_of(a, "transition") + " (`transition`) in this copy");
+    std::vector<std::shared_ptr<cl::Manifold>> surfaces;
+    if (a.contains("surfaces") && a["surfaces"].is_array())
+      for (const auto& id : a["surfaces"]) surfaces.push_back(manifold(id.is_string() ? id.get<std::string>() : std::string(), s));
+    std::shared_ptr<cl::Field> field;
+    if (a.contains("field") && !a["field"].is_null()) {
+      field = std::dynamic_pointer_cast<cl::Field>(object(text_of(a, "field")));
+      if (!field) throw Refused(n + ": no field " + text_of(a, "field") + " (`field`) in this copy");
+    }
+    for (auto& m : makes::carry_by_transition(transition, surfaces, field, a)) put_made(std::move(m));
+    return false;
+  }
+  if (n == "run_stored_composition") {
+    // A STORED COMPOSITION RUN BY NAME (nxr/session/stored_composition.h): `subject` (an open subject: a released model package), `composition` (the definition's name,
+    // default "composition"), `inputs` {name: field id} (the fields the run gives), `moving` (the input a registration moved), `transition` (the id of the made or stored
+    // transition of the registration: the template's mm to the moving volume's, 3 x 4); `outputs` names the roles of the definition's held outputs in order. Made: each held output
+    const Json ids = a.value("made", Json::object());
+    if (ids.empty()) throw Refused(n + ": its made objects have no ids (propose it, with `outputs` naming the definition's held outputs in order)");
+    bool held = true;   // the same run was made before, or the sequencer's echo brought it
+    for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
+    if (held) return false;
+    const auto package = subject(text_of(a, "subject"));
+    if (!package) throw Refused(n + ": no subject " + text_of(a, "subject") + " is open in this copy");
+    std::map<std::string, std::shared_ptr<cl::Field>> given;
+    for (const auto& [name, id] : a.at("inputs").items()) {
+      const auto f = std::dynamic_pointer_cast<cl::Field>(object(id.get<std::string>()));
+      if (!f) throw Refused(n + ": no field " + id.get<std::string>() + " (input '" + name + "') in this copy");
+      given[name] = f;
+    }
+    const auto transition = std::dynamic_pointer_cast<cl::Operator>(object(text_of(a, "transition")));
+    if (!transition) throw Refused(n + ": no transition " + text_of(a, "transition") + " in this copy");
+    const auto bytes = transition->array("values")->read();
+    std::vector<double> affine(12);
+    if (transition->array("values")->dtype() == "float64") std::memcpy(affine.data(), bytes.data(), 12 * sizeof(double));
+    else { std::vector<float> f32(12); std::memcpy(f32.data(), bytes.data(), 12 * sizeof(float)); std::copy(f32.begin(), f32.end(), affine.begin()); }
+    StoredRun run = run_stored_composition(package, a.value("composition", std::string("composition")), given, text_of(a, "moving"), affine);
+    const auto& labels = run.composition.held;
+    if (labels.size() != ids.size()) throw Refused(n + ": the definition holds " + std::to_string(labels.size()) + " outputs, `outputs` names " + std::to_string(ids.size()));
+    std::size_t k = 0;
+    for (const auto& [role, id] : [&] { std::vector<std::pair<std::string, std::string>> v; for (const auto& o : a.at("outputs")) v.emplace_back(o.get<std::string>(), ids.at(o.get<std::string>()).get<std::string>()); return v; }()) {
+      const auto out = std::dynamic_pointer_cast<cl::Field>(run.outputs.at(labels.at(k++)));
+      if (!out) throw Refused(n + ": the held output '" + role + "' is not a field");
+      put_made(cl::Field::made(std::get<std::shared_ptr<cl::Manifold>>(out->relation("manifold")), out->array("values"), role, out->property("value_type").is_string() ? out->property("value_type").get<std::string>() : std::string("scalar"), "", id));
+    }
+    return false;
+  }
+  if (n == "repair_white_pial") {
+    const Json ids = a.value("made", Json::object());
+    if (ids.empty()) throw Refused("repair_white_pial: its made objects have no ids (propose it)");
+    bool held = true;   // the same surfaces and options made them before, or the sequencer's echo brought them
+    for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
+    if (held) return false;
+    for (auto& m : makes::repair_white_pial(manifold(text_of(a, "white"), s), manifold(text_of(a, "pial"), s), a)) put_made(std::move(m));
+    return false;
+  }
+  if (n == "repair_shells" || n == "check_shells") {
+    const Json ids = a.value("made", Json::object());
+    if (ids.empty()) throw Refused(n + ": its made objects have no ids (propose it, naming at least two shells and a gap)");
+    bool held = true;   // the same shells and options made them before, or the sequencer's echo brought them
+    for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
+    if (held) return false;
+    std::vector<std::shared_ptr<cl::Manifold>> shells;
+    for (const auto& id : a.at("shells")) shells.push_back(manifold(id.get<std::string>(), s));
+    for (auto& m : n == "repair_shells" ? makes::repair_shells(shells, a) : makes::check_shells(shells, a)) put_made(std::move(m));
+    return false;
+  }
+  if (n == "thickness") {
+    const Json ids = a.value("made", Json::object());
+    if (ids.empty()) throw Refused("thickness: its made objects have no ids (propose it)");
+    bool held = true;   // the same surfaces and cap made it before, or the sequencer's echo brought it
+    for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
+    if (held) return false;
+    for (auto& m : makes::thickness(manifold(text_of(a, "white"), s), manifold(text_of(a, "pial"), s), a)) put_made(std::move(m));
+    return false;
+  }
+  if (n == "interpolate_sensors") {
+    const Json ids = a.value("made", Json::object());
+    if (ids.empty()) {
+      (void)makes::interpolate_sensors_ids(a);   // arguments that do not fit are refused here with their reason (std::invalid_argument)
+      throw Refused("interpolate_sensors: its made objects have no ids (propose it)");
+    }
+    bool held = true;   // the same sensors, target and options made it before, or the sequencer's echo brought it
+    for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
+    if (held) return false;
+    for (auto& m : makes::interpolate_sensors(manifold(text_of(a, "from"), s), manifold(text_of(a, "to"), s), a)) put_made(std::move(m));
+    return false;
+  }
+  if (makes::is_lattice_make(n)) {   // a volume's spectrum: the objects it reads are found by id in this copy
+    const Json ids = a.value("made", Json::object());
+    if (ids.empty()) {
+      (void)makes::lattice_ids(n, a);   // arguments that do not fit are refused here with their reason (std::invalid_argument)
+      throw Refused(n + ": its made objects have no ids (propose it)");
+    }
+    bool held = true;   // the same inputs and options made them before, or the sequencer's echo brought them
+    for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
+    if (held) return false;
+    for (auto& m : makes::lattice_make(n, [this](const std::string& id) { return object(id); }, a)) put_made(std::move(m));
+    return false;
+  }
+  if (makes::is_view_make(n)) {   // the space-time views: the objects they read are found by id in this copy
+    const Json ids = a.value("made", Json::object());
+    if (ids.empty()) {
+      (void)makes::view_ids(n, a);   // arguments that do not fit are refused here with their reason (std::invalid_argument)
+      throw Refused(n + ": its made objects have no ids (propose it)");
+    }
+    bool held = true;   // the same inputs made them before, or the sequencer's echo brought them
+    for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
+    if (held) return false;
+    for (auto& m : makes::view_make(n, [this](const std::string& id) { return object(id); }, a)) put_made(std::move(m));
+    return false;
+  }
+  if (makes::is_product_make(n)) {   // a field on a product M x M: the objects it reads are found by id in this copy
+    const Json ids = a.value("made", Json::object());
+    if (ids.empty()) {
+      (void)makes::product_ids(n, a);   // arguments that do not fit are refused here with their reason (std::invalid_argument)
+      throw Refused(n + ": its made objects have no ids (propose it)");
+    }
+    bool held = true;   // the same inputs made them before, or the sequencer's echo brought them
+    for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
+    if (held) return false;
+    for (auto& m : makes::product_make(n, [this](const std::string& id) { return object(id); }, a)) put_made(std::move(m));
+    return false;
+  }
+  if (makes::is_runtime_make(n)) {   // a runtime field: the objects it reads are found by id in this copy
+    const Json ids = a.value("made", Json::object());
+    if (ids.empty()) {
+      (void)makes::runtime_ids(n, a);   // arguments that do not fit are refused here with their reason (std::invalid_argument)
+      throw Refused(n + ": its made objects have no ids (propose it)");
+    }
+    bool held = true;   // the same inputs made them before, or the sequencer's echo brought them
+    for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
+    if (held) return false;
+    for (auto& m : makes::runtime_make(n, [this](const std::string& id) { return object(id); }, a)) put_made(std::move(m));
+    return false;
+  }
+  if (makes::is_volume_make(n)) {   // a volume complex's calculus: the objects it reads are found by id in this copy
+    const Json ids = a.value("made", Json::object());
+    if (ids.empty()) {
+      (void)makes::volume_ids(n, a);   // arguments that do not fit are refused here with their reason (std::invalid_argument)
+      throw Refused(n + ": its made objects have no ids (propose it)");
+    }
+    bool held = true;
+    for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
+    if (held) return false;
+    for (auto& m : makes::volume_make(n, [this](const std::string& id) { return object(id); }, a)) put_made(std::move(m));
+    return false;
+  }
+  if (makes::is_surface_fit_make(n)) {   // the generative surface fit: the objects it reads are found by id in this copy
+    const Json ids = a.value("made", Json::object());
+    if (ids.empty()) {
+      (void)makes::surface_fit_ids(n, a);   // arguments that do not fit are refused here with their reason (std::invalid_argument)
+      throw Refused(n + ": its made objects have no ids (propose it)");
+    }
+    bool held = true;
+    for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
+    if (held) return false;
+    for (auto& m : makes::surface_fit_make(n, [this](const std::string& id) { return object(id); }, a)) put_made(std::move(m));
+    return false;
+  }
+  if (n == "fit_sphere") {   // L-M23: the sphere the points lie on, the answer in the note (nothing is made)
+    note_ = makes::fit_sphere(manifold(text_of(a, "points"), s), a).dump();
+    return false;
+  }
+  if (n == "homology") {   // L-ME19: a manifold's Betti numbers, kept as its rows (nothing is made); a mask field's, made as a record (makes.h)
+    const auto say = [&](const std::vector<std::int64_t>& betti) {   // the numbers, beside the result: {"betti": [...], "euler_characteristic": n}
+      std::int64_t chi = 0;
+      for (std::size_t k = 0; k < betti.size(); ++k) chi += k % 2 == 0 ? betti[k] : -betti[k];
+      note_ = Json{{"betti", betti}, {"euler_characteristic", chi}}.dump();
+    };
+    try {
+      if (a.contains("field")) {   // the mask of a field on a volume: held when the same make was made before, or the sequencer's echo brought it
+        const Json ids = a.value("made", Json::object());
+        if (ids.empty()) throw Refused("homology: its made objects have no ids (propose it)");
+        bool held = true;
+        for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
+        if (!held) {
+          const auto field = std::dynamic_pointer_cast<cl::Field>(object(text_of(a, "field")));
+          if (!field) throw Refused("homology: no field " + text_of(a, "field") + " (`field`) in this copy");
+          for (auto& m : makes::homology_mask(field, a)) put_made(std::move(m));
+        }
+        std::vector<std::int64_t> betti;
+        for (const char* role : {"b0", "b1", "b2"}) {
+          const auto f = std::dynamic_pointer_cast<cl::Field>(made_objects_.at(ids.at(role).get<std::string>()));
+          const auto bytes = f->array("values")->read();
+          double v;
+          std::memcpy(&v, bytes.data(), sizeof v);
+          betti.push_back(static_cast<std::int64_t>(v));
+        }
+        say(betti);
+        return false;
+      }
+      const auto manifold_in = manifold(text_of(a, "manifold"), s);
+      std::shared_ptr<cl::Operator> boundary;
+      if (a.contains("boundary") && a["boundary"].is_string()) {
+        boundary = std::dynamic_pointer_cast<cl::Operator>(object(a["boundary"].get<std::string>()));
+        if (!boundary) throw Refused("homology: no operator " + a["boundary"].get<std::string>() + " (`boundary`) in this copy");
+      }
+      if (const Json kept = manifold_in->property("betti"); kept.is_array()) {   // held: its rows answer, no array is read
+        say(kept.get<std::vector<std::int64_t>>());
+        return false;
+      }
+      const std::vector<std::int64_t> betti = makes::betti_of(manifold_in, boundary);
+      if (manifold_in->stored()) {   // kept with its package: by the copy that orders the operations (a follower reads them from the dataset)
+        if (!following()) {
+          const std::string held = manifold_in->holder()->id();
+          const auto subject = std::find_if(s.subjects.begin(), s.subjects.end(), [&](const State::Open& o) { return o.subject->id() == held; });
+          if (subject == s.subjects.end()) throw Refused("homology: " + manifold_in->name() + " lies in " + manifold_in->holder()->name() + ", which is not open in this session (its numbers are kept in its package)");
+          io::task::HandleScope use(writer_);
+          io::task::keep_homology({.dataset = subject->subject->dataset_instance()->folder().string(), .subject = subject->subject->name(), .manifold = manifold_in->id(), .betti = betti});
+        }
+        try { io::classes::keep_homology(manifold_in->id(), betti); } catch (const io::Error&) {}   // made here and stored since: its rows in the memory store answer first
+        manifold_in->read_attributes_again();
+      } else {
+        if (const auto by = manifold_in->made_by())   // a product's numbers are its factors' by Kunneth: keep the factors' (found for the product's) and it is answered from them
+          for (const auto& factor : by->of)
+            if (!factor->stored() && !factor->property("betti").is_array()) factor->keep_homology(makes::betti_of(factor, nullptr));
+        manifold_in->keep_homology(betti);
+      }
+      say(betti);
+    } catch (const std::invalid_argument& e) {
+      throw Refused(e.what());
+    }
+    return false;
+  }
+  if (n == "exterior_calculus") {
+    const Json ids = a.value("made", Json::object());
+    if (ids.empty()) throw Refused("exterior_calculus: its made objects have no ids (propose it)");
+    bool held = true;
+    for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
+    if (held) return false;
+    for (auto& m : makes::exterior_calculus(manifold(text_of(a, "surface"), s), a)) put_made(std::move(m));
+    return false;
+  }
+  if (n == "filterbank_design") {
+    const Json ids = a.value("made", Json::object());
+    if (ids.empty()) throw Refused("filterbank_design: its made objects have no ids (propose it naming its members, or a manifold this copy holds)");
+    bool held = true;
+    for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
+    if (held) return false;
+    std::vector<std::shared_ptr<cl::Instance>> lines;
+    for (const auto& l : a.value("lines", Json::array())) {
+      auto o = l.is_string() ? object(l.get<std::string>()) : nullptr;
+      if (!o) throw Refused("filterbank_design: no object " + l.dump() + " (a spectral line or an eigenvalues field) in this copy");
+      lines.push_back(std::move(o));
+    }
+    for (auto& m : makes::filterbank_design(manifold(text_of(a, "manifold"), s), lines, a)) put_made(std::move(m));
+    return false;
+  }
+
   // ── selections ──
   if (n == "make_selection") {
     const std::string id = text_of(a, "id");
     if (s.objects.count(id) || values_.count(id)) throw Refused("id " + id + " is in use");
     const auto m = manifold(text_of(a, "manifold"), s);
+    if (a.contains("distance") && !arrays_.count(id)) {   // a distance ball: its elements by the manifold's own metric (distance_selection.h), in every copy alike
+      try { arrays_[id] = distance_elements(*m, a["distance"], [this](const std::string& o) { return object(o); }); }
+      catch (const std::invalid_argument& e) { throw Refused(e.what()); }
+    }
     const auto cells = arrays_.find(id);
-    if (cells == arrays_.end()) throw Refused("the selection's elements were not given (put_array under its id first)");
-    const std::int64_t count = m->property("n_vertices").is_number_integer() ? m->property("n_vertices").get<std::int64_t>() : -1;
+    if (cells == arrays_.end()) throw Refused("the selection's elements were not given (put_array under its id first, or a `distance`)");
+    // the cells picked: vertices by default, else `rank` (0 to 3) or a product's `bidegree` (one rank a factor: a volume x a line's [3, 1], the cells above rank 3)
+    std::vector<int> bidegree;
+    if (a.contains("bidegree") && !a["bidegree"].is_null()) {
+      if (!a["bidegree"].is_array()) throw Refused("`bidegree` is a list of ranks, one a factor of the product, not " + a["bidegree"].dump());
+      for (const auto& r : a["bidegree"]) {
+        if (!r.is_number_integer()) throw Refused("`bidegree` is a list of ranks, one a factor of the product, not " + a["bidegree"].dump());
+        bidegree.push_back(r.get<int>());
+      }
+    }
+    const int rank = a.contains("rank") && a["rank"].is_number_integer() ? a["rank"].get<int>() : 0;
+    if (a.contains("distance") && (!bidegree.empty() || rank != 0)) throw Refused("a `distance` ball picks vertices (the metric is on the points): name its elements for cells of a rank or a bidegree");
+    std::int64_t count = -1;
+    try {
+      const auto n = !bidegree.empty() ? m->cells(bidegree) : rank != 0 ? m->cells(rank) : std::optional<std::int64_t>(m->property("n_vertices").is_number_integer() ? m->property("n_vertices").get<std::int64_t>() : -1);
+      if (n) count = *n;
+    } catch (const std::exception& e) { throw Refused(e.what()); }
     selection::Selection v;
     v.type = selection::Type::indices;
     for (const auto c : cells->second) {
@@ -513,7 +1011,9 @@ bool Session::dispatch(const Operation& op, State& s) {
     const std::string name = a.contains("name") && a["name"].is_string() ? a["name"].get<std::string>() : "selection " + std::to_string(s.selections.size() + 1);
     std::vector<std::int64_t> picked(v.indices.begin(), v.indices.end());
     const auto k = static_cast<std::int64_t>(picked.size());
-    auto obj = cl::Selection::cells(m, cl::memory_source(std::move(picked), {k}), 0, name, id);   // the free made selection, brought into play
+    std::shared_ptr<cl::Selection> obj;
+    try { obj = cl::Selection::cells(m, cl::memory_source(std::move(picked), {k}), rank, name, id, bidegree); }   // the free made selection, brought into play
+    catch (const std::exception& e) { throw Refused(e.what()); }
     enter_made(s, id, obj, std::move(v));
     arrays_.erase(cells);
     return true;
@@ -538,7 +1038,8 @@ bool Session::dispatch(const Operation& op, State& s) {
     if (!holder) {   // on a manifold made in this copy (no subject): a free made selection of its cells, as make_selection makes
       std::vector<std::int64_t> picked(v.indices.begin(), v.indices.end());
       const auto k = static_cast<std::int64_t>(picked.size());
-      enter_made(s, id, cl::Selection::cells(manifold(ma.get<std::string>(), s), cl::memory_source(std::move(picked), {k}), 0, name, id), std::move(v));
+      const CellKey key = parse_cell_key(fa->second->row().value("cell", std::string("0")));   // the cells of the operands (a rank, or a product's bidegree)
+      enter_made(s, id, cl::Selection::cells(manifold(ma.get<std::string>(), s), cl::memory_source(std::move(picked), {k}), key.bidegree.empty() ? key.rank : 0, name, id, key.bidegree), std::move(v));
       return true;
     }
     auto obj = cl::Selection::made(Json{{"id", id}, {"name", name}, {"type", "indices"}, {"manifold_id", ma}, {"subject_id", holder ? Json(holder->id()) : Json()},
@@ -553,6 +1054,35 @@ bool Session::dispatch(const Operation& op, State& s) {
     if (std::find(s.selections.begin(), s.selections.end(), id) == s.selections.end()) throw Refused(id + " is not a selection in play");
     s.active_selection = id;
     return true;
+  }
+  if (n == "release") {   // a made object leaves the session (not undoable): out of the made objects, the state and every step; its device arrays freed
+    const std::string id = text_of(a, "id");
+    std::shared_ptr<cl::Instance> obj;
+    if (const auto it = made_objects_.find(id); it != made_objects_.end()) obj = it->second;
+    else if (std::find(s.made.begin(), s.made.end(), id) != s.made.end() && s.objects.count(id)) obj = s.objects.at(id);
+    if (!obj) throw Refused(id + " is not a made object of this session (a stored object is never released)");
+    bool shown = false;
+    named_by({}, {}, {}, std::nullopt, s.display_layers, [&](const std::string& named) { shown = shown || named == id; });
+    if (shown) throw Refused(obj->name() + " is drawn by a display layer: remove the layer first");
+    if (s.address && s.address->manifold == id) throw Refused(obj->name() + " holds the address");
+    if (std::dynamic_pointer_cast<cl::Manifold>(obj)) {
+      auto lies_on = [&](const std::shared_ptr<cl::Instance>& o) { return o && o->id() != id && o->row().value("manifold_id", Json()) == id; };
+      for (const auto& [other, o] : made_objects_) if (lies_on(o)) throw Refused(o->name() + " lies on " + obj->name() + ": release it first");
+      for (const auto& [other, o] : s.objects) if (lies_on(o)) throw Refused(o->name() + " lies on " + obj->name() + ": release it first");
+    }
+    auto drop = [&](auto& u) {
+      u.objects.erase(id);
+      for (auto* v : {&u.order, &u.made, &u.selections}) v->erase(std::remove(v->begin(), v->end(), id), v->end());
+      if (u.active_selection == id) u.active_selection.reset();
+    };
+    drop(s);
+    for (auto& u : past_) drop(u);
+    for (auto& u : future_) drop(u);
+    made_objects_.erase(id);
+    values_.erase(id);
+    fields_.erase(id);
+    free_device_arrays(*obj);
+    return false;
   }
   if (n == "store" && made_objects_.count(text_of(a, "id"))) {   // a made manifold or field: written under its id, then adopted
     const std::string id = text_of(a, "id");
@@ -573,7 +1103,7 @@ bool Session::dispatch(const Operation& op, State& s) {
       if (s.subjects.size() != 1) throw Refused("store a made object into which subject? name one (`subject`): " + std::to_string(s.subjects.size()) + " are open");
       subject = s.subjects.front().subject;
     }
-    store_made(obj, subject, a.contains("name") && a["name"].is_string() ? a["name"].get<std::string>() : std::string());
+    store_made(obj, subject, a.contains("name") && a["name"].is_string() ? a["name"].get<std::string>() : std::string(), a);
     made_objects_.erase(id);
     if (!s.objects.count(id)) { s.objects[id] = obj; s.order.push_back(id); }
     return false;
@@ -630,7 +1160,7 @@ bool Session::dispatch(const Operation& op, State& s) {
     if (cell < 0) throw Refused("vertex " + std::to_string(vertex) + " is in no tile at level " + std::to_string(sl));
     const auto line = std::dynamic_pointer_cast<const g::LineGrid>(j->timePtr());
     const auto tc = whole_of(a, "time_cell");
-    const std::int64_t sample = tc ? (*tc << tl) : prev && prev->manifold == mid ? prev->sample : line ? sample_at(*line, addressed_time(s.clock)) : 0;
+    const std::int64_t sample = tc ? (*tc << tl) : prev && prev->manifold == mid ? prev->sample : line ? sample_at(*line, s.clock.time) : 0;
     const auto holder = manifold(mid, s)->holder();   // none for a manifold made in this copy
     Address next{mid, holder ? holder->id() : std::string(), sl, cell, prev ? prev->vertex : vertex, tl, time_cell_of(time, tl, sample), sample};
     const auto sf = surface_of(*j);
@@ -647,12 +1177,13 @@ bool Session::dispatch(const Operation& op, State& s) {
       if (prev && prev->preset == "field") note_ = "the field preset's field is on the previous manifold: the preset is screen";
       if (sf) {
         const auto nav = navigation(sf);
-        const Carried c = heading_at(*nav, vertex, forward(next, *nav, s), next.preset + (next.preset == "screen" && !camera_ ? " (no camera set)" : ""));
+        const Carried c = heading_at(*nav, vertex, forward(next, *nav, s), next.preset + (next.preset == "screen" && !screen_ ? " (no screen directions given)" : ""));
         next.heading = c.heading;
         if (!c.note.empty()) note_ = note_.empty() ? c.note : note_ + "; " + c.note;
       }
     }
     s.address = next;
+    if (a.value("heading_follows", false)) note_.clear();   // a resolved move: the set_heading sent after it gives the heading (its note says why)
     return false;
   }
   if (n == "address_coarser" || n == "address_finer" || n == "address_move" || n == "address_level") {
@@ -704,7 +1235,7 @@ bool Session::dispatch(const Operation& op, State& s) {
     const auto sf = surface_of(*j);
     const auto graph = std::dynamic_pointer_cast<const g::GraphGrid>(j->spacePtr());
     const bool point = j->space().kind() == g::FactorGrid::Kind::point;
-    const std::string label = ad.preset + (ad.preset == "screen" && !camera_ ? " (no camera set)" : "");
+    const std::string label = ad.preset + (ad.preset == "screen" && !screen_ ? " (no screen directions given)" : "");
     if (n == "set_heading") {
       const auto angle = number_of(a, "angle");
       if (!angle) throw Refused("`angle` (radians, in the anchor's tangent basis) is required");
@@ -730,7 +1261,7 @@ bool Session::dispatch(const Operation& op, State& s) {
       } else {
         next.preset_threshold = threshold.value_or(p == Preset::screen ? kScreenEdgeOn : 0.0);
       }
-      const Carried c = heading_at(*nav, ad.vertex, forward(next, *nav, s), next.preset + (p == Preset::screen && !camera_ ? " (no camera set)" : ""), ad.heading);
+      const Carried c = heading_at(*nav, ad.vertex, forward(next, *nav, s), next.preset + (p == Preset::screen && !screen_ ? " (no screen directions given)" : ""), ad.heading);
       next.heading = c.heading;
       note_ = c.note;
       ad = next;
@@ -870,7 +1401,11 @@ bool Session::dispatch(const Operation& op, State& s) {
   }
   if (n == "set_span") { s.clock.span = span_of(a); return false; }
   if (n == "set_clip_span") { s.clock.clip_span = span_of(a); return false; }
-  if (n == "set_cell_span") { s.clock.cell_span = span_of(a); follow_clock(s); return false; }
+  if (n == "set_cell_span") {   // a cell picked on a time ruler IS the address's time cell: the address moves to the cell holding its centre, the cursor stays; none: back to the cursor's
+    const auto cell = span_of(a);
+    follow_clock(s, cell ? std::optional<double>((cell->first + cell->second) / 2) : std::nullopt);
+    return false;
+  }
 
   // ── undo, redo: whole states of the undoable rows ──
   if (n == "undo" || n == "redo") {
@@ -1039,7 +1574,21 @@ std::optional<bool> Session::display(const Operation& op, State& s) {
     if (kind != "grid" && !w["level"].is_null()) throw Refused("only a grid display layer takes a level");
     // a field, selection or measurements display layer may show its object PENDING (null): the copy that computes it adds the layer first and sets
     // the object (update_display_layer `shows`) once it is made
-    if (takes_object && !w["object"].is_null()) of_class(w["object"], kind == "field" ? "field" : kind == "measurement" ? "selection_measurement" : "selection", "`shows.object`");
+    // a field, a labelling (an integer field into its lookup table) and a measurement (a field on a labelling's parts) show a field
+    // (a labelling stored in the older form is a partition selection: either is shown)
+    const bool shows_field = kind == "field" || kind == "measurement";
+    if (takes_object && !w["object"].is_null()) {
+      if (kind != "labelling") of_class(w["object"], shows_field ? "field" : "selection", "`shows.object`");
+      else if (const auto o = w["object"].is_string() ? object(w["object"].get<std::string>()) : nullptr; !o || (o->class_of() != cl::Class::field && o->class_of() != cl::Class::selection))
+        throw Refused(w["object"].dump() + " is no labelling in play or in the subjects open");
+    }
+    if (kind == "measurement" && w["object"].is_string()) {
+      const auto f = std::dynamic_pointer_cast<cl::Field>(object(w["object"].get<std::string>()));
+      bool on_parts = false;
+      if (const Json factors = f ? f->property("factors") : Json(); factors.is_array())
+        for (const auto& m : factors) on_parts = on_parts || (m.is_string() && (cl::is_lookup(m.get<std::string>()) || manifold(m.get<std::string>(), s)->property("lookup") == true));
+      if (!on_parts) throw Refused("a measurement display layer shows a field on a labelling's parts; '" + (f ? f->name() : w["object"].get<std::string>()) + "' is not one");
+    }
     if (takes_manifold) {
       if (!w["manifold"].is_string()) throw Refused("`shows.manifold` (an id) is required");
       manifold(w["manifold"].get<std::string>(), s);
@@ -1242,7 +1791,7 @@ Json Session::state_json() const {
               {"selections", s.selections},
               {"active_selection", s.active_selection ? Json(*s.active_selection) : Json()},
               {"address", address},
-              {"clock", Json{{"time", s.clock.time}, {"playing", s.clock.playing}, {"rate", s.clock.rate}, {"loop", s.clock.loop}, {"span", span(s.clock.span)}, {"clip_span", span(s.clock.clip_span)}, {"cell_span", span(s.clock.cell_span)}}},
+              {"clock", Json{{"time", s.clock.time}, {"playing", s.clock.playing}, {"rate", s.clock.rate}, {"loop", s.clock.loop}, {"span", span(s.clock.span)}, {"clip_span", span(s.clock.clip_span)}}},
               {"undo", static_cast<std::int64_t>(past_.size())},
               {"redo", static_cast<std::int64_t>(future_.size())},
               {"steps", steps_},
@@ -1295,6 +1844,38 @@ void Session::put_made(std::shared_ptr<cl::Instance> made) {
   made_objects_[made->id()] = std::move(made);
 }
 
+std::vector<std::shared_ptr<cl::Instance>> Session::open_file(const std::filesystem::path& path) {
+  std::vector<std::shared_ptr<cl::Node>> opened;
+  bool one = false;
+  try {
+    cl::read_object_attributes(path);
+    one = true;
+  } catch (const io::Error&) {   // no object file: a folder of them
+  }
+  if (one) {
+    opened.push_back(cl::open_object(path));
+  } else {
+    const auto folder = cl::ObjectFolder::open(path);
+    for (const auto& row : folder->rows()) opened.push_back(folder->open_object(row["id"].get<std::string>()));
+  }
+  std::vector<std::shared_ptr<cl::Instance>> out;
+  std::set<std::string> seen;
+  std::function<void(const std::shared_ptr<cl::Instance>&)> put = [&](const std::shared_ptr<cl::Instance>& o) {
+    if (!o || !seen.insert(o->id()).second) return;
+    std::vector<std::string> relations;   // what it relates to, first
+    if (o->class_of() == cl::Class::field || o->class_of() == cl::Class::selection) relations = {"manifold"};
+    if (o->class_of() == cl::Class::operator_) relations = {"from_manifold", "to_manifold"};
+    for (const auto& rel : relations) {
+      const cl::Related r = o->relation(rel);
+      if (const auto* m = std::get_if<std::shared_ptr<cl::Manifold>>(&r)) put(*m);
+    }
+    put_made(o);
+    out.push_back(o);
+  };
+  for (const auto& o : opened) put(o);
+  return out;
+}
+
 void Session::set_device_budget(const std::string& device, std::optional<std::int64_t> bytes) {
   if (!bytes) { device_budgets_.erase(device); return; }
   if (*bytes < 0) throw std::invalid_argument("a device budget of " + std::to_string(*bytes) + " bytes");
@@ -1304,12 +1885,37 @@ void Session::set_device_budget(const std::string& device, std::optional<std::in
   device_budgets_[device] = *bytes;
 }
 
+void Session::set_engine(const std::string& device, Engine engine) {
+  if (engine) engines_[device] = std::move(engine);
+  else engines_.erase(device);
+}
+
+Json Session::admit_run(const std::string& device, const Json& description) const {
+  if (!description.contains("bytes") || !description["bytes"].contains("peak")) throw std::invalid_argument("admit_run: a description (its bytes)");
+  // SPARSE AND GEOMETRY OPERATIONS RUN ON THE CPU: they are procured (made and stored) by nxr-neuro before a run is compiled; a GPU engine gets only
+  // dense and spectral forms
+  if (device != "cpu")
+    for (const auto& op : description.value("operators", Json::array()))
+      if (op.value("cpu_only", false) || op.value("form", std::string()) == "sparse")
+        throw std::invalid_argument("admit_run: '" + op.value("name", op.value("id", std::string())) + "' is a sparse operator: it runs on the CPU (device cpu), not on " + device +
+                                    "; a GPU run reads what the CPU made from it (its eigenmodes, a dense or spectral form)");
+  const std::int64_t peak = description["bytes"]["peak"].get<std::int64_t>();
+  const Json plan = device_plan();
+  const std::int64_t resident = plan.contains(device) ? plan[device]["resident"].get<std::int64_t>() : 0;
+  const auto budget = device_budgets_.find(device);
+  if (budget != device_budgets_.end() && resident + peak > budget->second)
+    throw std::invalid_argument("admit_run: the run takes " + std::to_string(peak) + " bytes on " + device + ", which holds " + std::to_string(resident) + " of its budget of " +
+                                std::to_string(budget->second) + ": over budget");
+  return Json{{"device", device}, {"resident", resident}, {"budget", budget == device_budgets_.end() ? Json() : Json(budget->second)}, {"peak", peak}};
+}
+
 Json Session::device_plan() const {
   Json plan = Json::object();
   for (const auto& [device, budget] : device_budgets_) plan[device] = {{"resident", 0}, {"budget", budget}, {"objects", Json::object()}};
-  for (const auto& [id, made] : made_objects_) {
-    const auto node = std::dynamic_pointer_cast<cl::Node>(made);
-    if (!node) continue;
+  std::vector<std::pair<std::string, std::shared_ptr<cl::Node>>> nodes;
+  for (const auto& [id, made] : made_objects_) if (auto node = std::dynamic_pointer_cast<cl::Node>(made)) nodes.emplace_back(id, std::move(node));
+  for (const auto& [id, node] : held_) nodes.emplace_back(id, node);   // stored objects whose arrays a replica holds on a device (Replica::hold)
+  for (const auto& [id, node] : nodes) {
     for (const auto& [device, bytes] : on_devices(*node)) {
       if (!plan.contains(device)) plan[device] = {{"resident", 0}, {"budget", nullptr}, {"objects", Json::object()}};
       plan[device]["resident"] = plan[device]["resident"].get<std::int64_t>() + bytes;
@@ -1355,12 +1961,10 @@ std::vector<std::string> Session::keep_made(const std::shared_ptr<cl::Instance>&
   } else if (std::dynamic_pointer_cast<cl::Operator>(made)) {
     first(made->relation("from_manifold"));
     first(made->relation("to_manifold"));
-  } else if (std::dynamic_pointer_cast<cl::Measurements>(made)) {
-    first(made->relation("selection"));
-    first(made->relation("of_field"));
-    if (const auto& on = std::dynamic_pointer_cast<cl::Measurements>(made)->storing().rows_on) first(on);
   }
   const auto node = std::dynamic_pointer_cast<cl::Node>(made);
+  for (const auto& name : node->array_names())   // its device sources kept until the session releases it (a display layer may draw them)
+    if (const auto src = node->array(name); !src->device().empty()) copied_from_device_[made->id()].push_back(src);
   node->copy_down();   // a device buffer read to RAM once: the store writes those bytes and the copies are sent them (no second readback)
   Kept k{cl::Subject::describe(*made), {}};
   for (const auto& name : node->array_names()) k.arrays[name] = node->array(name);
@@ -1371,7 +1975,16 @@ std::vector<std::string> Session::keep_made(const std::shared_ptr<cl::Instance>&
   return once;
 }
 
-void Session::store_made(const std::shared_ptr<cl::Instance>& made, const std::shared_ptr<cl::Subject>& subject, const std::string& name) {
+void Session::free_device_arrays(const cl::Instance& made) {
+  if (const auto* node = dynamic_cast<const cl::Node*>(&made); node && !made.stored())
+    for (const auto& name : node->array_names()) cl::release_device(*node->array(name));
+  if (const auto it = copied_from_device_.find(made.id()); it != copied_from_device_.end()) {
+    for (const auto& src : it->second) cl::release_device(*src);
+    copied_from_device_.erase(it);
+  }
+}
+
+void Session::store_made(const std::shared_ptr<cl::Instance>& made, const std::shared_ptr<cl::Subject>& subject, const std::string& name, const Json& options) {
   const auto node = std::dynamic_pointer_cast<cl::Node>(made);
   if (made->stored()) {
     if (node->holder()->id() != subject->id()) throw Refused("'" + made->name() + "' is stored in " + node->holder()->name() + ", not in " + subject->name());
@@ -1380,6 +1993,30 @@ void Session::store_made(const std::shared_ptr<cl::Instance>& made, const std::s
   const std::string folder = subject->dataset_instance()->folder().string();
   const std::string stored_as = name.empty() ? stored_name(made->name()) : name;
   io::task::HandleScope use(writer_);
+  // REPLACE (the store's `replace`, true): the subject's node of this class and name is deleted first (io's `delete subject --node CLASS:NAME`), so the made object takes
+  // its name; refused when other stored nodes use that node (io names them), and nothing is deleted then. Without it a taken name is refused by the writer.
+  const bool replace = options.is_object() && options.value("replace", false);
+  if (replace && !following()) {
+    const char* cls = std::dynamic_pointer_cast<cl::Manifold>(made) ? "manifold" : std::dynamic_pointer_cast<cl::Field>(made) ? "field"
+                    : std::dynamic_pointer_cast<cl::Selection>(made) ? "selection" : "operator";
+    io::task::DeleteSubjectRequest rq;
+    rq.dataset = folder; rq.subject = subject->name(); rq.node = std::string(cls) + ":" + stored_as; rq.created_by = "nxr-neuro session";
+    try { io::task::delete_subject(rq); }
+    catch (const io::Error& e) { if (e.code() != io::code::no_such_row) throw; }   // nothing of that name: nothing to replace
+  }
+  const Json carried = replace ? Json{{"replace", true}} : Json::object();   // what a field's manifold, stored first, is stored with
+  if (derivations_.made(made->id())) {
+    // MADE BY A PIPELINE AND HELD: kept with its derivation (and the derivations of what it names that a pipeline made), as the pipeline keeps its outputs,
+    // so that a later run finds it by its derivation; a field's manifold stored first
+    if (const auto f = std::dynamic_pointer_cast<cl::Field>(made))
+      store_made(std::get<std::shared_ptr<cl::Manifold>>(f->relation("manifold")), subject, "", carried);
+    if (!following()) keep_made_with_derivation(subject, stored_as, made, "nxr-neuro session", derivations_);
+    if (const auto m = std::dynamic_pointer_cast<cl::Manifold>(made)) subject->adopt(m);
+    else if (const auto f = std::dynamic_pointer_cast<cl::Field>(made)) subject->adopt(f);
+    else if (const auto o = std::dynamic_pointer_cast<cl::Operator>(made)) subject->adopt(o);
+    else subject->adopt(std::dynamic_pointer_cast<cl::Selection>(made));
+    return;
+  }
   if (const auto m = std::dynamic_pointer_cast<cl::Manifold>(made)) {
     if (const auto by = m->made_by()) {   // a product: its factors first
       for (const auto& f : by->of)   // every stored factor checked before anything is written
@@ -1404,17 +2041,78 @@ void Session::store_made(const std::shared_ptr<cl::Instance>& made, const std::s
       rq.dataset = folder; rq.subject = subject->name(); rq.name = stored_as; rq.id = m->id(); rq.created_by = "nxr-neuro session";
       rq.vertices = memory_input(*m->array("positions"), "positions");
       rq.faces = memory_input(*m->array("faces"), "faces");
-      rq.no_primary = true;
+      // the store's options for a surface (the store operation's arguments, as `add surface` takes them): primary, left_vertices, by; its registration
+      // SPHERE (a made surface put in this copy, by id: its positions, vertex for vertex) and its parcellations (atlas_codes: an array put in this copy
+      // by id, [atlases x n] row by row; atlases: their list {family, levels, colours})
+      rq.primary = options.value("primary", false);
+      rq.no_primary = !rq.primary;
+      if (options.contains("left_vertices") && options["left_vertices"].is_number_integer()) rq.left_vertices = options["left_vertices"].get<std::int64_t>();
+      if (options.contains("by") && options["by"].is_string()) rq.by = options["by"].get<std::string>();
+      const std::int64_t n = m->array("positions")->shape().front();
+      if (options.contains("sphere") && options["sphere"].is_string()) {
+        const auto it = made_objects_.find(options["sphere"].get<std::string>());
+        const auto sphere = it == made_objects_.end() ? nullptr : std::dynamic_pointer_cast<cl::Manifold>(it->second);
+        if (!sphere || !sphere->array("positions") || sphere->array("positions")->shape().front() != n)
+          throw Refused("the sphere of '" + m->name() + "' must be a made surface put in this copy with its " + std::to_string(n) + " vertices");
+        rq.sphere = memory_input(*sphere->array("positions"), "sphere");
+      }
+      if (options.contains("atlas_codes") && options["atlas_codes"].is_string()) {
+        const auto it = arrays_.find(options["atlas_codes"].get<std::string>());
+        if (it == arrays_.end() || n == 0 || it->second.size() % static_cast<std::size_t>(n) != 0 || !options.contains("atlases"))
+          throw Refused("the atlas codes of '" + m->name() + "' must be an array put in this copy, [atlases x " + std::to_string(n) + "], with `atlases`");
+        std::vector<std::uint8_t> bytes(it->second.size() * sizeof(std::int32_t));
+        for (std::size_t k = 0; k < it->second.size(); ++k) {
+          const auto v = static_cast<std::int32_t>(it->second[k]);
+          std::memcpy(bytes.data() + 4 * k, &v, 4);
+        }
+        rq.atlas_codes = io::task::ArrayInput::memory("atlas_codes.npy", "int32", {static_cast<std::int64_t>(it->second.size()) / n, n}, std::move(bytes));
+        rq.atlases = options["atlases"].is_string() ? options["atlases"].get<std::string>() : options["atlases"].dump();
+      }
       if (const Json cs = m->property("coordinate_system"); cs.is_object()) rq.coordinate_system = cs.value("name", std::string());   // its frame, by name
+      else throw Refused("'" + m->name() + "' states no coordinate system: a stored surface lies in one, and none is assumed for it (the subject's reference frame may count in another unit than its positions): make it with its coordinate_system {name, unit}");   // never the reference frame, silently (#413)
+      // `producer`: what the maker says of how it was made (a JSON object, as text), added to the surface's producer record, as a field's is
+      if (options.contains("producer") && options["producer"].is_string()) rq.producer = options["producer"].get<std::string>();
+      if (const Json sphere = m->property("sphere"); sphere.is_object()) {   // a round sphere, as its maker found it, kept in the producer (read back as `sphere`)
+        Json producer = rq.producer ? Json::parse(*rq.producer, nullptr, false) : Json::object();
+        if (!producer.is_object()) throw Refused("the producer of '" + m->name() + "' is a JSON object ({...})");
+        producer["sphere"] = sphere;
+        rq.producer = producer.dump();
+      }
+      if (m->property("intrinsic") == Json(true)) {   // an intrinsic triangulation, kept in the producer (read back as `intrinsic`)
+        Json producer = rq.producer ? Json::parse(*rq.producer, nullptr, false) : Json::object();
+        if (!producer.is_object()) throw Refused("the producer of '" + m->name() + "' is a JSON object ({...})");
+        producer["intrinsic"] = true;
+        rq.producer = producer.dump();
+      }
       if (!following()) io::task::add_surface(rq);
     } else if (m->kind() == std::optional<std::string>("points")) {
       io::task::AddPointsRequest rq;
       rq.dataset = folder; rq.subject = subject->name(); rq.name = stored_as; rq.id = m->id(); rq.created_by = "nxr-neuro session";
       rq.positions = memory_input(*m->array("positions"), "positions");
       if (const Json cs = m->property("coordinate_system"); cs.is_object()) rq.coordinate_system = cs.value("name", std::string());
+      else throw Refused("'" + m->name() + "' states no coordinate system: stored points lie in one, and none is assumed for them (the subject's reference frame may count in another unit than their positions): make them with their coordinate_system {name, unit}");   // (#413)
       if (!following()) io::task::add_points(rq);
+    } else if (cl::is_lattice_volume(*m)) {
+      io::task::AddVolumeRequest rq;
+      rq.dataset = folder; rq.subject = subject->name(); rq.name = stored_as; rq.id = m->id(); rq.created_by = "nxr-neuro session";
+      rq.shape = m->property("shape").get<std::vector<std::int64_t>>();
+      rq.axes = m->property("axes").get<std::vector<std::string>>();
+      for (const auto& row : m->property("voxel_to_mm")) for (const auto& x : row) rq.voxel_to_mm_values.push_back(x.get<double>());   // 4 x 4, row by row
+      if (const Json cs = m->property("coordinate_system"); cs.is_object() && cs.value("name", Json()).is_string()) rq.coordinate_system = cs["name"].get<std::string>();
+      if (!following()) {
+        io::task::add_volume(rq);
+        // and its placement (the torsor field of its positions: its axes and voxel-to-mm transform) kept in the object store with it, so the store
+        // answers what it is (a volume, its shape and transform) to any process, as a pipeline's kept volume does; without it a store that names the
+        // volume (an operator kept there) holds only its cell counts, which read as a tetrahedral mesh
+        if (std::vector<io::ObjectRecord> placed = cl::placement_records(m->id()); !placed.empty()) {
+          io::task::KeepObjectRequest pq;
+          pq.dataset = folder; pq.subject = subject->name(); pq.name = stored_as + " placement"; pq.id = placed.back().id(); pq.created_by = "nxr-neuro session";
+          pq.records = std::move(placed);
+          io::task::keep_object(pq);
+        }
+      }
     } else {
-      throw Refused("'" + m->name() + "': a made line, surface, points or product is stored, not a " + m->kind().value_or("manifold of no kind"));
+      throw Refused("'" + m->name() + "': a made line, surface, points, volume or product is stored, not a " + m->kind().value_or("manifold of no kind"));
     }
     subject->adopt(m);
     return;
@@ -1440,9 +2138,19 @@ void Session::store_made(const std::shared_ptr<cl::Instance>& made, const std::s
   }
   if (const auto op = std::dynamic_pointer_cast<cl::Operator>(made)) {   // a made operator: its two manifolds first
     if (op->modes()) throw Refused("'" + op->name() + "' is the synthesis or analysis of stored eigenmodes: it is read from them, never stored");
+    if (op->row().value("layout", std::string()) == "transition") throw Refused("'" + op->name() + "' is a transition between two volumes' millimetres: storing one is not built yet (a stored transition names two coordinate systems of the subject)");
     const auto from = std::get<std::shared_ptr<cl::Manifold>>(op->relation("from_manifold")), to = std::get<std::shared_ptr<cl::Manifold>>(op->relation("to_manifold"));
     store_made(from, subject, "");
     store_made(to, subject, "");
+    if (op->row().value("layout", std::string()) == "function") {   // AN OPERATOR OF A DECLARED FORM: kept straight in the object store, its numbers and its arrays by role
+      io::task::KeepObjectRequest rq;
+      rq.dataset = folder; rq.subject = subject->name(); rq.name = stored_as; rq.id = op->id(); rq.created_by = "nxr-neuro session";
+      rq.records = cl::records_for(op->id());
+      for (const auto& role : op->array_names()) rq.arrays[role] = memory_input(*op->array(role), role);
+      if (!following()) io::task::keep_object(rq);
+      subject->adopt(op);
+      return;
+    }
     io::task::AddOperatorRequest rq;
     rq.dataset = folder; rq.subject = subject->name(); rq.name = stored_as; rq.id = op->id(); rq.created_by = "nxr-neuro session";
     rq.from_manifold = from->id();
@@ -1452,6 +2160,7 @@ void Session::store_made(const std::shared_ptr<cl::Instance>& made, const std::s
     rq.to_cell = op->row().value("to_cell", std::string("0"));
     rq.from_value_type = op->row().value("from_value_type", std::string("scalar"));
     rq.to_value_type = op->row().value("to_value_type", std::string("scalar"));
+    if (rq.to_cell != "0") rq.to_value_type.reset();   // rows on the cells of several ranks (eigenvectors: vertices | edges | faces) carry no value type of their own
     if (op->row().value("layout", std::string()) == "dense") {
       if (op->array("values")->dtype().rfind("complex", 0) == 0) throw Refused("'" + op->name() + "' is complex: a stored operator's values are real");
       rq.values = memory_input(*op->array("values"), "values");
@@ -1465,85 +2174,57 @@ void Session::store_made(const std::shared_ptr<cl::Instance>& made, const std::s
     subject->adopt(op);
     return;
   }
-  if (const auto ms = std::dynamic_pointer_cast<cl::Measurements>(made)) {   // made measurements: their selection (and field, rows' manifold) first; one row of values a member, in member order
-    const auto of = std::get<std::shared_ptr<cl::Selection>>(ms->relation("selection"));
-    store_made(of, subject, "");
-    const cl::Related fr = ms->relation("of_field");
-    const auto* field = std::get_if<std::shared_ptr<cl::Field>>(&fr);
-    if (field && *field) store_made(*field, subject, "");
-    const cl::MeasurementsStoring& w = ms->storing();
-    if (w.rows_on) store_made(w.rows_on, subject, "");
-    const auto members = integers_of(*ms->array("members"));
-    const auto values = ms->array("values");
-    const Json count = of->property("n_members");
-    if (!count.is_number_integer() || static_cast<std::int64_t>(members.size()) != count.get<std::int64_t>())
-      throw Refused("measurements '" + ms->property("measure").get<std::string>() + "' of '" + of->name() + "': a stored measure has a value for every one of its members");
-    const auto shape = values->shape();
-    const std::size_t each = static_cast<std::size_t>(values->size() / std::max<std::int64_t>(shape[0], 1)) * (values->dtype() == "float32" ? 4 : 8);   // a member's row
-    const auto bytes = values->read();
-    std::vector<std::uint8_t> ordered(bytes.size());
-    for (std::size_t k = 0; k < members.size(); ++k) std::memcpy(ordered.data() + static_cast<std::size_t>(members[k]) * each, bytes.data() + k * each, each);
-    io::task::AddMeasurementsRequest rq;   // what `add measurements` records: the declaration, producer, author, program, rows' manifold and replace are the made object's
-    rq.dataset = folder; rq.subject = subject->name(); rq.created_by = w.program.empty() ? "nxr-neuro session" : w.program;
-    if (!w.by.empty()) rq.by = w.by;
-    if (!w.producer.is_null()) rq.producer = w.producer.dump();
-    if (w.rows_on) rq.rows_on = w.rows_on->id();
-    rq.replace = w.replace;
-    rq.selection = of->id();
-    if (field && *field) rq.field = (*field)->id();
-    if (ms->property("unit").is_string()) rq.unit = ms->property("unit").get<std::string>();
-    const std::string measure = ms->property("measure").get<std::string>();
-    if (ms->property("merge").is_string()) {
-      Json d{{"name", measure}, {"merge", ms->property("merge")}};
-      if (!w.form.empty()) d["form"] = w.form;
-      if (ms->property("unit").is_string()) d["unit"] = ms->property("unit");
-      if (!w.description.empty()) d["description"] = w.description;
-      rq.declare.push_back(d.dump());
-    }
-    const bool in_pieces = w.piece_bytes > 0 && static_cast<std::int64_t>(ordered.size()) > w.piece_bytes && shape[0] >= 2;
-    if (!following() && !in_pieces) {
-      rq.measure_arrays.emplace_back(measure, io::task::ArrayInput::memory(measure + ".npy", values->dtype(), shape, std::move(ordered)));
-      io::task::add_measurements(rq);
-    } else if (!following()) {   // in pieces along the members, as `add measurements` begin, append, commit write them
-      io::task::AddMeasurementsRequest begin = rq;
-      begin.measure = {measure};
-      begin.piece.begin = true;
-      begin.piece.shape = shape;
-      begin.piece.dtype = values->dtype();
-      const std::string write = io::task::add_measurements(begin).result["write"].get<std::string>();
-      const std::int64_t rows = std::max<std::int64_t>(1, w.piece_bytes / static_cast<std::int64_t>(std::max<std::size_t>(each, 1)));
-      for (std::int64_t r0 = 0; r0 < shape[0]; r0 += rows) {
-        const std::int64_t r1 = std::min(shape[0], r0 + rows);
-        io::task::AddMeasurementsRequest append;
-        append.dataset = folder; append.subject = subject->name(); append.created_by = rq.created_by;
-        append.piece.append = true;
-        append.piece.write = write;
-        std::vector<std::array<std::int64_t, 2>> region{{r0, r1}};
-        std::vector<std::int64_t> part{r1 - r0};
-        for (std::size_t a = 1; a < shape.size(); ++a) { region.push_back({0, shape[a]}); part.push_back(shape[a]); }
-        append.piece.region = region;
-        std::vector<std::uint8_t> slice(ordered.begin() + static_cast<std::ptrdiff_t>(r0 * each), ordered.begin() + static_cast<std::ptrdiff_t>(r1 * each));
-        append.measure_arrays.emplace_back("", io::task::ArrayInput::memory("values.npy", values->dtype(), part, std::move(slice)));
-        io::task::add_measurements(append);
-      }
-      io::task::AddMeasurementsRequest commit;
-      commit.dataset = folder; commit.subject = subject->name(); commit.created_by = rq.created_by;
-      commit.piece.commit = true;
-      commit.piece.write = write;
-      io::task::add_measurements(commit);
-    }
-    subject->adopt(ms);
-    return;
-  }
   const auto f = std::dynamic_pointer_cast<cl::Field>(made);
   const auto on = std::get<std::shared_ptr<cl::Manifold>>(f->relation("manifold"));
-  store_made(on, subject, "");
+  {   // a field on a labelling's parts (a measurement of its parts) lies on a lookup table, which schema 56 has no table for: kept straight in the store
+    bool on_parts = false;
+    if (const Json factors = f->property("factors"); factors.is_array())
+      for (const auto& m : factors) {   // a lookup table made in memory, or stored (its rows in the package's store)
+        if (!m.is_string() || on_parts) continue;
+        on_parts = cl::is_lookup(m.get<std::string>());
+        if (!on_parts) try { on_parts = subject->manifold(m.get<std::string>())->property("lookup") == true; } catch (const io::Error&) {}
+      }
+    if (on_parts) {
+      io::task::KeepObjectRequest rq;
+      rq.dataset = folder; rq.subject = subject->name(); rq.name = stored_as; rq.id = f->id(); rq.created_by = "nxr-neuro session";
+      rq.records = cl::records_for(f->id());
+      rq.arrays["values"] = memory_input(*f->array("values"), "values");
+      if (!following()) io::task::keep_object(rq);
+      subject->adopt(f);
+      return;
+    }
+  }
+  store_made(on, subject, "", carried);
+  if (!f->property("values_in").is_null() || (f->property("value_type") == Json("integer") && f->property("names").is_array())) {
+    // a labelling: written as schema 56's partition under the field's id, which the store keeps as this integer field into its lookup table
+    io::task::AddSelectionRequest rq;
+    rq.dataset = folder; rq.subject = subject->name(); rq.name = stored_as; rq.id = f->id(); rq.created_by = "nxr-neuro session";
+    rq.manifold = on->id();
+    rq.type = "partition";
+    rq.members = memory_input(*f->array("values"), "members");
+    if (const Json names = f->property("names"); names.is_array()) rq.entries = names.get<std::vector<std::string>>();
+    if (!following()) io::task::add_selection(rq);
+    subject->adopt(f);
+    return;
+  }
+  if (const auto parts = f->array("values")->parts(); !parts.empty()) {
+    // A FACTORED LAYOUT (a cross-spectrum held as its draws): kept straight in the store as its parts (draws, right draws, weights), never as its dense values
+    io::task::KeepObjectRequest kq;
+    kq.dataset = folder; kq.subject = subject->name(); kq.name = stored_as; kq.id = f->id(); kq.created_by = "nxr-neuro session";
+    kq.records = cl::records_for(f->id());
+    for (const auto& [part, source] : parts) kq.arrays[part] = memory_input(*source, part);
+    if (!following()) io::task::keep_object(kq);
+    subject->adopt(f);
+    return;
+  }
   io::task::AddFieldRequest rq;
   rq.dataset = folder; rq.subject = subject->name(); rq.name = stored_as; rq.id = f->id(); rq.created_by = "nxr-neuro session";
   rq.manifold = on->id();
   rq.values = memory_input(*f->array("values"), "values");
   rq.value_type = f->property("value_type").get<std::string>();
   if (f->property("unit").is_string()) rq.unit = f->property("unit").get<std::string>();
+  for (const auto& [key, into] : std::initializer_list<std::pair<const char*, std::optional<std::string>*>>{{"description", &rq.description}, {"producer", &rq.producer}, {"by", &rq.by}})   // the store operation's, for a field
+    if (options.contains(key) && options[key].is_string()) *into = options[key].get<std::string>();
   if (!following()) io::task::add_field(rq);
   subject->adopt(f);
 }

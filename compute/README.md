@@ -208,7 +208,7 @@ M   = nxr.manifold.operator.mass(mctx);
 ### Mesh and mass
 
 Every operator (cotan Laplacian, masses, DEC, vertex connection Laplacian, Hodge–Dirac) is built on **one** mesh, made by **one** construction
-(`include/nxr/intrinsic_surface.h`: geometry-central's signpost intrinsic triangulation): the intrinsic **mollified
+(`include/nxr/geometry/intrinsic_surface.h`: geometry-central's signpost intrinsic triangulation): the intrinsic **mollified
 Delaunay** mesh, with the **mixed-Voronoi** mass (Meyer et al. 2003) of the mollified input, recorded before the first flip. That is the DEFAULT
 (`geometry::surfaceArrays(V, nV, F, nF)`, whose `SurfaceArrays` every function takes). The others are named options, never silent defaults:
 
@@ -296,7 +296,6 @@ nxr_compute.lib / .a              # static library
 nxr_compute_addon.node            # N-API addon (also copied to repo root)
 nxr_compute.mexw64 / .mexa64 /    # MATLAB MEX
   .mexmaci64 / .mexmaca64
-nxr_compute.exe / nxr_compute     # CLI smoke
 test_*.exe                        # 13 native test executables
 ```
 
@@ -320,28 +319,30 @@ accessors.
 
 ```
 compute/
-├── include/nxr/<grouping>/  public headers, one folder per grouping (no header at the top level, no umbrella header)
-├── src/<grouping>/          the sources of each grouping
-├── cmake/<grouping>.cmake   each grouping's sources, per-file flags and tests (one file per grouping)
+├── include/nxr/<toolbox>/   public headers, one folder per toolbox of the operations library (no header at the top level, no umbrella header)
+├── src/<toolbox>/           the sources of each toolbox
+├── cmake/<toolbox>.cmake    each toolbox's sources, per-file flags and tests (one file per toolbox)
 ├── test/                    the unit tests (flat), goldens and their generators in test/golden/
 └── deps/geometry-central/   git submodule
 ```
 
-The groupings of the mathematics (ARCHITECTURE.md, "The toolboxes"; namespace `nxr::<grouping>`, functions flat in it):
+The toolboxes of the operations library, in their order (ARCHITECTURE.md, "The toolboxes"; namespaces keep the earlier grouping names, functions flat in them):
 
-| grouping | holds |
-|---|---|
-| `core` | types, errors, cancellation, progress, parallel, general matrix algebra (`hermitianFactor`, `skewFactor`, `divideRows`, congruence), quantities with units; library `nxr_core` |
-| `operators` | the operator type `LinearOperator` and its forms; the complex linear map of channels |
-| `geometry` | `SurfaceArrays` (a surface as plain data), intrinsic geometry, frames, charts (`ChartKit`), distances (`heat`, `signedHeat`), transport, glue, nearest, parametrization, `faceAreas`; Laplacians, DEC, the Dirac family, `eigen`, the sphere-registration resample operator, the registries; generators of fields on a mesh; the structural connectome |
-| `statistics` | summary statistics, `summarize`, `estimate`, `histogram`, circular statistics (`circ_mean`, `circ_r`, `circ_rtest`), lag, null tests, `pca`, covariance, the lag-free surrogates |
-| `selection` | the Selection class, its resolution and lookup; the detections (events, spans, peaks, regions, cores, tracks, crossings, edges, risefall); measures and reductions over members (`reduce`, `roll_up`, congruence norms, band energies) |
-| `spectral` | `line/`: `fft`, filters, windows, the time filterbank, wavelets, Welch and cross-spectral measures (`cospectrum`, `quadspectrum`, `lagged_share`, `planes`); `surface/`: mode analysis, forms, phase gradient, graph filterbanks and wavelets, Hodge weights; `joint/`: joint filterbanks and transforms, space–time kernels, the flow of a cross-spectrum |
-| `grid` | the grid of a manifold, its levels and addresses, the dyadic ladder, partitions, band sets, constant Q, independence, an event's extent, scale selection |
-| `optimisation` | general solvers (`fminsearch`, `pcg`; in `nxr_core`); the optical flow's variational solve; the Gabor fit |
-| `instrument` | channel positions and the EEG montage (compiled here: they use geometry); the forward models and inverse kernels are the `nxr_instrument` library (`../instrument/`) |
+| layer | toolbox | holds |
+|---|---|---|
+| - | `core` | types, errors, cancellation, progress, parallel, quantities with units, the operations library's declarations (`operation.h`) |
+| 0 | `linear_algebra` | the operator type `LinearOperator` and its forms; general matrix algebra (`hermitianFactor`, `skewFactor`, `divideRows`, congruence); the complex linear map of channels; `pcg`; `pca`; the resolution of a linear estimate |
+| 0 | `statistics` | summary statistics, `summarize`, `estimate`, `histogram`, circular statistics, lag, null tests, covariance, the lag-free surrogates, spans and bursts of a series, bandwidths |
+| 0 | `signal` | `fft`, filters, windows, the gain library, the time filterbank, wavelets, Welch and cross-spectral measures; the graph and joint banks' design and the space-time kernels; band energies |
+| 0 | `optimisation` | `fminsearch` (in `nxr_core`); the Gabor fit |
+| 1 | `geometry` | `SurfaceArrays`, intrinsic geometry, frames, charts (`ChartKit`), distances (`heat`, `signedHeat`), transport, nearest, parametrization, `faceAreas`, regions and cores, crossings |
+| 1 | `exterior_calculus` | DEC, Laplacians, weak forms, factorisations, the trivial connection, the Hodge split, the surface calculus, forms |
+| 1 | `spectral_geometry` | the Dirac family, `eigen`, generators of fields on a mesh, the registries, mode analysis and forms, graph and joint wavelets, Hodge weights, the flow of a cross-spectrum, the optical flow's variational solve |
+| 1 | `grids` | the grid of a manifold, levels and addresses, the dyadic ladder, partitions, band sets, constant Q, independence, an event's extent, scale selection; the Selection class, its resolution and lookup, peaks, tracks, edges, risefall, measures and reductions over members; the phase gradient and the kernel sets (they read the Selection type) |
+| 2 | `anatomy` | glue, the sphere-registration resample operator, the structural connectome |
+| 2 | `meeg` | channel positions and the EEG montage (compiled here: they use geometry); the forward models and inverse kernels are the `nxr_meeg` library (`../meeg/`) |
 
-The includes between groupings run one way, checked by the test `layering_toolboxes_follow_the_dag` (`cmake/check_toolboxes.cmake`).
+The includes between toolboxes run one way, down the table, checked by the test `layering_toolboxes_follow_the_dag` (`cmake/check_toolboxes.cmake`).
 Top-level headers still present until the behaviour batch deletes them: `pyramid.h`, `rotary.h` (`integrals.h` and `region.h` are gone: the tile flux and circulation are `operators/weak_forms.h` summed over a tile by `selection::reduce`).
 
 ## Distribution channels

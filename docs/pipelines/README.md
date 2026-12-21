@@ -4,7 +4,7 @@
 
 Every pipeline `nxr-neuro run <name>` knows, one page each: what it measures, its inputs, every parameter with its meaning, default and unit, its presets, the chain of nodes it runs and what it stores. The nodes are described in [../nodes.md](../nodes.md); the method behind each is in [../reference.md](../reference.md).
 
-The definitions of the MATHEMATICS come first (transforms, makers of grids and selections, reductions, the instrument and the geometry); then THE METHODS, the definitions that compose them, by family: `flow`, `opticalflow`, `bursts` (the sleep detectors and slow oscillations are its presets), `sourceimaging`.
+The definitions of the MATHEMATICS come first (transforms, makers of grids and selections, reductions, MEG and EEG and the geometry); then THE METHODS, the definitions that compose them, by family: `flow`, `opticalflow`, `bursts` (the sleep detectors and slow oscillations are its presets), `meeg`.
 
 ## The mathematics
 
@@ -17,7 +17,7 @@ The definitions of the MATHEMATICS come first (transforms, makers of grids and s
 | [`connectome`](connectome.md) | the fiber counts between the regions of a partition of the end surface (a measurement over the partition), from a fiber bundle's ends |
 | [`connectome_vertices`](connectome_vertices.md) | the connection weights between the vertices of the end surface, from a fiber bundle's ends, with the largest connected component |
 | [`crossspectrum`](crossspectrum.md) | the sensor cross-spectral density per band (Welch), on a kernel's channels or the good imaging channels |
-| [`eigenmodes`](eigenmodes.md) | the Hodge-Dirac eigenmodes of a stored surface on its intrinsic triangulation, or of a stored graph under its node and edge weights, each mode's mixed form one column of one operator |
+| [`eigensolve`](eigensolve.md) | the Hodge-Dirac eigensolve of a stored surface on its intrinsic triangulation, or of a stored graph under its node and edge weights, each mode's mixed form one column of one operator |
 | [`fingerprint`](fingerprint.md) | the identification of individuals across a cohort from two stored measurements each (brain fingerprinting), with the correlation, accuracy, self-identifiability, edgewise reliability and the PCA reconstruction curve |
 | [`fingerprint_band`](fingerprint_band.md) | one band's features of a person over a span (MEG fingerprinting, steps 17 and 19), the region spectrum and the amplitude envelope correlation of its region signals |
 | [`fingerprint_features`](fingerprint_features.md) | a person's spectral and connectome features over a span (MEG fingerprinting, steps 18 and 19), assembled from the bands' stored spectra and envelope correlations |
@@ -33,6 +33,8 @@ The definitions of the MATHEMATICS come first (transforms, makers of grids and s
 | [`pca`](pca.md) | the principal components across the members of a stored statistic (members x features), their scores, explained variance and centring |
 | [`positions_transition`](positions_transition.md) | a surface's positions brought into another coordinate system of its space by its transition operator |
 | [`psd`](psd.md) | the Welch power spectral density of a recording's channels, the bad segments left out |
+| [`reconstruct_cortex`](reconstruct_cortex.md) | the cortical surfaces of a T1-weighted image from a released model package: the image registered to the package's template, the stored composition run by the core |
+| [`register_to_package`](register_to_package.md) | an image registered affinely to a released model package's template volume (the transition from the template's millimetres to the image's) |
 | [`rfft`](rfft.md) | each chunk's Fourier transform with its overlap, on the recording's channels, stored once (the spectrum and, in factored form, the cross-spectrum every flow pipeline reads) |
 | [`roll_up`](roll_up.md) | a measurement of a group's subjects over the same codes, merged across the subjects by each measure's rule into the template |
 | [`rotary_psd`](rotary_psd.md) | the two-sided Welch power spectral density of a recording's rotary pair through a stored rotation plane |
@@ -46,6 +48,7 @@ The definitions of the MATHEMATICS come first (transforms, makers of grids and s
 | [`sensor_coils`](sensor_coils.md) | the coil shapes of the picked channels as a surface manifold (Brainstorm's coil display), with the vertex-to-channel and vertex-to-shape maps |
 | [`sensor_mesh`](sensor_mesh.md) | the good channels of one sensor type (MEG or EEG) as a surface whose vertices are those channels, chosen from the channels' type and quality labellings |
 | [`sensor_surface`](sensor_surface.md) | the channels as a surface, a triangulated helmet whose vertices are the picked channels, a manifold derived from the channels with its vertex-to-channel map |
+| [`sheet_detection`](sheet_detection.md) | thin dark sheets of a volume (a sulcus gap): their position by phase congruency of the monogenic reads of a log-Gabor bank, their width from the Hessian mass at one scale |
 | [`summarize`](summarize.md) | the summaries of a measure's values over a selection's members |
 | [`surface_frames`](surface_frames.md) | a surface's canonical frames (from its registered sphere) and its anatomical frame |
 
@@ -65,6 +68,7 @@ The definitions of the MATHEMATICS come first (transforms, makers of grids and s
 | [`sensor_flow_bins`](sensor_flow_bins.md) | the whole-recording flow of the field on the sensor surface per frequency bin (or per sharp group of bins) - power, phase currents, Hodge-Dirac flow, optionally band pairs; no wavelets |
 | [`source_flow`](source_flow.md) | the flow of the cortical current per atom of the joint frequency x cortical eigenvalue level - a minimum-norm kernel projected onto the cortex's eigenmodes (options A and B, per hemisphere or glued), power, phase currents, Hodge-Dirac flow, band pairs, time cells and their sign-flip test |
 | [`source_flow_bins`](source_flow_bins.md) | the whole-recording flow of the cortical current per frequency bin (or per sharp group of bins) - a minimum-norm kernel projected onto the cortex's eigenmodes, power, phase currents, Hodge-Dirac flow, optionally cortical band pairs; no wavelets |
+| [`source_pair_operators`](source_pair_operators.md) | the kernel composed onto the modes - a cell's sensor cross-spectrum, packed over the channel pairs, to the source flow's coefficients on a surface's Hodge-Dirac modes (edge phase current, standing part, source power) |
 | [`speedspectrum`](speedspectrum.md) | the speed spectrum of the Hodge-Dirac modes of a recording's sources (joint wavenumber x frequency bank) |
 | [`surrogate_lagfree_vortex`](surrogate_lagfree_vortex.md) | one draw of the lag-free surrogate of the vortex chain (the same graph on a lag-free surrogate of the recording), its tile crossings over the level's tiles as a statistic |
 | [`tile_network`](tile_network.md) | the fibre network on the tiles of a surface's dyadic grid - streamline counts, median lengths and distances per pair of tiles, and the network as a graph manifold with its metric |
@@ -93,18 +97,27 @@ The definitions of the MATHEMATICS come first (transforms, makers of grids and s
 | [`surrogate_lagfree_pairs`](surrogate_lagfree_pairs.md) | per burst, the lagged share of its sensors' second moment against lag-free Wishart draws of its own zero-lag second moment |
 | [`surrogate_lagfree_spatial_events`](surrogate_lagfree_spatial_events.md) | one draw of the lag-free surrogate of the spatial events (the same graph on a lag-free surrogate of the recording), its home map and patch summary as statistics |
 
-## The methods: `sourceimaging`
+## The methods: `meeg`
 
 | pipeline | what it does |
 |---|---|
 | [`cortical_band`](cortical_band.md) | a recording's band read on the cortex through the inverse kernel with the spatial band folded in, a pointwise complex field cortex x bands x time |
+| [`forward_modes`](forward_modes.md) | the forward model in modes, G Phi: the gain composed with the eigenvectors' vertex rows (each component of a free orientation) |
 | [`headmodel`](headmodel.md) | the gain of a spherical head model (MEG by Sarvas, three-shell EEG) on a source surface |
 | [`hodgepower`](hodgepower.md) | the band power of the Hodge-Dirac mode weights (normal-current and flow parts) of a recording's sources |
 | [`inverse`](inverse.md) | the free-orientation minimum-norm kernel of a head model and a noise covariance |
+| [`inverse_remainder`](inverse_remainder.md) | the minimum-norm kernel's remainder M on a recording's good channels: the kernel of those channels is S M |
+| [`inverse_source_factor`](inverse_source_factor.md) | the minimum-norm kernel's source factor S = R G^T (head model and depth prior): the kernel is S M |
 | [`lcmv`](lcmv.md) | the LCMV beamformer of a head model, a data covariance and a noise covariance (Brainstorm 2016 or MNE-Python make_lcmv conventions) |
 | [`noisecov`](noisecov.md) | the noise covariance of a recording's good imaging channels over a span |
-| [`pointspread`](pointspread.md) | the instrument's blur at sampled vertices, read by the spatial events' chain |
+| [`pointspread`](pointspread.md) | the inverse's point spread at sampled vertices, read by the spatial events' chain |
 | [`region_pca`](region_pca.md) | each region's signal as the first principal component of its sources over a span (a linear map of the channels), signed as the reference signs it |
 | [`sourcepsd`](sourcepsd.md) | the band power of a recording's sources through an inverse kernel, per band |
 | [`sourcepsd_bins`](sourcepsd_bins.md) | the power of a recording's sources at every Welch bin of a band, through an inverse kernel |
 | [`sourcetensor`](sourcetensor.md) | the band cross-spectral tensor of the current at every source, its Stokes parameters, its normal power and normal share |
+
+## The methods: `anatomy`
+
+| pipeline | what it does |
+|---|---|
+| [`surface_fit`](surface_fit.md) | white and pial surfaces placed in a T1 volume by a generative model of its intensities: the white first, the pial re-grown from it, the pair kept from crossing; facing gaps and crossings measured |

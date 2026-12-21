@@ -13,22 +13,25 @@
 // per-subject maps, which keep one instance per id; the session holds strong references to what is in play); the made objects not stored yet (a made
 // selection is a classes instance with `stored()` false and its value, nxr-neuro's selection value); the selections in play and the active one; THE
 // ADDRESS, one cell of a manifold's grid with its levels (space: a tile of a level and its anchor vertex; time: a cell of a level and its anchor sample;
-// nxr/grid/grid.h); the clock (time, playing, rate, loop, span, clip span); the undo and redo histories; the log.
+// nxr/grids/grid.h); the clock (the cursor's time, playing, rate, loop, span, clip span); the undo and redo histories; the log.
 //
-// THE OPERATIONS ($defs.session_operation): open_subject, close_subject, make_selection, combine_selections (union, intersection, difference: nxr-neuro's
+// THE OPERATIONS ($defs.session_operation): open_subject, close_subject, make_selection (its elements put under its id, or a `distance` {centre, radius,
+// unit, time_coefficient, boundary, mass, metric, placements} resolved by the manifold's own metric: src/distance_selection.h), combine_selections (union, intersection, difference: nxr-neuro's
 // selection algebra), select, store (written through `add selection` WITH its id, then adopted by its subject: the id never changes), set_address,
 // address_coarser, address_finer, address_move (to a neighbour), address_level, set_grid_mode, store_grid_tree, seek, set_rate, play, pause, set_loop, set_span,
 // set_clip_span, set_cell_span, undo, redo; THE DISPLAY LAYERS (below): add_display_layer, remove_display_layer, update_display_layer, set_visible, move_display_layer,
-// set_look, set_slot, set_active_display_layer; NAVIGATION (nxr/session/navigation.h): set_navigation_preset, set_heading, set_camera, turn_left, turn_right, step_forward,
-// step_backward. THE GRID'S MODE (nxr/grid/grid.h, GridMode: dyadic ratio 2, the starting one; dyadic ratio 4; uniform with a grid cell size) is
+// set_look, set_slot, set_active_display_layer; RUN (`run` {description, device}: a description run on a device by the copy with an engine for it, set_engine); RELEASE (`release` {id}: a made object leaves the session, out of the made objects, the state and every
+// undo and redo step, not undoable; refused for a stored object, one a display layer draws or the address is on, a made manifold another lies on; every
+// device source it holds is released: its engine's free step, nxr/io/classes/classes.h `release_device`); NAVIGATION (nxr/session/navigation.h): set_navigation_preset, set_heading, turn_left, turn_right, step_forward,
+// step_backward. THE GRID'S MODE (nxr/grids/grid.h, GridMode: dyadic ratio 2, the starting one; dyadic ratio 4; uniform with a grid cell size) is
 // part of the state and switched by `set_grid_mode` at any time: the address keeps its anchors and moves to the nearest level of the new mode;
 // selections never depend on it. A result computed per cell records the mode (state `grid_mode`).
 // THE HEADING AND ITS PRESET are part of the address: a tangent direction at the anchor vertex (an angle in its tangent basis) and the preset that carries
 // it (screen, the starting one; anatomical; geodesic; field, with the field it follows). A move that changes the anchor carries the heading by the preset;
-// where the preset is undefined at the new anchor the heading is carried by the geodesic rule and the operation's NOTE says so. THE CAMERA (right, up,
-// view), which the screen preset reads, is LOCAL to each copy and not part of the shared state: `set_camera` is applied only by the copy that proposed
-// it (another copy's is refused), never numbered, logged or told to the subscribers (so never sent between copies); `camera()` reads it. A move that
-// reads it is therefore sent RESOLVED (`resolve`): set_address (vertex, levels) then set_heading (angle), so every copy reaches the same state. Tracing is a query, not an operation: trace_geodesic (shot from the
+// where the preset is undefined at the new anchor the heading is carried by the geodesic rule and the operation's NOTE says so. THE SCREEN'S DIRECTIONS (right, up,
+// view), which the screen preset reads, are not held by the session (a camera belongs to the chart that draws): a move under the screen preset is GIVEN them
+// as arguments (`right`, `up`, `view`: three 3-vectors) by the host that sends it. A move that reads them is therefore sent RESOLVED (`resolve`), without
+// them: set_address (vertex, levels) then set_heading (angle), so every copy reaches the same state (a change to the screen preset keeps the directions it was given). Tracing is a query, not an operation: trace_geodesic (shot from the
 // anchor along the heading), trace_field (following the field preset's field), shortest_path (on a graph manifold).
 // Every operation is applied whole or REFUSED with its reason (the state unchanged; the refusal logged). Undo and redo restore whole past states of the
 // objects in play, the made objects, the selections and the active selection, the display layers and the active display layer; ONE UNDO STEP
@@ -43,6 +46,7 @@
 // $defs.look; every other kind: one, under "", $defs.<kind>_look). The core stores and checks looks against the schema (keys, enums, ranges) and draws
 // nothing. The active display layer is independent of the active selection. A look's `cmap` names a built-in colormap of the atlas (a non-empty name; the host resolves it).
 #pragma once
+#include <filesystem>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -52,12 +56,13 @@
 #include <utility>
 #include <vector>
 
-#include "nxr/grid/grid.h"
+#include "nxr/grids/grid.h"
 #include "nxr/io/classes/classes.h"
 #include "nxr/io/json_text.h"
-#include "nxr/selection/selection.h"
+#include "nxr/grids/selection.h"
 #include "nxr/session/grid_of.h"
 #include "nxr/session/navigation.h"
+#include "nxr/session/pipeline.h"
 
 namespace nxr::io::task { class Handle; }
 
@@ -80,8 +85,8 @@ struct Operation {
   static Operation from_json(const Json& j);
 };
 
-/** A FOLLOWER's link to the copy that orders the operations (set by nxr::session::Replica, nxr/session/replica.h): this copy's own proposals (sequence 0;
- *  never set_camera, which stays local) and the arrays put for them are SENT through it, not applied (`apply` returns the operation with result "proposed");
+/** A FOLLOWER's link to the copy that orders the operations (set by nxr::session::Replica, nxr/session/replica.h): this copy's own proposals (sequence 0)
+ *  and the arrays put for them are SENT through it, not applied (`apply` returns the operation with result "proposed");
  *  the sequencer's echoes (numbered) are applied; an echoed `store` is ADOPTED from the dataset, never written again (the sequencer wrote it). */
 struct Follow {
   std::function<void(const Operation&)> propose;
@@ -101,13 +106,15 @@ struct Address {
   double preset_threshold = 0;        // where the preset is undefined: the screen's projected up below it, the field's magnitude below it (0: none)
 };
 
+/** the clock: the cursor and the spans of the time line, and what moves the cursor (playing, rate, loop). In the selection system's terms (nxr/grids/selection.h):
+ *  `time` is the cursor, a point on the time line (absolute s); `span` and `clip_span` are spans [start, stop) (s); the selected cell of a time ruler is the
+ *  address's time cell (Address: a member of the line's grid), not a span of its own */
 struct Clock {
   double time = 0;
   bool playing = false;
   double rate = 1;
   bool loop = false;
   std::optional<std::pair<double, double>> span, clip_span;
-  std::optional<std::pair<double, double>> cell_span;   // the selected cell (a window on a time ruler): the address reads its centre when the playhead is outside it
 };
 
 /** a display layer ($defs.display_layer): what it shows, by id, and how */
@@ -152,7 +159,7 @@ class Session {
   /** number it (when the copy orders the operations; an echoed one keeps its number), apply it or refuse it, log it, tell the subscribers. An operation
    *  that arrives REFUSED (an echo of the sequencer's refusal) is logged and told as it is, never applied. A follower's own proposal is sent (Follow). */
   Operation apply(Operation op);
-  /** what a copy sends for `op`: a navigation move under the screen preset reads THIS copy's camera, so it is RESOLVED into camera-free operations
+  /** what a copy sends for `op`: a navigation move under the screen preset reads the screen directions its arguments give, so it is RESOLVED into operations that read none (set_address, set_heading; a change TO the screen preset keeps the directions it was given)
    *  (a set_address to the vertex and levels it reached, then a set_heading with the angle it carried; the intent in the heading's note); any other
    *  operation, and a refused one, is returned as it is. Apply the operations in order. */
   std::vector<Operation> resolve(Operation op);
@@ -167,6 +174,16 @@ class Session {
    *  sequencer adopts it under its id: Replica) or when it is stored. Refused: an object stored already, or of
    *  another class (std::invalid_argument). */
   void put_made(std::shared_ptr<io::classes::Instance> made);
+  /** AN OBJECT IN PLAY by its id (the objects in play and the made objects put here; nothing stored is read): where a pipeline run looks a step's outputs up
+   *  by their derived ids before the subject's store; null when none */
+  std::shared_ptr<io::classes::Instance> in_play(const std::string& id) const;
+  /** the derivations of the objects this session's pipeline runs made (run_pipeline given this session): what `store` keeps a held one with; released with the session */
+  Derivations& derivations() { return derivations_; }
+  const Derivations& derivations() const { return derivations_; }
+  /** OPEN AN OBJECT FILE (nxr/io/classes/object_file.h), or every object file of a folder: each object made from its rows, its arrays read from the file
+   *  at the first read, put here as a made object (what it relates to first), so a composition names it by id and check_fits and describe take it.
+   *  Nothing is computed or read beyond each file's attributes. Returns the objects opened (what each relates to before it). */
+  std::vector<std::shared_ptr<io::classes::Instance>> open_file(const std::filesystem::path& path);
   /** THE DEVICE MEMORY PLAN: the bytes each device may hold for this copy's made objects whose arrays are on it (device sources: a WebGPU buffer, a CUDA or
    *  MPS tensor); none: no limit. `put_made` refuses an object that would take a device over its budget, and a budget below what the device holds already
    *  is refused (std::invalid_argument, the bytes said): nothing is moved or freed to make room. A stored object's arrays are on the host (a store copies
@@ -174,6 +191,17 @@ class Session {
   void set_device_budget(const std::string& device, std::optional<std::int64_t> bytes);
   /** {device: {resident (bytes held on it), budget (bytes, null: none), objects {id: bytes}}} for every device with a budget or a made object on it */
   Json device_plan() const;
+  /** A RUN ADMITTED before anything is uploaded: a compute graph's description (describe(composition): its `bytes.peak`, arrays, inputs, held fields and
+   *  workspace) on `device` with what the device holds already. {device, resident, budget, peak}; std::invalid_argument (the bytes said) over budget,
+   *  and on any device but "cpu" for a description with a sparse operator (sparse and geometry operations run on the CPU). */
+  Json admit_run(const std::string& device, const Json& description) const;
+  /** AN ENGINE of this copy for `device` (the TSL page, PyTorch, the C++ CPU): it runs a description (nxr/session/describe.h, $defs.description) whose
+   *  arrays and input fields it holds, and returns the held output fields, made under the description's held ids, their values device sources with their
+   *  free step. The `run` operation ({description, device}) is applied by the copy that has an engine for its device: `admit_run` first (refused over
+   *  budget before anything is uploaded), then the engine, then each output put (`put_made`); a copy with no engine for the device records it. An empty
+   *  engine removes it. */
+  using Engine = std::function<std::vector<std::shared_ptr<io::classes::Field>>(const Json& description)>;
+  void set_engine(const std::string& device, Engine engine);
 
   const State& state() const { return state_; }
   /** the union [start, stop) (s) of the time lines in play (the objects in play, the made objects put in this copy, the address's manifold; a recording's
@@ -181,6 +209,11 @@ class Session {
    *  absolute and never clamped: outside the address's line the address has no time cell (time_cell -1, null in the state). Not in the state: a made
    *  object put here is this copy's own. */
   std::optional<std::pair<double, double>> extent() const;
+  /** THE CHUNK of a time-resolved field's array along its time axis, by the array's own chunking (its `chunk_shape`; one chunk the whole axis when it
+   *  has none, a made field): `index` given, that chunk; none, THE ONE HOLDING THE CLOCK'S TIME (the playhead, on the field's time line by its origin and
+   *  spacing). {axis, chunk_samples, chunks (along the axis), index (null: the time is outside the line), start, stop (the region: every other axis
+   *  whole)}. Attributes only: no array is read. std::invalid_argument: no such field, no time line, an index outside [0, chunks). */
+  Json chunk(const std::string& field, const std::string& name = "values", std::optional<std::int64_t> index = std::nullopt) const;
   /** the state as $defs.session_state */
   Json state_json() const;
   const std::vector<Operation>& log() const { return log_; }
@@ -198,19 +231,25 @@ class Session {
   }
   const std::string& origin() const { return origin_; }
   const grid::GridMode& grid_mode() const { return grid_mode_; }
-  /** this copy's camera (LOCAL: not in the state, never sent), which its screen preset reads */
-  const std::optional<Camera>& camera() const { return camera_; }
 
-  /** an object by id: in play, else a stored one of an open subject (nullptr: neither) */
+  /** THE OPEN SUBJECT by id or name: the very Subject this copy holds (its objects are this session's instances; nullptr: not open here). A host finds
+   *  its objects through it (by name, kind, relation: rows only) and reads their arrays through them; it never opens the dataset beside the session. */
+  std::shared_ptr<io::classes::Subject> subject(const std::string& id_or_name) const;
+  /** an object by id: in play, else a stored one of an open subject (nullptr: neither). A stored object kept as a RECIPE (rows and derivation, no arrays) follows
+   *  this copy's `missing` option: made again from its derivation (remake_recipe, nxr/session/pipeline.h) and held for the session's length, or refused
+   *  (std::invalid_argument naming its recipe and the bytes it would make) */
   std::shared_ptr<io::classes::Instance> object(const std::string& id) const;
+  /** what reading an object that was not written does (`object`, a field's values read here, a pipeline run given this session): recompute (the default) or refuse */
+  void set_missing(io::Missing missing) { missing_ = missing; }
+  io::Missing missing() const { return missing_; }
   /** a selection's value in play (made ones; nothing for a stored one not loaded) */
   std::optional<selection::Selection> value(const std::string& id) const;
   /** the joint grid (space x time, degenerate factors filled with a point) of a manifold of an open subject, kept for the address; points go `through` a surface */
   std::shared_ptr<const grid::ProductGrid> grid(const std::string& manifold_id, const std::optional<Through>& through = std::nullopt);
   /** the addressed joint cell (std::invalid_argument: no address yet) */
   grid::JointCell cell() const;
-  /** what a result stored per grid cell of a manifold records: {grid_tree: the stored tree's id (stored now if it is not yet; null for a line, its own
-   *  order), grid_mode}; through this copy's writer when it orders the operations */
+  /** what a result stored per grid cell of a manifold records: {grid_tree: the id of the manifold whose stored grid it is (its grid added now if it has none; null for a
+   *  line, its own order), grid_mode}; through this copy's writer when it orders the operations */
   Json cell_record(const std::string& manifold_id);
   /** THE GEODESIC shot from the anchor along the heading for `length` (the surface's unit; nxr::geometry::query::traceGeodesic): {positions [[x, y, z]],
    *  vertices, weights (each point's place on the mesh), length, hit_boundary}; std::invalid_argument when the address is not on a surface */
@@ -242,8 +281,8 @@ class Session {
   /** steps that left the history (dropped by the limit, or a redo dropped by a new step): every made object (not a manifold) or selection value they
    *  named that no state, undo or redo step, display layer or the address reaches any more is RELEASED (its bytes freed with its last holder) */
   void release(const std::vector<Undoable>& leaving);
-  /** the address's time cell read again from the clock (the playhead, or the selected cell's centre) on its line */
-  void follow_clock(State& s);
+  /** the address's time cell read again on its line at time `at` (s; none: the cursor's) */
+  void follow_clock(State& s, std::optional<double> at = std::nullopt);
   void restore(const Undoable& u, State& s) const;
   bool dispatch(const Operation& op, State& next);   // true: undoable
   std::optional<bool> display(const Operation& op, State& s);   // the display layers' operations (nothing: not one of them; else undoable)
@@ -266,14 +305,24 @@ class Session {
   std::int64_t sequence_ = 0;
   std::map<std::string, std::vector<std::int64_t>> arrays_;
   std::map<std::string, std::shared_ptr<io::classes::Instance>> made_objects_;   // made manifolds and fields put for storing, by id
-  std::map<std::string, std::int64_t> device_budgets_;   // the device memory plan's budgets (bytes), by device
+  mutable Derivations derivations_;   // the derivations of what this session's pipeline runs made, by the made object's id (a recipe read and made again adds its own)
+  io::Missing missing_ = io::Missing::recompute;
+  mutable std::map<std::string, std::shared_ptr<io::classes::Instance>> remade_;   // stored recipes read and made again, by id, held for the session's length
+  std::map<std::string, std::int64_t> device_budgets_;
+  std::map<std::string, Engine> engines_;   // this copy's engines, by device (set_engine)
+  std::map<std::string, std::shared_ptr<io::classes::Node>> held_;   // stored objects with an array a replica holds on a device (Replica::hold), by id   // the device memory plan's budgets (bytes), by device
   // the made objects a store took, kept for the other copies (their description and array sources, sent once under their id); keep_made lists them, needs first
   struct Kept { Json description; std::map<std::string, std::shared_ptr<const io::classes::ArraySource>> arrays; };
   std::map<std::string, Kept> kept_;
   std::vector<std::string> keep_made(const std::shared_ptr<io::classes::Instance>& made);
+  // the device sources a made object held before keep_made copied it down (a display layer may still draw them): freed with the object, never before
+  std::map<std::string, std::vector<std::shared_ptr<const io::classes::ArraySource>>> copied_from_device_;
+  // RELEASE of a made object's device arrays: its engine's free step for every device source it holds or held before a copy down (run once each)
+  void free_device_arrays(const io::classes::Instance& made);
   // a copy with no dataset (Replica): the subjects its sequencer described, by "<dataset>\n<subject name or id>", opened by open_subject in place of the dataset
   std::map<std::string, std::shared_ptr<io::classes::Subject>> remote_subjects_;
-  void store_made(const std::shared_ptr<io::classes::Instance>& made, const std::shared_ptr<io::classes::Subject>& subject, const std::string& name);
+  void store_made(const std::shared_ptr<io::classes::Instance>& made, const std::shared_ptr<io::classes::Subject>& subject, const std::string& name,
+                  const Json& options = Json::object());
   std::map<std::string, selection::Selection> values_;   // by id; a value never changes, so undo needs no copy of it
   std::map<std::string, std::shared_ptr<const grid::ProductGrid>> grids_;
   std::vector<std::pair<int, std::function<void(const Operation&)>>> subscribers_;
@@ -282,7 +331,7 @@ class Session {
   Follow follow_;
   friend class Replica;   // puts the arrays a sequencer relays without sending them back
   std::string note_;   // the operation being applied's note
-  std::optional<Camera> camera_;   // LOCAL
+  std::optional<ScreenDirections> screen_;   // the directions the operation being applied gives (transient: set and cleared by `dispatch`)
   std::string gesture_;            // the open gesture: the last undo step's, or the last undo's or redo's (empty: none open)
   std::size_t history_limit_ = 200;
   std::int64_t steps_ = 0;         // the undo steps made so far (a step the limit dropped still counted): a host tells a new step from a joined one

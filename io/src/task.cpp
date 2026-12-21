@@ -20,7 +20,7 @@
 #include "nxr/io/subject_reads.h"
 #include "nxr/io/subject_package.h"
 #include "nxr/io/writer.h"
-#include "nxr/bst/frequency.h"
+#include "nxr/io/frequency.h"
 #include "nxr/io/store.h"
 
 #include <cmath>
@@ -604,7 +604,7 @@ const By& Unit::by() const { return by_; }
 void Unit::commit() {
   if (!open_) throw Error(code::not_writable, "unit: already committed or rolled back");
   try {
-    impl_->writer->complete();
+    impl_->writer->complete(true);   // what a replace moved aside is remembered until the transaction commits
   } catch (...) {
     rollback();
     throw;
@@ -612,10 +612,11 @@ void Unit::commit() {
   open_ = false;
   try {
     impl_->db->tx_commit();
-  } catch (...) {
+  } catch (...) {   // the transaction rolled back (a refused or failed commit): the arrays moved aside go back with the rows (issue 476)
     try { impl_->writer->abort(); } catch (...) {}
     throw;
   }
+  impl_->writer->committed();
   // drop on update (the CRUD rule): the new rows are committed, so each copy this unit moved aside goes once its new node reads. A failure here leaves the copy, never the unit.
   SubjectWriter& w = *impl_->writer;
   const std::vector<std::string> moved = std::move(w.moved_aside);
@@ -633,7 +634,6 @@ void Unit::commit() {
 
 void Unit::rollback() noexcept {
   if (!open_) return;
-  impl_->writer->moved_aside.clear();
   open_ = false;
   try { impl_->writer->abort(); } catch (...) {}
   impl_->db->tx_rollback();
@@ -734,12 +734,13 @@ std::string Unit::path_of(const SelectionOut& s) const { return s.path ? *s.path
 std::string Unit::path_of(const PointsOut& p) const {
   return p.path ? *p.path : folder_for("points", "", std::nullopt, p.operator_name.empty() ? std::optional<std::string>() : std::optional<std::string>(p.operator_name)) + "/" + safe_name(p.name);
 }
+std::string Unit::path_of(const VolumeOut& v) const { return v.path ? *v.path : folder_for("volume") + "/" + safe_name(v.name); }
 std::string Unit::path_of(const ComplexOut& c) const { return c.path ? *c.path : "source/" + safe_name(c.name); }
 std::string Unit::path_of(const GraphOut& g) const { return g.path ? *g.path : "fibre/" + safe_name(g.name); }
 std::string Unit::path_of(const StatisticOut& s) const {
   if (s.path) return *s.path;
   if (s.of_field_id)
-    if (const auto r = impl_->db->one("SELECT path FROM field WHERE id = ?", {V(*s.of_field_id)})) return text(*r, "path") + "_statistics/" + safe_name(s.name);
+    if (const auto r = impl_->db->one("SELECT path FROM field WHERE id = ?", {V(*s.of_field_id)})) return node_folder_name(text(*r, "path") + "_statistics") + "/" + safe_name(s.name);
   return "statistics/" + safe_name(s.name);
 }
 
@@ -773,7 +774,7 @@ std::string Unit::replace(Cls cls, const std::string& path, bool replace, const 
     int n = 1;
     auto a = aside(n);
     while (ds.node_store().exists_prefix(join_key(a.first, loc))) a = aside(++n);
-    sub.datastore().rename_prefix(join_key(sub.prefix(), loc), join_key(a.first, loc));
+    sub.move_aside(join_key(sub.prefix(), loc), join_key(a.first, loc));
     sub.moved_aside.push_back((std::filesystem::path(a.second) / loc).lexically_relative(ds.root()).generic_string());
     moved = a.second;
   };
@@ -804,7 +805,13 @@ std::string Unit::field(const FieldOut& f) {
   fs.name = f.name; fs.path = path_of(f); fs.kind = f.kind; fs.manifold_id = f.manifold_id; fs.value_type = f.value_type;
   fs.id = f.id;
   if (!f.data.shape.empty()) fs.data = view_of(f.data, "field " + f.name);   // no data: a field with no array (its measurements carry the values)
+  if (!f.parts.empty()) {
+    if (!f.data.shape.empty()) throw Error(code::invalid_argument, "field " + f.name + ": a factored field gives its parts, not its values");
+    fs.factored = SparseArrays{};
+    for (const auto& [part, values] : f.parts) fs.factored->parts.emplace_back(part, view_of(values, "field " + f.name + " part " + part));
+  }
   fs.array.compress = false;
+  if (f.kind == "recording" && f.data.shape.size() == 2) fs.array = recording_array_options(f.data.shape[0], f.data.shape[1]);   // the raw recording layout, as an importer stores one (#356)
   if (f.acquisition) fs.acquisition = *f.acquisition;
   if (f.unit) fs.cols.set("unit", *f.unit);
   if (f.cell) fs.cols.set("cell", *f.cell);
@@ -845,6 +852,9 @@ std::string Unit::statistic(const StatisticOut& s) {
 
 std::string Unit::operator_(const OperatorOut& o) {
   need_open(open_);
+  // an operator names the manifolds it maps between, by id; only a transition between coordinate systems may have no target manifold
+  if (o.from_manifold_id.empty()) throw Error(code::invalid_argument, "operator " + o.name + ": records no source manifold (from_manifold_id)");
+  if (o.to_manifold_id.empty() && !o.to_coordinate_system_id) throw Error(code::invalid_argument, "operator " + o.name + ": records no target manifold (to_manifold_id) and is no transition");
   OperatorSpec op;
   op.name = o.name; op.path = path_of(o); op.kind = o.kind; op.from_manifold_id = o.from_manifold_id;
   op.id = o.id;
@@ -931,7 +941,7 @@ std::int64_t Unit::measurements(const MeasurementOut& m) {
     rows_part = "/" + safe_name(text(*r, "name"));
   }
   std::optional<Json> band;
-  if (m.band.is_object()) band = nxr::bst::band_ref(*impl_->db, m.band.value("name", std::string()), m.band.value("lo_hz", 0.0), m.band.value("hi_hz", 0.0));
+  if (m.band.is_object()) band = nxr::io::band_ref(*impl_->db, m.band.value("name", std::string()), m.band.value("lo_hz", 0.0), m.band.value("hi_hz", 0.0));
   std::int64_t n = 0;
   if (m.of_statistic_id) ensure_statistics(*impl_->db);       // the measurement of a statistic's slice: its columns added in place first
   Json attrs = m.attributes.is_object() ? m.attributes : Json::object();
@@ -940,7 +950,7 @@ std::int64_t Unit::measurements(const MeasurementOut& m) {
   if (m.level) attrs["level"] = *m.level;
   if (m.held_members.is_object()) attrs["held_members"] = m.held_members;
   for (const auto& x : m.measures) {
-    const std::string path = m.path + rows_part + "/" + x.measure;
+    const std::string path = node_folder_name(m.path + rows_part + "/" + x.measure);
     ArrayView v = view_of(x.values, "measurement " + x.measure);
     // a measurement array is [rows x members x components] (the reader's layout, spec 6.1): a node's [members] or [rows x members] values are one component of it
     if (v.shape.size() == 1) v.shape = {1, v.shape[0], 1};
@@ -1248,7 +1258,7 @@ std::string Unit::line(const LineOut& l) {
   if (lc.n_faces) ms.cols.set("n_faces", *lc.n_faces); else ms.cols.null("n_faces");
   if (lc.n_volumes) ms.cols.set("n_volumes", *lc.n_volumes); else ms.cols.null("n_volumes");
   if (l.derived_from_id) ms.cols.set("derived_from_id", *l.derived_from_id);
-  else if (l.dimension == "frequency") if (const auto fr = nxr::bst::find_frequency(db)) ms.cols.set("derived_from_id", text(fr->manifold, "id"));
+  else if (l.dimension == "frequency") if (const auto fr = nxr::io::find_frequency(db)) ms.cols.set("derived_from_id", text(fr->manifold, "id"));
   GeometrySpec g;
   g.form = "closed_form";
   g.cs_key = l.cs_key;
@@ -1306,6 +1316,8 @@ std::string Unit::frequency_line(const std::string& time_line_id, std::int64_t n
 
 std::string Unit::surface(const SurfaceOut& o) {
   need_open(open_);
+  // a surface a pipeline makes is made FROM another manifold (glue, sensor meshes, transitions): it records which, by id, so readers relate surfaces by ids, never by vertex counts
+  if (!o.derived_from_id || o.derived_from_id->empty()) throw Error(code::invalid_argument, "surface " + o.name + ": records no manifold it is made from (derived_from_id)");
   SubjectWriter& sub = *impl_->writer;
   if (o.vertices.shape.size() != 2 || o.vertices.shape[1] != 3 || o.vertices.f64.empty()) throw Error(code::invalid_argument, "surface " + o.name + ": vertices [n x 3] in float64");
   if (o.vertices.size() != o.vertices.shape[0] * 3) throw Error(code::invalid_argument, "surface " + o.name + ": vertices hold " + std::to_string(o.vertices.size()) + " values, not n x 3");
@@ -1336,12 +1348,15 @@ std::string Unit::surface(const SurfaceOut& o) {
   if (o.acquisition_id) ms.cols.set("acquisition_id", *o.acquisition_id);
   if (o.derived_from_id) ms.cols.set("derived_from_id", *o.derived_from_id);
   if (o.description) ms.cols.set("comment", *o.description);
-  ms.cols.json("producer_json", producer_of(by_, o.output, o.producer));
+  Json producer = producer_of(by_, o.output, o.producer);
+  const std::optional<ManifoldGrid> grid = grid_for("surface", o.vertices.f64, o.faces, o.name, path, producer);   // the grid belongs to the manifold
+  ms.cols.json("producer_json", producer);
   const Values& v = o.vertices;
   const std::vector<std::int32_t>& f = o.faces;
-  ms.populate = [&sub, &v, &f, path, n, m](Store&, const std::string&) {
+  ms.populate = [&sub, &v, &f, &grid, path, n, m](Store&, const std::string&) {
     sub.write_array(path + "/vertices", view(v.f64, {n, 3}));
     sub.write_array(path + "/faces", view(f, {m, 3}));
+    if (grid) write_grid(sub, path, *grid);
   };
   return sub.manifold(std::move(ms));
 }
@@ -1385,8 +1400,37 @@ std::string Unit::points(const PointsOut& p) {
   return sub.manifold(std::move(ms));
 }
 
+std::string Unit::volume(const VolumeOut& v) {
+  need_open(open_);
+  SubjectWriter& sub = *impl_->writer;
+  if (v.shape.size() != 3 || std::any_of(v.shape.begin(), v.shape.end(), [](std::int64_t n) { return n < 1; }))
+    throw Error(code::invalid_argument, "volume " + v.name + ": a shape of three positive counts");
+  if (v.axes.size() != 3 || v.axes[0].empty() || v.axes[1].empty() || v.axes[2].empty() || v.axes[0] == v.axes[1] || v.axes[0] == v.axes[2] || v.axes[1] == v.axes[2])
+    throw Error(code::invalid_argument, "volume " + v.name + ": three different axis names");
+  std::vector<double> m = v.voxel_to_mm.empty() ? std::vector<double>{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1} : v.voxel_to_mm;
+  if (m.size() != 16) throw Error(code::invalid_argument, "volume " + v.name + ": the voxel-to-mm transform is 4 x 4 (16 numbers, row-major), " + std::to_string(m.size()) + " given");
+  for (const double x : m) if (!std::isfinite(x)) throw Error(code::invalid_argument, "volume " + v.name + ": the voxel-to-mm transform holds a number that is not finite");
+  if (m[12] != 0 || m[13] != 0 || m[14] != 0 || m[15] != 1) throw Error(code::invalid_argument, "volume " + v.name + ": the last row of the voxel-to-mm transform is 0 0 0 1");
+  std::vector<double> spacing;
+  for (std::size_t d = 0; d < 3; ++d) {
+    spacing.push_back(std::sqrt(m[d] * m[d] + m[4 + d] * m[4 + d] + m[8 + d] * m[8 + d]));
+    if (!(spacing.back() > 0)) throw Error(code::invalid_argument, "volume " + v.name + ": the voxel-to-mm transform has a zero column (axis " + v.axes[d] + ")");
+  }
+  const std::string path = path_of(v);
+  if (sub.find("manifold", path)) throw Error(code::already_exists, sub.name() + ": a volume at " + path + " exists; replace it first");
+  ManifoldSpec ms = lattice_volume_spec(v.name, path, v.shape, v.axes, spacing, "voxel:" + v.name);
+  ms.id = v.id;
+  if (v.description) ms.cols.set("comment", *v.description);
+  Json own{{"shape", v.shape}, {"axes", v.axes}, {"voxel_to_mm", m}};   // how a reader gets the placement back
+  if (v.coordinate_system) own["coordinate_system"] = *v.coordinate_system;
+  if (v.producer.is_object()) for (const auto& [k, x] : v.producer.items()) own[k] = x;
+  ms.cols.json("producer_json", producer_of(by_, v.output, own));
+  return sub.manifold(std::move(ms));
+}
+
 std::string Unit::cell_complex(const ComplexOut& o) {
   need_open(open_);
+  if (!o.derived_from_id || o.derived_from_id->empty()) throw Error(code::invalid_argument, "complex " + o.name + ": records no manifold it is made from (derived_from_id)");
   SubjectWriter& sub = *impl_->writer;
   // `geometry_of`: the positions of another manifold (an intrinsic triangulation is its surface's geometry with its own topology). A geometry constructs ONE manifold (UNIQUE geometry_id),
   // so it gets its own geometry row reading the SAME positions array (no copy)
@@ -1488,7 +1532,9 @@ std::string Unit::graph(const GraphOut& o) {
   if (o.derived_from_id) ms.cols.set("derived_from_id", *o.derived_from_id);
   if (o.description) ms.cols.set("comment", *o.description);
   ms.cols.set("n_edges", nE);
-  ms.cols.json("producer_json", producer_of(by_, o.output, o.producer));
+  Json producer = producer_of(by_, o.output, o.producer);
+  const std::optional<ManifoldGrid> grid = grid_for("graph", o.vertices.f64, o.edges, o.name, path, producer);   // the grid belongs to the manifold
+  ms.cols.json("producer_json", producer);
   ms.extent = extent_of(o.vertices.f64.data(), n, 3);
   {   // a graph manifold's measure: its total length (the sum of its edges', each a vertex's half to its dual cell)
     double length = 0;
@@ -1501,9 +1547,10 @@ std::string Unit::graph(const GraphOut& o) {
   }
   const Values& v = o.vertices;
   const std::vector<std::int32_t>& e = o.edges;
-  ms.populate = [&sub, &v, &e, path, n, nE](Store&, const std::string&) {
+  ms.populate = [&sub, &v, &e, &grid, path, n, nE](Store&, const std::string&) {
     sub.write_array(path + "/vertices", view(v.f64, {n, 3}));
     if (nE) sub.write_array(path + "/edges", view(e, {nE, 2}));
+    if (grid) write_grid(sub, path, *grid);
   };
   return sub.manifold(std::move(ms));
 }
@@ -1629,6 +1676,22 @@ void Unit::edit_manifold_producer(const std::string& manifold_id, const std::str
   const std::string now = now_utc(false);
   producer["edits"].push_back(Json{{"edit", key}, {"utc", now}, {"tool", by_.tool}, {"note", note}});
   db.execute("UPDATE manifold SET producer_json = ?, modified_utc = ?, modified_by = ? WHERE id = ?", {V(jdump(producer)), V(now), V(by_.tool), V(manifold_id)});
+}
+
+Json Unit::grid(const std::string& manifold_id, const ManifoldGrid& grid) {
+  need_open(open_);
+  const auto m = impl_->db->one("SELECT name, type, path, n_vertices, producer_json FROM manifold WHERE id = ?", {V(manifold_id)});
+  if (!m) throw Error(code::no_such_row, "manifold " + manifold_id + ": no such row");
+  const std::string name = text(*m, "name"), type = text(*m, "type");
+  if (type != "surface" && type != "graph") throw Error(code::invalid_argument, "'" + name + "' is a " + type + ": only a surface's or a graph manifold's grid is stored (a line's or a lattice's is its rows)");
+  if (is_null(*m, "path")) throw Error(code::invalid_argument, "'" + name + "' has no node to hold its grid");
+  const Json producer = Json::parse(opt_text(*m, "producer_json").value_or("{}"), nullptr, false);
+  if (producer.is_object() && producer.contains("grid") && producer["grid"].is_object() && producer["grid"].contains("codes"))
+    throw Error(code::already_exists, "'" + name + "' has its grid");
+  if (static_cast<std::int64_t>(grid.codes.size()) != integer(*m, "n_vertices")) throw Error(code::invalid_argument, "'" + name + "': a grid of another vertex count");
+  const Json record = write_grid(*impl_->writer, text(*m, "path"), grid);
+  edit_manifold_producer(manifold_id, "grid", record, "its grid, added to a manifold stored before grids were stored with it");
+  return record;
 }
 
 Json Unit::edit_projector_status(const std::string& operator_id, int status, const std::optional<std::string>& note, const std::optional<std::string>& by) {

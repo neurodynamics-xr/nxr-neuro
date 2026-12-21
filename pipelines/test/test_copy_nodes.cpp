@@ -13,7 +13,7 @@
 
 #include "check.h"
 #include "mesh_helpers.h"
-#include "nxr/bst/entities.h"
+#include "nxr/io/entities.h"
 #include "nxr/io/copy_nodes.h"
 #include "nxr/io/task/task.h"
 #include "nxr/io/testing/probe.h"
@@ -61,7 +61,7 @@ void make_subject(const fs::path& package, const std::string& home, double scale
     m.populate = [&](nxr::io::Store&, const std::string&) { sub.write_array("sensor/sensors", view(pos, {kChannels, 3}), {}, std::nullopt, "manifold", cid); };
     sub.manifold(std::move(m));
     std::vector<std::int64_t> type(kChannels, 0), quality(kChannels, 0);
-    nxr::bst::label_set(sub, "sensor/sensors_labels", {{"type", type, {"MEG GRAD"}, {}}, {"quality", quality, {"good"}, {}}}, cid, "the montage families", std::nullopt,
+    nxr::io::label_set(sub, "sensor/sensors_labels", {{"type", type, {"MEG GRAD"}, {}}, {"quality", quality, {"good"}, {}}}, cid, "the montage families", std::nullopt,
                         [](const std::string& fam) { return std::make_pair(fam, std::string("app")); });
   });
   w.close();
@@ -106,7 +106,7 @@ int main() {
     eo.modes = 16;
     nxr::pipelines::eigen_solve(w, sub, eo, {});
     CHECK(!nxrtest::run_definition(w, sub, "sensor_mesh", Json{{"channels", "sensors"}, {"sensor_type", "MEG"}, {"name", "helmet"}}).empty());
-    CHECK(!nxrtest::run_definition(w, sub, "eigenmodes", Json{{"surface", "helmet"}, {"modes", 12}, {"star1_floor", 1e-6}}).empty());
+    CHECK(!nxrtest::run_definition(w, sub, "eigensolve", Json{{"surface", "helmet"}, {"modes", 12}, {"star1_floor", 1e-6}}).empty());
     sphere_stem = stem_of(sub, "sphere");
     helmet_stem = stem_of(sub, "helmet");
     const auto es = nxr::pipelines::stored_eigensolve(sub, sphere_stem);
@@ -141,6 +141,11 @@ int main() {
     DatasetWriter w = open_package_writer(B);
     SubjectWriter sub = SubjectWriter::open(w, "S1");
     sphere_b = id_of(sub, "sphere");
+    {   // the target stored more under its surface's folder (a grid of its own): the surface is still the same
+      const auto at = text(*find_manifold(sub, "sphere"), "path");
+      const std::vector<std::int64_t> order = {0, 1, 2};
+      sub.write_array(at + "/grid_order", view(order, {3}));
+    }
     const std::string before = SubjectPackage::open(B).content_hash();
     CopyNodesOptions dry;
     dry.manifolds = {"sphere", "helmet"};
@@ -188,7 +193,7 @@ int main() {
     }
     CHECK(!nxr::pipelines::stored_vertex_potentials(sub, eh, nxr::pipelines::read_surface(sub, "helmet")).empty());
     // the same runs asked again on B: cache hits, nothing solved
-    const auto again = nxrtest::run_definition(w, sub, "eigenmodes", Json{{"surface", "helmet"}, {"modes", 12}, {"star1_floor", 1e-6}});
+    const auto again = nxrtest::run_definition(w, sub, "eigensolve", Json{{"surface", "helmet"}, {"modes", 12}, {"star1_floor", 1e-6}});
     CHECK(!again.empty() && again[0].value("hit", false));
     nxr::pipelines::EigenSolveOptions eo;
     eo.surface = "sphere";

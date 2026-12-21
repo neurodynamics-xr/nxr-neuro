@@ -1,9 +1,12 @@
 // The record API's read side: every repository call equals the SQL it replaces, on a synthetic subject package.
 #include <unistd.h>
 
+#include <algorithm>
+#include <cstring>
 #include <filesystem>
 
 #include "check.h"
+#include "nxr/io/array_reader.h"
 #include "nxr/io/array_writer.h"
 #include "nxr/io/layout.h"
 #include "nxr/io/task/task.h"
@@ -161,6 +164,12 @@ int main() {
       SurfaceOut broken = so;
       broken.name = "broken"; broken.faces = {0, 1, 9};
       CHECK_EQ(code_of([&] { u.surface(broken); }), std::string(code::invalid_argument));
+      SurfaceOut sourceless = so;                                        // a made surface records the manifold it is made from, by id
+      sourceless.name = "sourceless"; sourceless.derived_from_id.reset();
+      CHECK_EQ(code_of([&] { u.surface(sourceless); }), std::string(code::invalid_argument));
+      OperatorOut aimless = op;                                          // an operator records the manifolds it maps between (only a transition may lack a target)
+      aimless.name = "aimless"; aimless.to_manifold_id.clear();
+      CHECK_EQ(code_of([&] { u.operator_(aimless); }), std::string(code::invalid_argument));
       CHECK_EQ(code_of([&] { u.product(ProductOut{{mesh_id}, std::nullopt}); }), std::string(code::invalid_argument));
       const std::string prod_id = u.product(ProductOut{{mesh_id, line_id}, std::nullopt});   // a factor made in this unit
       CHECK(!prod_id.empty());
@@ -323,6 +332,66 @@ int main() {
     CHECK_EQ(t.element_names(first.manifold_id), std::vector<std::string>({"S2", "S1", "S3"}));
     CHECK_EQ(folder_of(sub.db(), first.manifold_id), std::string("subject"));
     CHECK(!t.group_members("nobody"));
+  }
+  // A NODE NAME LONGER THAN A FILE SYSTEM TAKES (issue #315): a 300-character field name is written under a shortened folder (a readable beginning, `~` and
+  // a hash; every component of its path under 255 bytes), found again by its name and by its path, and read back; a name under the limit keeps its folder unchanged
+  {
+    CHECK_EQ(node_folder_name("abc"), std::string("abc"));
+    CHECK_EQ(node_folder_name("source/abc"), std::string("source/abc"));
+    const std::string atLimit(kNodeFolderNameLimit, 'x');
+    CHECK_EQ(node_folder_name(atLimit), atLimit);
+    std::string longName;
+    for (int k = 0; longName.size() < 300; ++k) longName += "segment" + std::to_string(k) + "_";
+    longName.resize(300);
+    const std::string folder = node_folder_name(longName);
+    CHECK_EQ(folder.size(), kNodeFolderNameShortened);
+    CHECK_EQ(folder.substr(0, 40), longName.substr(0, 40));
+    CHECK_EQ(node_folder_name(longName), folder);                            // stable
+    CHECK(node_folder_name(longName.substr(0, 299) + "y") != folder);         // two long names that share their beginning stay apart
+    CHECK_EQ(node_folder_name(folder), folder);                              // a shortened name is already a folder name
+    CHECK(safe_name(longName).size() <= kNodeFolderNameShortened);
+    CHECK_EQ(node_folder_name(std::string(254, 'x') + "_statistics").size(), kNodeFolderNameShortened);   // a suffix that takes a name over the limit
+    DatasetWriter w = create_package(root / "L.nxr.zarr", "L", opt);
+    SubjectWriter sub = SubjectWriter::open(w, "L");
+    const std::vector<double> v(12, 1.0);
+    const std::vector<std::int32_t> f = {0, 1, 2, 0, 2, 3};
+    ManifoldSpec m = triangle("cortex");
+    m.populate = [&](Store&, const std::string&) {
+      sub.write_array("source/cortex/vertices", view(v, {4, 3}));
+      sub.write_array("source/cortex/faces", view(f, {2, 3}));
+    };
+    const std::string cortex = sub.manifold(m);
+    const Subject t = Subject::of(sub);
+    std::string path, stat_path;
+    {
+      Unit u = t.unit(By{"unit test", Json{{"cache", Json{{"pipeline", "long@1"}}}}});
+      FieldOut fo;
+      fo.name = longName; fo.output = "map"; fo.kind = "map"; fo.manifold_id = cortex; fo.unit = "V"; fo.data.shape = {4}; fo.data.f32 = {1, 2, 3, 4};
+      path = u.path_of(fo);
+      const std::string field_id = u.field(fo);
+      StatisticOut st;
+      st.name = longName; st.output = "psd"; st.measure = "power_density"; st.method = "welch"; st.of_field_id = field_id; st.n_members = 1;
+      st.unit = "V\xc2\xb2/Hz"; st.data.shape = {4, 2}; st.data.f32.assign(8, 1.0f);
+      st.axes = Json::array({Json{{"name", "vertex"}, {"manifold_id", cortex}, {"size", 4}}, Json{{"name", "frequency"}, {"size", 2}, {"unit", "Hz"}, {"values", Json::array({1.0, 2.0})}}});
+      stat_path = u.path_of(st);
+      u.statistic(st);
+      u.commit();
+    }
+    std::printf("  long name: field at %s, statistic at %s\n", path.c_str(), stat_path.c_str());
+    for (const std::string& p : {path, stat_path}) {
+      std::size_t longest = 0, b = 0;
+      for (std::size_t e; (e = p.find('/', b)) != std::string::npos; b = e + 1) longest = std::max(longest, e - b);
+      longest = std::max(longest, p.size() - b);
+      CHECK(longest <= 255);
+    }
+    CHECK_EQ(path, node_path(sub.db(), cortex, longName));                   // the path is looked up as it was written
+    const auto byName = t.find(Want{.cls = Cls::field, .name = longName});
+    CHECK(byName && byName->name == longName && byName->path && *byName->path == path);
+    CHECK(t.at_path(Cls::field, path).has_value());
+    const auto raw = ArrayReader::open(sub.store(), path).read();
+    std::vector<float> back(raw.size() / 4);
+    std::memcpy(back.data(), raw.data(), raw.size());
+    CHECK(back == std::vector<float>({1, 2, 3, 4}));
   }
   fs::remove_all(root);
   return nxrtest::finish("task");

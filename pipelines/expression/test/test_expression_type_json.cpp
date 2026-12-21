@@ -161,7 +161,7 @@ int main() {
     const Json c = ng::compiled_json(chain(true), ok, Json::object(), lookup);
     CHECK(c["nodes"].size() == 3 && c["nodes"][2]["node"] == "scope.trace" && c["nodes"][2]["parameters"]["colour"] == "red");
     CHECK(c["edges"].size() == 3 && c["edges"][2]["from"]["node"] == 1 && c["edges"][2]["from"]["port"] == "y" && c["edges"][2]["to"]["port"] == "field");
-    CHECK(c["values"]["a"]["value"] == "real" && c["halo"].is_null());
+    CHECK(c["values"]["a"]["value"] == "real" && c["overlap"].is_null());
   }
   // a variable bound only to a surface: a field on the cortex and the cortex are accepted, a field on the sensors (points) is refused
   {
@@ -208,6 +208,11 @@ int main() {
       std::printf("  io/schema/nxr.types.schema.json differs from the types' definitions: regenerate it with `nxr-neuro show types --out io/schema/nxr.types.schema.json` "
                   "(and bump kTypeSchemaVersion when the types changed)\n");
       CHECK(false);
+    }
+    {   // THE DESCRIPTION'S FORMS (#369): every form the engine runs and `describe` emits is one a document may hold
+      const Json& forms = schema["$defs"]["description"]["properties"]["operators"]["items"]["properties"]["form"]["enum"];
+      for (const char* form : {"expression", "threshold", "laplacian", "dense", "sparse", "convolution", "sample_at_points", "channel_map", "reduce", "neighbour_sum", "restriction", "add", "multiply", "maximum"})
+        CHECK(std::find(forms.begin(), forms.end(), Json(form)) != forms.end());
     }
     CHECK(schema["version"] == ng::kTypeSchemaVersion);
     const Json& defs = schema["$defs"];

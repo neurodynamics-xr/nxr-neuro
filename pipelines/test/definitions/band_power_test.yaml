@@ -16,6 +16,7 @@ parameters:
   kernel: none               # the inverse kernel's name, or none: found by `method`
   band: [8.0, 12.0]          # Hz
   shape: morlet              # the temporal band's shape: morlet | meyer (compact edges: bands that add up)
+  half_width: 0.3333333333333333   # a meyer band's transition half-width (read for shape meyer; the node has no default)
   method: MNE                # the kernel's inverse method (its params.inverse.measure): MNE · dSPM · sLORETA · eLORETA
   bad_segments: exclude      # exclude | ignore the recording's spans on its time line
 
@@ -25,11 +26,11 @@ steps:
     do:
       - node: spectral.band_filter
         in:   {x: recording}
-        with: {band: $band, shape: $shape}
+        with: {band: $band, shape: $shape, half_width: $half_width}
         out:  x_band
       - node: operators.apply_kernel
         in:   {x: x_band, kernel: kernel}
-        out:  sources
+        out:  [sources, fused_operator]
       - node: spectral.field_form
         in:   {x: sources}
         with: {form: power}

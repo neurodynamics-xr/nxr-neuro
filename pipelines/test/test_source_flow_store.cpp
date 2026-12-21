@@ -1,5 +1,5 @@
 // `run source_flow` STORES its results (issue #292), end to end on a tiny synthetic subject: two 42-vertex spheres stored as one cortex with two hemispheres, each
-// hemisphere's Hodge-Dirac modes solved by `run eigenmodes`, a random free-orientation kernel on 20 channels, a 10 Hz recording of 2048 samples in chunks of 256.
+// hemisphere's Hodge-Dirac modes solved by `run eigensolve`, a random free-orientation kernel on 20 channels, a 10 Hz recording of 2048 samples in chunks of 256.
 //   1. option B per hemisphere, reading the recording, with time cells: the run's own chunk spectra are stored as a statistic whose axes name what they run along (the chunks on
 //      the time line, the bins on the overlapped transform's frequency line, the coordinates on the channels), and cortical_flow's single-precision outputs are stored as
 //      measurements (they were refused as "gives 0 values"): per atom and per band pair, on each hemisphere (the rows' manifold in the key), the time cells and the sign-flip test;
@@ -17,8 +17,9 @@
 #include <set>
 
 #include "check.h"
+#include "stored_draws.h"
 #include "mesh_helpers.h"
-#include "nxr/bst/entities.h"
+#include "nxr/io/entities.h"
 #include "nxr/io/array_reader.h"
 #include "nxr/io/statistic.h"
 #include "nxr/io/subject_api.h"
@@ -75,14 +76,14 @@ int main() {
     GeometrySpec g; g.form = "stored"; g.cs_key = "scs"; g.positions_path = "sensor/sensors"; m.geometry = g;
     m.populate = [&](nxr::io::Store&, const std::string&) { sub.write_array("sensor/sensors", view(cpos, {M, 3}), {}, std::nullopt, "manifold", cid); };
     sub.manifold(std::move(m));
-    nxr::bst::label_set(sub, "sensor/sensors_labels", {{"type", std::vector<std::int64_t>(M, 0), {"MEG MAG"}, {}}, {"quality", std::vector<std::int64_t>(M, 0), {"good"}, {}}}, cid, "the montage families", std::nullopt,
+    nxr::io::label_set(sub, "sensor/sensors_labels", {{"type", std::vector<std::int64_t>(M, 0), {"MEG MAG"}, {}}, {"quality", std::vector<std::int64_t>(M, 0), {"good"}, {}}}, cid, "the montage families", std::nullopt,
                         [](const std::string& fam) { return std::make_pair(fam, std::string("app")); });
     {
       std::vector<std::int64_t> number(static_cast<std::size_t>(M));
       for (std::int64_t i = 0; i < M; ++i) number[static_cast<std::size_t>(i)] = i;
-      nxr::bst::LabellingOptions lo;
+      nxr::io::LabellingOptions lo;
       lo.manifold_id = cid; lo.dictionary = "sensors_names"; lo.description = "the channel names";
-      nxr::bst::labelling(sub, "sensor/sensors_names", number, names, lo);
+      nxr::io::labelling(sub, "sensor/sensors_names", number, names, lo);
     }
     ManifoldSpec tm;
     tm.name = "rest_time"; tm.path = "time/rest_time"; tm.type = "line"; tm.n_vertices = T;
@@ -116,7 +117,7 @@ int main() {
   });
 
   // ── each hemisphere's modes, the frequency line of the overlapped transform (512 samples), the atoms, the bands, their products, the time grid ──
-  for (const char* h : {"cortex_1", "cortex_2"}) CHECK(!nxrtest::run_definition(ds, sub, "eigenmodes", Json{{"surface", h}, {"modes", 24}}).empty());
+  for (const char* h : {"cortex_1", "cortex_2"}) CHECK(!nxrtest::run_definition(ds, sub, "eigensolve", Json{{"surface", h}, {"modes", 24}}).empty());
   sub.compose([&] {   // the line the run's chunk spectra lie on (found by its name: the 257 bins of a 512-sample transform at 256 Hz), for the atoms made before the run
     ManifoldSpec fl;
     fl.name = "rest_freq_overlapped"; fl.path = "spectral/rest_freq_overlapped"; fl.type = "line"; fl.n_vertices = 257;
@@ -154,31 +155,127 @@ int main() {
                         {"columns", "channels"}, {"atoms", "atoms"}, {"bands", "bands"}, {"pairs", "atom_band_pairs"}, {"atom_bands", "atom_bands"},
                         {"overlap_samples", 128}, {"transform_samples", 512}, {"frequency_span", Json::array({0.0, 60.0})}, {"frequency_normalisation", "none"},
                         {"time_cells", true}, {"time_grid", "rest tiles"}, {"time_atoms", "rest whole cells"}, {"time_atom_bands", "rest cells"}, {"patterns", 50}, {"name", "sf"}};
+  // THE PARTS HELD (the caller's store option): a run that holds everything for the run (`--store-default run`) composes the mode operator's parts and writes none of them, each
+  // reported with the option that held it; the run below then writes them (it is not a hit: nothing of this one was written)
+  auto stored_parts_of = [&](const char* node) {
+    std::size_t n = 0;
+    for (const auto& r : probe.rows("operator", {{"kind", V("mode_analysis")}})) {
+      const Json pj = Json::parse(opt_text(r, "producer_json").value_or("{}"), nullptr, false);
+      n += pj.is_object() && pj.value("cache", Json::object()).value("pipeline", std::string()) == node;
+    }
+    return n;
+  };
+  {
+    Json held_run = run;
+    held_run["name"] = "sf_held";
+    nxr::pipelines::expression::RunOptions o;
+    o.chunks = "all";
+    o.store.assign("default=run");
+    std::vector<Json> held;
+    std::string held_why;
+    try { held = nxr::pipelines::expression::run(ds, sub, nxr::pipelines::expression::load("source_flow"), held_run, o); } catch (const std::exception& x) { held_why = x.what(); }
+    std::size_t parts_held = 0;
+    if (!held.empty())
+      for (const auto& e : held.front().value("stored", Json::array()))
+        parts_held += e.value("kind", std::string()) == "operator" && e.value("stored", true) == false && e.value("why", std::string()).find("store option") != std::string::npos;
+    std::printf("  a run holding everything for the run: %zu mode-operator parts held, %zu written  %s\n", parts_held, stored_parts_of("spectral.source_mode_operator"), held_why.substr(0, 300).c_str());
+    CHECK(held_why.empty());
+    CHECK_EQ(parts_held, std::size_t(6));
+    CHECK_EQ(stored_parts_of("spectral.source_mode_operator"), std::size_t(0));
+  }
   std::string why;
-  try { CHECK(!nxrtest::run_definition(ds, sub, "source_flow", run).empty()); } catch (const std::exception& x) { why = x.what(); }
+  std::vector<Json> first;
+  try { first = nxrtest::run_definition(ds, sub, "source_flow", run); CHECK(!first.empty()); } catch (const std::exception& x) { why = x.what(); }
   std::printf("  source_flow, reading the recording: %s\n", why.empty() ? "stored" : why.substr(0, 300).c_str());
   CHECK(why.empty());
+  // THE MODE OPERATOR'S THREE PARTS (issue #279): stored together under the use's key by the first run, one record a hemisphere of three parts (operator, kernel_columns, serving)
+  auto stored_parts = [&] {
+    std::size_t n = 0;
+    for (const auto& r : probe.rows("operator", {{"kind", V("mode_analysis")}})) {
+      const Json pj = Json::parse(opt_text(r, "producer_json").value_or("{}"), nullptr, false);
+      n += pj.is_object() && pj.value("cache", Json::object()).value("pipeline", std::string()) == "spectral.source_mode_operator";
+    }
+    return n;
+  };
+  const std::int64_t first_steps = first.empty() ? 0 : first.front().value("steps_run", std::int64_t(0));
+  std::printf("  the first run: %zu parts stored by key, %lld steps run, %zu found\n", stored_parts(), static_cast<long long>(first_steps), first.empty() ? std::size_t(0) : first.front().value("found_by_key", Json::array()).size());
+  CHECK_EQ(stored_parts(), std::size_t(6));
+  CHECK(!first.empty() && first.front().value("found_by_key", Json::array()).empty());
+  auto measure_values = [&](const std::string& over, const std::string& measure) {   // each hemisphere's values, in the order of the rows' manifold
+    std::vector<Row> rows = measured(over, measure);
+    std::sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) { return text(a, "rows_manifold_id") < text(b, "rows_manifold_id"); });
+    std::vector<std::vector<double>> out;
+    for (const auto& r : rows) {
+      const ArrayReader ar = ArrayReader::open(sub.store(), text(r, "array_path"));
+      const auto raw = ar.read();
+      std::vector<double> v;
+      if (ar.dtype() == DType::Float32) { std::vector<float> f(raw.size() / 4); std::memcpy(f.data(), raw.data(), raw.size()); v.assign(f.begin(), f.end()); }
+      else { v.resize(raw.size() / 8); std::memcpy(v.data(), raw.data(), raw.size()); }
+      out.push_back(std::move(v));
+    }
+    return out;
+  };
+  const auto first_power = measure_values("atoms", "power"), first_current = measure_values("atom_band_pairs", "phase_current");
   {   // the chunk FFT was made first (made_by rfft, over the whole recording, full resolution), once, on the recording's channels; a second run over the same span makes nothing
-    const StoredStatistic cs = read_statistic(sub, "rest_rfft", false);
+    const nxrtest::StoredDraws cs = nxrtest::read_draws(sub, "rest_rfft", false);
     CHECK(cs.shape.size() == 4 && cs.shape[0] == 8 && cs.shape[2] == M);
     // THE STORED FFT IS FULL RESOLUTION (2026-11-29): every bin of the 512-sample transform, 0 to Nyquist; the run read its region (the bins of [0, 60) Hz)
     CHECK_EQ(cs.shape[1], std::int64_t(512 / 2 + 1));
-    CHECK_EQ(read_statistic(sub, "sf_chunk_spectra", false).shape[1], std::int64_t(120));
+    CHECK_EQ(nxrtest::read_draws(sub, "sf_chunk_spectra", false).shape[1], std::int64_t(120));
     // the run is still over the recording's span, though it streams nothing: the span is in its cache key (a span run and the whole run are two results)
-    const Json flowSpan = read_statistic(sub, "sf_chunk_spectra", false).producer.value("cache", Json()).value("input", Json()).value("span", Json());
+    const Json flowSpan = nxrtest::read_draws(sub, "sf_chunk_spectra", false).producer.value("cache", Json()).value("input", Json()).value("span", Json());
     CHECK(flowSpan.is_object() && flowSpan.value("start_sample", std::int64_t(-1)) == 0 && flowSpan.value("stop_sample", std::int64_t(-1)) == T);
     std::vector<Json> rerun;
     try { rerun = nxrtest::run_definition(ds, sub, "source_flow", run, true); } catch (const std::exception& x) { std::printf("  rerun: %s\n", x.what()); }
     CHECK(!rerun.empty() && !rerun.front().contains("made_first_inputs"));
   }
-  {   // the chunk spectra: a statistic whose three axes name what they run along
-    const StoredStatistic st = read_statistic(sub, "sf_chunk_spectra");
-    CHECK(st.axes.size() == 3);
-    if (st.axes.size() == 3) {
-      CHECK(st.axes[0]["name"] == "chunk" && st.axes[0]["values"].size() == 8 && st.axes[0]["values"][0]["manifold_id"] == id_of("manifold", "rest_time"));   // each chunk a span of the time line
-      CHECK(st.axes[1]["name"] == "frequency" && st.axes[1].contains("manifold_id"));
-      CHECK(st.axes[2]["name"] == "coordinate" && st.axes[2].contains("manifold_id") && st.axes[2]["manifold_id"] == id_of("manifold", "sensors"));
-      CHECK(st.axes[2]["members"].size() == static_cast<std::size_t>(M) && st.axes[2]["members"][3] == 3);
+  {   // a second run with other parameters (the stored chunk spectra, no time cells) composes NOTHING: both hemispheres' parts are found by their key, the two source_mode_operator
+      // steps and the two spectral.mode_analysis steps only they read are not run (counted), no part is stored again, and its outputs equal the first run's
+    Json other = run;
+    other["spectra"] = "sf_chunk_spectra";
+    other["time_cells"] = false;
+    std::vector<Json> second;
+    std::string second_why;
+    try { second = nxrtest::run_definition(ds, sub, "source_flow", other, true); } catch (const std::exception& x) { second_why = x.what(); }
+    CHECK(second_why.empty() && !second.empty());
+    std::size_t found = 0, dropped = 0;
+    std::int64_t steps = 0;
+    if (!second.empty()) {
+      for (const auto& f : second.front().value("found_by_key", Json::array())) {
+        found += f.value("node", std::string()) == "spectral.source_mode_operator" && f.value("outputs", Json::array()).size() == 3;
+        dropped += f.value("node", std::string()) == "spectral.mode_analysis" && f.contains("dropped");
+      }
+      steps = second.front().value("steps_run", std::int64_t(0));
+    }
+    std::printf("  a second run: %zu source_mode_operator steps found by key, %zu mode_analysis steps not run, %lld steps run, %zu parts stored  %s\n", found, dropped, static_cast<long long>(steps), stored_parts(),
+                second_why.empty() ? "" : second_why.substr(0, 300).c_str());
+    CHECK_EQ(found, std::size_t(2));
+    CHECK_EQ(dropped, std::size_t(2));
+    CHECK_EQ(stored_parts(), std::size_t(6));
+    // its outputs equal the first run's (the same spectra, the same operator: the measures of the whole field and of the band pairs)
+    const auto power = measure_values("atoms", "power"), current = measure_values("atom_band_pairs", "phase_current");
+    double worst = 0;
+    bool same_shape = power.size() == first_power.size() && current.size() == first_current.size() && power.size() == 2;
+    for (std::size_t h = 0; same_shape && h < power.size(); ++h) {
+      same_shape = same_shape && power[h].size() == first_power[h].size() && current[h].size() == first_current[h].size();
+      for (std::size_t i = 0; same_shape && i < power[h].size(); ++i) worst = std::max(worst, std::abs(power[h][i] - first_power[h][i]) / std::max(1e-300, std::abs(first_power[h][i])));
+      for (std::size_t i = 0; same_shape && i < current[h].size(); ++i) worst = std::max(worst, std::abs(current[h][i] - first_current[h][i]));
+    }
+    std::printf("  its outputs against the first run's: %s, largest difference %.2e\n", same_shape ? "same shapes" : "OTHER SHAPES", worst);
+    CHECK(same_shape);
+    CHECK(worst == 0.0);
+  }
+  {   // the chunk spectra: the cross-spectrum field kept as its draws (layout factored) on coordinates x coordinates x the transform's frequency line, one draw a chunk
+    const nxrtest::StoredDraws st = nxrtest::read_draws(sub, "sf_chunk_spectra");
+    CHECK(st.shape.size() == 4 && st.shape[0] == 8 && st.shape[2] == M && st.producer.value("chunks", Json::array()).size() == 8);
+    CHECK(st.factors.size() == 3);
+    if (st.factors.size() == 3) {
+      CHECK(st.factors[0] == id_of("manifold", "sensors") && st.factors[1] == id_of("manifold", "sensors"));
+      {   // the transform's one-sided frequency line (keyed by the time line, n and the rate)
+        const auto line = probe.rows("manifold", {{"id", V(st.factors[2])}});
+        if (line.size() == 1) std::printf("  the spectra's frequency factor: %s (%s)\n", text(line.front(), "name").c_str(), opt_text(line.front(), "path").value_or("-").c_str());
+        CHECK(line.size() == 1 && text(line.front(), "type") == "line");
+      }
     }
   }
   // cortical_flow's float32 measurements: one per hemisphere (the rows' manifold in the key), per atom and per band pair
@@ -215,7 +312,7 @@ int main() {
   try { CHECK(!nxrtest::run_definition(ds, sub, "source_flow", again, true).empty()); } catch (const std::exception& x) { why = x.what(); }
   std::printf("  source_flow --spectra: %s\n", why.empty() ? "stored" : why.substr(0, 300).c_str());
   CHECK(why.empty());
-  CHECK(probe.rows("statistic", {{"name", V("sf_chunk_spectra")}}).size() == 1);
+  CHECK(probe.rows("field", {{"name", V("sf_chunk_spectra")}}).size() == 1);
   CHECK(measured("atoms", "power").size() == 2 && measured("atom_band_pairs", "phase_current").size() == 2);
 
   // ── 3. another channel set: the empty room on its own channels, the rest's kernel matched by name ──
@@ -235,13 +332,13 @@ int main() {
     GeometrySpec g; g.form = "stored"; g.cs_key = "scs"; g.positions_path = "sensor/" + set; m.geometry = g;
     m.populate = [&](nxr::io::Store&, const std::string&) { sub.write_array("sensor/" + set, view(cpos, {n, 3}), {}, std::nullopt, "manifold", cid); };
     sub.manifold(std::move(m));
-    nxr::bst::label_set(sub, "sensor/" + set + "_labels", {{"type", std::vector<std::int64_t>(n, 0), {"MEG MAG"}, {}}, {"quality", std::vector<std::int64_t>(n, 0), {"good"}, {}}}, cid, "the montage families",
+    nxr::io::label_set(sub, "sensor/" + set + "_labels", {{"type", std::vector<std::int64_t>(n, 0), {"MEG MAG"}, {}}, {"quality", std::vector<std::int64_t>(n, 0), {"good"}, {}}}, cid, "the montage families",
                         std::nullopt, [](const std::string& fam) { return std::make_pair(fam, std::string("app")); });
     std::vector<std::int64_t> number(static_cast<std::size_t>(n));
     for (std::int64_t i = 0; i < n; ++i) number[static_cast<std::size_t>(i)] = i;
-    nxr::bst::LabellingOptions lo;
+    nxr::io::LabellingOptions lo;
     lo.manifold_id = cid; lo.dictionary = set + "_names"; lo.description = "the channel names";
-    nxr::bst::labelling(sub, "sensor/" + set + "_names", number, set_names, lo);
+    nxr::io::labelling(sub, "sensor/" + set + "_names", number, set_names, lo);
     ManifoldSpec tm;
     tm.name = recording + "_time"; tm.path = "time/" + recording + "_time"; tm.type = "line"; tm.n_vertices = T;
     tm.topology = {"lattice", 1, 1, std::nullopt, {}};

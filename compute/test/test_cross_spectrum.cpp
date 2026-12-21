@@ -1,10 +1,10 @@
 // crossSpectrumTiles and nxr::spectral::wtBlock, on synthetic signals only:
 //   the outer form      per tile Σ z zᴴ against a direct sum; Hermitian, its diagonal Σ|z|²; a partial last tile and a tile past the data; ADDITIVE (a
 //                      window cut in two parts, summed, is the window); a known lag read back from the phase of an off-diagonal entry;
-//   wtBlock    chunks with the band's halo (haloOf: its taps' length) transformed one by one give, on their own columns, what the whole record transformed at once
+//   wtBlock    chunks with the band's overlap (overlapOf) transformed one by one give, on their own columns, what the whole record transformed at once
 //                      gives (a Meyer band [8, 12] Hz); the FFT route equals the taps route (the same Meyer gain: even and odd taps) away from the
 //                      record's ends; a Morlet member returns a tone's amplitude (gain 2: |c| = A); the own columns' shape.
-#include "nxr/spectral/line/wavelet.h"
+#include "nxr/signal/wavelet.h"
 #include <Eigen/Dense>
 #include <cmath>
 #include <map>
@@ -12,10 +12,10 @@
 #include <iostream>
 #include <random>
 
-#include "nxr/spectral/surface/graphfilterbank.h"
+#include "nxr/signal/graphfilterbank.h"
 #include "measurement_helpers.h"
-#include "nxr/spectral/line/filters_fir.h"
-#include "nxr/spectral/line/timefilterbank.h"
+#include "nxr/signal/filters_fir.h"
+#include "nxr/signal/timefilterbank.h"
 
 using C = std::complex<double>;
 static int failures = 0;
@@ -54,32 +54,31 @@ int main() {
     EXPECT(std::abs(std::arg(l.sum[0](0, 1)) - 0.7) < 1e-12 && std::abs(std::abs(l.sum[0](0, 1)) / 2000 - 0.5) < 1e-12, "a 0.7 rad lag read back from arg C_01");
   }
 
-  // ── wtBlock: a record of 3 channels, 20000 samples at 1000 Hz (10 Hz in noise), in chunks of 4096 with a halo ──
+  // ── wtBlock: a record of 3 channels, 20000 samples at 1000 Hz (10 Hz in noise), in chunks of 4096 with an overlap ──
   const double fs = 1000.0;
   const Eigen::Index channels = 3, n = 20000, chunk = 4096;
   Eigen::MatrixXd x(channels, n);
   for (Eigen::Index c = 0; c < channels; ++c)
     for (Eigen::Index s = 0; s < n; ++s) x(c, s) = std::sin(2 * M_PI * 10.0 * s / fs + c) + 0.5 * nd(rng);
   nxr::spectral::timefilterbank::Design meyer(nxr::spectral::timefilterbank::Family::Meyer, 2.0, nxr::spectral::timefilterbank::Sides::Analytic);
-  meyer.bands = {{8.0, 12.0}};                                   // the Signal chain's alpha band (the Studio's meyerBand), one member
+  meyer.bands = {{8.0, 12.0}};
+  meyer.halfWidth = 1.0 / 3.0;                                   // the Signal chain's alpha band (the Studio's meyerBand), one member
   auto bandOf = [](const nxr::spectral::timefilterbank::TimeFilterbank& b) {
     for (int m = 0; m < b.size(); ++m) if (std::abs(b.members[static_cast<std::size_t>(m)].lo - 8.0) < 1e-9 && std::abs(b.members[static_cast<std::size_t>(m)].hi - 12.0) < 1e-9) return m;
     return -1;
   };
   namespace tb = nxr::spectral::timefilterbank;
-  std::map<std::size_t, tb::TimeFilterbank> banks;                 // one bank per block width, designed once (as spectral.analytic_bands does)
+  const tb::BanksOnGrids meyerBanks(meyer, fs);                    // the shared bank design: one bank per block grid, designed once
   auto bankFor = [&](const tb::Design& design, Eigen::Index width) -> const tb::TimeFilterbank& {
-    const std::size_t grid = tb::gridLength(static_cast<std::size_t>(width), tb::Padding::FastLen);
-    auto it = banks.find(grid);
-    if (it == banks.end()) it = banks.emplace(grid, tb::timeBank(design, grid, fs)).first;
-    return it->second;
+    if (design.family != meyer.family) throw std::logic_error("the test reads the Meyer design's banks only");
+    return meyerBanks.on(tb::gridLength(static_cast<std::size_t>(width), tb::Padding::FastLen));
   };
   const tb::TimeFilterbank& wholeBank = bankFor(meyer, n);
   const auto whole = nxr::spectral::wtBlock(wholeBank, x, 0, static_cast<std::size_t>(n));
   const int band = bandOf(wholeBank);
   EXPECT(band >= 0 && whole.own[static_cast<std::size_t>(band)].rows() == channels && whole.own[static_cast<std::size_t>(band)].cols() == n, "the Meyer band [8, 12] Hz: one member");
   if (band < 0) return 1;
-  const std::size_t H = nxr::spectral::timefilterbank::haloOfTaps(wholeBank, band);
+  const std::size_t H = nxr::spectral::timefilterbank::overlapOf(wholeBank, band, 1e-6);
   double worst = 0, scale = whole.own[static_cast<std::size_t>(band)].cwiseAbs().maxCoeff();
   for (Eigen::Index first = 0; first < n; first += chunk) {
     const Eigen::Index own = std::min(chunk, n - first), left = std::min<Eigen::Index>(static_cast<Eigen::Index>(H), first), right = std::min<Eigen::Index>(static_cast<Eigen::Index>(H), n - first - own);
@@ -87,10 +86,10 @@ int main() {
     const auto t = nxr::spectral::wtBlock(bankFor(meyer, left + own + right), x.middleCols(first - left, left + own + right), static_cast<std::size_t>(left), static_cast<std::size_t>(own));
     worst = std::max(worst, (t.own[static_cast<std::size_t>(band)] - whole.own[static_cast<std::size_t>(band)].middleCols(first, own)).cwiseAbs().maxCoeff() / scale);
   }
-  EXPECT(worst < 1e-3, "chunks of 4096 with the band's halo, haloOf = " << H << " samples == the whole record transformed at once (worst relative " << worst << ")");
+  EXPECT(worst < 1e-3, "chunks of 4096 with the band's overlap, overlapOf = " << H << " samples == the whole record transformed at once (worst relative " << worst << ")");
   // the FFT route and the taps route: the same Meyer gain
   {
-    const auto gain = [](double f) { return nxr::spectral::timefilterbank::meyerBand(f, 8.0, 12.0, 1.0 / 3.0); };
+    const auto gain = [](double f) { return nxr::spectral::shapes::meyerBand(f, 8.0, 12.0, 1.0 / 3.0); };
     const auto h = nxr::spectral::gainTaps(gain, fs, false), g = nxr::spectral::gainTaps(gain, fs, true);
     std::vector<float> xf(static_cast<std::size_t>(channels * n));
     for (Eigen::Index c = 0; c < channels; ++c) for (Eigen::Index s = 0; s < n; ++s) xf[static_cast<std::size_t>(c * n + s)] = static_cast<float>(x(c, s));
@@ -115,6 +114,18 @@ int main() {
   }
   EXPECT([&] { try { nxr::spectral::wtBlock(bankFor(meyer, 100), x.leftCols(100), 50, 60); } catch (const std::invalid_argument&) { return true; } return false; }(), "own columns outside the block refused");
 
+  {  // the shared bank design: a grid's bank is designed once and reused (the same object), and transforms exactly as the bank designed afresh
+    const std::size_t before = meyerBanks.designed();
+    const tb::TimeFilterbank& first = bankFor(meyer, n);
+    EXPECT(&first == &wholeBank && meyerBanks.designed() == before, "a grid asked for again: the bank designed once is reused, not designed again (" << meyerBanks.designed() << " grids designed)");
+    const tb::BanksOnGrids bandBanks(nxr::spectral::bandAnalyticDesign({{8.0, 12.0}, {13.0, 30.0}}, tb::Family::Morlet, std::nullopt), fs);
+    const Eigen::MatrixXd block = x.leftCols(4096).transpose();      // [samples x channels]
+    const tb::Coefficients once = nxr::spectral::wt(bandBanks.on(4096), block), again = nxr::spectral::wt(bandBanks.on(4096), block);
+    const tb::Coefficients afresh = nxr::spectral::bandAnalytic(block, fs, {{8.0, 12.0}, {13.0, 30.0}}, tb::Family::Morlet, std::nullopt);
+    bool same = once.size() == afresh.size() && again.size() == afresh.size();
+    for (std::size_t b = 0; same && b < afresh.size(); ++b) same = (once[b].array() == afresh[b].array()).all() && (again[b].array() == afresh[b].array()).all();
+    EXPECT(same && bandBanks.designed() == 1, "the band analytic signal through the bank designed once == the bank designed for each block, bit for bit");
+  }
   {  // a bank designed for another block width is refused, the message naming both lengths
     std::string message;
     try { nxr::spectral::wtBlock(wholeBank, x.leftCols(4096), 0, 4096); } catch (const std::invalid_argument& e) { message = e.what(); }

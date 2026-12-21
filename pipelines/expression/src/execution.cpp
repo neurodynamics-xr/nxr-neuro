@@ -61,7 +61,7 @@ Array to_array(const Block& b, const PortType& t, bool single = false) {
   return a;
 }
 
-// a block cut to the columns [o, o + w) of its OWN columns, no halo
+// a block cut to the columns [o, o + w) of its OWN columns, no overlap
 Block cut_block(const Block& b, std::int64_t o, std::int64_t w) {
   Block c{b.rows, w, 0, 0, std::vector<float>(static_cast<std::size_t>(b.rows * w)), {}};
   if (b.complex()) c.im.resize(c.re.size());
@@ -113,7 +113,7 @@ Execution::Execution(const Checked& checked, const Arrays& constants, const Disp
     for (const auto& [port, name] : n.in) {
       if (n.in_types.at(port).streamed() || n.in_types.at(port).per_block()) continue;   // a per-block value comes with each block
       const auto d = data_.find(name);
-      if (d != data_.end()) consts[port] = d->second;
+      if (d != data_.end()) consts[port] = d->second, consts[port].fill();   // a value copied only when read (a fused operator) is copied here, for the node reading it
       // a value no node has made yet (a set a selection node makes while the blocks flow, from its parameters alone) is read from its TYPE: an edge of the expression that carries the type's facts
       else if (n.in_types.at(port).cls != PortClass::constant) refuse(n.label + ": port '" + port + "' reads '" + name + "', which holds no array");
     }
@@ -121,28 +121,47 @@ Execution::Execution(const Checked& checked, const Arrays& constants, const Disp
     dispatch(*n.spec, p, ctx_);
     prepared_[i] = std::move(p.made);
     if (n.uses_step()) { NodeCall s = NodeCall::start(prepared_[i]); dispatch(*n.spec, s, ctx_); states_[i] = std::move(s.made); }
+    // the node's outputs that are constants of its inputs (its fused operator): made once by its preparation, into the data under the names its use gives them
+    NodeCall m = NodeCall::made_at_prepare(prepared_[i]);
+    dispatch(*n.spec, m, ctx_);
+    for (auto& [port, a] : m.made_arrays) {
+      const auto o = n.out.find(port);
+      if (o != n.out.end()) data_[o->second] = std::move(a);              // a port the use does not name is not kept
+    }
   }
 }
 
 // an array node (`before` or `after`): prepared on its inputs, run, its outputs into the data
 void Execution::run_arrays(std::size_t i) {
   const CheckedNode& n = checked_.nodes[i];
+  // THE INPUTS ARE NOT COPIED: each is moved out of the data for the node's run and back after it (the node reads `in` only, and the data's other readers run later). A copy is made
+  // only where one is needed: a value copied only when read (a fused operator: its copy is the read), and a second port reading the same value.
   Arrays in;
+  std::vector<std::pair<std::string, std::string>> lent;                   // (port, data name) moved out
+  const auto give_back = [&] { for (auto& [port, name] : lent) data_[name] = std::move(in.at(port)); lent.clear(); };
   for (const auto& [port, name] : n.in) {
     const auto a = data_.find(name);
-    if (a == data_.end()) refuse(n.label + ": port '" + port + "' reads '" + name + "', which no node made");
-    in[port] = a->second;
+    if (a == data_.end()) { give_back(); refuse(n.label + ": port '" + port + "' reads '" + name + "', which no node made"); }
+    const bool taken = std::any_of(lent.begin(), lent.end(), [&](const auto& l) { return l.second == name; });
+    if (a->second.deferred() || taken) {
+      in[port] = a->second; in[port].fill(); ++input_copies_;
+    } else {
+      in[port] = std::move(a->second); lent.emplace_back(port, name);
+    }
   }
-  NodeCall p = NodeCall::prepare(n.in_types, in, n.params, shared_);
-  dispatch(*n.spec, p, ctx_);
-  prepared_[i] = std::move(p.made);
-  NodeCall r = NodeCall::run(prepared_[i], in);
-  dispatch(*n.spec, r, ctx_);
-  for (auto& [port, a] : r.made_arrays) {
-    const auto o = n.out.find(port);
-    if (o == n.out.end()) refuse(n.label + ": made '" + port + "', which is not one of its outputs");
-    data_[o->second] = std::move(a);
-  }
+  try {
+    NodeCall p = NodeCall::prepare(n.in_types, in, n.params, shared_);
+    dispatch(*n.spec, p, ctx_);
+    prepared_[i] = std::move(p.made);
+    NodeCall r = NodeCall::run(prepared_[i], in);
+    dispatch(*n.spec, r, ctx_);
+    give_back();
+    for (auto& [port, a] : r.made_arrays) {
+      const auto o = n.out.find(port);
+      if (o == n.out.end()) refuse(n.label + ": made '" + port + "', which is not one of its outputs");
+      data_[o->second] = std::move(a);
+    }
+  } catch (...) { give_back(); throw; }
   for (const auto& [port, name] : n.out) if (!data_.count(name)) refuse(n.label + ": made no '" + port + "'");
 }
 
@@ -154,7 +173,7 @@ Blocks Execution::block(const Blocks& in, const Place& at) {
     const auto b = in.find(name);
     if (b == in.end()) refuse("block: the streamed input '" + name + "' is missing");
     if (b->second.own() != at.n) refuse("block: input '" + name + "' has " + std::to_string(b->second.own()) + " own columns in a block of " + std::to_string(at.n));
-    if (b->second.left < 0 || b->second.right < 0) refuse("block: input '" + name + "' has a negative halo");
+    if (b->second.left < 0 || b->second.right < 0) refuse("block: input '" + name + "' has a negative overlap");
   }
   for (const auto& [name, b] : in) if (!c.values.count(name) || !c.values.at(name).streamed() || std::find(c.inputs.begin(), c.inputs.end(), name) == c.inputs.end()) refuse("block: '" + name + "' is not a streamed input of the graph");
   if (c.has_state) {
@@ -179,7 +198,7 @@ Blocks Execution::block(const Blocks& in, const Place& at) {
     Blocks ins;
     for (const auto& [port, name] : n.in) if (s.count(name)) ins[port] = s.at(name);
     for (const auto& [port, b] : ins)
-      if (c.values.at(n.in.at(port)).streamed() && b.own() != place.n) refuse(n.label + ": " + port + " has " + std::to_string(b.own()) + " own columns in a block of " + std::to_string(place.n) + ": a node's halo bookkeeping is off");
+      if (c.values.at(n.in.at(port)).streamed() && b.own() != place.n) refuse(n.label + ": " + port + " has " + std::to_string(b.own()) + " own columns in a block of " + std::to_string(place.n) + ": a node's overlap bookkeeping is off");
     Blocks made;
     if (n.uses_step()) {
       NodeCall call = NodeCall::step(prepared_[idx], std::move(states_[idx]), ins, n.keep, place);
@@ -195,6 +214,7 @@ Blocks Execution::block(const Blocks& in, const Place& at) {
       auto b = made.find(port);
       if (b == made.end()) {
         if (n.spec->kind == Kind::accumulate) continue;
+        if (n.spec->made_at_prepare && data_.count(name)) continue;        // an output made once by the preparation (a fused operator): not a block
         refuse(n.label + ": made no block for output '" + port + "'");
       }
       s[name] = std::move(b->second);

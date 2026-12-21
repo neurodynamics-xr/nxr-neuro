@@ -33,7 +33,7 @@ from ._errors import InvalidArgumentError
 # (verb, noun, positional, options): the positional argument's name ("" none, a trailing ? optional); each option `name`, `*` required, `+` repeatable (a list), `!` a flag.
 COMMANDS: list[tuple[str, str, str, str]] = [
     # datasets
-    ("create", "dataset", "", "atlas_finest dataset datastore default lc_scales modes name source_path source_protocol source_tool store_format templates"),
+    ("create", "dataset", "", "atlas_finest dataset datastore default lc_scales modes name source_path source_protocol source_tool store_format template template_hash template_path+ templates"),
     ("list", "datasets", "", "datastore*"),
     ("show", "dataset", "", "dataset*"),
     ("delete", "dataset", "", "datastore* name*"),
@@ -43,6 +43,9 @@ COMMANDS: list[tuple[str, str, str, str]] = [
     ("join", "dataset", "", "dataset*"),
     ("migrate", "eigensolve", "", "dataset* name subject*"),
     ("migrate", "frame", "", "dataset description dry_run! manifold+ package rotation* subject system+ to"),
+    ("migrate", "transitions", "", "dataset dry_run! package subject"),
+    ("migrate", "store", "", "dataset dry_run! package replace! subject"),
+    ("migrate", "template", "", "dataset* dry_run! template_hash template_path+ to*"),
     ("migrate", "glue", "", "dataset* hemispheres left name right subject*"),
     ("migrate", "measurements", "", "dataset* dry_run! remove_statistics!"),
     ("migrate", "selections", "", "dataset* dry_run!"),
@@ -57,8 +60,9 @@ COMMANDS: list[tuple[str, str, str, str]] = [
     ("verify", "package", "", "package* rehash!"),
     ("show", "package", "", "package*"),
     ("release", "template", "", "into* name* package* released_by* template_version*"),
+    ("complete", "origins", "", "dry_run! package* roots"),
     ("release", "redistributable", "", "into* package* released_by*"),
-    ("create", "template", "", "accept_unlisted_sources! cortex_mask! scalp! hcp_end_surface hcp_points hcp_trk home_dataset max_end_distance name package* parcellation+ recipe* sources* surface+"),
+    ("create", "template", "", "accept_unlisted_sources! cortex_mask! hcp_end_surface hcp_points hcp_trk home_dataset max_end_distance name package* parcellation+ recipe* scalp! sources* surface+"),
     ("create", "registration", "", "attribution from* from_sphere* home_dataset licence method name* neighbours one_direction! package* redistributable source templates+ to* to_sphere*"),
     ("list", "templates", "", "templates+"),
     # subjects
@@ -67,8 +71,9 @@ COMMANDS: list[tuple[str, str, str, str]] = [
     ("show", "subject", "", "dataset* subject*"),
     ("show", "types", "", "out"),
     ("delete", "subject", "", "by dataset* node of_field of_statistic rows_on subject*"),
+    ("delete", "object", "", "dataset* object* subject*"),
     ("delete", "replaced", "", "dataset* subject* yes!"),
-    ("add", "surface", "file?", "by coordinate_system dataset* faces left_vertices name no_primary! primary! scale subject* vertices"),
+    ("add", "surface", "file?", "atlas_codes atlases by coordinate_system dataset* faces left_vertices name no_primary! primary! scale sphere subject* vertices"),
     ("list", "recordings", "", "dataset* subject*"),
     ("list", "kernels", "", "dataset* subject*"),
     ("list", "results", "", "dataset* subject*"),
@@ -83,6 +88,7 @@ COMMANDS: list[tuple[str, str, str, str]] = [
     ("list", "jobs", "", "after columns dataset* kind limit subject"),
     ("read", "subject", "", "classes dataset* related! subject*"),
     ("list", "pipelines", "", ""),
+    ("list", "operations", "", "coverage! engine from id lacks_engine layer linear! nonlinear! table! to toolbox words"),
     # reading and querying
     ("read", "dataset", "folder", "array+ out region"),
     ("read", "crossspectrum", "", "dataset* name* pair reading seed subject* weights"),
@@ -101,6 +107,7 @@ COMMANDS: list[tuple[str, str, str, str]] = [
     ("add", "operator", "", "acquisition by data dataset* description from_coordinate_system from_manifold* from_selection from_value_type indices indptr inverts kind layout method name* params producer replace! subject* to_cell to_coordinate_system to_manifold to_selection to_value_type values"),
     ("add", "points", "", "by coordinate_system dataset* description name* positions* replace! subject*"),
     ("add", "fibres", "", "by comment dataset* name* origin points* points_per_fibre producer source subject*"),
+    ("add", "volume", "", "axes by coordinate_system dataset* description name* replace! shape* subject* voxel_to_mm"),
     ("add", "line", "", "by coordinates dataset* dimension kinds n name* origin replace! spacing subject* unit*"),
     ("add", "product", "", "by dataset* factors* name* subject*"),
     ("add", "dictionary", "", "by dataset* description entries* name* scope* subject"),
@@ -130,7 +137,7 @@ COMMANDS: list[tuple[str, str, str, str]] = [
     ("import", "freesurfer", "", "annotations+ anonymize! attribution field_kind from* licence name orig overlays+ package* source_root surfaces+"),
     ("import", "gifti", "", "anonymize! attribution field_kind from* kind licence name package* parcellation source_root surface unit"),
     ("import", "numpy", "", "attribution cell dataset* description from* key+ kind licence manifold* name replace! source_root subject* unit value_type"),
-    ("import", "regional-table", "", "all_subjects! attribution dataset* from* licence member parcellation* query region_column* replace! separator source_root subject subject_column* value+* where+"),
+    ("import", "regional-table", "", "all_subjects! attribution dataset* from* licence member parcellation* query region_column* replace! separator source_root subject subject_column* value*+ where+"),
     ("import", "subject-table", "", "attribution dataset* from* group* licence member partition+ query replace! separator source_root subject_column* value+"),
     ("import", "megqc", "", "attribution dataset* from* licence recording* replace! session source_root subject* unit+"),
     ("import", "cifti", "", "anonymize! attribution field_kind from* left licence name package* parcellation right source_root unit"),
@@ -156,6 +163,7 @@ JSON_OPTIONS = {
     ("add", "fibres"): {"origin", "producer"},
     ("add", "dictionary"): {"entries"},
     ("edit", "dictionary"): {"params", "entries"},
+    ("add", "surface"): {"atlases"},
 }
 
 # the options that take an array: handed to the library in memory (or as a .npy path) (`add measurements --measure NAME=FILE.npy`: a dict of arrays)
@@ -168,7 +176,8 @@ ARRAY_OPTIONS = {
     ("add", "points"): {"positions"},
     ("add", "fibres"): {"points"},
     ("add", "line"): {"coordinates", "kinds"},
-    ("add", "surface"): {"vertices", "faces"},
+    ("add", "volume"): {"voxel_to_mm"},
+    ("add", "surface"): {"vertices", "faces", "sphere", "atlas_codes"},
 }
 
 

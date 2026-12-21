@@ -55,6 +55,7 @@ struct IntrinsicOptions {
     double      flipEps   = 1e-6;                          // an edge is flipped while its cotangent weight is below −flipEps (geometry-central's triangleTestEPS)
     MassKind    mass      = MassKind::InputMixedVoronoi;
     std::string surface;                                   // the surface's id, recorded in the gauge identity ("" when the caller has none)
+    std::string isolatedVertices = "refuse";               // a vertex in no face: "refuse" (said, with which) or "drop" (the arrays are made on the others; surfaceArrays states which)
 };
 
 /** What the construction was told and did. */

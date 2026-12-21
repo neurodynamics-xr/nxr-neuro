@@ -1,17 +1,17 @@
-"""Transforms and filters of signals (`nxr::signal`): the Welch power and cross-spectral density, the five filters, the band analytic signal and envelope, the time, graph
-and joint wavelet transforms."""
+"""Transforms and filters of signals (`nxr::signal`): the Welch power and cross-spectral density, the time, graph
+and joint wavelet transforms, and the gain library every filter and bank member is made of."""
 
-from .forms import (coexactStream, exactPotential, flat, intrinsicComplex, modesOf, phaseCurrent, phaseGradient, projectOneForm, projectTwoForm, sharp, splitPhase,
+from .forms import (coexactStream, currentDipoles, exactPotential, flat, hodgeAtoms, intrinsicComplex, modesOf, phaseCurrent, phaseGradient, projectOneForm, projectTwoForm, sharp, splitPhase,
                     synthesizeOneForm, synthesizeTwoForm, vertexEnergy, vertexGradient)
-from .filtering import bandpass, bandstop, decimate, decimationHalo, highpass, lowpass, notch
+from .gains import gain, gainShapes
 from .graph import GraphBank, graphBank, gwt, igwt
 from .joint import JointCoefficients, ijwt, jwt
 from .spectral import WelchResult, bandSignal, psd, xpsd
-from .wavelets import TimeBank, bandAnalytic, bandEnvelope, iwt, kernelGains, timeBank, wt
+from .wavelets import TimeBank, iwt, kernelGains, timeBank, wt
 
 __all__ = [
-    "coexactStream", "exactPotential", "flat", "intrinsicComplex", "modesOf", "phaseCurrent", "phaseGradient", "projectOneForm", "projectTwoForm", "sharp", "splitPhase",
+    "coexactStream", "currentDipoles", "exactPotential", "flat", "hodgeAtoms", "intrinsicComplex", "modesOf", "phaseCurrent", "phaseGradient", "projectOneForm", "projectTwoForm", "sharp", "splitPhase",
     "synthesizeOneForm", "synthesizeTwoForm", "vertexEnergy", "vertexGradient",
-    "GraphBank", "JointCoefficients", "TimeBank", "WelchResult", "bandAnalytic", "bandSignal", "bandEnvelope", "kernelGains", "bandpass", "bandstop", "decimate", "decimationHalo", "graphBank", "gwt", "highpass", "igwt",
-    "ijwt", "iwt", "jwt", "lowpass", "notch", "psd", "timeBank", "wt", "xpsd",
+    "GraphBank", "JointCoefficients", "TimeBank", "WelchResult", "bandSignal", "gain", "gainShapes", "kernelGains", "graphBank", "gwt", "igwt",
+    "ijwt", "iwt", "jwt", "psd", "timeBank", "wt", "xpsd",
 ]

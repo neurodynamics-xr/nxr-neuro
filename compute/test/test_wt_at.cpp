@@ -3,8 +3,9 @@
 //   whole-sample instants equal the full-rate wt of the same window (the bank designed on the window's grid);
 //   wtFromBins on a stored chunk's bins (a chunk with an overlap of the member's reach on each side, only the bins around the member kept) equals wt on the whole record at the chunk's instants;
 //   wtFromBins refuses bins that cut the member's gain.
-#include "nxr/spectral/line/wavelet.h"
-#include "nxr/spectral/line/fourier.h"
+#include "nxr/signal/wavelet.h"
+#include "nxr/signal/fourier.h"
+#include <algorithm>
 #include <cmath>
 #include "mesh_helpers.h"
 #include <random>
@@ -14,7 +15,7 @@ static constexpr double kPi = 3.14159265358979323846;
 
 int main() {
     const double fs = 1000; const int n = 4096;
-    tb::Design d(tb::Family::Meyer, 2.0, tb::Sides::Analytic); d.bands = {{4, 30}}; d.edgeBins = tb::EdgeBins::Drop;      // a wide band: its plateau holds the tone at its full gain
+    tb::Design d(tb::Family::Meyer, 2.0, tb::Sides::Analytic); d.bands = {{4, 30}}; d.halfWidth = 1.0 / 3.0; d.edgeBins = tb::EdgeBins::Drop;      // a wide band: its plateau holds the tone at its full gain
     const tb::TimeFilterbank bank = tb::timeBank(d, n, fs);
     const double f0 = 10 * 1.0, binf = std::round(f0 * n / fs) * fs / n, A = 1.3, phi = 0.4;   // a frequency on a bin of the grid
     MatrixXd x(2, n); for (int i = 0; i < n; ++i) { x(0, i) = A * std::cos(2 * kPi * binf * i / fs + phi); x(1, i) = 2 * A * std::sin(2 * kPi * binf * i / fs); }
@@ -39,7 +40,7 @@ int main() {
     {
         tb::Design dm(tb::Family::Morlet, 2.0, tb::Sides::Analytic); dm.centres = {10.0}; dm.cycles = 6.0;
         const tb::TimeFilterbank morlet = tb::timeBank(dm, next_fast_len(static_cast<std::size_t>(std::ceil(fs / 0.5)), true), fs);
-        const std::int64_t reach = static_cast<std::int64_t>(tb::haloOf(morlet, 0, 1e-6)), own = 1024, s = 4096, overlap = reach + 8, T = own + 2 * overlap, L = 8192;
+        const std::int64_t reach = static_cast<std::int64_t>(tb::overlapOf(morlet, 0, 1e-6)), own = 1024, s = 4096, overlap = reach + 8, T = own + 2 * overlap, L = 8192;
         std::mt19937 g(11); std::normal_distribution<double> N;
         MatrixXd rec(2, L); for (int c = 0; c < 2; ++c) for (int i = 0; i < L; ++i) rec(c, i) = N(g) + std::cos(2 * kPi * (9.7 + c) * i / fs);
         const MatrixXcd spectrum = nxr::spectral::rfft(MatrixXd(rec.middleCols(s - overlap, T).transpose()));     // [T/2 + 1 x 2]

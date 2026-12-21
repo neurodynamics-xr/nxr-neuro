@@ -12,6 +12,9 @@
 #include "check.h"
 #include "nxr/io/array_reader.h"
 #include "nxr/io/array_writer.h"
+#include "nxr/io/catalogue.h"
+#include "nxr/io/subject_package.h"
+#include "nxr/io/task/commands.h"
 #include "nxr/io/compact.h"
 #include "nxr/io/database.h"
 #include "nxr/io/errors.h"
@@ -267,5 +270,92 @@ int main() {
   }
 
   fs::remove_all(root);
+  // 5. a recording stored one channel an inner chunk (imports before 2026-12-15) is re-laid a whole time tile an inner chunk: the same values, the same
+  //    shard files' keys, the old files kept aside, the row's chunk shape brought to the file; a second run leaves it
+  {
+    const fs::path r7 = root / "recording";
+    CreateOptions co;
+    co.store_format = 51;
+    DatasetWriter ds = create_dataset(r7, "d", co);
+    SubjectWriter sub = SubjectWriter::create(ds, "S");
+    ManifoldSpec m = tri();
+    const std::vector<double> v(12, 1.0);
+    const std::vector<std::int32_t> f = {0, 1, 2, 0, 2, 3};
+    m.populate = [&](Store&, const std::string&) { sub.write_array("source/m/vertices", view(v, {4, 3})); sub.write_array("source/m/faces", view(f, {2, 3})); };
+    const std::string mid = sub.manifold(m);
+    const std::int64_t channels = 5, samples = 3000;
+    const auto x = ramp(channels * samples);
+    ArrayOptions old;
+    old.chunks = Shape{1, 512};          // one channel an inner chunk
+    old.shards = Shape{channels, 2048};  // shards of every channel
+    FieldSpec rec;
+    rec.name = "rec";
+    rec.path = "sensor-time/rec";
+    rec.kind = "recording";
+    rec.manifold_id = mid;
+    rec.data = view(x, {channels, samples});
+    rec.meta = array_meta(DType::Float32, {channels, samples}, old);
+    sub.field(rec);
+    sub.complete();
+    const std::string at = store_path_of(ds.db(), sub.id()) + "/sensor-time/rec";
+    const Bytes before = read_all(ds.store(), at);
+    const Json r = compact_dataset(ds, mk());
+    CHECK_EQ(r["compacted"].get<int>(), 1);
+    const Json z = Json::parse(*ds.store().get_text(at + "/zarr.json"));
+    CHECK(z["codecs"][0]["configuration"]["chunk_shape"] == Json::array({channels, 512}));   // a whole tile an inner chunk
+    CHECK(z["chunk_grid"]["configuration"]["chunk_shape"] == Json::array({channels, 2048}));  // the same shards
+    CHECK(read_all(ds.store(), at) == before);                                                   // the same values
+    CHECK(ds.store().exists(at + "/.relayout-old/c.0.0") && ds.store().exists(at + "/.relayout-old/c.0.1"));   // the old files kept aside
+    CHECK_EQ(text(*ds.db().one("SELECT chunk_shape_json FROM field WHERE name = 'rec'"), "chunk_shape_json"), std::string("[5,512]"));
+    const Json again = compact_dataset(ds, mk());
+    CHECK_EQ(again["compacted"].get<int>(), 0);
+  }
+
+  // 6. a catalogue: `compact dataset` walks its member packages; a re-laid recording's package stays whole (its record's hash is its content's) and the
+  //    catalogue's entry follows it
+  {
+    const std::string ds = (root / "catalogue").string(), by = "test_compact";
+    task::create_dataset({.dataset = ds, .created_by = by});
+    task::create_subject({.dataset = ds, .name = "S", .created_by = by});
+    std::string at;
+    Bytes before;
+    {
+      DatasetWriter w = open_subject_package(ds, "S");
+      SubjectWriter sub = SubjectWriter::open(w, "S");
+      ManifoldSpec m = tri();
+      const std::vector<double> v(12, 1.0);
+      const std::vector<std::int32_t> f = {0, 1, 2, 0, 2, 3};
+      m.populate = [&](Store&, const std::string&) { sub.write_array("source/m/vertices", view(v, {4, 3})); sub.write_array("source/m/faces", view(f, {2, 3})); };
+      std::string mid;
+      sub.compose([&] {
+        mid = sub.manifold(m);
+        const auto x = ramp(4 * 3000);
+        ArrayOptions old;
+        old.chunks = Shape{1, 512};
+        old.shards = Shape{4, 2048};
+        FieldSpec rec;
+        rec.name = "rec"; rec.path = "sensor-time/rec"; rec.kind = "recording"; rec.manifold_id = mid;
+        rec.data = view(x, {4, 3000});
+        rec.meta = array_meta(DType::Float32, {4, 3000}, old);
+        sub.field(rec);
+      });
+      at = store_path_of(w.db(), sub.id()) + "/sensor-time/rec";
+      before = read_all(w.node_store(), at);
+    }
+    task::CompactDatasetRequest rq;
+    rq.dataset = ds;
+    rq.no_small_files = true;
+    const Json r = task::compact_dataset(rq).result;
+    CHECK(r["catalogue"] == true && r["compacted"] == 1);
+    const fs::path pkg = Catalogue::open(ds).package_path(*Catalogue::open(ds).find("S"));
+    CHECK(SubjectPackage::open(pkg).verify().ok);
+    {
+      DatasetWriter w = open_subject_package(ds, "S");
+      CHECK(read_all(w.node_store(), at) == before);
+    }
+    CHECK(Catalogue::open(ds).find("S")->status == "registered");
+    CHECK(task::compact_dataset(rq).result["compacted"] == 0);
+  }
+
   return nxrtest::finish("compact");
 }

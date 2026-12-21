@@ -15,6 +15,7 @@
 //     cosine as two statistics, equal to nxr::selection::track_crossings::repeat on the stored arrays, the cosine 1; with one run's vectors reversed it is -1; a rerun is a hit; the same recording twice, a missing run and a stage out of range
 //     are refused
 //   - the plan: a threshold made from another chain (the spatial shape) is refused, a field not on the frame tiling is refused, a percentile out of range is refused, a threshold that is no histogram is refused
+#include <algorithm>
 #include <unistd.h>
 
 #include <cmath>
@@ -31,23 +32,23 @@
 #include "hemispheres.h"
 #include "portable_random.h"
 #include "store_at.h"
-#include "nxr/bst/entities.h"
-#include "nxr/selection/cores.h"
-#include "nxr/spectral/line/timefilterbank.h"
-#include "nxr/spectral/surface/forms.h"
+#include "nxr/io/entities.h"
+#include "nxr/geometry/cores.h"
+#include "nxr/signal/timefilterbank.h"
+#include "nxr/exterior_calculus/forms.h"
 #include "nxr/statistics/histogram.h"
 #include "nxr/io.h"
 #include "nxr/io/task/task.h"
 #include "nxr/io/testing/probe.h"
 #include "nxr/io/yaml.h"
-#include "nxr/grid/dyadic.h"
+#include "nxr/grids/dyadic.h"
 #include "nxr/pipelines/eigen.h"
 #include "run_definition.h"
 #include "nxr/pipelines/runner.h"
 #include "nxr/pipelines/spatial_band.h"
-#include "nxr/spectral/line/filters_fir.h"
-#include "nxr/selection/tracks.h"
-#include "nxr/selection/track_crossings.h"
+#include "nxr/signal/filters_fir.h"
+#include "nxr/grids/tracks.h"
+#include "nxr/geometry/track_crossings.h"
 #include "nxr/geometry/charts.h"
 #include "nxr/geometry/intrinsic_surface.h"
 #include "nxr/geometry/frames.h"
@@ -172,7 +173,7 @@ int main() {
       m.populate = [&](nxr::io::Store&, const std::string&) { sub.write_array("sensor/sensors", view(pos, {M, 3}), {}, std::nullopt, "manifold", cid); };
       sub.manifold(std::move(m));
       { const std::vector<std::int64_t> zeros(static_cast<std::size_t>(M), 0);            // the channels' families (the PSD and the cross-spectrum need them): every channel a good MEG MAG
-        nxr::bst::label_set(sub, "sensor/sensors_labels", {{"type", zeros, {"MEG MAG"}, {}}, {"quality", zeros, {"good"}, {}}}, cid, "the montage families", std::nullopt,
+        nxr::io::label_set(sub, "sensor/sensors_labels", {{"type", zeros, {"MEG MAG"}, {}}, {"quality", zeros, {"good"}, {}}}, cid, "the montage families", std::nullopt,
                             [](const std::string& fam) { return std::make_pair(fam, std::string("app")); }); }
       ManifoldSpec tm;
       tm.name = "rest_time"; tm.path = "time/rest_time"; tm.type = "line"; tm.n_vertices = T;
@@ -189,11 +190,11 @@ int main() {
         rec.data = view(xf, {M, T}); rec.array.chunks = Shape{M, width}; rec.array.compress = false; rec.cols.set("unit", "A");
         const std::string rid = sub.field(std::move(rec));
         if (first_rid.empty()) first_rid = rid;
-        nxr::bst::TimeSpansOptions bo; bo.line_id = tid; bo.of_field_id = rid; bo.description = "bad segments";
-        nxr::bst::time_spans(sub, "time/" + name + "_bad_segments", {{bad0, bad1, 0}}, {"BAD"}, bo);
+        nxr::io::TimeSpansOptions bo; bo.line_id = tid; bo.of_field_id = rid; bo.description = "bad segments";
+        nxr::io::time_spans(sub, "time/" + name + "_bad_segments", {{bad0, bad1, 0}}, {"BAD"}, bo);
       }
-      nxr::bst::TimeSpansOptions wo; wo.line_id = tid; wo.of_field_id = first_rid; wo.description = "the bursts";
-      nxr::bst::time_spans(sub, "time/window", {{w0, w1, 0}}, {"burst"}, wo);
+      nxr::io::TimeSpansOptions wo; wo.line_id = tid; wo.of_field_id = first_rid; wo.description = "the bursts";
+      nxr::io::time_spans(sub, "time/window", {{w0, w1, 0}}, {"burst"}, wo);
       std::vector<std::int32_t> chans(static_cast<std::size_t>(M));
       for (int i = 0; i < M; ++i) chans[static_cast<std::size_t>(i)] = i;
       SelectionSpec ss; ss.name = "kern_channels"; ss.path = ss.name; ss.type = "indices"; ss.manifold_id = cid; ss.data = view(chans, {M}); ss.picked = true;
@@ -217,10 +218,10 @@ int main() {
   // ── THE DIRECT FIELD: the band's real signal (Morlet taps), the folded operator M = F_l form(K) on the glued surface (dense exact hat), M Re of the band's analytic signal read at the frames by wt ──
   const SurfaceInput S = read_surface(sub, std::string("cortex"), true);
   const SurfaceLevel SL = read_surface_level(sub, S, level);
-  SpatialBandOptions sbo; sbo.transform = "exact"; sbo.spatial_shape = "mexhat"; sbo.glued = true;
+  SpatialBandOptions sbo; sbo.spatial_half_width = 1.0 / 3.0; sbo.transform = "exact"; sbo.spatial_shape = "mexhat"; sbo.glued = true;
   const SpatialBand sband = make_spatial_band(ds, sub, S, SL, sbo);
   const std::int64_t Vg = sband.glued_vertices;
-  const auto gain = [&](double f) { return nxr::spectral::timefilterbank::morletBand(f, 8.0, 12.0); };
+  const auto gain = [&](double f) { return nxr::spectral::shapes::morletBand(f, 8.0, 12.0); };
   const auto h = nxr::spectral::gainTaps(gain, sfreq, false);
   const auto re = nxr::spectral::convolveRows(xf.data(), M, T, h, 0, T, false);
   Eigen::MatrixXd Re(M, T);                                                      // the band-passed real signal (taps), for the power check below
@@ -518,7 +519,7 @@ int main() {
     std::printf("  R = |S|/n and the unbiased rho2 derived at read for %d tile-senses with 2+ crossings: %s\n", checked, derived ? "as the formulas" : "DIFFER");
     CHECK(derived && checked > 5);
     // a STAGE: the steps whose frame starts inside a named spans Selection (here the window's first part, 2-8 s): its rows are the direct run with that mask, and the burst rows are unchanged
-    { sub.compose([&] { nxr::bst::TimeSpansOptions eo; eo.line_id = tid; eo.of_field_id = first_rid; eo.description = "an early stage"; nxr::bst::time_spans(sub, "time/early", {{2.0, 8.0, 0}}, {"early"}, eo); });
+    { sub.compose([&] { nxr::io::TimeSpansOptions eo; eo.line_id = tid; eo.of_field_id = first_rid; eo.description = "an early stage"; nxr::io::time_spans(sub, "time/early", {{2.0, 8.0, 0}}, {"early"}, eo); });
       Json s3 = base; s3["stages"] = Json::array({"burst", "within"}); s3["within"] = "early";
       g::run(ds, sub, dcor, s3, all);
       const MeasurementValues n3 = measurement_values(sub, sel, fid, std::nullopt, std::nullopt, "crossings");
@@ -781,13 +782,13 @@ int main() {
   { Json s = base; s["threshold_statistic"] = "no.such.statistic"; CHECK(refused(dcor, s).find("threshold") != std::string::npos); }
   { std::string t = "pipeline: no_frames\ninputs:\n  recording: {field: recording, each: true, where: {name: rest}}\n  kernel: {operator: inverse kernel, from: recording.manifold.0}\n  tiles: {selection: ladder, manifold: kernel.to}\n"
                     "  threshold: {statistic: histogram, where: {name: vortex_core_threshold.histogram.rest}}\nsteps:\n  chunks:\n    over: recording\n    do:\n"
-                    "      - {step: spectral.analytic, in: {x: recording}, with: {band: [8.0, 12.0]}, out: z}\n      - {step: operators.apply_kernel, in: {x: z, kernel: kernel, tiles: tiles}, with: {spatial_scale: \"index:3\", transform: exact, form: curl_tan}, out: curl}\n"
+                    "      - {step: spectral.analytic, in: {x: recording}, with: {band: [8.0, 12.0]}, out: z}\n      - {step: operators.apply_kernel, in: {x: z, kernel: kernel, tiles: tiles}, with: {spatial_scale: \"index:3\", transform: exact, form: curl_tan}, out: [curl, fused_operator]}\n"
                     "      - {step: selection.events.cores, in: {x: curl, threshold: threshold}, out: [cores, frame, sense, centre_vertex, centre, area, peak]}\noutputs:\n  cores: {kind: spans, types: [core]}\n  frame: {kind: measurement}\n  sense: {kind: measurement}\n"
                     "  centre_vertex: {kind: measurement}\n  centre: {kind: measurement}\n  area: {kind: measurement}\n  peak: {kind: measurement}\n";
     { const std::string why = what_of([&] { g::run(ds, sub, g::parse(parse_yaml(t, "f.yaml"), "f.yaml", t), Json::object(), g::RunOptions{}); }); CHECK(why.find("frame tiling") != std::string::npos); } }
   { std::string t = "pipeline: wrong_threshold\ninputs:\n  recording: {field: recording, each: true, where: {name: rest}}\n  kernel: {operator: inverse kernel, from: recording.manifold.0}\n  tiles: {selection: ladder, manifold: kernel.to}\n"
                     "  tiling: {selection: spans, manifold: recording.time, where: {name: \"{recording} time grid\"}}\n  welch: {statistic: welch}\nsteps:\n  chunks:\n    over: recording\n    do:\n"
-                    "      - {step: spectral.analytic, in: {x: recording}, with: {band: [8.0, 12.0]}, out: z}\n      - {step: operators.apply_kernel, in: {x: z, kernel: kernel, tiles: tiles}, with: {spatial_scale: \"index:3\", transform: exact, form: curl_tan}, out: curl}\n"
+                    "      - {step: spectral.analytic, in: {x: recording}, with: {band: [8.0, 12.0]}, out: z}\n      - {step: operators.apply_kernel, in: {x: z, kernel: kernel, tiles: tiles}, with: {spatial_scale: \"index:3\", transform: exact, form: curl_tan}, out: [curl, fused_operator]}\n"
                     "      - {step: spectral.analytic_frames, in: {x: curl, tiling: tiling}, out: cf}\n      - {step: selection.events.cores, in: {x: cf, threshold: welch}, out: [cores, frame, sense, centre_vertex, centre, area, peak]}\noutputs:\n  cores: {kind: spans, types: [core]}\n  frame: {kind: measurement}\n"
                     "  sense: {kind: measurement}\n  centre_vertex: {kind: measurement}\n  centre: {kind: measurement}\n  area: {kind: measurement}\n  peak: {kind: measurement}\n";
     const std::string w = what_of([&] { g::run(ds, sub, g::parse(parse_yaml(t, "f.yaml"), "f.yaml", t), Json::object(), g::RunOptions{}); });

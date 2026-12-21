@@ -15,8 +15,8 @@
 #include "nxr/geometry/charts.h"
 #include "nxr/geometry/intrinsic_surface.h"
 #include "nxr/geometry/frames.h"
-#include "nxr/grid/dyadic.h"
-#include "nxr/selection/reduce.h"
+#include "nxr/grids/dyadic.h"
+#include "nxr/grids/reduce.h"
 
 using namespace nxr::selection; using namespace nxr::grid;
 using Eigen::MatrixXd;

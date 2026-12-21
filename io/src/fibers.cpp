@@ -14,7 +14,7 @@ namespace nxr::io::fibers {
 namespace {
 [[noreturn]] void refuse(const std::string& m) { throw Error(code::invalid_argument, m); }
 template <class S> const char* precision_of() { return sizeof(S) == 4 ? "float32" : "float64"; }
-std::string curve_path(const std::string& name) { return folder_for("curve") + "/" + sanitize_node_name(name); }
+std::string curve_path(const std::string& name) { return folder_for("curve") + "/" + safe_name(name); }
 }  // namespace
 
 template <class S>
@@ -24,7 +24,7 @@ Stored store_bundle(SubjectWriter& sub, const Bundle<S>& b) {
   const std::int64_t rows = b.n_fibers * b.points_per_fiber;
   if (static_cast<std::int64_t>(b.points.size()) != 3 * rows) refuse("the bundle's points are [" + std::to_string(rows) + " x 3] (" + std::to_string(b.n_fibers) + " fibers of " + std::to_string(b.points_per_fiber) + " points)");
   if (!b.colors.empty() && static_cast<std::int64_t>(b.colors.size()) != 3 * rows) refuse("the bundle's colors are [" + std::to_string(rows) + " x 3]");
-  const std::string name = sanitize_node_name(b.name);
+  const std::string name = safe_name(b.name);
   if (name.empty()) refuse("a bundle needs a name");
   if (sub.by_name("manifold", name)) refuse("the subject already has a manifold named '" + name + "'");
   const std::string node = curve_path(name);
@@ -68,7 +68,7 @@ namespace {
 task::Node require_curve(const task::Subject& s, const std::string& name, bool pending_too = false) {
   task::Want w;
   w.cls = task::Cls::manifold;
-  w.name = sanitize_node_name(name);
+  w.name = safe_name(name);
   w.type = "curve";
   w.any_status = pending_too;   // while a writer is composing, the bundle it just stored is not complete yet
   return s.require(w, "the fiber bundle '" + name + "'");
@@ -110,10 +110,10 @@ void store_ends(SubjectWriter& sub, const std::string& bundle, const std::string
   const std::int64_t nP = points_per_fiber(curve), nfp = *curve.n_vertices;
   const std::int64_t nF = nfp / nP;
   if (static_cast<std::int64_t>(ends.vertex.size()) != 2 * nF || ends.distance.size() != ends.vertex.size()) refuse("the ends of '" + bundle + "' are 2 x " + std::to_string(nF) + " (vertices and distances)");
-  const auto surf = sub.find("manifold", "source/" + sanitize_node_name(end_surface));
+  const auto surf = sub.find("manifold", "source/" + safe_name(end_surface));
   if (!surf) refuse("the subject has no surface '" + end_surface + "' to place the ends on");
   const std::int64_t nv = integer(*surf, "n_vertices");
-  const std::string op_name = curve.name + "_ends_" + sanitize_node_name(end_surface);
+  const std::string op_name = curve.name + "_ends_" + safe_name(end_surface);
   if (sub.by_name("operator", op_name)) refuse("the ends of '" + bundle + "' on '" + end_surface + "' are already stored");
   for (const auto v : ends.vertex) if (v < 0 || v >= nv) refuse("an end's vertex " + std::to_string(v) + " is outside the surface's " + std::to_string(nv) + " vertices");
   // CSR over the surface's vertices: the end rows (first point f·nP, last point f·nP + nP − 1) of the vertex each end is on, ascending
@@ -131,7 +131,7 @@ void store_ends(SubjectWriter& sub, const std::string& bundle, const std::string
   for (std::size_t i = 0; i < order.size(); ++i) indices[i] = rows[static_cast<std::size_t>(order[i])];
   const std::vector<float> ones(order.size(), 1.0f);
   const std::int64_t nnz = static_cast<std::int64_t>(order.size());
-  const std::string dist_path = *curve.path + "/end_distance_" + sanitize_node_name(end_surface);
+  const std::string dist_path = *curve.path + "/end_distance_" + safe_name(end_surface);
   OperatorSpec os;
   os.name = op_name;
   os.path = op_name;
@@ -162,7 +162,7 @@ Ends<S> read_ends(const task::Subject& subject, const Store& store, const std::s
   const std::int64_t nP = points_per_fiber(curve), nF = *curve.n_vertices / nP;
   task::Want w;
   w.cls = task::Cls::operator_;
-  w.name = curve.name + "_ends_" + sanitize_node_name(end_surface);
+  w.name = curve.name + "_ends_" + safe_name(end_surface);
   const task::Node op = subject.require(w, "the ends of '" + bundle + "' on '" + end_surface + "'");
   const auto ip = ArrayReader::open(store, *op.path + "/indptr"), ix = ArrayReader::open(store, *op.path + "/indices");
   auto ints = [](const ArrayReader& r) {
@@ -182,7 +182,7 @@ Ends<S> read_ends(const task::Subject& subject, const Store& store, const std::s
       const std::int64_t row = indices[static_cast<std::size_t>(k)], f = row / nP;
       e.vertex[static_cast<std::size_t>(2 * f + (row % nP == 0 ? 0 : 1))] = static_cast<std::int32_t>(v);
     }
-  const auto dr = ArrayReader::open(store, *curve.path + "/end_distance_" + sanitize_node_name(end_surface));
+  const auto dr = ArrayReader::open(store, *curve.path + "/end_distance_" + safe_name(end_surface));
   if ((dr.dtype() == DType::Float32) != (sizeof(S) == 4)) refuse("the end distances are stored in " + std::string(dr.dtype() == DType::Float32 ? "float32" : "float64") + ", not " + precision_of<S>());
   const auto bytes = dr.read();
   e.distance.resize(bytes.size() / sizeof(S));

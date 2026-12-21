@@ -7,6 +7,7 @@
 //
 // Only the manifold's row decides (its type, its role, its operator, its factors), never a path. nxr.io.layout.
 #pragma once
+#include <cstddef>
 #include <optional>
 #include <string>
 
@@ -23,7 +24,16 @@ std::string node_path(const Database& db, const std::string& manifold_id, const 
 // the folder of a manifold about to be written (its row not there yet); `role`: time · spectral · eigen (lines)
 std::string folder_for(const std::string& type, const std::string& name = "", const std::optional<std::string>& role = std::nullopt,
                        const std::optional<std::string>& op = std::nullopt);
-// a Selection's name as a node name: runs of anything but letters, digits, `_ . -` become `_`
+// THE FOLDER NAME OF A NODE (issue #315): a file system takes at most kNodeFolderNameLimit (255) bytes a path component. A name (or each component of a
+// path) that fits is returned unchanged, so every store written before keeps opening and finds its nodes at the paths they were written at; a longer one
+// becomes kNodeFolderNameShortened bytes: its first bytes, readable, then `~` and the first 16 hex digits of its SHA-256, so it is stable and two long
+// names that share their beginning stay apart. The shortened name leaves room for the suffixes a stored path takes on (`_statistics`, `_atlas`, `_pairs`
+// ...). Every path a node is written at or looked up by goes through it; the node's row keeps its full name, so finding it by name is unchanged.
+inline constexpr std::size_t kNodeFolderNameLimit = 255;
+inline constexpr std::size_t kNodeFolderNameShortened = 200;
+std::string node_folder_name(const std::string& name_or_path);
+// a name as a node name (the one rule for every node): runs of anything but letters, digits, `_ . -` become `_`; the ends lose `_ . -`; a name with nothing left is
+// refused; a long one shortened as node_folder_name does
 std::string safe_name(const std::string& s);
 // the node of an atlas's arrays: in the folder of the Selection's manifold, named `<name>_atlas`
 std::string atlas_node(const Database& db, const std::string& manifold_id, const std::string& name);

@@ -1,4 +1,4 @@
-"""Where an amplitude episode switches on and off (`nxr/selection/risefall.h`): the double-sigmoid fit of Rheome's `+rheome/+detect/risefall.m`.
+"""Where an amplitude episode switches on and off (`nxr/grids/risefall.h`): the double-sigmoid fit of Rheome's `+rheome/+detect/risefall.m`.
 
     a(t) = b + h S((t - t_on)/tau_rise) S(-(t - t_off)/tau_fall)                      model "linear"      S(x) = 1/(1 + e^-x)
     a(t) = sqrt(b^2 + (h S((t - t_on)/tau_rise) S(-(t - t_off)/tau_fall))^2)          model "quadrature"  an episode on a background adds in power

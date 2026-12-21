@@ -12,7 +12,7 @@
 #include "nxr/bst/mat.h"
 #include "nxr/bst/mri.h"
 #include "nxr/bst/protocol.h"
-#include "nxr/bst/pyrepr.h"
+#include "nxr/io/pyrepr.h"
 #include "nxr/bst/session.h"
 #include "nxr/bst/subject.h"
 #include "nxr/bst/templates.h"
@@ -395,7 +395,7 @@ CommandResult import_badsegments(const ImportBadsegmentsRequest& rq, const Progr
 static CommandResult import_badsegments_work(const ImportBadsegmentsRequest& rq, const Progress& progress) {
   Opened o(rq.dataset, rq.subject, rq.created_by, progress);
   std::ifstream f(rq.from, std::ios::binary);
-  if (!f) throw Error(code::not_found, "[Errno 2] No such file or directory: " + nxr::bst::str_repr(nxr::bst::py_path(rq.from)));
+  if (!f) throw Error(code::not_found, "[Errno 2] No such file or directory: " + nxr::io::str_repr(nxr::bst::py_path(rq.from)));
   const Json src = Json::parse(f);
   Json info;
   o.sub.compose([&] { info = nxr::bst::import_bad_segments(o.sub, src, rq.replace); });

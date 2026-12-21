@@ -1,9 +1,12 @@
+// DEPRECATED (2026-12-16): the expression checker and executor are no longer the route for computation. Computation is the session's
+// (session/): its operations on the four classes, checked from the objects' attributes, their arrays held where they live (the GPU source).
+// Kept until the session's operations replace what calls it; nothing new is built on it.
 // nxr-expression — VALUES AND TYPES: what flows along the arrows of an expression of pure nodes, and what is known about it before any data flows.
 // The spec: docs/specs/2026-11-17-compute-and-run.md, section 3.1. This library (`nxr_expression`, pipelines/expression/) knows arrays and parameters only: no file, no
 // subject, no database, never `io` (the layering guard). The runner (pipelines/) finds and stores; the executor here computes.
 //
 //   PortType  what a port carries, known BEFORE any data: the arrows are checked on these (`check`, expression.h).
-//   Block     a value INSIDE the loop: a block's columns with the halo still round them; float32, row-major.
+//   Block     a value INSIDE the loop: a block's columns with the overlap still round them; float32, row-major.
 //   Array     a value OUTSIDE the loop: float64 [rows x cols x comps].
 //   Place     where a block's own columns lie on the time axis, and which of them are good.
 //
@@ -14,6 +17,7 @@
 #pragma once
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <map>
 #include <memory>
@@ -36,7 +40,7 @@ enum class PortClass {
 /** what a field's columns are: samples (streamed, inside the loop), frames (a retimed stream), or none (an array outside the loop) */
 /** where a value lies in a run: none, an array (outside the loop); samples, a stream of the recording's samples; frames, a stream of frames (after a retiming
  *  node); members. A value a chunk node makes ONCE PER BLOCK (a chunk's spectrum) has axis none and a domain whose last factor is a line the node MADE
- *  (`PortType::per_block()`): no halo, never cut into sub-blocks; a node after it reads it whole, and an accumulate node reduces it across blocks. */
+ *  (`PortType::per_block()`): no overlap, never cut into sub-blocks; a node after it reads it whole, and an accumulate node reduces it across blocks. */
 enum class Axis { none, samples, frames, members };
 
 const char* to_string(ValueType v);
@@ -56,6 +60,7 @@ const char* to_string(Topology t);
  *  Two manifolds are comparable in position only when their systems are of one space. */
 struct CoordinateSystem {
   std::string space, name, unit;
+  std::string axes;   // a frame of the head: the directions of x, y, z ("ALS": SCS; "RAS": scanner, NCS, MNI); "" for indices, lines, spectra. Fixed by the system (not compared)
   bool operator==(const CoordinateSystem& o) const { return space == o.space && name == o.name && unit == o.unit; }
 };
 
@@ -244,7 +249,7 @@ bool unify(const Domain& pattern, const Domain& actual, Bindings& b, std::string
 ManifoldRef instantiate(const ManifoldRef& pattern, const Bindings& b, const std::map<std::string, std::string>& ports = {});
 Domain instantiate(const Domain& pattern, const Bindings& b, const std::map<std::string, std::string>& ports = {});
 
-/** A VALUE INSIDE THE LOOP: a block's columns, the halo still round them. Row-major [rows x width], float32; a complex value carries its imaginary part.
+/** A VALUE INSIDE THE LOOP: a block's columns, the overlap still round them. Row-major [rows x width], float32; a complex value carries its imaginary part.
  *  The own columns are [left, width - right). Rows are the value's elements, a vector's components consecutive. */
 struct Block {
   std::int64_t rows = 0, width = 0, left = 0, right = 0;
@@ -267,13 +272,26 @@ struct Array {
   bool is_single() const { return data.empty() && !single.empty(); }
   std::size_t size() const { return is_single() ? single.size() : data.size(); }
   double at(std::size_t i) const { return is_single() ? static_cast<double>(single[i]) : data[i]; }
-  std::vector<double> values() const { return is_single() ? std::vector<double>(single.begin(), single.end()) : data; }
+  std::vector<double> values() const {
+    if (deferred()) { Array copy = *this; copy.fill(); return copy.values(); }
+    return is_single() ? std::vector<double>(single.begin(), single.end()) : data;
+  }
+  /** AN ARRAY COPIED ONLY WHEN READ: a value a node already holds (the fused operator its preparation built) is handed with its shape and meta, and `fill_values` that
+   *  copies it into `data` or `single` (in the precision the node states) when a consumer reads it: a node reading it as input, or the runner writing it. Held for the run
+   *  only, it is never copied. */
+  std::shared_ptr<const std::function<void(Array&)>> fill_values;
+  bool deferred() const { return fill_values && data.empty() && single.empty(); }
+  Array& fill() {
+    if (deferred()) { const auto f = fill_values; (*f)(*this); }
+    fill_values.reset();
+    return *this;
+  }
 };
 using Blocks = std::map<std::string, Block>;
 using Arrays = std::map<std::string, Array>;
 /** where a block's own columns lie: the first sample (or frame), the count, and which are good (outside the bad samples; null: every one).
- *  For an ACCUMULATE node that declared a halo (a segment family's n - 1 samples to the right), the rest of the caller's span: `origin` the span's first sample (the segment grid is anchored there),
- *  `end` its end (exclusive; a segment never reaches past it: the halo columns beyond are not the node's to read), `good_after` the flags of the right halo's columns (null or empty: every one). */
+ *  For an ACCUMULATE node that declared an overlap (a segment family's n - 1 samples to the right), the rest of the caller's span: `origin` the span's first sample (the segment grid is anchored there),
+ *  `end` its end (exclusive; a segment never reaches past it: the overlap columns beyond are not the node's to read), `good_after` the flags of the right overlap's columns (null or empty: every one). */
 struct Place {
   std::int64_t first = 0, n = 0;
   const std::vector<std::uint8_t>* good = nullptr;

@@ -1,81 +1,63 @@
-# nxr_compute: the geometry grouping (meshes, the intrinsic triangulation, discrete calculus, Laplacians, the Hodge-Dirac pencil and its eigensolve, factorisations, frames, transport, registration, generators of fields on a mesh, the structural connectome).
+# nxr_compute: geometry, layer 1 (meshes, the intrinsic triangulation, charts and frames, curvature, geodesics and distances, transport, parametrisation, point-set meshes, repair, lattices and volume registration, connected regions).
 # Its headers are compute/include/nxr/geometry/, its sources compute/src/geometry/: the sources, their per-file flags and the tests. Included by compute/CMakeLists.txt.
 # Paths are relative to compute/.
 
 target_sources(nxr_compute PRIVATE
-  src/geometry/assembled.cpp
   src/geometry/chart.cpp
-  src/geometry/connection_laplacian.cpp
-  src/geometry/connectome.cpp
-  src/geometry/covariant_differential.cpp
-  src/geometry/covariant_laplacian.cpp
+  src/geometry/cores.cpp
+  src/geometry/crossings.cpp
   src/geometry/curvatures.cpp
-  src/geometry/dirac_operator.cpp
-  src/geometry/eigenproblem.cpp
-  src/geometry/eigensolver.cpp
-  src/geometry/extrinsic_weitzenbock.cpp
   src/geometry/face_areas.cpp
   src/geometry/face_frames.cpp
-  src/geometry/face_gradient.cpp
-  src/geometry/factorization.cpp
-  src/geometry/field_generators.cpp
-  src/geometry/field_registry.cpp
   src/geometry/frames.cpp
   src/geometry/geodesic.cpp
   src/geometry/geodesic_path.cpp
+  src/geometry/heat_distance.cpp
   src/geometry/geometry_bundle.cpp
   src/geometry/geometry_grid.cpp
-  src/geometry/glue.cpp
-  src/geometry/graph_laplacian.cpp
-  src/geometry/hodge_dirac.cpp
+  src/geometry/homology.cpp
   src/geometry/intrinsic_surface.cpp
-  src/geometry/magnetic.cpp
-  src/geometry/mesh_operators.cpp
+  src/geometry/lattice.cpp
+  src/geometry/lattice_fill.cpp
+  src/geometry/lattice_tetrahedra.cpp
+  src/geometry/lattice_spectrum.cpp
+  src/geometry/lattice_pointwise.cpp
+  src/geometry/lattice_sheets.cpp
   src/geometry/nearest.cpp
-  src/geometry/normalize.cpp
+  src/geometry/nested_shells.cpp
+  src/geometry/nonuniform_fourier.cpp
   src/geometry/normalize_delaunay.cpp
   src/geometry/normals.cpp
-  src/geometry/operator_registry.cpp
   src/geometry/parametrization.cpp
+  src/geometry/cell_domains.cpp
   src/geometry/point_set_mesh.cpp
-  src/geometry/poisson_solver.cpp
+  src/geometry/point_transform.cpp
   src/geometry/query_measure.cpp
+  src/geometry/regions.cpp
+  src/geometry/riesz.cpp
   src/geometry/signed_heat.cpp
   src/geometry/smooth_field.cpp
-  src/geometry/sphere_registration.cpp
-  src/geometry/spin_dirac.cpp
+  src/geometry/surface_barrier.cpp
+  src/geometry/surface_measures.cpp
+  src/geometry/surface_fit.cpp
+  src/geometry/surface_repair.cpp
   src/geometry/topology.cpp
   src/geometry/transport.cpp
-  src/geometry/trivial_connection.cpp
-  src/geometry/trivial_gauge.cpp
-  src/geometry/vector_field.cpp
   src/geometry/vector_heat.cpp
   src/geometry/vertex_frames.cpp
-  src/geometry/weak_forms.cpp
+  src/geometry/volume_registration.cpp
 )
 
-# Treat an unhandled enumerator in a no-default switch as an error for the
-# operator-registry TU (so a new OperatorId can't ship without metadata).
-# GCC/Clang: -Werror=switch. MSVC: C4062 is the no-default analogue; promote
-# it to an error with /we4062. The flags are mutually exclusive: cl.exe parses
-# "/Wswitch" as "/W<arg>" and fails with D8021.
-if(MSVC)
-    set_source_files_properties(src/geometry/operator_registry.cpp PROPERTIES
-        COMPILE_OPTIONS "/we4062")
-else()
-    set_source_files_properties(src/geometry/operator_registry.cpp PROPERTIES
-        COMPILE_OPTIONS "-Wswitch;-Werror=switch")
-endif()
-# glue.cpp is a port of the Studio's glue.ts (no FMA in JavaScript): contraction off, so the bridge's positions and the stitch's ties are the Studio's
-set_source_files_properties(src/geometry/glue.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 # the pinned geometry-central commit (NXR_GC_COMMIT, read in the main file) goes into intrinsic_surface.cpp
 set_property(SOURCE src/geometry/intrinsic_surface.cpp APPEND PROPERTY COMPILE_DEFINITIONS NXR_GEOMETRY_CENTRAL_COMMIT="${NXR_GC_COMMIT}")
 
 if(NOT EMSCRIPTEN AND NXR_COMPUTE_BUILD_TESTS)
-  add_executable(test_integrals test/test_integrals.cpp)
-  target_link_libraries(test_integrals PRIVATE nxr_compute)
-  target_compile_definitions(test_integrals PRIVATE NXR_TEST_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/golden")
-  add_test(NAME test_integrals COMMAND test_integrals)
+  add_executable(test_cancellation test/test_cancellation.cpp)
+  target_link_libraries(test_cancellation PRIVATE nxr_compute)
+  add_test(NAME test_cancellation COMMAND test_cancellation)
+  add_executable(test_progress test/test_progress.cpp)
+  target_link_libraries(test_progress PRIVATE nxr_compute)
+  add_test(NAME test_progress COMMAND test_progress)
   add_executable(test_eigen test/test_eigen.cpp)
   target_link_libraries(test_eigen PRIVATE nxr_compute)
   add_test(NAME test_eigen COMMAND test_eigen)
@@ -91,15 +73,9 @@ if(NOT EMSCRIPTEN AND NXR_COMPUTE_BUILD_TESTS)
   add_executable(test_operator_registry test/test_operator_registry.cpp)
   target_link_libraries(test_operator_registry PRIVATE nxr_compute)
   add_test(NAME test_operator_registry COMMAND test_operator_registry)
-  add_executable(test_field_registry test/test_field_registry.cpp)
-  target_link_libraries(test_field_registry PRIVATE nxr_compute)
-  add_test(NAME test_field_registry COMMAND test_field_registry)
   add_executable(test_connection_laplacian test/test_connection_laplacian.cpp)
   target_link_libraries(test_connection_laplacian PRIVATE nxr_compute)
   add_test(NAME test_connection_laplacian COMMAND test_connection_laplacian)
-  add_executable(test_operators_facet test/test_operators_facet.cpp)
-  target_link_libraries(test_operators_facet PRIVATE nxr_compute)
-  add_test(NAME test_operators_facet COMMAND test_operators_facet)
   add_executable(test_covariant_differential test/test_covariant_differential.cpp)
   target_link_libraries(test_covariant_differential PRIVATE nxr_compute)
   add_test(NAME test_covariant_differential COMMAND test_covariant_differential)
@@ -115,6 +91,9 @@ if(NOT EMSCRIPTEN AND NXR_COMPUTE_BUILD_TESTS)
   add_executable(test_hodge_dirac test/test_hodge_dirac.cpp)
   target_link_libraries(test_hodge_dirac PRIVATE nxr_compute)
   add_test(NAME test_hodge_dirac COMMAND test_hodge_dirac)
+  add_executable(test_dirac_gain_series test/test_dirac_gain_series.cpp)
+  target_link_libraries(test_dirac_gain_series PRIVATE nxr_compute)
+  add_test(NAME test_dirac_gain_series COMMAND test_dirac_gain_series)
   add_executable(test_spin_dirac test/test_spin_dirac.cpp)
   target_link_libraries(test_spin_dirac PRIVATE nxr_compute)
   add_test(NAME test_spin_dirac COMMAND test_spin_dirac)
@@ -127,13 +106,6 @@ if(NOT EMSCRIPTEN AND NXR_COMPUTE_BUILD_TESTS)
   add_executable(test_eigen_complete test/test_eigen_complete.cpp)
   target_link_libraries(test_eigen_complete PRIVATE nxr_compute)
   add_test(NAME test_eigen_complete COMMAND test_eigen_complete)
-  add_executable(test_magnetic test/test_magnetic.cpp)
-  target_link_libraries(test_magnetic PRIVATE nxr_compute)
-  target_compile_definitions(test_magnetic PRIVATE NXR_TEST_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/golden")
-  add_test(NAME test_magnetic COMMAND test_magnetic)
-  add_executable(test_sphere_registration test/test_sphere_registration.cpp)
-  target_link_libraries(test_sphere_registration PRIVATE nxr_compute)
-  add_test(NAME test_sphere_registration COMMAND test_sphere_registration)
   add_executable(test_vector_covariant_operators test/test_vector_covariant_operators.cpp)
   target_link_libraries(test_vector_covariant_operators PRIVATE nxr_compute)
   add_test(NAME test_vector_covariant_operators COMMAND test_vector_covariant_operators)
@@ -162,9 +134,6 @@ if(NOT EMSCRIPTEN AND NXR_COMPUTE_BUILD_TESTS)
   add_executable(test_surface_arrays test/test_surface_arrays.cpp)
   target_link_libraries(test_surface_arrays PRIVATE nxr_compute)
   add_test(NAME test_surface_arrays COMMAND test_surface_arrays)
-  add_executable(test_operator_dec test/test_operator_dec.cpp)
-  target_link_libraries(test_operator_dec PRIVATE nxr_compute)
-  add_test(NAME test_operator_dec COMMAND test_operator_dec)
   add_executable(test_intrinsic_delaunay test/test_intrinsic_delaunay.cpp)
   target_link_libraries(test_intrinsic_delaunay PRIVATE nxr_compute)
   add_test(NAME test_intrinsic_delaunay COMMAND test_intrinsic_delaunay)
@@ -177,16 +146,22 @@ if(NOT EMSCRIPTEN AND NXR_COMPUTE_BUILD_TESTS)
   add_executable(test_cf_parity test/test_cf_parity.cpp)
   target_link_libraries(test_cf_parity PRIVATE nxr_compute)
   add_test(NAME test_cf_parity COMMAND test_cf_parity)
+  add_executable(test_heat_distance test/test_heat_distance.cpp)
+  target_link_libraries(test_heat_distance PRIVATE nxr_compute)
+  add_test(NAME test_heat_distance COMMAND test_heat_distance)
   add_executable(test_chart test/test_chart.cpp)
   target_link_libraries(test_chart PRIVATE nxr_compute)
   target_compile_definitions(test_chart PRIVATE NXR_TEST_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/golden")
   add_test(NAME test_chart COMMAND test_chart)
-  add_executable(test_transport test/test_transport.cpp)
-  target_link_libraries(test_transport PRIVATE nxr_compute)
-  add_test(NAME test_transport COMMAND test_transport)
+  add_executable(test_chart_flat_grid test/test_chart_flat_grid.cpp)
+  target_link_libraries(test_chart_flat_grid PRIVATE nxr_compute)
+  add_test(NAME test_chart_flat_grid COMMAND test_chart_flat_grid)
   add_executable(test_point_set_mesh test/test_point_set_mesh.cpp)
   target_link_libraries(test_point_set_mesh PRIVATE nxr_compute)
   add_test(NAME test_point_set_mesh COMMAND test_point_set_mesh)
+  add_executable(test_point_transform test/test_point_transform.cpp)
+  target_link_libraries(test_point_transform PRIVATE nxr_compute)
+  add_test(NAME test_point_transform COMMAND test_point_transform)
   add_executable(test_glue test/test_glue.cpp)
   target_link_libraries(test_glue PRIVATE nxr_compute)
   target_compile_definitions(test_glue PRIVATE NXR_TEST_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/golden")
@@ -195,6 +170,9 @@ if(NOT EMSCRIPTEN AND NXR_COMPUTE_BUILD_TESTS)
   target_link_libraries(test_frames PRIVATE nxr_compute)
   target_compile_definitions(test_frames PRIVATE NXR_TEST_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/golden")
   add_test(NAME test_frames COMMAND test_frames)
+  add_executable(test_vertex_normal_weights test/test_vertex_normal_weights.cpp)   # the one vertex-normals function: corner angle, area, Brainstorm's (#405)
+  target_link_libraries(test_vertex_normal_weights PRIVATE nxr_compute)
+  add_test(NAME test_vertex_normal_weights COMMAND test_vertex_normal_weights)
   add_executable(test_vertex_normals_patch test/test_vertex_normals_patch.cpp)
   target_link_libraries(test_vertex_normals_patch PRIVATE nxr_compute)
   target_compile_definitions(test_vertex_normals_patch PRIVATE NXR_TEST_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/golden")
@@ -205,20 +183,65 @@ if(NOT EMSCRIPTEN AND NXR_COMPUTE_BUILD_TESTS)
   add_executable(test_visualization_primitives test/test_visualization_primitives.cpp)
   target_link_libraries(test_visualization_primitives PRIVATE nxr_compute)
   add_test(NAME test_visualization_primitives COMMAND test_visualization_primitives)
-  add_executable(test_connectome test/test_connectome.cpp)
-  target_link_libraries(test_connectome PRIVATE nxr_compute)
-  add_test(NAME test_connectome COMMAND test_connectome)
-  add_executable(test_connectome_golden test/test_connectome_golden.cpp)   # against the MATLAB reference (golden/connectome_golden.txt, golden/gen_connectome_golden.m)
-  target_link_libraries(test_connectome_golden PRIVATE nxr_compute)
-  target_compile_definitions(test_connectome_golden PRIVATE NXR_TEST_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/golden")
-  add_test(NAME test_connectome_golden COMMAND test_connectome_golden)
-  add_executable(test_connectome_partition test/test_connectome_partition.cpp)
-  target_link_libraries(test_connectome_partition PRIVATE nxr_compute)
-  add_test(NAME test_connectome_partition COMMAND test_connectome_partition)
-  add_executable(test_connectome_gate test/test_connectome_gate.cpp)
-  target_link_libraries(test_connectome_gate PRIVATE nxr_compute)
-  add_test(NAME test_connectome_gate COMMAND test_connectome_gate)
-  add_executable(test_connectome_registration test/test_connectome_registration.cpp)
-  target_link_libraries(test_connectome_registration PRIVATE nxr_compute)
-  add_test(NAME test_connectome_registration COMMAND test_connectome_registration)
+  add_executable(test_lattice test/test_lattice.cpp)
+  target_link_libraries(test_lattice PRIVATE nxr_compute)
+  add_test(NAME test_lattice COMMAND test_lattice)
+  add_executable(test_lattice_sheets test/test_lattice_sheets.cpp)   # against the gap-width prototype's formulas (golden/sheet_detector_golden.txt, golden/gen_sheet_detector.py)
+  target_link_libraries(test_lattice_sheets PRIVATE nxr_compute)
+  target_compile_definitions(test_lattice_sheets PRIVATE NXR_TEST_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/golden")
+  add_test(NAME test_lattice_sheets COMMAND test_lattice_sheets)
+  add_executable(test_lattice_pointwise test/test_lattice_pointwise.cpp)
+  target_link_libraries(test_lattice_pointwise PRIVATE nxr_compute)
+  add_test(NAME test_lattice_pointwise COMMAND test_lattice_pointwise)
+  add_executable(test_lattice_spectrum test/test_lattice_spectrum.cpp)
+  target_link_libraries(test_lattice_spectrum PRIVATE nxr_compute)
+  add_test(NAME test_lattice_spectrum COMMAND test_lattice_spectrum)
+  add_executable(test_nonuniform_fourier test/test_nonuniform_fourier.cpp)   # against the generative surface fit's golden (golden/surface_fit_golden.txt, golden/gen_surface_fit.py)
+  target_link_libraries(test_nonuniform_fourier PRIVATE nxr_compute)
+  target_compile_definitions(test_nonuniform_fourier PRIVATE NXR_TEST_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/golden")
+  add_test(NAME test_nonuniform_fourier COMMAND test_nonuniform_fourier)
+  add_executable(test_surface_fit test/test_surface_fit.cpp)
+  target_link_libraries(test_surface_fit PRIVATE nxr_compute)
+  add_test(NAME test_surface_fit COMMAND test_surface_fit)
+  add_executable(test_homology test/test_homology.cpp)
+  target_link_libraries(test_homology PRIVATE nxr_compute)
+  add_test(NAME test_homology COMMAND test_homology)
+  add_executable(test_volume_registration test/test_volume_registration.cpp)
+  target_link_libraries(test_volume_registration PRIVATE nxr_compute)
+  add_test(NAME test_volume_registration COMMAND test_volume_registration)
+  add_executable(test_surface_measures test/test_surface_measures.cpp)
+  target_link_libraries(test_surface_measures PRIVATE nxr_compute)
+  add_test(NAME test_surface_measures COMMAND test_surface_measures)
+  add_executable(test_surface_barrier test/test_surface_barrier.cpp)
+  target_link_libraries(test_surface_barrier PRIVATE nxr_compute)
+  add_test(NAME test_surface_barrier COMMAND test_surface_barrier)
+  add_executable(test_surface_repair test/test_surface_repair.cpp)
+  target_link_libraries(test_surface_repair PRIVATE nxr_compute)
+  target_compile_definitions(test_surface_repair PRIVATE NXR_TEST_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/golden")
+  add_test(NAME test_surface_repair COMMAND test_surface_repair)
+  add_executable(test_nested_shells test/test_nested_shells.cpp)
+  target_link_libraries(test_nested_shells PRIVATE nxr_compute)
+  target_compile_definitions(test_nested_shells PRIVATE NXR_TEST_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/golden")
+  add_test(NAME test_nested_shells COMMAND test_nested_shells)
+  add_executable(test_regions test/test_regions.cpp)
+  target_link_libraries(test_regions PRIVATE nxr_compute)
+  add_test(NAME test_regions COMMAND test_regions)
+  add_executable(test_cores test/test_cores.cpp)
+  target_link_libraries(test_cores PRIVATE nxr_compute)
+  target_compile_definitions(test_cores PRIVATE NXR_TEST_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/golden")
+  add_test(NAME test_cores COMMAND test_cores)
+  add_executable(test_crossings test/test_crossings.cpp)
+  target_link_libraries(test_crossings PRIVATE nxr_compute)
+  target_compile_definitions(test_crossings PRIVATE NXR_TEST_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/golden")
+  add_test(NAME test_crossings COMMAND test_crossings)
+  add_executable(test_monogenic test/test_monogenic.cpp)
+  target_link_libraries(test_monogenic PRIVATE nxr_compute)
+  add_test(NAME test_monogenic COMMAND test_monogenic)
+  add_executable(test_band_moments test/test_band_moments.cpp)
+  target_link_libraries(test_band_moments PRIVATE nxr_compute)
+  add_test(NAME test_band_moments COMMAND test_band_moments)
+  add_executable(test_ladder test/test_ladder.cpp)
+  target_link_libraries(test_ladder PRIVATE nxr_compute)
+  target_compile_definitions(test_ladder PRIVATE NXR_TEST_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/golden")
+  add_test(NAME test_ladder COMMAND test_ladder)
 endif()

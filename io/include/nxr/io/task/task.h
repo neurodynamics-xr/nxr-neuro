@@ -20,6 +20,7 @@
 
 #include "nxr/io/chunk_loop.h"
 #include "nxr/io/finder.h"
+#include "nxr/io/manifold_grid.h"
 #include "nxr/io/json_text.h"
 #include "nxr/io/measurement_query.h"
 #include "nxr/io/selection_store.h"
@@ -133,6 +134,8 @@ struct FieldOut {
   struct Contribution { std::string subject_id; std::optional<std::string> source_field_id; double weight = 1; };
   std::vector<Contribution> contributions;
   Values data;                                     // [n_vertices] or [n_vertices x components]; empty: a field with no array (what measurements are of)
+  // a FACTORED field (layout `factored`, in place of `data`): its parts by name, `draws` (and `right_draws`, `weights` [T] float64 when present); see FieldSpec::factored
+  std::vector<std::pair<std::string, Values>> parts;
   std::optional<std::string> id;                   // the row's id when the maker already gave it one (an object made before it is stored keeps its id); default: a new UUIDv7
 };
 // a Statistic: what it is (measure, method), of what, from which partition, along which axes
@@ -317,6 +320,19 @@ struct PointsOut {
   Values positions;                                // [n], float64
   Json producer;
   std::optional<std::string> id;                   // the row's id when the maker already gave it one (made points stored by the session); never reuses stored points
+};
+// a VOLUME: a lattice of `shape` voxels (three counts), each axis named, placed in millimetres by `voxel_to_mm` (4 x 4, 16 numbers row-major, last row 0 0 0 1); the one stored form of a
+// volume (the MRI importer's too). It holds no array: the voxels' values are fields on it. Never reused: a volume of its path exists or is the caller's to replace first
+struct VolumeOut {
+  std::string name, output;
+  std::optional<std::string> path;                 // default: `mri/<name>`
+  std::vector<std::int64_t> shape;                 // [3], each a positive count
+  std::vector<double> voxel_to_mm;                 // [16]; empty: the identity
+  std::vector<std::string> axes = {"i", "j", "k"};
+  std::optional<std::string> coordinate_system;    // the frame the transform leads to, by name (recorded); default none
+  std::optional<std::string> description;
+  Json producer;
+  std::optional<std::string> id;                   // the row's id when the maker already gave it one (a made volume stored by the session)
 };
 // a CELL COMPLEX on a set of vertices: a surface manifold whose vertices, edges (1-cells, [nE x 2] tail, tip) and faces (2-cells, [nF x 3]) are STORED (two edges may join one
 // pair of vertices, so the incidence is read from the operators d0 and d1 beside it, never from vertex pairs); the cells' fields and operators lie on it
@@ -546,6 +562,7 @@ class Unit {
   std::string surface(const SurfaceOut&);
   std::string product(const ProductOut&);
   std::string points(const PointsOut&);            // found by path and kept when it holds the same coordinates; another one's is replaced by `replace` first
+  std::string volume(const VolumeOut&);            // refused when a volume is at its path (a stored volume is the caller's to replace first)
   std::string cell_complex(const ComplexOut&);     // found by path and kept when it holds the same cells; another one's is replaced by `replace` first
   std::string graph(const GraphOut&);              // found by path and kept when it holds the same vertices and edges; another one's is replaced by `replace` first
   // THE TEMPLATE'S SUBJECTS (format 56: the template names its subjects): one `points` manifold `subjects` at `subject/subjects`, one element a subject, no geometry and no
@@ -561,6 +578,10 @@ class Unit {
   // one entry of a manifold's provenance record (`producer_json[key]`) set to `value`, with an edit entry appended (`producer_json.edits`: the key, who, when, the note): what a migration adds to a
   // record made by an earlier version (the glue's relation); the manifold's arrays are not touched
   void edit_manifold_producer(const std::string& manifold_id, const std::string& key, const Json& value, const std::string& note);
+  // A MANIFOLD'S GRID added to a manifold stored before grids were stored with it (writer.h, ManifoldGrid): its two arrays written in the manifold's node, its record
+  // set as `producer_json.grid` (an edit entry appended). Refused for a manifold that has its grid, a kind with no stored grid (a surface's or a graph manifold's only),
+  // or a grid of another vertex count. Returns the record as stored.
+  Json grid(const std::string& manifold_id, const ManifoldGrid& grid);
   struct EntryEdit { std::optional<std::string> name, label, description; std::optional<std::array<int, 3>> colour; Json params; };
   void edit_dictionary_entry(const std::string& dictionary_id, std::int64_t code, const EntryEdit& edit);
   void replace_dictionary_entries(const std::string& dictionary_id, const std::vector<DictionaryOut::Entry>& entries);
@@ -576,6 +597,7 @@ class Unit {
   std::string path_of(const OperatorOut&) const;
   std::string path_of(const SelectionOut&) const;
   std::string path_of(const PointsOut&) const;
+  std::string path_of(const VolumeOut&) const;
   std::string path_of(const ComplexOut&) const;
   std::string path_of(const GraphOut&) const;
   // a node of class `cls` already at `path`: refused (code already_exists, naming `what`) unless `replace`, then moved aside (its arrays to a dated

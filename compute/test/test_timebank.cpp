@@ -1,14 +1,13 @@
 // nxr::timebank: parity with Rheome's @timefilterbank (goldens/gen_timebank_golden.m) and MATLAB's cwtfilterbank (Morse · Amor · Bump), with nxr's frames.py /
 // kernels.py / joint.py / rotary.py (gen_timebank_nxr.py) and the Studio's windowFrame / chain.ts (gen_timebank_studio.mts), and the frame's own laws
 // (tight reconstruction, DC and Nyquist identical across gain, two-sided rotation sense, refusals). Synthetic data only.
-#include "nxr/spectral/line/timefilterbank.h"
-#include "nxr/spectral/line/wavelet.h"
-#include "nxr/spectral/line/decimation.h"
-using nxr::spectral::downsample;
-#include "nxr/selection/band_energy.h"
+#include "nxr/signal/timefilterbank.h"
+#include "nxr/signal/wavelet.h"
+#include "nxr/signal/band_energy.h"
 using nxr::spectral::wt; using nxr::spectral::iwt; using nxr::spectral::iwtComplex;
 #include "golden_io.h"
 #include "mesh_helpers.h"
+#include <algorithm>
 #include <random>
 using namespace nxr::spectral::timefilterbank;
 using Eigen::MatrixXcd;
@@ -18,7 +17,7 @@ namespace fft = nxr::spectral;
 static const std::string kDir = NXR_TEST_GOLDEN_DIR;
 static constexpr double kPi = 3.14159265358979323846;
 
-static Design D(Family f, double g, Sides s) { return Design(f, g, s); }
+static Design D(Family f, double g, Sides s) { Design d(f, g, s); if (f == Family::Meyer) d.halfWidth = 1.0 / 3.0; return d; }   // a Meyer design states its half-width (no default)
 static MatrixXd noise(int n, int c, unsigned seed) { std::mt19937 r(seed); std::normal_distribution<double> N; MatrixXd x(n, c); for (auto& v : x.reshaped()) v = N(r); return x; }
 static MatrixXcd cnoise(int n, int c, unsigned seed) { return noise(n, c, seed).cast<std::complex<double>>() + std::complex<double>(0, 1) * noise(n, c, seed + 1).cast<std::complex<double>>(); }
 template <class F> static bool throws(F&& f) { try { f(); } catch (const std::invalid_argument&) { return true; } return false; }
@@ -255,6 +254,8 @@ static void laws() {
     {
         const TimeFilterbank ba = timeBank(D(Family::Itersine, 2.0, Sides::Analytic), 128, 100);
         EXPECT(throws([&] { wt(ba, cnoise(128, 1, 1)); }), "an ANALYTIC bank REFUSES a complex input (std::invalid_argument)");
+        EXPECT(throws([&] { timeBank(Design(Family::Meyer, 1.0, Sides::Analytic), 128, 100); }) && throws([&] { Design b(Family::Meyer, 2.0, Sides::Analytic); b.bands = {{8.0, 12.0}}; timeBank(b, 128, 100); }),
+               "a Meyer design (the frame or bands) without its transition half-width is refused: it has no default");
         EXPECT(throws([&] { timeBank(D(Family::Itersine, 0.0, Sides::Analytic), 128, 100); }) && throws([&] { timeBank(D(Family::Meyer, -1.0, Sides::TwoSided), 128, 100); }), "a gain of zero or below is refused (the gain is the peak in-band response)");
         EXPECT(throws([&] { timeBank(D(Family::Morlet, 1.0, Sides::Analytic), 128, 100); }), "Morlet without centres is refused (nothing is assumed)");
         EXPECT(throws([&] { iwtComplex(ba, wt(ba, noise(128, 1, 2)), 128); }), "synthesisComplex on an analytic bank is refused");
@@ -288,32 +289,18 @@ static void laws() {
         }
         EXPECT(worstA < 1e-9 && worstT < 1e-9 && count == 18, "a tone of amplitude A in a member's passband gives |c| = (gain/2) A, in all six families at gains 1, 2, 3 (worst rel " + sci(worstA) + "); a complex tone, two-sided, gives gain A (" + sci(worstT) + ")");
     }
-    // DECIMATION of a band's analytic signal: the kept columns are every d-th from the offset; Σ z zᴴ decimated, × d, is the full-rate sum (alpha
-    // [8, 12] Hz at 1200 Hz, d = 4: 300 Hz, far above the band); the factor and offset are checked
-    {
-        const size_t n = 12000; const double fs = 1200;
-        Design d = D(Family::Meyer, 2.0, Sides::Analytic); d.bands = {{8.0, 12.0}};
-        const TimeFilterbank b = timeBank(d, n, fs);
-        const MatrixXcd Z = wt(b, noise(n, 3, 9))[0].transpose();          // [3 x n]
-        const MatrixXcd Zd = downsample(Z, 4, 1);
-        bool cols = Zd.cols() == static_cast<Eigen::Index>((n - 1 + 3) / 4) && Zd.col(5) == Z.col(1 + 20);
-        const MatrixXcd full = Z * Z.adjoint(), dec = 4.0 * (Zd * Zd.adjoint());
-        const double rel = (dec - full).norm() / full.norm();
-        EXPECT(cols && rel < 1e-3, "downsample keeps every d-th column from the offset; Σ z zᴴ × d equals the full-rate sum (alpha at 1200 → 300 Hz: rel " + sci(rel) + ")");
-        EXPECT(throws([&] { downsample(Z, 0, 0); }) && throws([&] { downsample(Z, 4, 4); }), "a factor below 1 or an offset outside [0, d) is refused");
-    }
     // Chebyshev-free sanity: scalogram / energies shapes and cwt dual
     {
         const TimeFilterbank b = timeBank(D(Family::Meyer, 2.0, Sides::Analytic), 128, 100);
         const Coefficients W = wt(b, noise(128, 2, 4));
         EXPECT(nxr::selection::scalogram(W).size() == W.size() && nxr::selection::energies(W).rows() == b.size() && nxr::selection::energies(W).cols() == 2, "scalogram and energies have the members x channels shape");
     }
-    // haloOf(bank, member, tolerance): a tighter tolerance gives a longer reach, and the impulse response beyond the reach is below the tolerance (the response measured by wt of a unit impulse, both sides)
+    // overlapOf(bank, member, tolerance): a tighter tolerance gives a longer reach, and the impulse response beyond the reach is below the tolerance (the response measured by wt of a unit impulse, both sides)
     {
         Design d = D(Family::Morlet, 2.0, Sides::Analytic); d.centres = {10.0}; d.cycles = 6.0;
         const TimeFilterbank b = timeBank(d, 4096, 200);
-        const std::size_t h3 = haloOf(b, 0, 1e-3), h6 = haloOf(b, 0, 1e-6), h9 = haloOf(b, 0, 1e-9);
-        EXPECT(h3 < h6 && h6 < h9, "haloOf: a tighter tolerance gives a longer reach (" + std::to_string(h3) + ", " + std::to_string(h6) + ", " + std::to_string(h9) + " samples)");
+        const std::size_t h3 = overlapOf(b, 0, 1e-3), h6 = overlapOf(b, 0, 1e-6), h9 = overlapOf(b, 0, 1e-9);
+        EXPECT(h3 < h6 && h6 < h9, "overlapOf: a tighter tolerance gives a longer reach (" + std::to_string(h3) + ", " + std::to_string(h6) + ", " + std::to_string(h9) + " samples)");
         MatrixXd imp = MatrixXd::Zero(4096, 1); imp(0, 0) = 1;
         const Coefficients W = wt(b, imp);
         const VectorXd mag = W[0].col(0).cwiseAbs();
@@ -321,9 +308,9 @@ static void laws() {
         for (const auto& [tol, h] : {std::pair<double, std::size_t>{1e-3, h3}, {1e-6, h6}, {1e-9, h9}}) {
             double tail = 0;
             for (std::size_t t = h + 1; t <= 2048; ++t) tail += mag(static_cast<Eigen::Index>(t)) + mag(static_cast<Eigen::Index>(4096 - t));
-            EXPECT(tail <= 2 * tol * total, "haloOf: the impulse response beyond the reach is below the tolerance " + sci(tol) + " (tail " + sci(tail / total) + " of the L1 norm)");
+            EXPECT(tail <= 2 * tol * total, "overlapOf: the impulse response beyond the reach is below the tolerance " + sci(tol) + " (tail " + sci(tail / total) + " of the L1 norm)");
         }
-        EXPECT(throws([&] { haloOf(b, 0, 0.0); }) && throws([&] { haloOf(b, 3, 1e-6); }), "haloOf: a tolerance outside (0, 1) and a missing member are refused");
+        EXPECT(throws([&] { overlapOf(b, 0, 0.0); }) && throws([&] { overlapOf(b, 3, 1e-6); }), "overlapOf: a tolerance outside (0, 1) and a missing member are refused");
     }
 }
 

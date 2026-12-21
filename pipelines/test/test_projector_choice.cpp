@@ -19,7 +19,7 @@
 
 #include "check.h"
 #include "meeg_runs.h"
-#include "nxr/bst/entities.h"
+#include "nxr/io/entities.h"
 #include "nxr/bst/projectors.h"
 #include "nxr/io/task/commands.h"
 #include "nxr/io/task/task.h"
@@ -104,7 +104,7 @@ int main() {
         m.populate = [&](nxr::io::Store&, const std::string&) { sub.write_array("sensor/sensors", view(pos, {M, 3}), {}, std::nullopt, "manifold", cid); };
       }
       sub.manifold(std::move(m));
-      nxr::bst::label_set(sub, "sensor/sensors_labels", {{"type", std::vector<std::int64_t>(M, 0), {"MEG MAG"}, {}}, {"quality", std::vector<std::int64_t>(M, 0), {"good", "bad"}, {}}}, cid,
+      nxr::io::label_set(sub, "sensor/sensors_labels", {{"type", std::vector<std::int64_t>(M, 0), {"MEG MAG"}, {}}, {"quality", std::vector<std::int64_t>(M, 0), {"good", "bad"}, {}}}, cid,
                           "the montage families", std::nullopt, [](const std::string& fam) { return std::make_pair(fam, std::string("app")); });
       std::vector<float> gf(static_cast<std::size_t>(M * 3 * nv));
       for (int i = 0; i < M; ++i) for (int j = 0; j < 3 * nv; ++j) gf[static_cast<std::size_t>(i * 3 * nv + j)] = static_cast<float>(gain(i, j));
@@ -250,8 +250,8 @@ int main() {
   {
     const MatrixXd G = gain.unaryExpr([](double v) { return static_cast<double>(static_cast<float>(v)); });
     const std::vector<std::string> ty(static_cast<std::size_t>(M), "MEG MAG");
-    CHECK(rel(kb_ab.K, nxr::instrument::unconstrainedKernel(Pab * G, Pab * c_none.covariance * Pab.transpose(), ty).K) < 1e-5);
-    CHECK(rel(kb_all.K, nxr::instrument::unconstrainedKernel(Pabc * G, Pabc * c_none.covariance * Pabc.transpose(), ty).K) < 1e-5);
+    CHECK(rel(kb_ab.K, nxr::meeg::unconstrainedKernel(Pab * G, Pab * c_none.covariance * Pab.transpose(), ty).K) < 1e-5);
+    CHECK(rel(kb_all.K, nxr::meeg::unconstrainedKernel(Pabc * G, Pabc * c_none.covariance * Pabc.transpose(), ty).K) < 1e-5);
   }
   CHECK(kb_ab.info["computed"]["projectors"]["applied"] == Json::array({A, B}));
   CHECK(kb_ab.info["computed"]["projectors"]["choice"]["option"] == Json(A + "," + B));

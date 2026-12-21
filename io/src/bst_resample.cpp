@@ -4,7 +4,7 @@
 #include <numeric>
 
 #include "np.h"
-#include "nxr/bst/pyrepr.h"
+#include "nxr/io/pyrepr.h"
 #include "nxr/bst/session.h"
 #include "nxr/io/layout.h"
 
@@ -16,6 +16,7 @@
 #endif
 
 namespace nxr::bst {
+using nxr::io::float_repr;
 
 namespace fs = std::filesystem;
 namespace code = nxr::io::code;

@@ -26,15 +26,16 @@
 #include <array>
 #include <cstdio>
 #include <limits>
-#include "nxr/instrument/sources.h"
-#include "nxr/operators/linear_map.h"
+#include "nxr/linear_algebra/kernel_application.h"
+#include "nxr/linear_algebra/linear_map.h"
 #include "nxr/pipelines/meeg.h"
-#include "nxr/core/congruence.h"
-#include "nxr/spectral/line/polarisation.h"
-#include "nxr/spectral/line/spectral.h"
-#include "nxr/spectral/line/fourier.h"
-#include "nxr/grid/addresses.h"
-#include "nxr/selection/selection.h"
+#include "nxr/linear_algebra/congruence.h"
+#include "nxr/signal/chunk_transform.h"
+#include "nxr/signal/polarisation.h"
+#include "nxr/signal/spectral.h"
+#include "nxr/signal/fourier.h"
+#include "nxr/grids/addresses.h"
+#include "nxr/grids/selection.h"
 
 namespace nxr::pipelines::expression {
 
@@ -119,14 +120,14 @@ std::int64_t hop_of(const nw::WelchOptions& wo) {
   return n - static_cast<std::int64_t>(std::floor(static_cast<double>(n) * wo.overlap));
 }
 
-// WHAT AN ACCUMULATING WELCH NODE READS OF A BLOCK: its own columns and, after them, the right halo (a segment family's n - 1 samples), cut short where the span ends (a segment
+// WHAT AN ACCUMULATING WELCH NODE READS OF A BLOCK: its own columns and, after them, the right overlap (a segment family's n - 1 samples), cut short where the span ends (a segment
 // never reaches past it); `good` one flag a column (every one when the run keeps bad segments); `first` the block's position on the segment grid, counted from the span's first sample.
 struct Window {
   Eigen::Index width = 0, own = 0;
   std::int64_t first = 0;
   std::vector<std::uint8_t> good;
 };
-Window halo_window(const ng::Block& b, const ng::Place& at, bool exclude) {
+Window overlap_window(const ng::Block& b, const ng::Place& at, bool exclude) {
   Window w;
   const std::int64_t after = std::max<std::int64_t>(0, std::min<std::int64_t>(b.right, at.end - (at.first + at.n)));
   w.own = b.own(); w.width = b.own() + after; w.first = at.first - at.origin;
@@ -224,6 +225,23 @@ struct PsdState {
   std::int64_t first = -1, samples = 0, bad = 0;
 };
 
+// THE PSD'S TYPE (#344): a statistic of Welch on the recording's channels x a frequency line made from the recording's time line (its rate; the unit Hz), OF the recording's quantity,
+// its unit the recording's squared (per Hz for a density). Typed only when the recording is (its factors are the stored ones the rows describe); else left to the checker as before.
+// The two-sided PSD of ONE complex series (#432) is typed the same way: its rows are the one series the node reads (a one-point manifold it makes: the rotary pair, not the
+// recording's channels), its line the SIGNED frequency line, ascending from -floor(n / 2) rate / n (the bins of a segment of n samples, shifted as the values are).
+static void type_psd(ng::PortType& t, const ng::PortType& x, const Resolved& r, bool two_sided = false) {
+  if (!x.typed || x.domain.factors.size() < 2) return;
+  t.typed = true;
+  t.cls = ng::PortClass::statistic;
+  t.quantity = "welch";
+  t.value = ng::ValueType::real;
+  const double n = static_cast<double>(r.wo.segmentSamples), origin = two_sided ? -std::floor(n / 2.0) * *x.sfreq / n : 0.0;
+  const ng::ManifoldRef rows = two_sided ? ng::made("pair", "psd.pair", ng::ManifoldKind::points) : x.domain.factors.front();
+  t.domain.factors = {rows, ng::made_line("frequency", "psd.frequency", "Hz", origin, x.sfreq, x.domain.factors.back(), "segment_transform")};   // not a "transform": a statistic is no value a chunk makes once per block
+  t.of = ng::OfType{x.quantity, x.res, x.domain};
+  t.unit = (x.unit.empty() ? std::string("channel unit") : x.unit) + kSq + (r.wo.scaling == nw::Scaling::Density ? "/Hz" : "");
+}
+
 static ng::NodeSpec real_psd() {
   ng::NodeSpec n;
   n.name = "spectral.psd";
@@ -232,7 +250,7 @@ static ng::NodeSpec real_psd() {
   n.outputs = {{"psd", "the one-sided Welch power spectral density, channels x bins, a statistic over the segment partition", false}};
   n.parameters = welch_parameters();
   n.traits = ng::node_traits(ng::TimeBehaviour::stateful, ng::Precision::float64, ng::OutputPrecision::float64,
-                             "a segment belongs to the block that holds its start and reads the right halo (nothing is carried but the sums, folded in time order); the sum over the segments is accumulated in double and finished once");
+                             "a segment belongs to the block that holds its start and reads the right overlap (nothing is carried but the sums, folded in time order); the sum over the segments is accumulated in double and finished once");
   n.matches = "scipy.signal.welch, Brainstorm's bst_psd and nxr's spectral chain (the named presets of the pipeline psd); compute nxr::spectral::welch::Welch";
   n.description = "the Welch power spectral density of every channel, streaming: segments (a tile of 2^k samples, or Brainstorm's or scipy's rule) are detrended, windowed, transformed and averaged; a segment touching a bad sample is left out";
   n.plan = [](const ng::Types& in, const Json& p) {
@@ -242,8 +260,9 @@ static ng::NodeSpec real_psd() {
     ng::Planned out;
     out.out["psd"] = statistic_port();
     out.out["psd"].rows = x.rows;
+    type_psd(out.out["psd"], x, r);
     out.align = r.level > 0 ? (std::int64_t(1) << r.level) : 0;   // a tile segment starts on the line's grid: the span snaps to level k
-    out.halo = static_cast<std::int64_t>(r.wo.segmentSamples) - 1;   // a segment family reads n - 1 samples past its block (the right halo)
+    out.overlap = static_cast<std::int64_t>(r.wo.segmentSamples) - 1;   // a segment family reads n - 1 samples past its block (the right overlap)
     return out;
   };
   n.prepare = [](const ng::Types& in, const ng::Arrays&, const Json& p, ng::Shared&) {
@@ -266,7 +285,7 @@ static ng::NodeSpec real_psd() {
     const PsdPrepared& pr = std::any_cast<const PsdPrepared&>(prepared);
     PsdState& s = std::any_cast<PsdState&>(state);
     const ng::Block& b = in.at("x");
-    const Window win = halo_window(b, at, pr.r.exclude);
+    const Window win = overlap_window(b, at, pr.r.exclude);
     const Eigen::MatrixXd chunk = window_real(b, win);
     if (s.first < 0) s.first = at.first;
     if (!s.w) s.w.emplace(static_cast<int>(b.rows), pr.r.wo);
@@ -430,7 +449,7 @@ static ng::NodeSpec complex_psd() {
   n.outputs = {{"psd", "the two-sided Welch power spectral density of z on the signed frequency line, [1 x n], a statistic over the segment partition", false}};
   n.parameters = welch_parameters();
   n.traits = ng::node_traits(ng::TimeBehaviour::stateful, ng::Precision::float64, ng::OutputPrecision::float64,
-                             "a segment belongs to the block that holds its start and reads the right halo (nothing is carried but the sums, folded in time order); accumulated in double and finished once");
+                             "a segment belongs to the block that holds its start and reads the right overlap (nothing is carried but the sums, folded in time order); accumulated in double and finished once");
   n.matches = "scipy.signal.welch(z, return_onesided=False), the frequencies ascending (nxr.timefreq.psd of a complex series); compute nxr::spectral::welch::ComplexWelch";
   n.description = "the two-sided Welch power spectral density of a complex series, streaming: no bin is doubled; +f is the pair turning from x towards y";
   n.plan = [](const ng::Types& in, const Json& p) {
@@ -440,8 +459,9 @@ static ng::NodeSpec complex_psd() {
     ng::Planned out;
     out.out["psd"] = statistic_port();
     out.out["psd"].rows = 1;
+    type_psd(out.out["psd"], z, r, true);
     out.align = r.level > 0 ? (std::int64_t(1) << r.level) : 0;
-    out.halo = static_cast<std::int64_t>(r.wo.segmentSamples) - 1;   // a segment family reads n - 1 samples past its block (the right halo)
+    out.overlap = static_cast<std::int64_t>(r.wo.segmentSamples) - 1;   // a segment family reads n - 1 samples past its block (the right overlap)
     return out;
   };
   n.prepare = [](const ng::Types& in, const ng::Arrays&, const Json& p, ng::Shared&) {
@@ -457,7 +477,7 @@ static ng::NodeSpec complex_psd() {
     const CPrepared& pr = std::any_cast<const CPrepared&>(prepared);
     CState& s = std::any_cast<CState&>(state);
     const ng::Block& b = in.at("x");
-    const Window win = halo_window(b, at, pr.r.exclude);
+    const Window win = overlap_window(b, at, pr.r.exclude);
     const Eigen::MatrixXcd z = window_complex(b, win);
     if (s.first < 0) s.first = at.first;
     s.w.add(z, win.good, win.first, win.own);
@@ -567,7 +587,7 @@ ng::NodeSpec welch_source_band_power() {
   n.parameters.push_back({"normalisation", Json("none"), "none = the band power | relative = each band over the source's total power (all bins)", "-", {"none", "relative"}, false});
   n.parameters.push_back({"row_axis", Json("vertex"), "the name of the rows' axis (vertex for a kernel's sources; mode_part for the fused Hodge-Dirac weights)", "-", {}, false});
   n.traits = ng::node_traits(ng::TimeBehaviour::stateful, ng::Precision::float64, ng::OutputPrecision::float64,
-                             "a segment belongs to the block that holds its start and reads the right halo (nothing is carried but the sums, folded in time order); the cross-spectra are accumulated in double and the kernel applied once at the end");
+                             "a segment belongs to the block that holds its start and reads the right overlap (nothing is carried but the sums, folded in time order); the cross-spectra are accumulated in double and the kernel applied once at the end");
   n.matches = "Brainstorm's band power of sources (bst_psd through the kernel); nxr::spectral::welch::psd of a linear map";
   n.description = "the band power of the sources through an inverse kernel, from the channels' cross-spectral density per band (Welch), orientations summed";
   n.plan = [](const ng::Types& in, const Json& p) {
@@ -579,7 +599,7 @@ ng::NodeSpec welch_source_band_power() {
     ng::Planned out;
     out.out["power"] = statistic_port();
     out.align = r.level > 0 ? (std::int64_t(1) << r.level) : 0;
-    out.halo = static_cast<std::int64_t>(r.wo.segmentSamples) - 1;   // a segment family reads n - 1 samples past its block (the right halo)
+    out.overlap = static_cast<std::int64_t>(r.wo.segmentSamples) - 1;   // a segment family reads n - 1 samples past its block (the right overlap)
     return out;
   };
   n.prepare = [](const ng::Types& in, const ng::Arrays& constants, const Json& p, ng::Shared&) {
@@ -618,7 +638,7 @@ ng::NodeSpec welch_source_band_power() {
     const SourceBandPrepared& pr = std::any_cast<const SourceBandPrepared&>(prepared);
     SourceBandState& s = std::any_cast<SourceBandState&>(state);
     const ng::Block& b = in.at("x");
-    const Window win = halo_window(b, at, pr.r.exclude);
+    const Window win = overlap_window(b, at, pr.r.exclude);
     const Eigen::MatrixXd all = window_real(b, win);
     Eigen::MatrixXd chunk(static_cast<Eigen::Index>(pr.channels.size()), all.cols());
     for (std::size_t i = 0; i < pr.channels.size(); ++i) chunk.row(static_cast<Eigen::Index>(i)) = all.row(pr.channels[i]);
@@ -727,7 +747,7 @@ ng::NodeSpec welch_source_bins() {
   n.inputs.push_back({"bands", "the named band set grid.bands made (spans in Hz): the band is one of its members, read from this edge", false});
   n.parameters.push_back({"band", Json(), "which member of the band set: its name (every Welch bin from its lo to its hi inclusive is kept); no default: a band is the caller's choice", "-", {}, false});
   n.traits = ng::node_traits(ng::TimeBehaviour::stateful, ng::Precision::float64, ng::OutputPrecision::float64,
-                             "a segment belongs to the block that holds its start and reads the right halo (nothing is carried but the sums, folded in time order); the kernel is applied to each segment's Fourier coefficients and |K X|^2 accumulated per source and bin, in double");
+                             "a segment belongs to the block that holds its start and reads the right overlap (nothing is carried but the sums, folded in time order); the kernel is applied to each segment's Fourier coefficients and |K X|^2 accumulated per source and bin, in double");
   n.matches = "nxr::spectral::welch::LinearWelch: Welch of the kernel applied to the recording, kept for the band's bins";
   n.description = "the power of the sources through an inverse kernel at every Welch bin of a band (nothing reduced over frequency), orientations summed";
   n.plan = [](const ng::Types& in, const Json& p) {
@@ -739,7 +759,7 @@ ng::NodeSpec welch_source_bins() {
     ng::Planned out;
     out.out["bins"] = statistic_port();
     out.align = r.level > 0 ? (std::int64_t(1) << r.level) : 0;
-    out.halo = static_cast<std::int64_t>(r.wo.segmentSamples) - 1;   // a segment family reads n - 1 samples past its block (the right halo)
+    out.overlap = static_cast<std::int64_t>(r.wo.segmentSamples) - 1;   // a segment family reads n - 1 samples past its block (the right overlap)
     return out;
   };
   n.prepare = [](const ng::Types& in, const ng::Arrays& constants, const Json& p, ng::Shared&) {
@@ -773,7 +793,7 @@ ng::NodeSpec welch_source_bins() {
     const SourceBinsPrepared& pr = std::any_cast<const SourceBinsPrepared&>(prepared);
     SourceBinsState& s = std::any_cast<SourceBinsState&>(state);
     const ng::Block& b = in.at("x");
-    const Window win = halo_window(b, at, pr.r.exclude);
+    const Window win = overlap_window(b, at, pr.r.exclude);
     const Eigen::MatrixXd all = window_real(b, win);
     Eigen::MatrixXd chunk(static_cast<Eigen::Index>(pr.channels.size()), all.cols());
     for (std::size_t i = 0; i < pr.channels.size(); ++i) chunk.row(static_cast<Eigen::Index>(i)) = all.row(pr.channels[i]);
@@ -855,7 +875,7 @@ ng::NodeSpec welch_source_tensor() {
     ng::Planned out;
     for (const char* o : {"tensor", "stokes", "normal_power", "normal_share"}) out.out[o] = statistic_port();
     out.align = r.level > 0 ? (std::int64_t(1) << r.level) : 0;
-    out.halo = static_cast<std::int64_t>(r.wo.segmentSamples) - 1;   // a segment family reads n - 1 samples past its block (the right halo)
+    out.overlap = static_cast<std::int64_t>(r.wo.segmentSamples) - 1;   // a segment family reads n - 1 samples past its block (the right overlap)
     return out;
   };
   const auto base_prepare = n.prepare;
@@ -893,7 +913,7 @@ ng::NodeSpec welch_source_tensor() {
     const SourceBandPrepared& pr = std::any_cast<const SourceTensorPrepared&>(prepared).b;
     SourceBandState& s = std::any_cast<SourceBandState&>(state);
     const ng::Block& b = in.at("x");
-    const Window win = halo_window(b, at, pr.r.exclude);
+    const Window win = overlap_window(b, at, pr.r.exclude);
     const Eigen::MatrixXd all = window_real(b, win);
     Eigen::MatrixXd chunk(static_cast<Eigen::Index>(pr.channels.size()), all.cols());
     for (std::size_t i = 0; i < pr.channels.size(); ++i) chunk.row(static_cast<Eigen::Index>(i)) = all.row(pr.channels[i]);
@@ -962,7 +982,7 @@ ng::NodeSpec welch_source_tensor() {
 
 // ── welch.cross_spectrum ────────────────────────────────────────────────────────────────────────────────────────
 // THE SENSOR CROSS-SPECTRUM PER BAND (the hand-wired `crossspectrum` it replaces): C[a, b] = <X_a conj(X_b)> over the segments, the mean over the band's bins, on the channels of
-// an operator (channels_of: a kernel's) or the good channels of the imaging types. One statistic, band x channel x channel (complex); with resolve bins also every bin of each
+// the channels it is handed (a selection) or an operator's (channels_of: a kernel's). One statistic, band x channel x channel (complex); with resolve bins also every bin of each
 // band, frequency x channel x channel, its frequency axis naming each band's bins (the band statistic is the mean of them).
 struct CrossPrepared {
   Resolved r;
@@ -974,19 +994,14 @@ struct CrossPrepared {
   std::string unit;
 };
 
-std::vector<std::int32_t> picked_channels(const ng::PortType& x, const ng::Arrays& constants, const Json& p, const char* who) {
-  if (const auto it = constants.find("channels_of"); it != constants.end() && !it->second.meta.value("placeholder", false))
-    return it->second.meta.value("channels", std::vector<std::int32_t>());
-  if (!x.facts.contains("channels")) ng::refuse(std::string(who) + ": the recording's channels (types, quality) were not handed over");
-  const Json& c = x.facts["channels"];
-  std::set<std::string> want;
-  for (const auto& t : p.value("channel_types", Json::array())) want.insert(t.get<std::string>());
+// the channels covered: the selection handed over (`channels`: meeg.good_channels makes it) or an operator's (`channels_of`: a kernel's); exactly one is given, never chosen here
+std::vector<std::int32_t> picked_channels(const ng::Arrays& constants, const char* who) {
+  const auto given = [&](const char* port) { const auto it = constants.find(port); return it != constants.end() && !it->second.meta.value("placeholder", false); };
+  if (given("channels") == given("channels_of")) ng::refuse(std::string(who) + ": exactly one of `channels` (an indices selection of the recording's channels) and `channels_of` (an operator's channels) is given");
+  if (given("channels_of")) return constants.at("channels_of").meta.value("channels", std::vector<std::int32_t>());
   std::vector<std::int32_t> out;
-  if (!want.empty() && !c.contains("types")) ng::refuse(std::string(who) + ": its channels of the types asked cannot be told: the recording's channels have no 'type' labelling");
-  const std::size_t n = static_cast<std::size_t>(c.value("n_channels", std::int64_t(0)));
-  for (std::size_t i = 0; i < n; ++i)
-    if ((want.empty() || want.count(c["types"][i].get<std::string>())) && (i >= c["quality"].size() || c["quality"][i].get<std::string>() == "good")) out.push_back(static_cast<std::int32_t>(i));
-  if (out.empty()) ng::refuse(std::string(who) + ": no good channel of the types asked");
+  for (const double k : constants.at("channels").data) out.push_back(static_cast<std::int32_t>(k));
+  if (out.empty()) ng::refuse(std::string(who) + ": no channel to cover");
   return out;
 }
 
@@ -994,21 +1009,22 @@ ng::NodeSpec welch_cross_spectrum() {
   ng::NodeSpec n;
   n.name = "spectral.xpsd";
   n.kind = ng::Kind::accumulate;
-  n.inputs = {{"x", "the recording: channels x samples (streamed); its channels' types and quality are the port's facts", false},
-              {"channels_of", "an operator whose channels (its from_selection) are the ones covered, in order (a kernel's); absent: the good channels of channel_types", true},
+  n.inputs = {{"x", "the recording: channels x samples (streamed)", false},
+              {"channels", "the channels covered, in order: an indices selection of the recording's channels (meeg.good_channels makes it); absent when channels_of is given", true},
+              {"channels_of", "an operator whose channels (its from_selection) are the ones covered, in order (a kernel's); absent when channels is given", true},
               {"exclude", "the recording's bad segments (spans): a segment touching one is left out when bad_segments is exclude", true}};
   n.outputs = {{"channels", "the channels covered, in order (indices of the recording's channels)", false},
                {"spectrum", "the cross-spectrum per band, band x channel x channel (complex), a statistic over the segment partition", false},
                {"bins", "resolve bins: every bin of each band, frequency x channel x channel (complex)", true}};
   n.parameters = welch_parameters();
   n.parameters.push_back({"bands", Json::array(), "the bands: a list of {name, lo, hi} in Hz (a band holds the bins from lo to hi inclusive)", "Hz", {}, false});
-  n.parameters.push_back({"channel_types", Json::array({"MEG", "MEG MAG", "MEG GRAD", "EEG", "SEEG", "ECOG"}), "the channel types covered when channels_of is absent (good channels only)", "-", {}, false});
   n.parameters.push_back({"resolve", Json("band"), "band = each band one member (its bins averaged) | bins = also every bin of each band", "-", {"band", "bins"}, false});
-  n.traits = ng::node_traits(ng::TimeBehaviour::stateful, ng::Precision::float64, ng::OutputPrecision::float64, "a segment belongs to the block that holds its start and reads the right halo (nothing is carried but the sums, folded in time order); the cross-spectra are accumulated in double");
+  n.traits = ng::node_traits(ng::TimeBehaviour::stateful, ng::Precision::float64, ng::OutputPrecision::float64, "a segment belongs to the block that holds its start and reads the right overlap (nothing is carried but the sums, folded in time order); the cross-spectra are accumulated in double");
   n.matches = "MNE csd_array_fourier / scipy.signal.csd (Welch, averaged over the band's bins); meeg nxr::spectral::welch::CrossWelch";
-  n.description = "the sensor cross-spectral density per band (Welch), on a kernel's channels or the good imaging channels";
+  n.description = "the sensor cross-spectral density per band (Welch), on the channels it is handed (a selection, or a kernel's)";
   n.plan = [](const ng::Types& in, const Json& p) {
     const ng::PortType& x = streamed_real(in, "x", "spectral.xpsd");
+    if (in.count("channels") == in.count("channels_of")) ng::refuse("spectral.xpsd: exactly one of `channels` (an indices selection of the recording's channels) and `channels_of` (an operator's channels) is given");
     if (!p.contains("bands") || !p["bands"].is_array() || p["bands"].empty()) ng::refuse("spectral.xpsd: at least one band");
     const Resolved r = resolve(p, *x.sfreq);
     ng::Planned out;
@@ -1017,14 +1033,14 @@ ng::NodeSpec welch_cross_spectrum() {
     out.out["spectrum"] = statistic_port();
     out.out["bins"] = statistic_port();
     out.align = r.level > 0 ? (std::int64_t(1) << r.level) : 0;
-    out.halo = static_cast<std::int64_t>(r.wo.segmentSamples) - 1;   // a segment family reads n - 1 samples past its block (the right halo)
+    out.overlap = static_cast<std::int64_t>(r.wo.segmentSamples) - 1;   // a segment family reads n - 1 samples past its block (the right overlap)
     return out;
   };
   n.prepare = [](const ng::Types& in, const ng::Arrays& constants, const Json& p, ng::Shared&) {
     CrossPrepared pr;
     const ng::PortType& x = in.at("x");
     pr.r = resolve(p, *x.sfreq);
-    pr.channels = picked_channels(x, constants, p, "spectral.xpsd");
+    pr.channels = picked_channels(constants, "spectral.xpsd");
     pr.unit = x.unit.empty() ? std::string("channel unit") : x.unit;
     const std::size_t nbins = pr.r.wo.segmentSamples / 2 + 1;
     const double df = pr.r.wo.sfreq / static_cast<double>(pr.r.wo.segmentSamples);
@@ -1048,7 +1064,7 @@ ng::NodeSpec welch_cross_spectrum() {
     const CrossPrepared& pr = std::any_cast<const CrossPrepared&>(prepared);
     SourceBandState& s = std::any_cast<SourceBandState&>(state);
     const ng::Block& b = in.at("x");
-    const Window win = halo_window(b, at, pr.r.exclude);
+    const Window win = overlap_window(b, at, pr.r.exclude);
     const Eigen::MatrixXd all = window_real(b, win);
     Eigen::MatrixXd chunk(static_cast<Eigen::Index>(pr.channels.size()), all.cols());
     for (std::size_t i = 0; i < pr.channels.size(); ++i) chunk.row(static_cast<Eigen::Index>(i)) = all.row(pr.channels[i]);
@@ -1144,7 +1160,7 @@ ng::NodeSpec welch_mode_cross_spectra() {
   n.parameters.push_back({"fmin", Json(1.0), "the lowest frequency kept (the first bin at or above it, never the DC bin)", "Hz", {}, false});
   n.parameters.push_back({"fmax", Json(40.0), "the highest frequency kept (never the Nyquist bin)", "Hz", {}, false});
   n.parameters.push_back({"rows", Json("flow"), "the weights' rows used: flow (the second half: the modes' flow coefficients) | current (the first half) | all", "-", {"flow", "current", "all"}, false});
-  n.traits = ng::node_traits(ng::TimeBehaviour::stateful, ng::Precision::float64, ng::OutputPrecision::float64, "a segment belongs to the block that holds its start and reads the right halo (nothing is carried but the sums, folded in time order); the cross-spectra accumulated in double");
+  n.traits = ng::node_traits(ng::TimeBehaviour::stateful, ng::Precision::float64, ng::OutputPrecision::float64, "a segment belongs to the block that holds its start and reads the right overlap (nothing is carried but the sums, folded in time order); the cross-spectra accumulated in double");
   n.matches = "nxr.spectral.chain mode cross-spectra (CrossWelch on the fused weights b, one-bin groups, Re and Im)";
   n.description = "the cross-spectra of a kernel's rows applied to a recording, bin by bin, with their quadrature part";
   n.plan = [](const ng::Types& in, const Json& p) {
@@ -1154,7 +1170,7 @@ ng::NodeSpec welch_mode_cross_spectra() {
     ng::Planned out;
     out.out["spectra"] = statistic_port();
     out.align = r.level > 0 ? (std::int64_t(1) << r.level) : 0;
-    out.halo = static_cast<std::int64_t>(r.wo.segmentSamples) - 1;   // a segment family reads n - 1 samples past its block (the right halo)
+    out.overlap = static_cast<std::int64_t>(r.wo.segmentSamples) - 1;   // a segment family reads n - 1 samples past its block (the right overlap)
     return out;
   };
   n.prepare = [](const ng::Types& in, const ng::Arrays& c, const Json& p, ng::Shared&) {
@@ -1182,7 +1198,7 @@ ng::NodeSpec welch_mode_cross_spectra() {
     const ModePrepared& pr = std::any_cast<const ModePrepared&>(prepared);
     SourceBandState& s = std::any_cast<SourceBandState&>(state);
     const ng::Block& b = in.at("x");
-    const Window win = halo_window(b, at, pr.r.exclude);
+    const Window win = overlap_window(b, at, pr.r.exclude);
     const Eigen::MatrixXd all = window_real(b, win);
     Eigen::MatrixXd chunk(static_cast<Eigen::Index>(pr.channels.size()), all.cols());
     for (std::size_t i = 0; i < pr.channels.size(); ++i) chunk.row(static_cast<Eigen::Index>(i)) = all.row(pr.channels[i]);
@@ -1273,7 +1289,7 @@ ng::NodeSpec fft_spectrum() {
       }
       // the spectrum carries how it was made: spectral.chunk_spectra reads these, never asked twice
       s.facts["overlap_samples"] = overlap; s.facts["transform_samples"] = transform; s.facts["frequency_span"] = span;
-      out.halo = overlap;
+      out.overlap = overlap;
     }
     // a change of basis is an operator the node defines, and the value it makes lies on the product of the channels and the line that operator makes (spec type-system,
     // 3.1 and 5 apply; the Studio's product manifold, D37): the one-sided frequency line of the transform, bin k at k x sfreq / n Hz (origin 0, n = the transform's samples,
@@ -1301,9 +1317,12 @@ ng::NodeSpec fft_spectrum() {
   n.chunk = [](const std::any& prepared, const ng::Blocks& in, std::int64_t, const ng::Place&) {
     const RfftPrepared& pr = std::any_cast<const RfftPrepared&>(prepared);
     const ng::Block& b = in.at("x");
-    Eigen::MatrixXd x;                                                       // channels x the transform's samples
+    Eigen::MatrixXcd X;                                                      // channels x bins
+    std::int64_t line = 0;                                                   // the transform's samples
     if (pr.transform == 0) {
-      x = own_real(b);
+      const Eigen::MatrixXd x = own_real(b);
+      X = nxr::spectral::rfft(x, 1);
+      line = x.cols();
     } else {
       // the chunk with its overlap: what the neighbouring chunks give (io hands it over with the block), the rest reflected where the recording ends
       const std::int64_t own = b.own();
@@ -1313,14 +1332,14 @@ ng::NodeSpec fft_spectrum() {
       Eigen::MatrixXd present(b.rows, width);
       for (std::int64_t r = 0; r < b.rows; ++r)
         for (std::int64_t t = 0; t < width; ++t) present(r, t) = b.re[static_cast<std::size_t>(r * b.width + first + t)];
-      try { x = nxr::spectral::padReflect(present, pr.overlap - takeLeft, pr.transform - pr.overlap - own - takeRight); }
+      try { X = nxr::spectral::chunkTransform(present, takeLeft, own, pr.overlap, pr.transform); }   // the one chunk transform (nxr/signal/chunk_transform.h)
       catch (const std::invalid_argument& e) { ng::refuse(std::string("spectral.rfft: ") + e.what()); }
+      line = pr.transform;
     }
-    Eigen::MatrixXcd X = nxr::spectral::rfft(x, 1);                             // channels x bins
     if (pr.bins >= 0) X = X.middleCols(pr.first, pr.bins).eval();
     ng::Block o;
     o.rows = X.rows(); o.width = X.cols(); o.left = 0; o.right = 0;
-    o.line_samples = x.cols();                                                // the transform's samples: the frequency line's spacing is rate / n, whether n is odd or even
+    o.line_samples = line;                                                    // the transform's samples: the frequency line's spacing is rate / n, whether n is odd or even
     o.re.resize(static_cast<std::size_t>(o.rows * o.width)); o.im.resize(o.re.size());
     for (Eigen::Index i = 0; i < X.rows(); ++i)
       for (Eigen::Index k = 0; k < X.cols(); ++k) { o.re[static_cast<std::size_t>(i * X.cols() + k)] = static_cast<float>(X(i, k).real()); o.im[static_cast<std::size_t>(i * X.cols() + k)] = static_cast<float>(X(i, k).imag()); }

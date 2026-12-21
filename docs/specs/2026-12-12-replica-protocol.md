@@ -25,8 +25,8 @@ message carries `kind`, `id` (a UUIDv7 made by its sender) and `copy` (the sende
 |---|---|---|---|
 | `propose` | follower → sequencer | `operation` (sequence 0, result empty) | none |
 | `echo` | sequencer → every copy that joined | `sequence`, `operation` (numbered; result `applied` or `refused: <why>`, with its note), `proposal` (the proposal's id; null for the sequencer's own) | none |
-| `array` | either way | `object` (the id), `name`, `dtype`, `shape`; a reply's `reply_to`; a region reply's `space_level`, `time_level`, `cells`, `counts`; a read's `start`, `stop` | one: the bytes |
-| `read` | follower → sequencer; sequencer → the copies that joined (what a copy made and holds) | `object`, `name`, optional `start`, `stop` (a region per axis) | none |
+| `array` | either way | `object` (the id), `name`, `dtype`, `shape`; a reply's `reply_to`; a region reply's `space_level`, `time_level`, `cells`, `counts`; a read's `start`, `stop`; a chunk's `chunk`, `resident` | one: the bytes |
+| `read` | follower → sequencer; sequencer → the copies that joined (what a copy made and holds) | `object`, `name`, optional `start`, `stop` (a region per axis), or `chunk` (a time chunk of a time-resolved field, by the array's own chunking) | none |
 | `region` | follower → sequencer | `object` (a field), `name` (default `values`), `space_level`, `time_level`, `cells` ([space cell, time cell] each) | none |
 | `made` | sequencer → a copy; follower → sequencer (its made objects, before the proposal naming them) | `object` (the id), `description` (the made object's properties, `Subject::describe`), `arrays` (their names, in buffer order); a reply's `reply_to` | one an array |
 | `hello` | follower → sequencer | `protocol` (1), `sequence` (the last number this copy applied; 0: none), `datasets` (false: this copy reads no dataset) | none |
@@ -35,7 +35,7 @@ message carries `kind`, `id` (a UUIDv7 made by its sender) and `copy` (the sende
 
 An operation is never refused by a `refused` message: a refusal of an operation is an `echo` whose result says why, numbered and logged by every copy
 alike. `refused` answers a message that could not be taken (malformed, a kind the receiver does not take, a read of something absent, a proposal never
-numbered: another copy's camera).
+numbered).
 
 ## 3. Ordering, numbers, ids
 
@@ -43,9 +43,9 @@ numbered: another copy's camera).
   strictly in number order; an echo it has (number at or below its last) is ignored; a gap (a number beyond its last + 1) makes it say `hello` again.
 - **A follower never applies its own operation before the echo.** Its `apply` (and every method that applies: `make_selection`, `seek`, ...) SENDS the
   operation and returns it with result `proposed`; it is applied when echoed, like anyone's. Subscribers hear the echoed operation.
-- **Resolved before it is sent.** A move under the screen preset reads the proposing copy's camera, so the proposer resolves it (`Session::resolve`: a
-  `set_address` and a `set_heading`) and proposes those; every copy applies the same camera-free operations.
-- **The camera is local.** `set_camera` is applied by its own copy only, never proposed, numbered or sent.
+- **Resolved before it is sent.** A move under the screen preset is given the screen's directions (`right`, `up`, `view`: the host's camera, which no
+  session holds) in its arguments, so the proposer resolves it (`Session::resolve`: a `set_address` and a `set_heading`) and proposes those; every copy
+  applies the same operations, which carry no screen directions (a change to the screen preset keeps those it was given, which it reads).
 - **Ids.** The proposer makes a created object's id (a made selection, a combination, a display layer: UUIDv7) in `propose`, so every copy uses it. A
   proposal's message id makes it idempotent: the sequencer applies a proposal id once and answers a repeat with the same echo, to that copy only.
 
@@ -57,6 +57,10 @@ numbered: another copy's camera).
   when they arrive.
 - **Stored and made objects' arrays are not pushed.** A copy reads what it needs: `read` (an array's region, per axis) or `region` (below). The reply is an
   `array` message with `reply_to`; its one buffer holds the bytes.
+- **Time chunks.** A follower that draws a time-resolved field (a recording) asks for the chunk under the playhead: `Session::chunk` (no `index`) says
+  which, from the clock and the field's attributes (its time line's origin and spacing, its array's `chunk_shape`; no array read), and `read_chunk`
+  sends a `read` with `chunk`. The sequencer reads that chunk's region (every other axis whole) and keeps the last chunks read RESIDENT
+  (`set_resident_chunks`, default 4); a chunk asked again is served from memory (`resident` true in the reply).
 - **What a copy made and holds** (a result an executor computed on a browser's GPU, a made field over its device buffer) is read by the SEQUENCER the
   same way: `read` sent to every copy that joined; the copy that holds the object answers with an `array` (its source read: a device source's prepared
   bytes), the others refuse; the first `array` answers the read, and a refusal answers it only when every copy refused.
@@ -93,7 +97,7 @@ numbered: another copy's camera).
 | in-process | `Loopback` (`a`, `b`, `pump()`, `close()`) | `Loopback()` | `nxr.loopback()` |
 | a port | | | `nxr.message_port(port)`: `postMessage({structured, buffers}, transfer)`; `onmessage`; `close` |
 | a copy | `Replica(session, Role::sequencer \| follower)`, `connect(transport)` | `Replica(session, "sequencer" \| "follower")` | `new nxr.Replica(session, 'sequencer' \| 'follower')` |
-| reads | `read(...)`, `read_cells(field, space_level, time_level, cells, done)` | `read(...)`, `read_cells(..., done)` | `read(...)`, `read_cells(...)`: promises |
+| reads | `read(...)`, `read_cells(field, space_level, time_level, cells, done)`, `read_chunk(field, name, index, done)` | `read(...)`, `read_cells(..., done)`, `read_chunk(...)` | `read(...)`, `read_cells(...)`, `read_chunk(...)`: promises |
 | agreement | `diverged()`, `refusals()` | `.diverged`, `.refusals` | `.diverged`, `.refusals` |
 
 A sequencer connects to any number of transports; a follower to one (a new one replaces the old). A transport delivers in order while open; a message
@@ -116,7 +120,7 @@ that arrives before the replica is attached waits. Messages are delivered whole 
   stored object the operation names, or the state and the operations missed name, and what it relates to, first; each described once a link). The copy
   makes a REMOTE SUBJECT from a subject's description (`Subject::remote`: no database; its stored objects made from the descriptions it is given) and
   `open_subject` opens it in place of the dataset; a store is adopted from the rows in the echo. Arrays still come only by request: before an operation
-  that names a manifold is applied, the copy asks (`read`, whole) for the arrays its grid reads (the manifold's, its factors', its stored grid tree's;
+  that names a manifold is applied, the copy asks (`read`, whole) for the arrays its grid reads (the manifold's, its stored grid's among them, and its factors';
   a field preset's field), and applies it when they are here; any other array is read by `read` or `read_cells`.
 - **The browser module** (`bindings/wasm-io`, target `nxr_session_web`; `web.mjs`, `nxrSession()`): the session and classes alone, for a page, a worker or
   Node, with no disk (its file system is in memory and empty). It is such a copy, or a standalone sequencer whose store is refused (storage in a browser

@@ -6,11 +6,12 @@
 #include <fstream>
 
 #include "nxr/bst/protocol.h"
-#include "nxr/bst/pyrepr.h"
+#include "nxr/io/pyrepr.h"
 #include "nxr/io/layout.h"
 #include "nxr/io/surface.h"
 
 namespace nxr::bst {
+using nxr::io::str_repr;
 
 namespace fs = std::filesystem;
 namespace code = nxr::io::code;
@@ -95,10 +96,10 @@ std::string recording_node_name(const fs::path& data_file) {
   std::string s = stem_of(data_file);
   if (s.rfind("data_0raw_", 0) == 0) s = s.substr(10);
   else if (s.rfind("data_", 0) == 0) s = s.substr(5);
-  return nxr::io::sanitize_node_name(s);
+  return nxr::io::safe_name(s);
 }
 
-std::string channel_node_name(const fs::path& channel_file) { return nxr::io::sanitize_node_name(stem_of(channel_file)); }
+std::string channel_node_name(const fs::path& channel_file) { return nxr::io::safe_name(stem_of(channel_file)); }
 
 std::string acquisition_label(const std::string& condition) {
   auto alnum = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) != 0; };
@@ -114,7 +115,7 @@ std::string acquisition_label(const std::string& condition) {
       break;
     }
   }
-  return nxr::io::sanitize_node_name(joined.empty() ? condition : joined);
+  return nxr::io::safe_name(joined.empty() ? condition : joined);
 }
 
 std::pair<std::string, bool> claim_node_name(SubjectWriter& sub, const std::string& folder, const std::string& stem, const std::string& acquisition, const std::string& fingerprint) {
@@ -137,8 +138,8 @@ std::pair<std::string, bool> claim_node_name(SubjectWriter& sub, const std::stri
 std::string kernel_node_name(const fs::path& results_file) {
   std::string s = stem_of(results_file);
   if (s.rfind("results_", 0) == 0) s = s.substr(8);
-  return nxr::io::sanitize_node_name(s);
+  return nxr::io::safe_name(s);
 }
-std::string headmodel_node_name(const fs::path& headmodel_file) { return nxr::io::sanitize_node_name(stem_of(headmodel_file)); }
+std::string headmodel_node_name(const fs::path& headmodel_file) { return nxr::io::safe_name(stem_of(headmodel_file)); }
 
 }  // namespace nxr::bst

@@ -7,18 +7,18 @@
 #include "nxr/geometry/frames.h"
 #include "nxr/geometry/geodesics.h"
 #include "nxr/geometry/direction_fields.h"
-#include "nxr/geometry/trivial_connection.h"
+#include "nxr/exterior_calculus/trivial_connection.h"
 #include "nxr/geometry/transport.h"
 #include "nxr/geometry/parametrization.h"
-#include "nxr/geometry/factorization.h"
-#include "nxr/geometry/dec.h"
-#include "nxr/geometry/dirac.h"
-#include "nxr/geometry/laplacians.h"
-#include "nxr/geometry/eigen.h"
-#include "nxr/spectral/surface/hodge_decomposition.h"
-#include "nxr/geometry/assembled.h"
-#include "nxr/geometry/fields.h"
-#include "nxr/spectral/surface/surface_calculus.h"
+#include "nxr/exterior_calculus/factorization.h"
+#include "nxr/exterior_calculus/dec.h"
+#include "nxr/spectral_geometry/dirac.h"
+#include "nxr/exterior_calculus/laplacians.h"
+#include "nxr/spectral_geometry/eigen.h"
+#include "nxr/exterior_calculus/hodge_split.h"
+#include "nxr/exterior_calculus/assembled.h"
+#include "nxr/spectral_geometry/fields.h"
+#include "nxr/exterior_calculus/surface_calculus.h"
 #include "mesh_helpers.h"
 #include <algorithm>
 #include <cstdlib>
@@ -83,7 +83,7 @@ int main() {
             SM E = nxr::geometry::dirac::extrinsicBlock(m);
             (void)E;
             nxr::geometry::EigenOperatorSpec crane{nxr::geometry::EigenOperator::Dirac, 1.0, nxr::geometry::MassMatrixVariant::Barycentric};   // tau = 1: E, mass barycentric x I4
-            auto r = nxr::geometry::eigenOperator(m, crane, 12, nxr::geometry::kShiftLadder, true, /*multiplets=*/true);
+            auto r = nxr::geometry::operatorEigensolve(m, crane, 12, nxr::geometry::kShiftLadder, true, /*multiplets=*/true);
             auto ref = readNpy(eb + "/diracD_mu.npy");
             double d = 0; int cnt = 0;
             for (int i = 0; i < r.k && cnt < 8; ++i) if (r.eigenvalues(i) > 1.0) { d = std::max(d, std::abs(std::sqrt(r.eigenvalues(i)) - ref[4 + cnt]) / ref[4 + cnt]); ++cnt; }
@@ -101,7 +101,7 @@ int main() {
         auto H = readBin<double>(es + ".H.f64"); double dH = 0; for (int f = 0; f < nF; ++f) dH = std::max(dH, std::abs(H[f] - ex.H(f)));
         EXPECT(dH < 1e-12, "H per face == export (max diff " + num(dH) + ")");
         for (auto [name, kind] : {std::pair<const char*, nxr::geometry::spin::Kind>{"intrinsicHY", nxr::geometry::spin::Kind::IntrinsicHY}, {"extrinsic", nxr::geometry::spin::Kind::Extrinsic}}) {
-            auto r = nxr::geometry::eigenSpin(m, kind, 24);
+            auto r = nxr::geometry::spinEigensolve(m, kind, 24);
             auto ref = readNpy(eb + "/spin_" + std::string(name) + "_mu.npy");
             std::vector<double> a(r.eigenvalues.data(), r.eigenvalues.data() + r.k), b(ref);
             std::sort(b.begin(), b.end(), [](double x, double y) { return std::abs(x) < std::abs(y); });
@@ -126,7 +126,7 @@ int main() {
             double d1 = 0, d2 = 0; for (size_t i = 0; i < s1.size(); ++i) d1 = std::max(d1, std::abs(s1[i] - m1[i]) / s1[i]); for (size_t i = 0; i < s2.size(); ++i) d2 = std::max(d2, std::abs(s2[i] - m2[i]) / s2[i]);
             EXPECT(d1 < 1e-8 && d2 < 1e-8, "star1, star2 (sorted) == export, max rel " + num(d1) + ", " + num(d2));
             auto ref = positives(readNpy(eb + "/hodge_mu.npy"), 60);
-            auto r = nxr::geometry::hodgeDiracModes(h, 60, false, [] { nxr::geometry::HodgeSolveOptions o; o.limit = 60; return o; }());
+            auto r = nxr::geometry::hodgeDiracEigensolve(h, 60, false, [] { nxr::geometry::HodgeSolveOptions o; o.limit = 60; return o; }());
             double d = 0; for (int i = 0; i < 60; ++i) d = std::max(d, std::abs(r.eigenvalues(i) - ref[i]) / ref[i]);
             EXPECT(d < 1e-6, "lowest 60 +mu == export hodge_mu.npy, max rel " + num(d));
         }
@@ -150,7 +150,7 @@ int main() {
             double d0 = 0; for (int v = 0; v < cV; ++v) d0 = std::max(d0, std::abs(h.star0(v) - mass[v]) / mass[v]);
             EXPECT(d0 < 1e-8, "glued: star0 == export, max rel " + num(d0));
             auto ref = positives(readNpy(ec + "/glued_hodge_mu.npy"), 50);
-            auto r = nxr::geometry::hodgeDiracModes(h, 50, false, [] { nxr::geometry::HodgeSolveOptions o; o.limit = 50; return o; }());
+            auto r = nxr::geometry::hodgeDiracEigensolve(h, 50, false, [] { nxr::geometry::HodgeSolveOptions o; o.limit = 50; return o; }());
             double d = 0; for (int i = 0; i < 50; ++i) d = std::max(d, std::abs(r.eigenvalues(i) - ref[i]) / ref[i]);
             EXPECT(d < 1e-6, "glued: lowest 50 +mu == export glued_hodge_mu.npy, max rel " + num(d));
         }

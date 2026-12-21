@@ -1,9 +1,6 @@
 # The toolbox guard's allowance (cmake/check_toolboxes.cmake; ARCHITECTURE.md, "The toolboxes").
 # :top lines: headers that stay at the top of compute/include/nxr/ until the behaviour batch deletes them.
-# edge lines: includes that run against the DAG of the mathematics and predate it, with their count; the count may only fall.
-#   geometry spectral: the Manifold's convenience members and the Hodge solve call the surface calculus (whitney, isolines)
-#   geometry grid: the glue reads the dyadic ladder's frames
-#   operators geometry: the factored inverse form keeps the mesh systems' factorisations (to move into operators with the duplicates' merge)
-edge geometry spectral 5
-edge geometry grid 1
-edge operators geometry 1
+# edge lines: includes that run against the toolboxes' order and predate it, with their count; the count may only fall.
+#   linear_algebra exterior_calculus: the factored inverse form (linear_operator.cpp) keeps the factorisations of the complex's systems
+#     (exterior_calculus/factorization.h takes the DEC operators); to go when the factor functions take matrices
+edge linear_algebra exterior_calculus 1

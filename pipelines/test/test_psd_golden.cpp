@@ -10,7 +10,7 @@
 
 #include "check.h"
 #include "golden_io.h"
-#include "nxr/bst/entities.h"
+#include "nxr/io/entities.h"
 #include "nxr/io/statistic.h"
 #include "nxr/io/task/task.h"
 #include "psd_run.h"
@@ -51,7 +51,7 @@ void make_subject(DatasetWriter& ds, const std::string& name, const MatrixXd& X,
     fr.data = view(xf, {C, T}); fr.array.chunks = Shape{C, chunk}; fr.array.compress = false; fr.cols.set("unit", "T");
     const std::string rid = sub.field(std::move(fr));
     if (good) {                                                   // the bad span of every run of zeros: sample i is inside [(i0 - 1/4)/fs, (i1 - 1/4)/fs)
-      std::vector<nxr::bst::TimeSpan> spans;
+      std::vector<nxr::io::TimeSpan> spans;
       for (std::int64_t i = 0; i < T;) {
         if ((*good)[static_cast<std::size_t>(i)]) { ++i; continue; }
         std::int64_t j = i;
@@ -59,9 +59,9 @@ void make_subject(DatasetWriter& ds, const std::string& name, const MatrixXd& X,
         spans.push_back({(static_cast<double>(i) - 0.25) / fs, (static_cast<double>(j) - 0.25) / fs, 0});
         i = j;
       }
-      nxr::bst::TimeSpansOptions so;
+      nxr::io::TimeSpansOptions so;
       so.line_id = tid; so.of_field_id = rid; so.description = "bad segments";
-      nxr::bst::time_spans(sub, "time/" + rec + "_bad_segments", spans, {"BAD"}, so);
+      nxr::io::time_spans(sub, "time/" + rec + "_bad_segments", spans, {"BAD"}, so);
     }
     if (plane) {
       std::vector<std::int32_t> chans(static_cast<std::size_t>(C));

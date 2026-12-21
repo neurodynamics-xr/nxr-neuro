@@ -139,7 +139,7 @@ std::abs(wrapped(nav.carried(r[0], v, nav.carried(v, r[0], 0.7)) - 0.7)) < 1e-12
     const auto c = carry(nav, side, pole, 0.0, fw, "anatomical");
     CHECK(c.note.find("anatomical preset is undefined at vertex " + std::to_string(pole)) != std::string::npos);
   }
-  // ---- the screen preset on a flat sheet: forward is the camera's up projected; edge-on undefined; a boundary has no neighbour ahead ----
+  // ---- the screen preset on a flat sheet: forward is the screen's up projected; edge-on undefined; a boundary has no neighbour ahead ----
   {
     const int n = 11;
     const Mesh m = sheet(n);
@@ -148,7 +148,7 @@ std::abs(wrapped(nav.carried(r[0], v, nav.carried(v, r[0], 0.7)) - 0.7)) < 1e-12
     CHECK(flat.ring(centre).size() == 6 && !flat.boundary(centre) && flat.boundary(top) && flat.boundary(corner) && flat.ring(corner).size() == 3);
     const auto& tr = flat.ring(top);
     CHECK(tr.front() != tr.back());
-    const Camera down{{1, 0, 0}, {0, 1, 0}, {0, 0, -1}};
+    const ScreenDirections down{{1, 0, 0}, {0, 1, 0}, {0, 0, -1}};
     const auto fw = screen_forward(flat, down);
     const Carried h = heading_at(flat, centre, fw, "screen");
     CHECK(h.note.empty() && flat.direction(centre, h.heading).y() > 1 - 1e-12);
@@ -157,7 +157,7 @@ std::abs(wrapped(nav.carried(r[0], v, nav.carried(v, r[0], 0.7)) - 0.7)) < 1e-12
     for (int k = 0; k < 5; ++k) { const auto w = flat.along(v, heading); const auto c = carry(flat, v, w, heading, fw, "screen"); v = w; heading = c.heading; CHECK(c.note.empty()); }
     CHECK(v == top && flat.along(top, heading) == -1);                        // up the screen, to the boundary, and no further
     CHECK(flat.along(top, heading + M_PI) == top - n);                        // backward
-    const Camera edge_on{{1, 0, 0}, {0, 0, 1}, {0, 1, 0}};                   // looking along the sheet: its up is the sheet's normal
+    const ScreenDirections edge_on{{1, 0, 0}, {0, 0, 1}, {0, 1, 0}};                   // looking along the sheet: its up is the sheet's normal
     const Carried e = heading_at(flat, centre, screen_forward(flat, edge_on), "screen", 0.4);
     CHECK(e.heading == 0.4 && e.note.find("screen preset is undefined at vertex") != std::string::npos);
   }

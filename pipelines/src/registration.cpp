@@ -4,7 +4,7 @@
 #include <set>
 
 #include "nxr/pipelines/input.h"
-#include "nxr/geometry/resample.h"
+#include "nxr/anatomy/resample.h"
 
 namespace nxr::pipelines {
 

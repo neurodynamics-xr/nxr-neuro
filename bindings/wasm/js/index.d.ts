@@ -3,6 +3,15 @@
 // for usage patterns.
 
 /** Sparse matrix in COO triplet form. Always real double. */
+/** a declared operation of the library (compute/include/nxr/core/operation.h), read only */
+export interface OperationEnd { manifold: string; cells: string; value: string }
+export interface OperationDeclaration {
+  id: string; name: string; family: string; layer: number; toolbox: string; tags: string[]
+  from: OperationEnd; to: OperationEnd; linear: boolean; part_of: string
+  forms: { basis: "cells" | "spectral"; exact: string; functions: { function: string; file: string }[] }[]
+  realisations: { engine: string; function: string; file: string }[]
+}
+
 export interface SparseMatrixCOO {
   row:  Int32Array
   col:  Int32Array
@@ -40,7 +49,7 @@ export interface ConnectionLaplacianOptions {
 /** Connection Laplacian on a chosen domain.
  *  - For `format: 'real2N'`, `K` is a 2N×2N symmetric real COO matrix
  *    (each complex entry a + bi lowered to the 2×2 block [[a,-b],[b,a]]).
- *    Drops directly into `geometry.eigen` with a
+ *    Drops directly into `geometry.eigensolve` with a
  *    block-diagonal real mass matrix `blkdiag(M, M)`.
  *  - For `format: 'complex'`, `K` is an N×N complex Hermitian COO
  *    matrix with parallel `realData` / `imagData` value arrays. */
@@ -107,7 +116,7 @@ export interface EigenResult {
   nConverged:   number
 }
 
-/** Options for `geometry.eigenOperator` — the named-operator eigensolve. */
+/** Options for `geometry.operatorEigensolve` — the named-operator eigensolve. */
 export interface EigsOptions {
   /** Which operator to eigensolve. 'laplacian' pairs with `subtype`; 'cotan'/
    *  'graph' are convenience aliases; 'dirac'/'diracFace' are the [4·domain]
@@ -132,7 +141,7 @@ export interface EigsOptions {
   dense?:      boolean
 }
 
-/** Result of `geometry.eigenOperator` — EigenResult plus the operator's block size
+/** Result of `geometry.operatorEigensolve` — EigenResult plus the operator's block size
  *  (1 scalar / 4 Dirac), so consumers can reshape the n·k eigenvector buffer
  *  (n = blockSize · domainSize). */
 export interface EigsResult extends EigenResult {
@@ -153,6 +162,24 @@ export interface PrecomputeResult {
   dec:        DECOperators
   eigenmodes: EigenResult
   frames: FaceFrames
+}
+
+/** the intrinsic complex made by `spectral.intrinsicComplex` (data: pass it on, do not edit it); arrays row-major */
+export interface IntrinsicComplex {
+  nV: number; nE: number; nF: number
+  edges: Int32Array            // [nE x 2] (tail, tip)
+  length: Float64Array
+  d0: SparseMatrixCOO; d1: SparseMatrixCOO
+  star0: Float64Array; star1: Float64Array; star2: Float64Array
+  angleTail: Float64Array; angleTip: Float64Array; coneAngle: Float64Array
+  reference: Int32Array
+  positions: Float64Array; normals: Float64Array   // [nV x 3]
+  fanStart: Float64Array; fanAngle: Float64Array; fanDirection: Float64Array
+}
+
+/** a Hodge–Dirac solve's modes as the forms read them (`spectral.modesOf`): P [nV x K], X2 [nF x K] row-major, mu [K], kind [K] (0 exact, 2 coexact) */
+export interface HodgeModes {
+  P: Float64Array; X2: Float64Array; mu: Float64Array; kind: Int32Array
 }
 
 export interface HodgeResult {
@@ -426,9 +453,9 @@ export interface NxrCompute {
   'geometry.assembleDECOperators'(surface: Surface): DECOperators
   'geometry.assembleConnectionLaplacian'(surface: Surface, options?: ConnectionLaplacianOptions): ConnectionLaplacianResult
   /** K phi = lambda M phi for K, M as COO sparse matrices (from `assembleManifoldOperators` or any other Laplacian). */
-  'geometry.eigen'(K: SparseMatrixCOO, M: SparseMatrixCOO, options: EigenOptions): EigenResult
+  'geometry.eigensolve'(K: SparseMatrixCOO, M: SparseMatrixCOO, options: EigenOptions): EigenResult
   /** a named operator's eigenproblem, assembled C++-side on the surface */
-  'geometry.eigenOperator'(surface: Surface, opts: EigsOptions): EigsResult
+  'geometry.operatorEigensolve'(surface: Surface, opts: EigsOptions): EigsResult
   'geometry.normalize'(U: Float64Array, rows: number, cols: number, M: SparseMatrixCOO): Float64Array
   'geometry.removeDC'(eig: EigenResult): EigenResult
   'geometry.poisson'(K: SparseMatrixCOO, M: SparseMatrixCOO, sourceVerts: Ints, sourceValues: Floats): Float64Array
@@ -443,6 +470,24 @@ export interface NxrCompute {
   'spectral.isoline'(surface: Surface, scalars: Float64Array, numLevels?: number, minVal?: number, maxVal?: number): SegmentsResult
   'spectral.streamline'(surface: Surface, faceField: Float64Array, numSeeds?: number, stepCoef?: number, maxSteps?: number): SegmentsResult
   'spectral.whitney'(surface: Surface, oneForm: Float64Array): Float64Array
+
+  // the forms of the intrinsic complex: the complex and the modes are data made once (pass them on); every matrix is row-major, its columns the length over its rows
+  'spectral.intrinsicComplex'(surface: Surface, star1Floor?: number): IntrinsicComplex
+  /** a Hodge–Dirac solve's eigenvectors [(nV + nE + nF) x K] (rows vertices | edges | faces), eigenvalues [K] and kinds [K] (0 exact, 2 coexact) */
+  'spectral.modesOf'(eigenvectors: Float64Array, eigenvalues: Float64Array, kind: Int32Array, nV: number, nE: number, nF: number): HodgeModes
+  /** w [nE x m] -> its coefficients on the modes [K x m] */
+  'spectral.projectOneForm'(complex: IntrinsicComplex, modes: HodgeModes, w: Float64Array): Float64Array
+  /** coefficients [K x m] -> the 1-form [nE x m] */
+  'spectral.synthesizeOneForm'(complex: IntrinsicComplex, modes: HodgeModes, coef: Float64Array): Float64Array
+  /** coefficients [K x m] -> the gradient potential [nV x m] */
+  'spectral.exactPotential'(modes: HodgeModes, coef: Float64Array): Float64Array
+  /** coefficients [K x m] -> the rotational stream function [nV x m] */
+  'spectral.coexactStream'(complex: IntrinsicComplex, modes: HodgeModes, coef: Float64Array): Float64Array
+  /** w [nE x m] -> its star-1 energy gathered at the vertices [nV x m] */
+  'spectral.vertexEnergy'(complex: IntrinsicComplex, w: Float64Array): Float64Array
+  /** w [nE x m] -> tangent vectors [3 nV x m], rows (vertex, x | y | z) */
+  'spectral.sharp'(complex: IntrinsicComplex, w: Float64Array): Float64Array
+  'spectral.currentDipoles'(complex: IntrinsicComplex): { normal: SparseMatrixCOO; tangential: SparseMatrixCOO }
 
   'geometry.curvatures'(surface: Surface): CurvatureResult
   /** Boundary First Flattening: throws on closed meshes */
@@ -472,6 +517,19 @@ export interface NxrCompute {
   'geometry.heatDiffusion'(M: SparseMatrixCOO, eig: EigenResult, u0: Float64Array, timesteps: Floats, alpha?: number): TimeSeriesField
   'geometry.dampedWave'(eig: EigenResult, modeIndices: Ints, amplitudes: Floats, dampings: Floats, phases: Floats, timesteps: Floats): TimeSeriesField
   'geometry.randomDecomposed1Form'(surface: Surface, alphaStrength: number, betaStrength: number, gammaStrength: number, seed?: number): Float64Array
+
+  // ── the operations library (read only) ──
+  /** every declared operation, in the library's order */
+  'operators.operationLibrary'(): OperationDeclaration[]
+  /** the declaration with this library id (L-...), or null */
+  'operators.findOperation'(id: string): OperationDeclaration | null
+  /** the library's table (CSV) written from the declarations */
+  'operators.libraryTable'(): string
+  /** the operations a query finds, best first; every filter given must hold, an empty end part matches any */
+  'operators.searchOperations'(query: { words?: string | string[]; from?: Partial<OperationEnd>; to?: Partial<OperationEnd>; linear?: boolean;
+    engine?: string; lacksEngine?: string; layer?: number; toolbox?: string }): OperationDeclaration[]
+  /** one row an operation: which engines realise it, and whether an engine runs it from a description */
+  'operators.operationCoverage'(): { id: string; name: string; toolbox: string; namedForm: boolean; engines: string[] }[]
 
   // ── the selection system and the levels of one manifold ──
   // making (a lookup is a list of { code, name, color })

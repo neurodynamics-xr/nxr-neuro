@@ -22,10 +22,10 @@
 #include "nxr/expression/node.h"
 #include "nxr/pipelines/form_steps.h"
 #include "chunk_spectra_readers.h"
-#include "nxr/spectral/line/bispectrum.h"
-#include "nxr/spectral/joint/flow_across_frequencies.h"
-#include "nxr/spectral/surface/intrinsic_forms.h"
-#include "nxr/spectral/joint/spectral_flow.h"
+#include "nxr/signal/bispectrum.h"
+#include "nxr/spectral_geometry/flow_across_frequencies.h"
+#include "nxr/spectral_geometry/intrinsic_forms.h"
+#include "nxr/signal/spectral_flow.h"
 
 namespace nxr::pipelines::expression {
 

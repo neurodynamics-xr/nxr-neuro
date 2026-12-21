@@ -19,7 +19,7 @@ The time design it mirrors: `docs/specs/2026-11-13-time-events.md`, `2026-11-13-
   two tiles of a level are neighbours when a mesh edge joins them: the graph already exists, `nxr::tileAdjacency` (`compute/include/nxr/ladder.h`, nxr's
   `tile_adjacency`; it is the mesh's vertex graph, the Laplacian's pattern, contracted by tile). Hemispheres never touch.
 - **Channels are another manifold** (sensor space): in `band_bursts` each channel is an independent series. They have no counterpart on the cortex.
-- **Tools, not instrument limits:** no resolution limit, warning or refusal is built into a block or a generic pipeline; such a limit is a named option
+- **Tools, not resolution limits:** no resolution limit, warning or refusal is built into a block or a generic pipeline; such a limit is a named option
   of a specific detection pipeline, when the maintainers ask for it.
 
 ## Phase 1: patches on a static map (first)
@@ -194,7 +194,7 @@ are detection on these cells: phase 2b). Settled by the maintainers; this sectio
    A time tile not whole and good is NaN (the time tile rule).
 5. **Runner work, kept generic**: the `measure` step takes a joint Selection as `over`; `apply_kernel` takes an optional spatial level; a `magnitude` step. The executor itself gains nothing analysis-specific.
 
-**The graph** (per chunk of the recording, with the halo the band's taps need; steps are the runner's, the nodes pure functions of matrices)
+**The graph** (per chunk of the recording, with the overlap the band's taps need; steps are the runner's, the nodes pure functions of matrices)
 
 ```
 recording (ℝ, channels × time)
@@ -214,8 +214,8 @@ recording (ℝ, channels × time)
 - **Reduction rule** (cardinal): the chain is pointwise; the reduction is the measurement over the joint partition (a time partition × a space partition), never a bespoke loop in a node: the accumulator step is the registry's
   `measure`, as for time tiles.
 
-**What is held** (stated in the options' comments): M_l [vertices × components × channels] float64 (a 20k-vertex free cortex and 300 channels: 144 MB); the chunk's block [channels × (chunk + halo)] and its map [vertices ×
-components × (chunk + halo)] float32; the accumulators 2 doubles per cell and the samples a time tile: S × T × 16 bytes (level 6 and 600 time tiles: 1.2 MB). The recording is read by the chunk service only.
+**What is held** (stated in the options' comments): M_l [vertices × components × channels] float64 (a 20k-vertex free cortex and 300 channels: 144 MB); the chunk's block [channels × (chunk + overlap)] and its map [vertices ×
+components × (chunk + overlap)] float32; the accumulators 2 doubles per cell and the samples a time tile: S × T × 16 bytes (level 6 and 600 time tiles: 1.2 MB). The recording is read by the chunk service only.
 
 ## Phase 2a build notes: issues for phase 2b
 
@@ -324,7 +324,7 @@ those rows works unchanged. Statistics, scale selection and events across pairs 
 3. **Repetition is the definition's, not a new step.** A definition may repeat an input, a block of steps or an output over the elements of list parameters: `for: {band: $bands}` with `do: [...]` (steps), or `for:` inside an
    input/output entry; the name and the values use the loop variable (`{band}` in a name, `$band` as a value). The runner expands the definition with the run's parameters BEFORE planning, so plan, executor, cache key and storage
    see the flat definition `cortical_cells` would be if written out by hand: the executor gains nothing analysis-specific. A name's `{band}` is the band as digits (`8_16`; a decimal point is `p`), `{level}` the integer.
-4. **The graph** (per chunk, with the halo the band's taps need; `for band` outer, `for level` inner):
+4. **The graph** (per chunk, with the overlap the band's taps need; `for band` outer, `for level` inner):
 
 ```
 recording → for each band b:   analytic(b) → z_b                                                    ℝ → ℂ, once a band
@@ -345,7 +345,7 @@ recording → for each band b:   analytic(b) → z_b                            
 
 **What is held** (stated in the definition and the step comments, no limit set): the bound maps, Σ over the levels used of M_l [vertices × components × used channels] float64 (a 20k-vertex free cortex, 300 channels: 144 MB a level;
 levels 3..7: 720 MB), held for the whole run; the accumulators, Σ over the pairs of cells × 2 doubles and a count (level 6 and 600 time tiles: 1.2 MB a pair); a chunk's work, one pair at a time: the block z_b [channels ×
-(chunk + halo)] complex float32 a band while its pairs run, then one pair's `sources` [vertices × components × (chunk + halo)] complex and |z| [vertices × (chunk + halo)]; the per-chunk cost is bands × levels × (M_l z + |z| + two folds).
+(chunk + overlap)] complex float32 a band while its pairs run, then one pair's `sources` [vertices × components × (chunk + overlap)] complex and |z| [vertices × (chunk + overlap)]; the per-chunk cost is bands × levels × (M_l z + |z| + two folds).
 
 ## Phase 2c build notes: issues for the next steps of phase 2b
 
@@ -356,9 +356,9 @@ missing input with its `hint`; test `test_cortical_cell_pairs`.
 - **The loops are the definition's, in order.** `for band` outer and `for level` inner is the written order; a block of steps nested the other way would hold every level's sources for a band at once. The release of a block after its last reader keeps one pair's sources at a time only
   because each pair's steps are written together.
 - **Copies of a block**: the runner hands a step its inputs by value (a `Block` copy, as phase 2a), so a pair's sources are held twice for the moment of the magnitude. A step that took its inputs by reference would halve that; not changed here (the executor's contract is shared by every step).
-- **Halos add**: the chunk's halo is the SUM of every chunk step's halo (the composition for a chain), so with several bands the sum of their taps is read round every chunk, not the longest. With three bands at 250 Hz this is a few hundred samples of 32768; a branching-aware halo (the longest path) is the exact form.
+- **Overlaps add**: the chunk's overlap is the SUM of every chunk step's overlap (the composition for a chain), so with several bands the sum of their taps is read round every chunk, not the longest. With three bands at 250 Hz this is a few hundred samples of 32768; a branching-aware overlap (the longest path) is the exact form.
 - **The bound maps are held for the run**: all levels' M_l at once (the sum is stated), even while one band's levels run, because the bands share them. A band-outer loop touches every level once a band, so they cannot be released between bands; a level-outer loop would need each band's z_b held. The trade is the sum.
-- **Chunk independence is tested across loop chunks** (`test_cortical_cell_pairs_long`): the chunk service's loop chunk is the stored chunk, so a 40960-sample synthetic recording stored in 4096-sample chunks is ten loop chunks; two bands with different halos x two levels equal the direct computation on the whole recording at once, to 5e-8, including the time tiles at the edges (a bump is planted across one). (An earlier note here said the loop chunk was 2^15 samples: it is the stored chunk's width; 2^15 is the default only where the recording is stored so.)
+- **Chunk independence is tested across loop chunks** (`test_cortical_cell_pairs_long`): the chunk service's loop chunk is the stored chunk, so a 40960-sample synthetic recording stored in 4096-sample chunks is ten loop chunks; two bands with different overlaps x two levels equal the direct computation on the whole recording at once, to 5e-8, including the time tiles at the edges (a bump is planted across one). (An earlier note here said the loop chunk was 2^15 samples: it is the stored chunk's width; 2^15 is the default only where the recording is stored so.)
 - **The warnings and messages of a level are said once** (a level read by several bands gives one entry), but `prepared` and the key keep one entry a pair (the same resolution repeated a band times).
 - **A time band that is two levels' band** (a level and its neighbour never share `resolves_hz`) is not a case; a band declared twice in `bands` would be refused by the repeated names.
 - **Measures over an existing pair are another job's**: `cortical_cells` and `cortical_cell_pairs` store the same rows, so whichever ran second needs `--replace`; this is the stored-rows rule (one job's rows per Selection and measure), not a bug, but a pairs run over a set that overlaps earlier single runs is refused as a whole.
@@ -563,7 +563,7 @@ READBACK (io)           as before; the recipe's `parameters.envelope` and the st
   collide silently: the cache key differs (`parameters.envelope`), so a run of the other envelope is a miss and the existing rows are refused unless `--replace` (the runner's rule for any recipe change), and `producer_json.parameters.envelope` records which
   one the rows are. Holding both side by side needs a measure name of its own (reserved range 1000–1999); that is the maintainers' decision (open item below).
 - **Memory.** M_l and R_l are stacked: 4c rows a vertex instead of c (a 20k-vertex free cortex, 3 components, 300 channels: 12 × 20000 × 300 × 8 B ≈ 576 MB a level instead of 144 MB), shared by every band reading the level; a chunk's stacked sources are
-  [4c·V × (chunk + halo)] complex float32 until `magnitude` releases them.
+  [4c·V × (chunk + overlap)] complex float32 until `magnitude` releases them.
 - **Checked against the architecture.** Compute: matrices in, matrices out, no file, no chunk, no choice of input. Preparation: type checks (`magnitude` accepts the monogenic field only from `apply_kernel`'s declared type), the maps bound once; D106: the
   linear maps (band, Riesz, kernel) all read the chain before the first non-linear step (`magnitude`). No reduction anywhere (A is per vertex per sample; the cells' amplitude is the measurement over the partition as before). The Studio's chain has no monogenic
   stage: this is a new linear-map member of the "members → filter → transform" order, before any non-linear transform.

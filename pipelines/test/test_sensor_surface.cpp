@@ -2,7 +2,7 @@
 // four round the pickup coil, the other four 5 cm further out: the reference coil) and 6 electrodes, stored as the importer stores channels (the point = the first coil; the coils
 // manifold and the csr coil weights). The pick is the gradiometers in a shuffled order. Checks: the surface is a manifold derived from the channels, its vertices the picked
 // channels in the pick's order at Brainstorm's positions (the pickup coil's centre), its map the pick, its faces nxr::geometry::pointset::pointSetMesh of those positions (a disc,
-// outward); position_rule stored gives the first coils; the refusals (no pick, a pick of another manifold's size); then `run eigenmodes` on the surface (an open disc) with the
+// outward); position_rule stored gives the first coils; the refusals (no pick, a pick of another manifold's size); then `run eigensolve` on the surface (an open disc) with the
 // *1 floor named: the mode axis, both kinds of modes, the 0-, 1- and 2-form parts. `run sensor_mesh`: the good gradiometers (one flagged bad) chosen from the type and
 // quality labellings, the surface, its map and its stored channels, a cache hit on a second run, and the refusals (no sensor type; three good electrodes). `run sensor_flow` end to end
 // on the helmet, then on A SPAN (issue #291): a one-chunk canary (`--chunks 1`) on the same stored time grid equals the whole run on its tiles (NaN outside), is never a hit on the whole
@@ -12,6 +12,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -21,7 +22,7 @@
 
 #include "brain_helpers.h"
 #include "check.h"
-#include "nxr/bst/entities.h"
+#include "nxr/io/entities.h"
 #include "nxr/geometry/point_set_mesh.h"
 #include "nxr/io/array_reader.h"
 #include "nxr/io/measurement_query.h"
@@ -120,7 +121,7 @@ int main() {
       for (int i = 0; i < M; ++i) tcode.push_back(i < G ? 0 : 1);
       qcode[17] = 1;                                         // one gradiometer bad (sensor_mesh leaves it out; sensor_surface takes its pick as named)
       qcode[G + 3] = qcode[G + 4] = qcode[G + 5] = 1;        // three electrodes bad: three good EEG channels, fewer than sensor_mesh's four
-      nxr::bst::label_set(sub, "sensor/sensors_labels", {{"type", tcode, {"MEG GRAD", "EEG"}, {}}, {"quality", qcode, {"good", "bad"}, {}}}, cid, "the montage families", std::nullopt,
+      nxr::io::label_set(sub, "sensor/sensors_labels", {{"type", tcode, {"MEG GRAD", "EEG"}, {}}, {"quality", qcode, {"good", "bad"}, {}}}, cid, "the montage families", std::nullopt,
                           [](const std::string& fam) { return std::make_pair(fam, std::string("app")); });
       const std::int64_t P = static_cast<std::int64_t>(cw.size());
       points(coil_id, "sensors_coils", cp, P);
@@ -155,6 +156,64 @@ int main() {
       rec.name = "rest"; rec.path = nxr::io::task::Subject::of(sub).node_path(prod, "rest"); rec.kind = "recording"; rec.manifold_id = prod;
       rec.data = view(wave, {M, T}); rec.array.chunks = Shape{M, 256}; rec.array.compress = false; rec.cols.set("unit", "T");
       sub.field(std::move(rec));
+    });
+  }
+
+  // A NEUROMAG-STYLE LAYOUT for the detailed coil view (issue #278): three sensor locations, each a magnetometer and two planar gradiometers (made-up names ending in
+  // 1, 2 and 3), each channel four integration points on a 1 cm square in its location's tangent plane. The planar gradiometers are told apart only by their names.
+  const int NL = 3, NM = 3 * NL;
+  std::vector<double> nmCentre;
+  {
+    SubjectWriter sub = SubjectWriter::create(ds, "NM");
+    sub.compose([&] {
+      const std::string cid = uuid7(), coil_id = uuid7();
+      std::vector<float> pos, cpts, cwts;
+      std::vector<std::int32_t> iptr(1, 0), idx;
+      std::vector<std::string> names, typeNames = {"MEG MAG", "MEG GRAD"};
+      std::vector<std::int64_t> tcode, qcode(NM, 0), number;
+      for (int l = 0; l < NL; ++l) {
+        const double th = 0.4 + 0.3 * l, n[3] = {std::sin(th), 0.0, std::cos(th)}, t1[3] = {std::cos(th), 0.0, -std::sin(th)}, t2[3] = {0.0, 1.0, 0.0};
+        for (int k = 0; k < 3; ++k) {
+          for (int d = 0; d < 3; ++d) { nmCentre.push_back(0.1 * n[d]); pos.push_back(static_cast<float>(0.1 * n[d])); }
+          for (int q = 0; q < 4; ++q) {
+            const double a = (q & 1 ? 1 : -1) * 0.005, b = (q & 2 ? 1 : -1) * 0.005;
+            for (int d = 0; d < 3; ++d) cpts.push_back(static_cast<float>(0.1 * n[d] + a * t1[d] + b * t2[d]));
+            cwts.push_back(0.25f);
+            idx.push_back(static_cast<std::int32_t>(idx.size()));
+          }
+          iptr.push_back(static_cast<std::int32_t>(idx.size()));
+          names.push_back("MEG0" + std::to_string(l + 1) + "1" + std::to_string(k + 1));
+          tcode.push_back(k == 0 ? 0 : 1);
+          number.push_back(static_cast<std::int64_t>(number.size()));
+        }
+      }
+      auto points = [&](const std::string& id, const std::string& name, const std::vector<float>& a, std::int64_t n) {
+        ManifoldSpec m;
+        m.id = id; m.name = name; m.path = "sensor/" + name; m.type = "points"; m.n_vertices = n;
+        m.topology = {"none", 0, 1, std::nullopt, {}};
+        GeometrySpec g;
+        g.form = "stored"; g.cs_key = "scs"; g.positions_path = "sensor/" + name;
+        m.geometry = g;
+        m.populate = [&sub, a, n, id, name](nxr::io::Store&, const std::string&) { sub.write_array("sensor/" + name, view(a, {n, 3}), {}, std::nullopt, "manifold", id); };
+        sub.manifold(std::move(m));
+      };
+      points(cid, "sensors", pos, NM);
+      nxr::io::label_set(sub, "sensor/sensors_labels", {{"type", tcode, typeNames, {}}, {"quality", qcode, {"good"}, {}}}, cid, "the montage families", std::nullopt,
+                          [](const std::string& fam) { return std::make_pair(fam, std::string("app")); });
+      nxr::io::LabellingOptions lo;
+      lo.manifold_id = cid; lo.dictionary = "sensors_names"; lo.description = "the channel names";
+      nxr::io::labelling(sub, "sensor/sensors_names", number, names, lo);
+      const std::int64_t P = static_cast<std::int64_t>(cwts.size());
+      points(coil_id, "sensors_coils", cpts, P);
+      OperatorSpec op;
+      op.name = "sensors_coil_weights"; op.path = op.name; op.kind = "coil weights"; op.from_manifold_id = coil_id; op.layout = "csr"; op.n_rows = NM; op.n_cols = P;
+      op.cols.set("to_manifold_id", cid).set("nnz", P);
+      op.sparse = SparseArrays{{{"indptr", view(iptr, {NM + 1})}, {"indices", view(idx, {P})}, {"data", view(cwts, {P})}}};
+      sub.operator_(std::move(op));
+      std::vector<std::int32_t> all(NM);
+      for (int i = 0; i < NM; ++i) all[static_cast<std::size_t>(i)] = i;
+      SelectionSpec ss; ss.name = "nm_meg"; ss.path = ss.name; ss.type = "indices"; ss.manifold_id = cid; ss.data = view(all, {NM}); ss.picked = true;
+      sub.selection(std::move(ss));
     });
   }
 
@@ -250,7 +309,7 @@ int main() {
     std::printf("  a pick of another manifold: %s\n", b.substr(0, 140).c_str());
     CHECK(!b.empty());
   }
-  // sensor_mesh: the good channels of one sensor type chosen from the channels' type and quality labellings (instrument.good_channels_of_type), meshed as sensor_surface meshes
+  // sensor_mesh: the good channels of one sensor type chosen from the channels' type and quality labellings (meeg.good_channels_of_type), meshed as sensor_surface meshes
   {
     CHECK(!nxrtest::run_definition(ds, sub, "sensor_mesh", Json{{"channels", "sensors"}, {"sensor_type", "MEG"}}).empty());
     const nxr::pipelines::SurfaceInput H = nxr::pipelines::read_surface(sub, "sensors_MEG_surface", true);
@@ -278,7 +337,7 @@ int main() {
   }
   // the Hodge-Dirac modes of the helmet (an open disc) through `eigenmodes`, the *1 floor named
   {
-    const auto er = nxrtest::run_definition(ds, sub, "eigenmodes", Json{{"surface", "helmet"}, {"modes", 40}, {"star1_floor", 1e-6}});
+    const auto er = nxrtest::run_definition(ds, sub, "eigensolve", Json{{"surface", "helmet"}, {"modes", 40}, {"star1_floor", 1e-6}});
     CHECK(!er.empty());
     const nxr::pipelines::StoredEigensolve e = nxr::pipelines::stored_eigensolve(sub, "hodgeDirac__helmet");   // the line, the kinds labelling, the one eigenvectors operator to the triangulation
     int exact = 0, coexact = 0;
@@ -287,7 +346,7 @@ int main() {
     CHECK(exact > 0 && coexact > 0 && exact + coexact == static_cast<int>(e.kind.size()));
     CHECK(text(e.surface, "id") == S.id && text(e.triangulation, "name") == "helmet_intrinsic");
     CHECK_EQ(integer(e.eigenvectors, "n_rows"), e.V + e.E + e.F);
-    const std::string nofloor = refusal([&] { nxrtest::run_definition(ds, sub, "eigenmodes", Json{{"surface", "helmet"}, {"modes", 40}}, true); });
+    const std::string nofloor = refusal([&] { nxrtest::run_definition(ds, sub, "eigensolve", Json{{"surface", "helmet"}, {"modes", 40}}, true); });
     std::printf("  without a *1 floor: %s\n", nofloor.empty() ? "solved (no negative rim weight)" : nofloor.substr(0, 160).c_str());
   }
   // ── THE SENSOR FLOW on that solve, end to end: its per-member results stored as MEASUREMENTS over the kernel sets' members (the flow consolidation) ──
@@ -489,14 +548,14 @@ int main() {
         for (std::int64_t m = 0; m < members; ++m) { const std::int64_t n = m % 64; const double v = cells[static_cast<std::size_t>(r * members + m)]; spanOnly = spanOnly && ((n >= 8 && n < 16) ? std::isfinite(v) && v >= 0 : std::isnan(v)); }
       CHECK(T == 8 && spanOnly);                                                                // eight tiles of the network; chunk 1's grid tiles measured, in place among the product's members
     }
-    // READ BACK BY THE STATISTIC (`read selection --measure M --of-statistic S`): connectome_flow's edge flows are of the chunk spectra, not of a field; the read gives the
-    // stored array member first [members x pairs], the same numbers, and names the statistic it read by
+    // READ BACK BY THE FIELD (`read selection --measure M --field F`): connectome_flow's edge flows are of the chunk spectra, the cross-spectrum field kept as its draws (layout
+    // factored); the read gives the stored array member first [members x pairs], the same numbers
     {
-      const auto spectra = probe.rows("statistic", {{"name", V("flow_chunk1_chunk_spectra")}});
+      const auto spectra = probe.rows("field", {{"name", V("flow_chunk1_chunk_spectra")}});
       const auto rows = probe.rows("selection_measurement", {{"selection_id", V(selection_id("atoms"))}, {"measure", V("mean_edge_flow")}});
       CHECK(spectra.size() == 1 && rows.size() == 1);
       if (spectra.size() == 1 && rows.size() == 1) {
-        CHECK(text(rows.front(), "of_statistic_id") == text(spectra.front(), "id") && is_null(rows.front(), "of_field_id"));
+        CHECK(text(rows.front(), "of_field_id") == text(spectra.front(), "id") && is_null(rows.front(), "of_statistic_id") && text(spectra.front(), "layout") == "factored");
         const std::vector<double> held = read_as<double>(sub, text(rows.front(), "array_path"));   // [pairs x members x components] as stored
         const auto shape = ArrayReader::open(sub.store(), text(rows.front(), "array_path")).shape();
         const std::int64_t P = shape[0], M = shape[1], C = shape[2], comp = integer(rows.front(), "component");
@@ -518,13 +577,12 @@ int main() {
             }
           return eq;
         };
-        const auto byStat = nxr::pipelines::face::read_selection(reading(std::string("flow_chunk1_chunk_spectra"), std::nullopt));
-        std::printf("  [fibres] read back mean_edge_flow by the chunk spectra: %lld pairs x %lld atoms, of_statistic %s\n", static_cast<long long>(P), static_cast<long long>(M),
-                    byStat.result.value("of_statistic", std::string("?")).c_str());
-        CHECK(P > 0 && same(byStat) && byStat.result.value("of_statistic", std::string()) == "flow_chunk1_chunk_spectra" && byStat.result.value("array_backed", false));
-        CHECK(same(nxr::pipelines::face::read_selection(reading(text(spectra.front(), "id"), std::nullopt))));   // by id as by name
-        CHECK(same(nxr::pipelines::face::read_selection(reading(std::nullopt, std::nullopt))));                 // named neither: its one key (stored of that statistic only)
-        // refused: both keys; a statistic that is not; a statistic it is not of; a measure stored of several (flow_coefficient: the sensor flow's and the network's), naming each
+        const auto byField = nxr::pipelines::face::read_selection(reading(std::nullopt, std::string("flow_chunk1_chunk_spectra")));
+        std::printf("  [fibres] read back mean_edge_flow by the chunk spectra: %lld pairs x %lld atoms\n", static_cast<long long>(P), static_cast<long long>(M));
+        CHECK(P > 0 && same(byField) && byField.result.value("array_backed", false));
+        CHECK(same(nxr::pipelines::face::read_selection(reading(std::nullopt, text(spectra.front(), "id")))));   // by id as by name
+        CHECK(same(nxr::pipelines::face::read_selection(reading(std::nullopt, std::nullopt))));                 // named neither: its one key (stored of that field only)
+        // refused: both keys; a statistic that is not; a measure stored of several (flow_coefficient: the sensor flow's and the network's), naming each
         CHECK(refusal([&] { nxr::pipelines::face::read_selection(reading(std::string("flow_chunk1_chunk_spectra"), std::string("rest"))); }).find("not both") != std::string::npos);
         CHECK(refusal([&] { nxr::pipelines::face::read_selection(reading(std::string("no_such_statistic"), std::nullopt)); }).find("--of-statistic") != std::string::npos);
         nxr::pipelines::face::ReadNodeRequest coef = reading(std::nullopt, std::nullopt);
@@ -551,6 +609,40 @@ int main() {
         std::printf("  [fibres] list manifolds net: kind %s, type %s\n", listed[0].value("kind", std::string()).c_str(), listed[0]["type"].dump().substr(0, 160).c_str());
         CHECK(listed[0].value("kind", std::string()) == "graph" && listed[0]["type"].value("kind", std::string()) == "graph");
       }
+    }
+  }
+  // the detailed Neuromag view (issue #278): every planar gradiometer drawn, two patches each, told apart by its name (…2 scaled by 1.01, …3 by 1.02, as Brainstorm draws them)
+  {
+    SubjectWriter nm = SubjectWriter::open(ds, "NM");
+    const std::string why = refusal([&] {
+      nxrtest::run_definition(ds, nm, "sensor_coils", Json{{"channels", "sensors"}, {"pick", "nm_meg"}, {"name", "nm_coils"}, {"system", "vectorview306"}, {"details", true}});
+    });
+    if (!why.empty()) std::printf("  [neuromag] sensor_coils refused: %s\n", why.c_str());
+    CHECK(why.empty());
+    if (why.empty()) {
+      const nxr::pipelines::SurfaceInput K = nxr::pipelines::read_surface(nm, "nm_coils", true);
+      CHECK_EQ(K.n_vertices(), static_cast<std::int64_t>(4 * (NL + 2 * 2 * NL)));   // a square per magnetometer, two patches per planar gradiometer
+      const auto map = read_as<int>(nm, text(*nm.find("field", nxr::io::task::Subject::of(nm).node_path(K.id, "nm_coils_map")), "path"));
+      std::vector<std::array<double, 3>> mean(static_cast<std::size_t>(NM), std::array<double, 3>{0, 0, 0});
+      std::vector<int> count(static_cast<std::size_t>(NM), 0);
+      for (std::int64_t v = 0; v < K.n_vertices(); ++v) {
+        const auto c = static_cast<std::size_t>(map[static_cast<std::size_t>(v)]);
+        ++count[c];
+        for (int d = 0; d < 3; ++d) mean[c][static_cast<std::size_t>(d)] += K.vertices[static_cast<std::size_t>(3 * v + d)];
+      }
+      double ratioErr = 0;
+      for (int l = 0; l < NL; ++l) {
+        CHECK_EQ(count[static_cast<std::size_t>(3 * l)], 4);
+        CHECK_EQ(count[static_cast<std::size_t>(3 * l + 1)], 8);
+        CHECK_EQ(count[static_cast<std::size_t>(3 * l + 2)], 8);
+        for (int d = 0; d < 3; ++d) {   // the patches' mean is the scaled square's centre: the location times 1.01 (…2) or 1.02 (…3)
+          const double c0 = nmCentre[static_cast<std::size_t>(9 * l + d)];
+          ratioErr = std::max(ratioErr, std::abs(mean[static_cast<std::size_t>(3 * l + 1)][static_cast<std::size_t>(d)] / 8 - 1.01 * c0));
+          ratioErr = std::max(ratioErr, std::abs(mean[static_cast<std::size_t>(3 * l + 2)][static_cast<std::size_t>(d)] / 8 - 1.02 * c0));
+        }
+      }
+      std::printf("  [neuromag] coils: %lld vertices; planar gradiometer patch centres vs location x 1.01 / 1.02: max |difference| %.1e m\n", (long long)K.n_vertices(), ratioErr);
+      CHECK(ratioErr < 1e-6);
     }
   }
   fs::remove_all(root);

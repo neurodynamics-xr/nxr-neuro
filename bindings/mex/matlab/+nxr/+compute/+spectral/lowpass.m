@@ -2,7 +2,7 @@ function y = lowpass(x, upper, sfreq, opts)
 %NXR.COMPUTE.SPECTRAL.LOWPASS  Low-pass filter (nxr::spectral::filters::lowpass).
 %   y = nxr.compute.spectral.lowpass(x, 30, 1000)
 %   Zero-phase filters of a whole in-memory record [channels x samples]: Brainstorm's FIR (Kaiser window) and IIR (Butterworth notch and band-stop)
-%   filters as documented in nxr/spectral/line/filters.h. The result has the same shape and precision.
+%   filters as documented in nxr/signal/filters.h. The result has the same shape and precision.
 %
 %   Inputs
 %     x         [channels x samples]  The record, single or double.

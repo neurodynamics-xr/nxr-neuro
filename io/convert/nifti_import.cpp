@@ -32,7 +32,7 @@ std::string base_name(const std::string& path) {
     const std::string s = suf;
     if (n.size() > s.size() && n.compare(n.size() - s.size(), s.size(), s) == 0) { n.resize(n.size() - s.size()); break; }
   }
-  return nxr::io::sanitize_node_name(n.empty() ? "volume" : n);
+  return nxr::io::safe_name(n.empty() ? "volume" : n);
 }
 
 std::map<std::int64_t, std::string> read_label_names(const std::string& file) {
@@ -64,7 +64,7 @@ Json import_nifti(nxr::io::DatasetWriter& w, nxr::io::SubjectWriter& sub, const 
   while (shape.size() > 3 && shape.back() == 1) shape.pop_back();
   if (shape.size() != 3) refuse(path + ": a volume of " + std::to_string(shape.size()) + " dimensions is not imported (a series of volumes has no importer yet)");
   const std::int64_t ni = shape[0], nj = shape[1], nk = shape[2];
-  const std::string name = opt.name.empty() ? base_name(path) : nxr::io::sanitize_node_name(opt.name);
+  const std::string name = opt.name.empty() ? base_name(path) : nxr::io::safe_name(opt.name);
   const bool labels = opt.kind.empty() ? !opt.parcellation.empty() : opt.kind == "labels";
   if (!opt.kind.empty() && opt.kind != "volume" && opt.kind != "labels") refuse("--kind " + opt.kind + ": choose from volume, labels");
   if (labels && opt.parcellation.empty()) refuse("a label volume is imported only when its parcellation is named: give --parcellation NAME");
@@ -133,8 +133,10 @@ Json import_nifti(nxr::io::DatasetWriter& w, nxr::io::SubjectWriter& sub, const 
 
     if (world) {
       ensure_world(sub, *world);
+      // in the world system's unit (a transition's numbers are its target's): scanner-ras is metres, as the surfaces placed in it are
+      const double per_mm = world->unit == "m" ? 1e-3 : 1.0;
       std::array<double, 12> mm{};
-      for (int i = 0; i < 12; ++i) mm[i] = mm_per_unit * aff[i];
+      for (int i = 0; i < 12; ++i) mm[i] = per_mm * mm_per_unit * aff[i];
       nxr::io::OperatorSpec op;
       op.name = vname + "_" + world->key;
       op.path = op.name;
@@ -145,8 +147,8 @@ Json import_nifti(nxr::io::DatasetWriter& w, nxr::io::SubjectWriter& sub, const 
       op.n_rows = 3;
       op.n_cols = 4;
       op.data = view(mm.data(), {3, 4});
-      op.cols.set("description", std::string("voxel index \xe2\x86\x92 ") + world->key + " millimetres (3x4 affine, voxel size folded in), from the file's " + form + " (code " + std::to_string(world_code) + ")");
-      op.cols.json("producer_json", Json{{"convention", "world_mm = M @ [i, j, k, 1]"}, {"output_unit", "mm"}, {"transform_source", form}, {"code", world_code}});
+      op.cols.set("description", std::string("voxel index (from 0) \xe2\x86\x92 ") + world->key + " (" + world->unit + "; 3x4 affine, voxel size folded in), from the file's " + form + " (code " + std::to_string(world_code) + ")");
+      op.cols.json("producer_json", Json{{"convention", "world = M @ [i, j, k, 1], i j k from 0, world in the target system's unit"}, {"output_unit", world->unit}, {"transform_source", form}, {"code", world_code}});
       out["transition"] = op.name;
       sub.operator_(std::move(op));
     } else {

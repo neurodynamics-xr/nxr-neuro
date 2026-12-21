@@ -3,9 +3,10 @@
 // and EVERY form of every type equal the Studio's, value by value (float32, to the bit). Then the complex extension: a linear form of re + i·im is
 // form(re) + i·form(im); abs / absq give the envelope over every real and imaginary component; a type without the form, or a length that is not whole
 // frames, is refused.
-#include "nxr/spectral/surface/forms.h"
+#include "nxr/exterior_calculus/forms.h"
 
 #include <cmath>
+#include <limits>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -48,15 +49,27 @@ static std::map<std::string, std::vector<double>> load(const std::string& path, 
 
 template <class T> static std::vector<float> asFloat(const std::vector<T>& v) { std::vector<float> o(v.size()); for (std::size_t i = 0; i < v.size(); ++i) o[i] = static_cast<float>(v[i]); return o; }
 
-// the count of values that differ from the golden, and the largest difference
+// The vertex normals are the shared geometry's (double, area weight), no longer the Studio's float copy, so every value may differ from the golden by a few units of the
+// float's last place, measured against the largest magnitude of its array (a form is a difference of derivatives, so its scale is its array's): kTolerance, in float epsilons.
+static constexpr double kTolerance = 10;   // the largest difference seen is 8.9
+static double largestSeen = 0;   // the largest difference seen over every comparison, in float epsilons of its array's scale
+
+// the count of values that differ from the golden by more than kTolerance, and the largest difference in float epsilons of the array's scale
 static std::pair<std::size_t, double> diff(const std::vector<float>& got, const std::vector<double>& want) {
   if (got.size() != want.size()) return {std::max(got.size(), want.size()), INFINITY};
+  double scale = 0;
+  for (double w : want) if (std::isfinite(w)) scale = std::max(scale, std::fabs(w));
+  scale = std::max(scale, 1e-30);
   std::size_t n = 0;
   double worst = 0;
   for (std::size_t i = 0; i < got.size(); ++i) {
     const float w = static_cast<float>(want[i]);
-    if (!(got[i] == w || (std::isnan(got[i]) && std::isnan(w)))) { ++n; worst = std::max(worst, std::fabs(static_cast<double>(got[i]) - w)); }
+    if (std::isnan(got[i]) && std::isnan(w)) continue;
+    const double units = std::fabs(static_cast<double>(got[i]) - w) / (scale * std::numeric_limits<float>::epsilon());
+    if (!(units <= kTolerance)) ++n;
+    if (std::isfinite(units)) worst = std::max(worst, units);
   }
+  largestSeen = std::max(largestSeen, worst);
   return {n, worst};
 }
 
@@ -72,10 +85,10 @@ int main() {
   // THE OPERATOR the forms stand on: vertex normals, mean curvature, signed volume
   const auto dn = diff(op.vertexNormals, g.at("vertexNormals"));
   const auto dh = diff(meanCurvature(op), g.at("meanCurvature"));
-  std::printf("  operator: vertex normals %zu values differ (max %.2e); mean curvature %zu (max %.2e); signed volume %.17g vs %.17g\n", dn.first, dn.second, dh.first, dh.second,
+  std::printf("  operator: vertex normals %zu values differ (max %.2f epsilons); mean curvature %zu (max %.2f epsilons); signed volume %.17g vs %.17g\n", dn.first, dn.second, dh.first, dh.second,
               op.signedVolume, volume);
-  EXPECT(dn.first == 0, "vertex normals differ from the Studio's");
-  EXPECT(dh.first == 0, "mean curvature differs from the Studio's");
+  EXPECT(dn.first == 0, "vertex normals differ from the Studio's by more than the tolerance");
+  EXPECT(dh.first == 0, "mean curvature differs from the Studio's by more than the tolerance");
   EXPECT(op.signedVolume == volume && volume > 0, "signed volume differs, or the winding is not outward");
 
   // EVERY FORM of every type, to the bit
@@ -88,12 +101,12 @@ int main() {
       EXPECT(it != g.end(), "the golden has no " << name << " " << info.key);
       if (it == g.end()) continue;
       const auto d = diff(formValues(t, info.id, values.data(), values.size(), op), it->second);
-      if (d.first) std::printf("  %s %s: %zu values differ (max %.2e)\n", name, info.key, d.first, d.second);
-      EXPECT(d.first == 0, name << " " << info.key << " differs from the Studio's");
+      if (d.first) std::printf("  %s %s: %zu values differ (max %.2f epsilons)\n", name, info.key, d.first, d.second);
+      EXPECT(d.first == 0, name << " " << info.key << " differs from the Studio's by more than the tolerance");
       ++forms;
     }
   }
-  std::printf("  %d forms equal the Studio's, value by value\n", forms);
+  std::printf("  %d forms equal the Studio's within %.0f float epsilons of their scale; the largest difference seen over all: %.2f\n", forms, kTolerance, largestSeen);
   EXPECT(forms == 27, "the Studio has 27 forms (1 + 13 + 13), checked " << forms);
 
   // THE COMPLEX EXTENSION

@@ -536,7 +536,8 @@ CommandResult add_measurements(const AddMeasurementsRequest& rq, const Progress&
     Json declared = Json::array();
     for (const auto& d : declarations) declared.push_back(u.declare_measure(d));   // in the unit: refused declarations store nothing
     std::optional<std::string> rows_on;   // the manifold an array's rows lie on (issue #264)
-    if (rq.rows_on) rows_on = require_manifold(ts, *rq.rows_on, "--rows-on").id;
+    std::optional<std::int64_t> rows_on_size;   // its vertices: an array's rows are checked against them (issue #332)
+    if (rq.rows_on) { const Node rm = require_manifold(ts, *rq.rows_on, "--rows-on"); rows_on = rm.id; rows_on_size = rm.n_vertices; }
     const auto sel = ts.by_id_or_name(Cls::selection, rq.selection);
     if (!sel) throw Error(code::no_such_row, "the subject holds no selection named '" + rq.selection + "' (--selection)");
     std::optional<Node> field;
@@ -561,6 +562,8 @@ CommandResult add_measurements(const AddMeasurementsRequest& rq, const Progress&
         throw Refused("--measure " + measure + "=" + file_name(file) + " is " + shape_text(v.shape) + "; the values of '" + sel->name + "' are [" + std::to_string(n_members) +
                       "] (one a member), [" + std::to_string(n_members) + " x N] (an array a member: a value a vertex, an edge, a mode) or [" + std::to_string(n_members) + " x N x C] (C components a value)");
       if (rows_on && v.shape.size() < 2) throw Refused("--rows-on names the manifold an array's rows lie on: --measure " + measure + " is one value a member");
+      if (rows_on && rows_on_size && v.shape[1] != *rows_on_size)
+        throw Refused("--measure " + measure + "=" + file_name(file) + " has " + std::to_string(v.shape[1]) + " rows a member; --rows-on " + *rq.rows_on + " has " + std::to_string(*rows_on_size) + " vertices");
       if (ts.has_measure(sel->id, measure, field ? std::optional<std::string>(field->id) : std::nullopt, std::nullopt, rows_on)) {
         if (!rq.replace) throw Error(code::already_exists, "'" + sel->name + "' already holds the measure '" + measure + "'" + (field ? " of " + field->name : std::string()) + (rows_on ? " on " + *rq.rows_on : std::string()) + ": pass --replace");
         u.remove_measurements(sel->id, field ? std::optional<std::string>(field->id) : std::nullopt, measure, std::nullopt, rows_on);
@@ -572,7 +575,7 @@ CommandResult add_measurements(const AddMeasurementsRequest& rq, const Progress&
         MeasurementOut mo;
         mo.selection_id = sel->id;
         if (field) mo.of_field_id = field->id;
-        mo.path = field ? field->path.value_or(safe_name(field->name)) + "_" + safe_name(sel->name) : "measurements/" + safe_name(sel->name);
+        mo.path = field ? node_folder_name(field->path.value_or(safe_name(field->name)) + "_" + safe_name(sel->name)) : "measurements/" + safe_name(sel->name);
         mo.measures.push_back(MeasurementOut::Measure{measure, rq.unit.value_or(""), std::move(laid), Json()});
         mo.producer = maker;
         array_rows += u.measurements(mo);
@@ -591,7 +594,7 @@ CommandResult add_measurements(const AddMeasurementsRequest& rq, const Progress&
         MeasurementOut mo;
         mo.selection_id = sel->id;
         mo.of_field_id = field->id;
-        mo.path = field->path.value_or(safe_name(field->name)) + "_" + safe_name(sel->name);   // beside the field's arrays, under the selection's name (as the runner lays them)
+        mo.path = node_folder_name(field->path.value_or(safe_name(field->name)) + "_" + safe_name(sel->name));   // beside the field's arrays, under the selection's name (as the runner lays them)
         mo.measures.push_back(MeasurementOut::Measure{measure, rq.unit.value_or(""), std::move(laid), Json()});
         mo.producer = maker;
         mo.rows_manifold_id = rows_on;
@@ -779,6 +782,7 @@ CommandResult add_points(const AddPointsRequest& rq, const Progress& progress) {
   need_real(v, "--positions", rq.positions);
   const bool xyz = v.shape.size() == 2 && v.shape[1] == 3;
   if (v.shape.size() != 1 && !xyz) throw Refused("--positions " + file_name(rq.positions) + " is " + shape_text(v.shape) + ": positions [n x 3] or one coordinate each [n]");
+  if (xyz && rq.require_coordinate_system && !rq.coordinate_system) throw Refused("--coordinate-system is required: the positions [n x 3] lie in one frame, and none is assumed for them (the subject's reference frame may count in another unit): state it (scs, mni, ...)");
   Json inputs = Json{{"positions", file_name(rq.positions)}};
   return in_unit(rq.dataset, rq.subject, author_of(rq), producer_of("add points", rq.created_by, inputs, rq.description), progress, [&](const Subject& ts, Unit& u) {
     PointsOut p;
@@ -795,6 +799,46 @@ CommandResult add_points(const AddPointsRequest& rq, const Progress& progress) {
     out["type"] = "points";
     out["n"] = v.shape[0];
     out["coordinate_system"] = p.cs_key;
+    return out;
+  });
+}
+
+CommandResult add_volume(const AddVolumeRequest& rq, const Progress& progress) {
+  if (rq.name.empty()) throw Refused("--name: the name the volume is stored under");
+  if (rq.shape.size() != 3 || std::any_of(rq.shape.begin(), rq.shape.end(), [](std::int64_t n) { return n < 1; })) throw Refused("--shape: the voxels along each of the three axes, three positive whole numbers (24,24,24)");
+  std::vector<double> transform = rq.voxel_to_mm_values;
+  Json inputs = Json::object();
+  if (rq.voxel_to_mm) {
+    if (!transform.empty()) throw Refused("--voxel-to-mm is given twice, as numbers and as an array");
+    const Values v = values_of(*rq.voxel_to_mm, "--voxel-to-mm");
+    need_real(v, "--voxel-to-mm", *rq.voxel_to_mm);
+    if (v.size() != 16 || (v.shape != std::vector<std::int64_t>{16} && v.shape != std::vector<std::int64_t>{4, 4}))
+      throw Refused("--voxel-to-mm " + file_name(*rq.voxel_to_mm) + " is " + shape_text(v.shape) + ": the 4 x 4 transform from voxel indices to millimetres, 16 numbers row by row");
+    transform = as_f64(v).f64;
+    inputs["voxel_to_mm"] = file_name(*rq.voxel_to_mm);
+  }
+  if (!transform.empty() && transform.size() != 16) throw Refused("--voxel-to-mm: 16 numbers, the 4 x 4 transform row by row (" + std::to_string(transform.size()) + " given)");
+  if (!transform.empty() && (transform[12] != 0 || transform[13] != 0 || transform[14] != 0 || transform[15] != 1)) throw Refused("--voxel-to-mm: the last row of the transform is 0 0 0 1");
+  std::vector<std::string> axes = rq.axes.empty() ? std::vector<std::string>{"i", "j", "k"} : rq.axes;
+  if (axes.size() != 3) throw Refused("--axes: three names (i,j,k)");
+  inputs["shape"] = rq.shape;
+  return in_unit(rq.dataset, rq.subject, author_of(rq), producer_of("add volume", rq.created_by, inputs, rq.description), progress, [&](const Subject& ts, Unit& u) {
+    VolumeOut o;
+    o.name = rq.name;
+    o.output = rq.name;
+    o.shape = rq.shape;
+    o.voxel_to_mm = transform;
+    o.axes = axes;
+    o.coordinate_system = rq.coordinate_system;
+    o.description = rq.description;
+    o.id = given_id(ts, Cls::manifold, rq.id);
+    const std::string path = u.path_of(o);
+    const std::string moved = clear_name(ts, u, Cls::manifold, rq.name, path, rq.replace);
+    const std::string id = u.volume(o);
+    Json out = stored("manifold", rq.name, id, path, moved);
+    out["type"] = "volume";
+    out["shape"] = rq.shape;
+    out["axes"] = axes;
     return out;
   });
 }

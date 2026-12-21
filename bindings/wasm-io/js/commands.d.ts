@@ -12,6 +12,9 @@ export interface CreateDatasetOptions {
   source_protocol?: string | number;
   source_tool?: string | number;
   store_format?: string | number;
+  template?: string | number;
+  template_hash?: string | number;
+  template_path?: string[] | string;
   templates?: string | number;
   /** receives each progress line the command prints, as an object */
   progress?: (line: Record<string, unknown>) => void;
@@ -151,6 +154,32 @@ export interface MigrateFrameOptions {
   /** receives each progress line the command prints, as an object */
   progress?: (line: Record<string, unknown>) => void;
 }
+export interface MigrateTransitionsOptions {
+  dataset?: string | number;
+  dry_run?: boolean;
+  package?: string | number;
+  subject?: string | number;
+  /** receives each progress line the command prints, as an object */
+  progress?: (line: Record<string, unknown>) => void;
+}
+export interface MigrateStoreOptions {
+  dataset?: string | number;
+  dry_run?: boolean;
+  package?: string | number;
+  replace?: boolean;
+  subject?: string | number;
+  /** receives each progress line the command prints, as an object */
+  progress?: (line: Record<string, unknown>) => void;
+}
+export interface MigrateTemplateOptions {
+  dataset: string | number;
+  dry_run?: boolean;
+  template_hash?: string | number;
+  template_path?: string[] | string;
+  to: string | number;
+  /** receives each progress line the command prints, as an object */
+  progress?: (line: Record<string, unknown>) => void;
+}
 export interface MigrateGlueOptions {
   dataset: string | number;
   hemispheres?: string | number;
@@ -192,6 +221,13 @@ export interface ReleaseTemplateOptions {
   package: string | number;
   released_by: string | number;
   template_version: string | number;
+  /** receives each progress line the command prints, as an object */
+  progress?: (line: Record<string, unknown>) => void;
+}
+export interface CompleteOriginsOptions {
+  dry_run?: boolean;
+  package: string | number;
+  roots?: string | number;
   /** receives each progress line the command prints, as an object */
   progress?: (line: Record<string, unknown>) => void;
 }
@@ -275,6 +311,13 @@ export interface DeleteSubjectOptions {
   /** receives each progress line the command prints, as an object */
   progress?: (line: Record<string, unknown>) => void;
 }
+export interface DeleteObjectOptions {
+  dataset: string | number;
+  object: string | number;
+  subject: string | number;
+  /** receives each progress line the command prints, as an object */
+  progress?: (line: Record<string, unknown>) => void;
+}
 export interface DeleteReplacedOptions {
   dataset: string | number;
   subject: string | number;
@@ -285,6 +328,8 @@ export interface DeleteReplacedOptions {
 export interface AddSurfaceOptions {
   /** the positional argument (`nxr-neuro add surface FILE`) */
   file?: string;
+  atlas_codes?: string | number;
+  atlases?: string | number;
   by?: string | number;
   coordinate_system?: string | number;
   dataset: string | number;
@@ -294,6 +339,7 @@ export interface AddSurfaceOptions {
   no_primary?: boolean;
   primary?: boolean;
   scale?: string | number;
+  sphere?: string | number;
   subject: string | number;
   vertices?: ArrayInput | string;
   /** receives each progress line the command prints, as an object */
@@ -314,6 +360,22 @@ export interface ListKernelsOptions {
 export interface ListResultsOptions {
   dataset: string | number;
   subject: string | number;
+  /** receives each progress line the command prints, as an object */
+  progress?: (line: Record<string, unknown>) => void;
+}
+export interface ListOperationsOptions {
+  coverage?: boolean;
+  engine?: string | number;
+  from?: string | number;
+  id?: string | number;
+  lacks_engine?: string | number;
+  layer?: string | number;
+  linear?: boolean;
+  nonlinear?: boolean;
+  table?: boolean;
+  to?: string | number;
+  toolbox?: string | number;
+  words?: string | number;
   /** receives each progress line the command prints, as an object */
   progress?: (line: Record<string, unknown>) => void;
 }
@@ -992,6 +1054,20 @@ export interface AddFibresOptions {
   /** receives each progress line the command prints, as an object */
   progress?: (line: Record<string, unknown>) => void;
 }
+export interface AddVolumeOptions {
+  axes?: string | number;
+  by?: string | number;
+  coordinate_system?: string | number;
+  dataset: string | number;
+  description?: string | number;
+  name: string | number;
+  replace?: boolean;
+  shape: number[] | string;
+  subject: string | number;
+  voxel_to_mm?: ArrayInput | string;
+  /** receives each progress line the command prints, as an object */
+  progress?: (line: Record<string, unknown>) => void;
+}
 export interface AddLineOptions {
   by?: string | number;
   coordinates?: ArrayInput | string;
@@ -1192,6 +1268,7 @@ export interface Verbs {
     recordings: (options: ListRecordingsOptions) => Promise<Result>;
     kernels: (options: ListKernelsOptions) => Promise<Result>;
     results: (options: ListResultsOptions) => Promise<Result>;
+    operations: (options?: ListOperationsOptions) => Promise<Result>;
     pipelines: (options?: { progress?: (line: Record<string, unknown>) => void }) => Promise<Result>;
     manifolds: (options: ListManifoldsOptions) => Promise<Result>;
     fields: (options: ListFieldsOptions) => Promise<Result>;
@@ -1212,6 +1289,7 @@ export interface Verbs {
   delete: {
     dataset: (options: DeleteDatasetOptions) => Promise<Result>;
     subject: (options: DeleteSubjectOptions) => Promise<Result>;
+    object: (options: DeleteObjectOptions) => Promise<Result>;
     replaced: (options: DeleteReplacedOptions) => Promise<Result>;
   };
   recover: {
@@ -1270,6 +1348,9 @@ export interface Verbs {
     measurements: (options: MigrateMeasurementsOptions) => Promise<Result>;
     eigensolve: (options: MigrateEigensolveOptions) => Promise<Result>;
     frame: (options: MigrateFrameOptions) => Promise<Result>;
+    transitions: (options?: MigrateTransitionsOptions) => Promise<Result>;
+    store: (options?: MigrateStoreOptions) => Promise<Result>;
+    template: (options: MigrateTemplateOptions) => Promise<Result>;
     glue: (options: MigrateGlueOptions) => Promise<Result>;
   };
   join: {
@@ -1285,6 +1366,9 @@ export interface Verbs {
     template: (options: ReleaseTemplateOptions) => Promise<Result>;
     redistributable: (options: ReleaseRedistributableOptions) => Promise<Result>;
   };
+  complete: {
+    origins: (options: CompleteOriginsOptions) => Promise<Result>;
+  };
   add: {
     surface: { (file: string, options: Omit<AddSurfaceOptions, 'file'>): Promise<Result>; (options: AddSurfaceOptions): Promise<Result> };
     field: (options: AddFieldOptions) => Promise<Result>;
@@ -1294,6 +1378,7 @@ export interface Verbs {
     operator: (options: AddOperatorOptions) => Promise<Result>;
     points: (options: AddPointsOptions) => Promise<Result>;
     fibres: (options: AddFibresOptions) => Promise<Result>;
+    volume: (options: AddVolumeOptions) => Promise<Result>;
     line: (options: AddLineOptions) => Promise<Result>;
     product: (options: AddProductOptions) => Promise<Result>;
     dictionary: (options: AddDictionaryOptions) => Promise<Result>;

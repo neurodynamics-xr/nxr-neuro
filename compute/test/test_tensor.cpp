@@ -2,17 +2,18 @@
 // it is Hermitian; known currents give known Stokes parameters (the cross-spectrum S + i Sq = X X^H of a current's complex amplitude X at the band):
 // turning from e1 to e2 (S3 = +S0), the other way (S3 = -S0), swinging along e1 (S1 = S0), along 45 degrees (S2 = S0), along the normal (normal power =
 // the trace, S0 = 0); and a turn of the frame by psi turns S1 + i S2 by 2 psi and leaves S0, S3 and |S1 + i S2| alone.
+#include <algorithm>
 #include <cmath>
 #include <complex>
 #include <random>
 
 #include "check.h"
-#include "nxr/instrument/sources.h"
-#include "nxr/spectral/line/spectral.h"
-#include "nxr/core/congruence.h"
-#include "nxr/spectral/line/polarisation.h"
+#include "nxr/linear_algebra/kernel_application.h"
+#include "nxr/signal/spectral.h"
+#include "nxr/linear_algebra/congruence.h"
+#include "nxr/signal/polarisation.h"
 
-using namespace nxr::instrument;
+using namespace nxr::operators;
 using namespace nxr::spectral;
 using namespace nxr::core;
 using Eigen::MatrixXd;

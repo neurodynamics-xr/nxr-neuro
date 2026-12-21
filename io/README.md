@@ -273,7 +273,7 @@ aside to `<datastore>/_replaced-<date>/…`, dropped once the new node reads unl
 
 **The first pipeline: `eigen_solve`** — `nxr-neuro eigen solve --dataset D/N --subject S [--modes K] [--surface NAME] [--replace]`, the twin of `nxr eigen solve` (same arguments, same JSON
 lines; the result line adds `"cache": "hit" | "miss"`). It reads the stored surface, runs the Hodge–Dirac solve (nxr_compute: the intrinsic Delaunay triangulation, the DEC operators of that
-triangulation, `hodgeLadders` = the reference method of nxr and Rheome by default, one shift-invert solve per ladder at σ = −1e-3, with `--shift/--slice/--normalize/--star1-floor` as named options: see the top-level README; the split solve of `nxr.eigen.hodge_dirac` — the Laplace–Beltrami and the 2-form ladders, one λ cut) and stores the package exactly as `nxr.io.eigen.store_package`
+triangulation, `hodgeDiracLaddersEigensolve` = the reference method of nxr and Rheome by default, one shift-invert solve per ladder at σ = −1e-3, with `--shift/--slice/--normalize/--star1-floor` as named options: see the top-level README; the split solve of `nxr.eigen.hodge_dirac` — the Laplace–Beltrami and the 2-form ladders, one λ cut) and stores the package exactly as `nxr.io.eigen.store_package`
 does (`eigenvalue/hodgeDirac`, `_kind`, `hodgeDirac_eigenvectors` [V × K] float32 sharded 64 modes, `hodgeDirac_support`). It was chosen because nxr-compute already has the Delaunay
 intrinsic triangulation, the DEC operators on it and the eigensolver, so the job is complete **for a surface of one closed piece** (a mesh, a sphere; nxr solves those unglued too).
 Check against nxr's own solve on the same icosphere: `test/parity/test_pipelines_parity.py` (eigenvalues to 1e-11, eigenvectors per degenerate subspace to 1e-7, rows, names, paths, dtypes,
@@ -292,7 +292,7 @@ chunks and codecs exact), with the cache timed (642 vertices: 36 ms to solve and
 
 ## Schema 53 and the measurement query (2026-11-17)
 
-- **One table for values over members.** `selection_measurement` holds every value over a selection's members (a scalar row, or an array-backed row `[rows x members x components]` for a value that is not a
+- **One table for values over members (schema 56; measurements are now read as fields on the parts of their selection, and the table is being retired).** `selection_measurement` holds every value over a selection's members (a scalar row, or an array-backed row `[rows x members x components]` for a value that is not a
   scalar). The `statistic` table holds only values on axes that are not a selection's members; the task-level writer refuses a statistic with a member axis. `migrate_measurement_storage` (`migrate.h`) moves
   an older dataset's per-member statistics into measurements; it copies, verifies, and removes nothing unless asked.
 - **Schema 53.** `selection_factor.level` (a product's factor may be a level of a stored grid), two query views (`member_value`, `product_factor_level`), `user_version` 53; a database at 50 to 52 is migrated in

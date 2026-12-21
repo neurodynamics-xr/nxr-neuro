@@ -3,7 +3,7 @@
 // Synthetic only.
 #include "linear_map_inputs.h"
 #include "mesh_helpers.h"
-#include "nxr/spectral/line/spectral.h"
+#include "nxr/signal/spectral.h"
 #include <cmath>
 #include <iostream>
 #include <stdexcept>

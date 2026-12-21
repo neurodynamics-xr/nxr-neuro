@@ -110,7 +110,7 @@ nxr (Python, v1.17, `pip`-installable, its own `nxr` command), Rheome (MATLAB) a
 
 (From general knowledge of these tools, not re-checked against their current documentation.)
 
-**Where nxr-neuro stands.** What it measures (travelling, rotating and standing patterns in physical units, the instrument's resolution
+**Where nxr-neuro stands.** What it measures (travelling, rotating and standing patterns in physical units, the resolution of the measurement
 built in) no other tool here does. Its datastore gives provenance, caching, streaming and the Studio. Its interface style is Workbench's.
 **The main gap is interoperability:** every other tool trades in standard files other tools open; nxr-neuro's results are read only by the
 project's tools.

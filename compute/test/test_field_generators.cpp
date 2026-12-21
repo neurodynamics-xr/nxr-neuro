@@ -19,23 +19,23 @@
  */
 
 #include "nxr/geometry/parametrization.h"
-#include "nxr/spectral/surface/surface_calculus.h"
+#include "nxr/exterior_calculus/surface_calculus.h"
 #include "nxr/geometry/intrinsic_surface.h"
 #include "nxr/geometry/mesh.h"
 #include "nxr/geometry/curvature.h"
 #include "nxr/geometry/frames.h"
 #include "nxr/geometry/geodesics.h"
 #include "nxr/geometry/direction_fields.h"
-#include "nxr/geometry/trivial_connection.h"
+#include "nxr/exterior_calculus/trivial_connection.h"
 #include "nxr/geometry/transport.h"
-#include "nxr/geometry/factorization.h"
-#include "nxr/geometry/dec.h"
-#include "nxr/geometry/dirac.h"
-#include "nxr/geometry/laplacians.h"
-#include "nxr/geometry/eigen.h"
-#include "nxr/spectral/surface/hodge_decomposition.h"
-#include "nxr/geometry/assembled.h"
-#include "nxr/geometry/fields.h"
+#include "nxr/exterior_calculus/factorization.h"
+#include "nxr/exterior_calculus/dec.h"
+#include "nxr/spectral_geometry/dirac.h"
+#include "nxr/exterior_calculus/laplacians.h"
+#include "nxr/spectral_geometry/eigen.h"
+#include "nxr/exterior_calculus/hodge_split.h"
+#include "nxr/exterior_calculus/assembled.h"
+#include "nxr/spectral_geometry/fields.h"
 
 #include <cassert>
 #include <cmath>
@@ -132,7 +132,7 @@ int main() {
     // ── 3. Eigenmode field: extract column k ─────────────────
     {
         // Solve a few eigenmodes so we have something to extract from.
-        auto eig = nxr::geometry::eigen(ops.cotanLaplacian, ops.mass, 6);
+        auto eig = nxr::geometry::eigensolve(ops.cotanLaplacian, ops.mass, 6);
         auto phi3 = eigenmodeField(eig, 3);
         REQUIRE(phi3.size() == nV, "eigenmode field has nV entries");
         REQUIRE((phi3 - eig.eigenvectors.col(3)).cwiseAbs().maxCoeff() == 0.0,
@@ -231,7 +231,7 @@ int main() {
 
     // ── Solve eigenmodes for the time-varying tests ──────────
     // Pipeline: solve → M-orthonormalize → removeDC. Same as the addon.
-    auto eigRaw = nxr::geometry::eigen(ops.cotanLaplacian, ops.mass, 6);
+    auto eigRaw = nxr::geometry::eigensolve(ops.cotanLaplacian, ops.mass, 6);
     eigRaw.eigenvectors = nxr::geometry::normalize(eigRaw.eigenvectors, ops.mass);
     auto eig = removeDC(eigRaw);
     int K = eig.k;

@@ -17,7 +17,7 @@ function asF64s(a) { return Array.isArray(a) && a.length > 0 && isSet(a[0]) ? a.
 const RENAMED = {
   assembleManifoldOperators: 'geometry.assembleManifoldOperators', assembleDECOperators: 'geometry.assembleDECOperators',
   assembleConnectionLaplacian: 'geometry.assembleConnectionLaplacian',
-  solveEigenmodesFromTriplets: 'geometry.eigen', solve: 'geometry.eigen', precompute: 'geometry.eigen', eigs: 'geometry.eigenOperator',
+  solveEigenmodesFromTriplets: 'geometry.eigensolve', solve: 'geometry.eigensolve', precompute: 'geometry.eigensolve', eigs: 'geometry.operatorEigensolve',
   normalize: 'geometry.normalize', removeDC: 'geometry.removeDC', poisson: 'geometry.poisson', gradient: 'geometry.gradient', trivial: 'geometry.trivial',
   operatorInfo: 'geometry.operatorById', fieldInfo: 'geometry.fieldById',
   hodge: 'spectral.hodge', isoline: 'spectral.isoline', streamline: 'spectral.streamline', whitney: 'spectral.whitney',
@@ -154,6 +154,9 @@ function selectFunctions(mod) {
 
 /** Builds the public surface from the raw Embind module. */
 export function wrap(mod) {
+  const call = (name, ...args) => {   // a refusal of the library as an Error carrying its message
+    try { return mod[name](...args) } catch (thrown) { throw refusal(mod, thrown) }
+  }
   const api = {
     /** @returns {string} the nxr-compute version string, e.g. "nxr-compute 0.1.0" */
     version: () => mod.version(),
@@ -197,9 +200,9 @@ export function wrap(mod) {
      * @returns {{ eigenvectors: Float64Array, eigenvalues: Float64Array, k: number, nConverged: number }}
      *          eigenvectors are vMajor row-major (Φ[v, k] at offset v*K + k).
      */
-    'geometry.eigen'(K, M, { k, sigma = NaN, normalize = false, removeDC = false, cancelAddr = 0, progressAddr = 0, progressLen = 0 } = {}) {
+    'geometry.eigensolve'(K, M, { k, sigma = NaN, normalize = false, removeDC = false, cancelAddr = 0, progressAddr = 0, progressLen = 0 } = {}) {
       if (K.rows !== K.cols || M.rows !== M.cols || K.rows !== M.rows) throw new Error('operators.eigen: K and M must be square and the same size')
-      return mod['geometry.eigen'](
+      return mod['geometry.eigensolve'](
         K.row, K.col, K.data,
         M.row, M.col, M.data,
         K.rows, k, sigma,
@@ -210,7 +213,7 @@ export function wrap(mod) {
     // Named-operator eigensolve. opts: { operator, subtype?, tau?, mass?, k, sigma?, normalize?, multiplets?, dense? }. Assembles the operator + its
     // natural generalized mass C++-side — no JS-side ⊗I₄. For the Dirac, pass multiplets:true for exact 4-fold multiplets, or dense:true (small meshes)
     // for an exact cross-check.
-    'geometry.eigenOperator': (surface, opts) => mod['geometry.eigenOperator'](surface, opts),
+    'geometry.operatorEigensolve': (surface, opts) => mod['geometry.operatorEigensolve'](surface, opts),
     'geometry.normalize': (U, rows, cols, M) => mod['geometry.normalize'](asF64(U), rows, cols, M),
     'geometry.removeDC': (eig) => mod['geometry.removeDC'](eig),
     'geometry.poisson': (K, M, sourceVerts, sourceValues) => mod['geometry.poisson'](K, M, asI32(sourceVerts), asF64(sourceValues)),
@@ -226,6 +229,17 @@ export function wrap(mod) {
     'spectral.streamline': (surface, faceField, numSeeds = 15, stepCoef = 0.15, maxSteps = 1000) =>
       mod['spectral.streamline'](surface, asF64(faceField), numSeeds, stepCoef, maxSteps),
     'spectral.whitney': (surface, oneForm) => mod['spectral.whitney'](surface, asF64(oneForm)),
+
+    // ── the forms of the intrinsic complex (the Python module's spectral.* forms): the complex and the modes are data made once; matrices row-major ──
+    'spectral.intrinsicComplex': (surface, star1Floor = 0) => call('spectral.intrinsicComplex', surface, star1Floor),
+    'spectral.modesOf': (eigenvectors, eigenvalues, kind, nV, nE, nF) => call('spectral.modesOf', asF64(eigenvectors), asF64(eigenvalues), asI32(kind), nV, nE, nF),
+    'spectral.projectOneForm': (complex, modes, w) => call('spectral.projectOneForm', complex, modes, asF64(w)),
+    'spectral.synthesizeOneForm': (complex, modes, coef) => call('spectral.synthesizeOneForm', complex, modes, asF64(coef)),
+    'spectral.exactPotential': (modes, coef) => call('spectral.exactPotential', modes, asF64(coef)),
+    'spectral.coexactStream': (complex, modes, coef) => call('spectral.coexactStream', complex, modes, asF64(coef)),
+    'spectral.vertexEnergy': (complex, w) => call('spectral.vertexEnergy', complex, asF64(w)),
+    'spectral.sharp': (complex, w) => call('spectral.sharp', complex, asF64(w)),
+    'spectral.currentDipoles': (complex) => call('spectral.currentDipoles', complex),
 
     // ── geometry ─────────────────────────────────────────────────
     'geometry.curvatures': (surface) => mod['geometry.curvatures'](surface),
@@ -351,13 +365,13 @@ function makeManifoldContext(api, surface) {
     heat(sources, sourceValues, timesteps, alpha = 1.0, k = undefined) {
       const m = mesh()
       const kk = k ?? Math.min(64, m.nV - 1)
-      const eig = api['geometry.eigen'](m.cotanLaplacian, m.mass, { k: kk, normalize: true, removeDC: true })
+      const eig = api['geometry.eigensolve'](m.cotanLaplacian, m.mass, { k: kk, normalize: true, removeDC: true })
       const u0 = api['geometry.delta'](m.nV, sources, sourceValues)
       return api['geometry.heatDiffusion'](m.mass, eig, u0, timesteps, alpha)
     },
     eigen(k, sigma = NaN) {   // NaN/omitted = the shift ladder; an explicit sigma is a fixed shift
       const m = mesh()
-      return api['geometry.eigen'](m.cotanLaplacian, m.mass, { k, sigma })
+      return api['geometry.eigensolve'](m.cotanLaplacian, m.mass, { k, sigma })
     },
     /** Provisional — flag for future re-classification (likely
      *  `operator.hodgeDecomp` or `interpolate.hodge`). */
@@ -384,7 +398,7 @@ function makeManifoldContext(api, surface) {
     laplacian:    () => mesh().cotanLaplacian,
     /**
      * Connection Laplacian on the chosen domain. Drives smoothest n-RoSy direction fields, parallel-transport energies, and tangent-bundle
-     * eigendecompositions. Default `format: 'real2N'` returns a 2N×2N symmetric real sparse COO matrix that drops directly into `geometry.eigen` together
+     * eigendecompositions. Default `format: 'real2N'` returns a 2N×2N symmetric real sparse COO matrix that drops directly into `geometry.eigensolve` together
      * with a block-diagonal real mass matrix `blkdiag(M, M)`; `format: 'complex'` returns a complex Hermitian COO with parallel `realData` / `imagData`.
      *
      * @param {Object}   [options]

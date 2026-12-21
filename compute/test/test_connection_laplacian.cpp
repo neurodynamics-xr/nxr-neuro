@@ -22,22 +22,22 @@
 
 #include "nxr/geometry/curvature.h"
 #include "nxr/geometry/parametrization.h"
-#include "nxr/spectral/surface/surface_calculus.h"
+#include "nxr/exterior_calculus/surface_calculus.h"
 #include "nxr/geometry/intrinsic_surface.h"
 #include "nxr/geometry/mesh.h"
 #include "nxr/geometry/frames.h"
 #include "nxr/geometry/geodesics.h"
 #include "nxr/geometry/direction_fields.h"
-#include "nxr/geometry/trivial_connection.h"
+#include "nxr/exterior_calculus/trivial_connection.h"
 #include "nxr/geometry/transport.h"
-#include "nxr/geometry/factorization.h"
-#include "nxr/geometry/dec.h"
-#include "nxr/geometry/dirac.h"
-#include "nxr/geometry/laplacians.h"
-#include "nxr/geometry/eigen.h"
-#include "nxr/spectral/surface/hodge_decomposition.h"
-#include "nxr/geometry/assembled.h"
-#include "nxr/geometry/fields.h"
+#include "nxr/exterior_calculus/factorization.h"
+#include "nxr/exterior_calculus/dec.h"
+#include "nxr/spectral_geometry/dirac.h"
+#include "nxr/exterior_calculus/laplacians.h"
+#include "nxr/spectral_geometry/eigen.h"
+#include "nxr/exterior_calculus/hodge_split.h"
+#include "nxr/exterior_calculus/assembled.h"
+#include "nxr/spectral_geometry/fields.h"
 
 #include <complex>
 #include <iomanip>
@@ -401,7 +401,7 @@ int main() {
         M.setIdentity();
 
         const int k = 6;
-        auto eig = nxr::geometry::eigen(cl.K_real, M, k);
+        auto eig = nxr::geometry::eigensolve(cl.K_real, M, k);
 
         check(eig.k == k,                 "k modes returned");
         check(eig.nConverged == k,        "all modes converged");

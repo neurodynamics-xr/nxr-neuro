@@ -1,12 +1,12 @@
 cmake_minimum_required(VERSION 3.20)
-project(nxr_neuro VERSION 0.5.18 LANGUAGES CXX)
+project(nxr_neuro VERSION 0.5.39 LANGUAGES CXX)
 
 # nxr-neuro: the project's combined C++ toolkit. One build, separate libraries:
 #   compute/    nxr_compute    pure maths (geometry-central + Eigen + Spectra); no file I/O
 #   io/         nxr_io         the nxr dataset format (SQLite rows + Zarr v3), the writer, the Brainstorm importer (nxr::bst)
 #   pipelines/expression/ nxr_expression  the expression checker: typed nodes, an expression of them checked on types, run block by block; no io
 #   pipelines/  nxr_pipelines  the glue: read with nxr_io, compute with nxr_compute, write with nxr_io, cached
-#   instrument/ nxr_instrument the instrument: sensors and forward models of MEG/EEG, and the inverse kernels made from them (whitener, depth weights,
+#   meeg/       nxr_meeg the MEG and EEG toolbox: head and forward models, and the inverse kernels made from them (whitener, depth weights,
 #               minimum-norm kernel, beamformer); Eigen only; no file I/O
 #   bindings/   MEX · Node · wasm · CLI shells around nxr_compute; Python (the wheel): nxr_compute and the pure formats of io/formats
 #   cli/        the `nxr-neuro` command
@@ -24,25 +24,25 @@ list(APPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/cmake)
 
 option(NXR_NEURO_BUILD_COMPUTE   "Build the nxr_compute library (compute/)" ON)
 option(NXR_NEURO_BUILD_IO        "Build the nxr_io library (io/)" ON)
-option(NXR_NEURO_BUILD_INSTRUMENT "Build the nxr_instrument library (instrument/): MEG/EEG sensors, forward models and inverse kernels; needs Eigen only" ON)
+option(NXR_NEURO_BUILD_MEEG "Build the nxr_meeg library (meeg/): the MEG and EEG toolbox's forward models and inverse kernels; needs Eigen only" ON)
 option(NXR_NEURO_BUILD_PIPELINES "Build the pipeline layer (pipelines/); needs compute and io" ON)
 option(NXR_NEURO_BUILD_CLI       "Build the nxr-neuro command (cli/); needs io (pipelines are in it when built)" ON)
-option(NXR_NEURO_BUILD_BINDINGS  "Build the nxr_compute bindings (bindings/: MEX when MATLAB is found, Node via cmake-js, wasm under Emscripten, CLI smoke)" ON)
+option(NXR_NEURO_BUILD_BINDINGS  "Build the nxr_compute bindings (bindings/: MEX when MATLAB is found, Node via cmake-js, wasm under Emscripten)" ON)
 option(NXR_NEURO_BUILD_PYTHON    "Build the Python module (bindings/python; the wheel: pip install, scikit-build-core); needs compute and io" OFF)
 option(NXR_NEURO_PYTHON_ONLY      "With NXR_NEURO_BUILD_PYTHON: build the Python module as the only binding (the wheel build: no MATLAB, Node or smoke shells)" OFF)
 option(NXR_NEURO_PORTABLE      "Release build: zstd (c-blosc copy) linked into the binary instead of the system one (SQLite is always the pinned amalgamation)" OFF)
 option(NXR_BUILD_BENCH           "Build the benchmarks (bench/; run by tools/bench.py; never part of the test suite)" OFF)
 option(NXR_NEURO_BUILD_TESTS     "Build the C++ tests of every library built, and register them with ctest" ON)
 
-if(EMSCRIPTEN)   # WebAssembly: every library (compute, io, instrument, pipelines) into one module (bindings/wasm-io); the command line is compiled INTO it, not as a program
+if(EMSCRIPTEN)   # WebAssembly: every library (compute, io, meeg, pipelines) into one module (bindings/wasm-io); the command line is compiled INTO it, not as a program
   set(NXR_NEURO_BUILD_CLI OFF)
   set(NXR_NEURO_BUILD_TESTS OFF)
   # ONE exception model for every object (mixing them does not link): WebAssembly's own, which io's errors need (a throw otherwise aborts)
   add_compile_options(-fwasm-exceptions)
   add_link_options(-fwasm-exceptions)
 endif()
-if(NXR_NEURO_BUILD_PIPELINES AND NOT (NXR_NEURO_BUILD_COMPUTE AND NXR_NEURO_BUILD_IO AND NXR_NEURO_BUILD_INSTRUMENT))
-  message(FATAL_ERROR "NXR_NEURO_BUILD_PIPELINES needs NXR_NEURO_BUILD_COMPUTE, NXR_NEURO_BUILD_IO and NXR_NEURO_BUILD_INSTRUMENT")
+if(NXR_NEURO_BUILD_PIPELINES AND NOT (NXR_NEURO_BUILD_COMPUTE AND NXR_NEURO_BUILD_IO AND NXR_NEURO_BUILD_MEEG))
+  message(FATAL_ERROR "NXR_NEURO_BUILD_PIPELINES needs NXR_NEURO_BUILD_COMPUTE, NXR_NEURO_BUILD_IO and NXR_NEURO_BUILD_MEEG")
 endif()
 if(NXR_NEURO_BUILD_CLI AND NOT NXR_NEURO_BUILD_IO)
   message(FATAL_ERROR "NXR_NEURO_BUILD_CLI needs NXR_NEURO_BUILD_IO")
@@ -72,8 +72,17 @@ if(NXR_NEURO_BUILD_TESTS)
   set_tests_properties(layering_recordings_read_by_chunk_service_brackets_catches PROPERTIES WILL_FAIL TRUE)
   # the records guard: only io writes SQL or holds the database handle (cmake/check_records_layering.cmake, docs/specs/2026-11-17-io-record-api.md); it reads the allowlist of files not yet migrated
   add_test(NAME layering_sql_only_in_io COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_SOURCE_DIR} -P ${CMAKE_SOURCE_DIR}/cmake/check_records_layering.cmake)
+  add_test(NAME layering_expression_users COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_SOURCE_DIR} -P ${CMAKE_SOURCE_DIR}/cmake/check_expression_users.cmake)
   add_test(NAME layering_sql_only_in_io_catches COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_SOURCE_DIR}/cmake/records_layering_bad -DALLOW=NONE -P ${CMAKE_SOURCE_DIR}/cmake/check_records_layering.cmake)
   set_tests_properties(layering_sql_only_in_io_catches PROPERTIES WILL_FAIL TRUE)
+  # the filterbank is the default: a time-domain filter, taps, Hilbert transform or sample resampler is used outside its home only by name with a stated reason (cmake/check_time_filters.cmake)
+  add_test(NAME layering_time_filters_by_name_only COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_SOURCE_DIR} -P ${CMAKE_SOURCE_DIR}/cmake/check_time_filters.cmake)
+  add_test(NAME layering_time_filters_catches COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_SOURCE_DIR}/cmake/time_filters_bad -P ${CMAKE_SOURCE_DIR}/cmake/check_time_filters.cmake)
+  set_tests_properties(layering_time_filters_catches PROPERTIES WILL_FAIL TRUE)
+  # no vague toolbox word: the MEG and EEG toolbox is meeg; what limits a measurement is named for what it is (cmake/check_vague_word.cmake)
+  add_test(NAME layering_no_vague_toolbox_word COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_SOURCE_DIR} -P ${CMAKE_SOURCE_DIR}/cmake/check_vague_word.cmake)
+  add_test(NAME layering_no_vague_toolbox_word_catches COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_SOURCE_DIR}/cmake/vague_word_bad -DMIN=1 -P ${CMAKE_SOURCE_DIR}/cmake/check_vague_word.cmake)
+  set_tests_properties(layering_no_vague_toolbox_word_catches PROPERTIES WILL_FAIL TRUE)
   # the toolbox guard: compute's toolboxes include each other in one direction only, no header at the top of compute/include/nxr/ (cmake/check_toolboxes.cmake); its twin must FAIL on a tree that breaks every rule
   add_test(NAME layering_toolboxes_follow_the_dag COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_SOURCE_DIR} -P ${CMAKE_SOURCE_DIR}/cmake/check_toolboxes.cmake)
   add_test(NAME layering_toolboxes_catches COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_SOURCE_DIR}/cmake/toolboxes_bad -DALLOW=NONE -DMIN=2 -P ${CMAKE_SOURCE_DIR}/cmake/check_toolboxes.cmake)
@@ -82,13 +91,17 @@ if(NXR_NEURO_BUILD_TESTS)
   add_test(NAME layering_nodes_without_io COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_SOURCE_DIR} -P ${CMAKE_SOURCE_DIR}/cmake/check_nodes_layering.cmake)
   add_test(NAME layering_nodes_without_io_catches COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_SOURCE_DIR}/cmake/nodes_layering_bad -P ${CMAKE_SOURCE_DIR}/cmake/check_nodes_layering.cmake)
   set_tests_properties(layering_nodes_without_io_catches PROPERTIES WILL_FAIL TRUE)
+  # the surface-id guard: kernels are related to surfaces by ids, a vertex count only as a reviewed assertion after the id match (cmake/check_kernel_surface_ids.cmake); its twin must FAIL
+  add_test(NAME layering_kernel_surface_ids COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_SOURCE_DIR} -P ${CMAKE_SOURCE_DIR}/cmake/check_kernel_surface_ids.cmake)
+  add_test(NAME layering_kernel_surface_ids_catches COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_SOURCE_DIR}/cmake/kernel_surface_ids_bad -DALLOW=NONE -P ${CMAKE_SOURCE_DIR}/cmake/check_kernel_surface_ids.cmake)
+  set_tests_properties(layering_kernel_surface_ids_catches PROPERTIES WILL_FAIL TRUE)
   # the dispatch guard: a graph node is called only through the one dispatch point (cmake/check_dispatch.cmake)
   add_test(NAME dispatch_is_the_only_call_path COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_SOURCE_DIR} -P ${CMAKE_SOURCE_DIR}/cmake/check_dispatch.cmake)
 endif()
 set(NXR_IO_BUILD_TESTS      ${NXR_NEURO_BUILD_TESTS} CACHE BOOL "" FORCE)
 set(NXR_COMPUTE_BUILD_TESTS ${NXR_NEURO_BUILD_TESTS} CACHE BOOL "" FORCE)
 
-if(NXR_NEURO_BUILD_COMPUTE OR NXR_NEURO_BUILD_INSTRUMENT)
+if(NXR_NEURO_BUILD_COMPUTE OR NXR_NEURO_BUILD_MEEG)
   include(eigen)
 endif()
 if(NXR_NEURO_BUILD_IO)
@@ -97,11 +110,11 @@ endif()
 if(NXR_NEURO_BUILD_COMPUTE)
   add_subdirectory(compute)
 endif()
-if(NXR_NEURO_BUILD_INSTRUMENT)
-  add_subdirectory(instrument)
+if(NXR_NEURO_BUILD_MEEG)
+  add_subdirectory(meeg)
 endif()
-if(NXR_NEURO_BUILD_COMPUTE AND NXR_NEURO_BUILD_INSTRUMENT)
-  add_subdirectory(pipelines/expression)   # nxr_expression: the expression checker; compute and instrument only, never io (docs/specs/2026-11-17-compute-and-run.md)
+if(NXR_NEURO_BUILD_COMPUTE AND NXR_NEURO_BUILD_MEEG)
+  add_subdirectory(pipelines/expression)   # nxr_expression: the expression checker; compute and meeg only, never io (docs/specs/2026-11-17-compute-and-run.md)
 endif()
 if(NXR_NEURO_BUILD_PIPELINES)
   add_subdirectory(pipelines)

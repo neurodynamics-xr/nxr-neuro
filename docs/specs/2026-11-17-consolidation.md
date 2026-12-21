@@ -331,7 +331,7 @@ filters of `select.events.*` (`min_s`, `max_s`, `min_cells`, `min_area`, `durati
 | `measure query --space-level --time-level --band --spatial-band` | quantities; the level printed with the snapped quantity |
 | `min_cells` (global_bursts, cortical_event_pairs) | `area: ≥ <mm²>` |
 | `order`, `modes` (chebyshev degree, package size) | stay: they are method parameters, not selections |
-| `segment_seconds`, `halo_seconds` | stay (already quantities) |
+| `segment_seconds`, `overlap_seconds` | stay (already quantities) |
 
 ---
 

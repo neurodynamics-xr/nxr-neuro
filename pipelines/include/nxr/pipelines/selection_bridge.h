@@ -1,9 +1,9 @@
 // nxr-pipelines — THE BRIDGE between compute's selection and io's: the pipelines are the one place both are visible. Compute makes a selection in memory
-// (`nxr::selection::Selection`, compute/include/nxr/selection/selection.h); io stores and loads it as its own description (`nxr::io::selection::Description`,
+// (`nxr::selection::Selection`, compute/include/nxr/grids/selection.h); io stores and loads it as its own description (`nxr::io::selection::Description`,
 // io/include/nxr/io/selection_description.h), a field-for-field mirror. These two functions copy one into the other, member by member, and decide nothing.
 #pragma once
 #include "nxr/io/selection_description.h"
-#include "nxr/selection/selection.h"
+#include "nxr/grids/selection.h"
 
 namespace nxr::pipelines {
 

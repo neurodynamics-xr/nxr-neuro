@@ -28,7 +28,7 @@ const Shipped kShipped[] = {
 
 const std::vector<std::string> kHeader = {"pipeline", "version", "description", "scope", "draw", "kind", "plans", "one_of"}, kSections = {"inputs", "parameters", "presets", "steps", "outputs"};
 const std::vector<std::string> kInputClasses = {"field", "operator", "selection", "measurement", "statistic", "manifold"};
-const std::set<std::string> kInputKeys = {"each", "where", "from", "to", "manifold", "is", "required", "description", "hint", "read", "per_subject", "of", "over", "within", "made_by", "match", "region", "project"}, kStepKeys = {"step", "node", "in", "with", "out", "description"},
+const std::set<std::string> kInputKeys = {"each", "where", "from", "to", "manifold", "is", "required", "description", "hint", "read", "per_subject", "of", "over", "within", "made_by", "match", "region", "project", "reference"}, kStepKeys = {"step", "node", "in", "with", "out", "description"},
                             kOutputKeys = {"kind", "unit", "description", "types",   // types: a span set's event type (outputs of kind spans)
                                            // DECLARED OUTPUTS (docs/specs/2026-11-17-definition-outputs.md, section 3): where and of what; what the values are, the node says
                                            "name", "kind_name", "type", "on", "of", "axes", "partition", "operator_kind", "from", "to", "over", "alt", "cs", "derived_from", "factors",
@@ -923,6 +923,7 @@ Definition load(const std::string& name_or_path) {
     ss << f.rdbuf();
     return parse(nxr::io::parse_yaml(ss.str(), p.string()), p.string(), ss.str());
   }
+  if (name_or_path == "eigenmodes") refuse("the pipeline 'eigenmodes' was renamed: use eigensolve (an eigensolve is called an eigensolve, 2026-12-15)");
   for (const auto& s : kShipped)
     if (name_or_path == s.name) return parse(nxr::io::parse_yaml(s.text, std::string(s.name) + ".yaml"), std::string(s.name) + ".yaml", s.text);
   refuse("no pipeline '" + name_or_path + "' (nxr-neuro's: " + (available().empty() ? std::string("none") : join(available())) + "; or give a .yaml path)");

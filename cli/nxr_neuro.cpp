@@ -13,7 +13,7 @@
 //   nxr-neuro subject delete --dataset D/N --subject S [--node PATH]
 //   nxr-neuro surface add    --dataset D/N --subject S FILE [--name N] [--scale F] [--primary | --no-primary]
 //   nxr-neuro convert list|scan|subject|surface ...            (Brainstorm: convert_command.cpp)
-//   nxr-neuro run eigenmodes --dataset D/N --subject S --surface N [--modes K] [--glued] [--replace]     (a definition)
+//   nxr-neuro run eigensolve --dataset D/N --subject S --surface N [--modes K] [--glued] [--replace]     (a definition)
 //   nxr-neuro headmodel compute | noisecov compute | inverse compute | psd compute ...                                           (cli/meeg_command.cpp)
 //   nxr-neuro read <dataset folder> [--array <subject> <path> [--region a:b,c:d] [--out FILE]]
 //
@@ -64,8 +64,11 @@ int dataset_main(const std::vector<std::string>& argv) {
   const std::vector<std::string> rest(argv.begin() + 1, argv.end());
   const std::string prog = "nxr-neuro dataset " + action;
   if (action == "create") {
-    const Args a = parse(prog, rest, {"--dataset", "--datastore", "--name", "--source-tool", "--source-protocol", "--source-path", "--templates", "--default", "--modes", "--atlas-finest", "--lc-scales", "--store-format"}, {}, {});
+    const Args a = parse(prog, rest, {"--dataset", "--datastore", "--name", "--source-tool", "--source-protocol", "--source-path", "--templates", "--default", "--modes", "--atlas-finest", "--lc-scales", "--store-format", "--template", "--template-hash"}, {}, {}, 0, {"--template-path"});
     task::CreateDatasetRequest rq;
+    rq.template_ref = a.maybe("--template");
+    rq.template_hash = a.maybe("--template-hash");
+    rq.template_path = values_of(a, "--template-path");
     rq.dataset = a.maybe("--dataset");
     rq.datastore = a.maybe("--datastore");
     rq.name = a.maybe("--name");
@@ -85,7 +88,7 @@ int dataset_main(const std::vector<std::string>& argv) {
         rq.lc_scales->push_back(x);
       }
     }
-    if (const auto v = a.maybe("--modes")) {        // the number of Hodge–Dirac modes to solve (as `run eigenmodes --modes`)
+    if (const auto v = a.maybe("--modes")) {        // the number of Hodge–Dirac modes to solve (as `run eigensolve --modes`)
       try { rq.modes = std::stoi(*v); } catch (...) { throw Usage(prog + ": error: --modes is a whole number (the number of modes to solve), not '" + *v + "'"); }
     }
 #ifdef NXR_NEURO_WITH_PIPELINES
@@ -168,6 +171,16 @@ int subject_main(const std::vector<std::string>& argv) {
     }).result);
     return 0;
   }
+  if (action == "object") {   // `delete object`: one stored object by name or id, its rows and array files together (task::delete_object)
+    const Args a = parse(prog, rest, {"--dataset", "--subject", "--object"}, {}, {"--dataset", "--subject", "--object"});
+    task::DeleteObjectRequest rq;
+    rq.dataset = a.get("--dataset");
+    rq.subject = a.get("--subject");
+    rq.object = a.get("--object");
+    rq.created_by = stamp();
+    emit_result(call(prog, [&] { return task::delete_object(rq, progress()); }).result);
+    return 0;
+  }
   if (action != "create" && action != "delete") throw Usage("nxr-neuro subject: error: argument action: invalid choice: '" + action + "' (choose from 'create', 'list', 'show', 'delete')");
   if (action == "create") {
     const Args a = parse(prog, rest, {"--dataset", "--name", "--kind"}, {}, {"--dataset", "--name"});
@@ -200,7 +213,7 @@ int surface_main(const std::vector<std::string>& argv) {
   const std::string prog = "nxr-neuro surface add";
   // a mesh FILE, or the surface from arrays (--vertices and --faces, .npy): then no positional argument
   const bool arrays = std::find(rest.begin(), rest.end(), "--vertices") != rest.end() || std::find(rest.begin(), rest.end(), "--faces") != rest.end();
-  const Args a = parse(prog, rest, {"--dataset", "--subject", "--name", "--scale", "--vertices", "--faces", "--by", "--coordinate-system", "--left-vertices"}, {"--primary", "--no-primary"}, {"--dataset", "--subject"}, arrays ? 0 : 1);
+  const Args a = parse(prog, rest, {"--dataset", "--subject", "--name", "--scale", "--vertices", "--faces", "--by", "--coordinate-system", "--left-vertices", "--sphere", "--atlas-codes", "--atlases"}, {"--primary", "--no-primary"}, {"--dataset", "--subject"}, arrays ? 0 : 1);
   task::AddSurfaceRequest rq;
   rq.scale = a.maybe("--scale") ? std::stod(*a.maybe("--scale")) : 1.0;
   rq.dataset = a.get("--dataset");
@@ -212,7 +225,11 @@ int surface_main(const std::vector<std::string>& argv) {
   rq.primary = a.flag.count("--primary") > 0;
   rq.no_primary = a.flag.count("--no-primary") > 0;
   rq.coordinate_system = a.maybe("--coordinate-system");
+  rq.require_coordinate_system = true;
   if (const auto x = a.maybe("--left-vertices")) rq.left_vertices = std::stoll(*x);
+  if (const auto x = a.maybe("--sphere")) rq.sphere = *x;
+  if (const auto x = a.maybe("--atlas-codes")) rq.atlas_codes = *x;
+  rq.atlases = a.maybe("--atlases");
   rq.created_by = stamp();
   rq.by = a.maybe("--by");
   emit_result(call(prog, [&] { return task::add_surface(rq, progress()); }).result);
@@ -250,7 +267,9 @@ void chunk_loop_defaults(const std::vector<std::string>& args) {
 // the old command words dispatched to their mains (the hidden aliases of the old spellings, and what every new command rewrites itself to)
 // ── nxr-neuro list recordings|kernels|results (the old words: `__list`, which has no old spelling) ──
 int list_class_main(const std::string& what, const std::vector<std::string>& rest);   // cli/node_command.cpp
+namespace cli { int list_operations_main(const std::vector<std::string>& rest); }   // cli/operations_command.cpp
 int list_nodes_main(const std::vector<std::string>& argv) {
+  if (!argv.empty() && argv[0] == "operations") return cli::list_operations_main(std::vector<std::string>(argv.begin() + 1, argv.end()));
   for (const char* cls : {"manifolds", "fields", "selections", "operators", "statistics", "dictionaries", "spaces", "acquisitions", "jobs"})
     if (!argv.empty() && argv[0] == cls) return list_class_main(argv[0], std::vector<std::string>(argv.begin() + 1, argv.end()));
 #ifdef NXR_NEURO_WITH_PIPELINES

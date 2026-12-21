@@ -43,6 +43,8 @@ struct SurfaceArrays {
     RowMat3 positions;                        // [nV x 3]
     FaceMat faces;                            // [nF x 3], 0-based, oriented
     IntrinsicTriangulation triangulation;
+    std::vector<int32_t> vertexMap;           // with isolatedVertices = "drop" and some dropped: the input index of each vertex kept (empty: none dropped)
+    std::vector<int32_t> isolatedVertices;    // ... and the input indices left out (each a point of its own: it counts in b0)
     int nV() const { return static_cast<int>(positions.rows()); }
     int nF() const { return static_cast<int>(faces.rows()); }
 };

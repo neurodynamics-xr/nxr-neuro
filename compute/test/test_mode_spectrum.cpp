@@ -9,9 +9,9 @@
 
 #include "mesh_helpers.h"
 #include "nxr/geometry/surface_arrays.h"
-#include "nxr/spectral/line/fourier.h"
-#include "nxr/spectral/surface/intrinsic_forms.h"
-#include "nxr/spectral/surface/mode_spectrum.h"
+#include "nxr/signal/fourier.h"
+#include "nxr/spectral_geometry/intrinsic_forms.h"
+#include "nxr/spectral_geometry/mode_spectrum.h"
 
 static int failures = 0;
 #define EXPECT(cond, msg) do { if (cond) std::cout << "  [PASS] " << msg << "\n"; else { std::cout << "  [FAIL] " << msg << "\n"; ++failures; } } while (0)

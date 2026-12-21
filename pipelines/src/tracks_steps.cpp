@@ -12,7 +12,7 @@
 
 #include "nxr/pipelines/point_events.h"
 #include "nxr/pipelines/registry.h"
-#include "nxr/selection/tracks.h"
+#include "nxr/grids/tracks.h"
 
 namespace nxr::pipelines::expression {
 

@@ -1,0 +1,17 @@
+<!doctype html>
+<html>
+  <head><meta charset="utf-8" /><title>nxr-neuro charts: the field of a cortical source</title>
+    <style>
+      body { margin: 0; font: 13px system-ui, sans-serif; display: flex; height: 100vh }
+      #main { flex: 1; min-width: 0; display: flex; flex-direction: column }
+      #stage { flex: 1; min-height: 0 }
+      #panel { width: 360px; padding: 8px 14px; overflow: auto; border-left: 1px solid #ddd }
+      #panel label { display: block; margin: 4px 0 } #panel small { color: #555; display: block; margin-left: 22px }
+      #panel h3 { margin: 12px 0 4px; font-size: 13px }
+    </style></head>
+  <body>
+    <div id="main"><div id="keys" class="keys"></div><div id="caption" class="caption"></div><div id="stage"></div></div>
+    <div id="panel"></div>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

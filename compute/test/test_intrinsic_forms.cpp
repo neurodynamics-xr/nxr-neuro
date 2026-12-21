@@ -13,10 +13,10 @@
 
 #include "mesh_helpers.h"
 #include "nxr/geometry/intrinsic_surface.h"
-#include "nxr/selection/measures.h"
-#include "nxr/spectral/surface/intrinsic_forms.h"
-#include "nxr/geometry/dirac.h"
-#include "nxr/geometry/eigen.h"
+#include "nxr/grids/measures.h"
+#include "nxr/spectral_geometry/intrinsic_forms.h"
+#include "nxr/spectral_geometry/dirac.h"
+#include "nxr/spectral_geometry/eigen.h"
 
 static int failures = 0;
 #define EXPECT(cond, msg) do { if (cond) std::cout << "  [PASS] " << msg << "\n"; else { std::cout << "  [FAIL] " << msg << "\n"; ++failures; } } while (0)
@@ -85,40 +85,25 @@ int main() {
     const Eigen::MatrixXd one = Eigen::MatrixXd::Ones(nV, 1);
     const Eigen::MatrixXd s = nxr::spectral::area2form(c, one), back = nxr::spectral::vertexDensity(c, s);
     EXPECT(std::abs(s.sum() - c.star2.cwiseInverse().sum()) < 1e-9 && (back.array() - 1).abs().maxCoeff() < 1e-12, "a constant density: integrates to the area, comes back constant");
-    // THE WEIGHTED POTENTIAL FITS: a smooth potential's exact edge differences, with large errors on 5 % of the edges weighted down: both fits recover it;
-    // weighting every edge alike does not. The modes fit on a smaller sphere whose exact modes (the intrinsic Laplacian's) are solved densely here.
-    {
-        std::vector<double> V3; std::vector<int32_t> F3;
-        icosphere(3, V3, F3, 1.0);
-        const int n3 = static_cast<int>(V3.size() / 3);
-        for (int v = 0; v < n3; ++v) {
-            Eigen::Vector3d p(V3[3 * v], V3[3 * v + 1], V3[3 * v + 2]);
-            p += Eigen::Vector3d(nd(rng), nd(rng), nd(rng)) * 0.06; p.normalize();
-            for (int k = 0; k < 3; ++k) V3[3 * v + k] = p(k);
+    {   // THE CURRENT DIPOLES: the normal operator is ⋆0 vertexDensity n, the tangential ⋆0 sharp; a unit outward normal current on the closed sphere has moments
+        // ⋆0_v n_v (outward: along the position), summing to ~0 (a closed surface's normals); a tangent current's moments are tangent
+        const nxr::spectral::CurrentDipoles dip = nxr::spectral::currentDipoles(c);
+        const Eigen::MatrixXd normalMoments = dip.normal * s, tangentMoments = dip.tangential * w;
+        const Eigen::MatrixXd sharpened = nxr::spectral::sharp(c, w.replicate(1, 1));
+        double gapN = 0, gapT = 0, along = 1, tangency = 0;
+        Eigen::Vector3d total = Eigen::Vector3d::Zero();
+        for (int v = 0; v < nV; ++v) {
+            const Eigen::Vector3d n = c.normals.row(v), mN = normalMoments.middleRows(3 * v, 3), mT = tangentMoments.middleRows(3 * v, 3);
+            gapN = std::max(gapN, (mN - c.star0(v) * n).norm() / c.star0(v));
+            gapT = std::max(gapT, (mT - c.star0(v) * Eigen::Vector3d(sharpened.middleRows(3 * v, 3))).norm() / c.star0(v));
+            along = std::min(along, n.dot(c.positions.row(v).normalized()));
+            tangency = std::max(tangency, std::abs(mT.dot(n)) / std::max(mT.norm(), 1e-300));
+            total += mN;
         }
-        nxr::geometry::IntrinsicSurface m3(V3.data(), n3, F3.data(), static_cast<int>(F3.size() / 3));
-        const nxr::spectral::IntrinsicComplex c3 = nxr::spectral::intrinsicComplex(nxr::geometry::surfaceArrays(V3.data(), n3, F3.data(), static_cast<int>(F3.size() / 3)));
-        const Eigen::MatrixXd Lap = Eigen::MatrixXd(c3.d0.transpose() * c3.star1.asDiagonal() * c3.d0);
-        Eigen::GeneralizedSelfAdjointEigenSolver<Eigen::MatrixXd> ges(Lap, Eigen::MatrixXd(c3.star0.asDiagonal()));
-        const int K = 40;
-        nxr::spectral::Modes md;
-        md.P = ges.eigenvectors().middleCols(1, K) / std::sqrt(2.0);          // ψ/√2, the constant left out
-        md.X2 = Eigen::MatrixXd::Zero(c3.nF, K);
-        md.mu = ges.eigenvalues().segment(1, K).cwiseSqrt();
-        md.kind.assign(K, 0);
-        Eigen::VectorXd a = Eigen::VectorXd::Zero(K);
-        for (int k = 0; k < 12; ++k) a(k) = nd(rng);
-        const Eigen::VectorXd f0 = md.P * a;
-        Eigen::VectorXd om = c3.d0 * f0, wgt = Eigen::VectorXd::Ones(c3.nE);
-        std::uniform_real_distribution<double> ud(0, 1);
-        for (int e = 0; e < c3.nE; ++e) if (ud(rng) < 0.05) { om(e) += 3.0 * nd(rng) / 0.15; wgt(e) = 1e-4; }
-        auto corr = [&](const Eigen::VectorXd& x) { const Eigen::VectorXd p = x.array() - x.mean(), q = f0.array() - f0.mean(); return p.dot(q) / (p.norm() * q.norm()); };
-        const double rMesh = corr(nxr::spectral::weightedPotentialMesh(c3, wgt, om));
-        const double rModes = corr(nxr::spectral::weightedPotentialModes(c3, md, std::vector<char>(K, 1), wgt, om));
-        const double rEqual = corr(nxr::spectral::weightedPotentialMesh(c3, Eigen::VectorXd::Ones(c3.nE), om));
-        std::printf("  weighted fits with 5 %% of edges corrupted and weighted down: mesh r %.5f, modes r %.5f; every edge alike r %.3f\n", rMesh, rModes, rEqual);
-        EXPECT(rMesh > 0.9999 && rModes > 0.9999, "the weighted fits recover the potential (mesh " << rMesh << ", modes " << rModes << ")");
-        EXPECT(rEqual < 0.99, "weighting every edge alike does not (" << rEqual << ")");
+        EXPECT(dip.normal.rows() == 3 * nV && dip.normal.cols() == c.nF && dip.tangential.cols() == c.nE && gapN < 1e-12 && gapT < 1e-12,
+               "currentDipoles: normal = ⋆0 vertexDensity n (gap " << gapN << "), tangential = ⋆0 sharp (gap " << gapT << ")");
+        EXPECT(along > 0.99 && total.norm() < 1e-3 * c.star0.sum(), "a unit normal current on the sphere: outward moments (worst cos " << along << "), summing to ~0 (" << total.norm() << ")");
+        EXPECT(tangency < 1e-12, "a tangent current's moments are tangent (worst |n . m| / |m| " << tangency << ")");
     }
     // patternFields on a small sphere's intrinsic Laplacian modes (solved densely here): a coexact mode's tangent coefficient c gives S = c P_k / μ_k, an
     // exact one's gives A, a normal coefficient gives its density; a normal row of an exact mode is refused
@@ -156,7 +141,7 @@ int main() {
         const auto s2 = nxr::geometry::surfaceArrays(V2.data(), n2, F2.data(), f2);
         const auto h = nxr::geometry::hodgedirac::assemble(s2);
         nxr::geometry::HodgeSolveOptions o; o.limit = 30;
-        const auto r = nxr::geometry::hodgeDiracModes(h, 40, false, o);
+        const auto r = nxr::geometry::hodgeDiracEigensolve(h, 40, false, o);
         const nxr::spectral::Modes md = nxr::spectral::modesOf(r, h.nV, h.nE, h.nF);
         const nxr::spectral::IntrinsicComplex c2 = nxr::spectral::intrinsicComplex(s2);
         EXPECT((c2.star1 - h.star1).cwiseAbs().maxCoeff() == 0.0, "the complex's star1 is the pencil's");
@@ -226,7 +211,7 @@ int main() {
             EXPECT(badParts, "stored parts of another triangulation are refused");
         }
         bool refused = false;
-        try { (void)nxr::spectral::modesOf(nxr::geometry::hodgeDiracModes(h, 40, true, o), h.nV, h.nE, h.nF); } catch (const std::invalid_argument&) { refused = true; }
+        try { (void)nxr::spectral::modesOf(nxr::geometry::hodgeDiracEigensolve(h, 40, true, o), h.nV, h.nE, h.nF); } catch (const std::invalid_argument&) { refused = true; }
         EXPECT(refused, "modesOf refuses a both-signs solve (negative mu)");
         std::vector<double> V1; std::vector<int32_t> F1;
         icosphere(1, V1, F1, 1.0);
@@ -263,6 +248,29 @@ int main() {
         EXPECT(worstFlat < 1e-6, "open grid: flat of a constant field = the edge differences, boundary edges included (worst " << worstFlat << ")");
         const Eigen::MatrixXd back = nxr::spectral::sharp(g, w);
         EXPECT((back - J).cwiseAbs().maxCoeff() < 1e-6, "open grid: sharp recovers the constant field at every vertex, boundary included");
+    }
+    {   // vertices in no face: refused by default (with which), dropped on request (the arrays made on the others, which ones stated); a face out of range refused
+        std::vector<double> V3; std::vector<int32_t> F3;
+        icosphere(1, V3, F3, 1.0);
+        const int n3 = static_cast<int>(V3.size() / 3), f3 = static_cast<int>(F3.size() / 3);
+        std::vector<double> extra = V3;
+        for (double x : {0.0, 0.0, 0.0, 5.0, 0.0, 0.0}) extra.push_back(x);   // two points at the end
+        bool refused = false;
+        try { (void)nxr::geometry::surfaceArrays(extra.data(), n3 + 2, F3.data(), f3); }
+        catch (const nxr::core::Error& e) { refused = std::string(e.what()).find("2 vertices belong to no face") != std::string::npos; }
+        EXPECT(refused, "vertices in no face: refused by default, and the refusal says how many");
+        nxr::geometry::IntrinsicOptions drop;
+        drop.isolatedVertices = "drop";
+        const nxr::geometry::SurfaceArrays s = nxr::geometry::surfaceArrays(extra.data(), n3 + 2, F3.data(), f3, drop);
+        EXPECT(s.nV() == n3 && static_cast<int>(s.vertexMap.size()) == n3 && s.isolatedVertices == (std::vector<int32_t>{n3, n3 + 1}),
+               "isolatedVertices = drop: the arrays on the " << n3 << " vertices in a face, the two left out stated");
+        const nxr::geometry::SurfaceArrays plain = nxr::geometry::surfaceArrays(V3.data(), n3, F3.data(), f3, drop);
+        EXPECT(plain.vertexMap.empty() && plain.isolatedVertices.empty(), "drop with nothing to drop: nothing stated");
+        std::vector<int32_t> bad = F3; bad.back() = n3 + 7;
+        bool outside = false;
+        try { (void)nxr::geometry::surfaceArrays(V3.data(), n3, bad.data(), f3, drop); }
+        catch (const nxr::core::Error&) { outside = true; }
+        EXPECT(outside, "a face index outside [0, nV): refused as an nxr error, whatever isolatedVertices says");
     }
     std::cout << (failures ? "FAIL" : "PASS") << " test_intrinsic_forms (" << failures << " failures)\n";
     return failures ? 1 : 0;

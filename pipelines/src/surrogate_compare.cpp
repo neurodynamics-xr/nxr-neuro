@@ -8,7 +8,7 @@
 #include <limits>
 #include <set>
 
-#include "nxr/selection/track_crossings.h"
+#include "nxr/geometry/track_crossings.h"
 #include "nxr/io/hash.h"
 #include "nxr/io/measures.h"
 #include "nxr/io/statistic.h"

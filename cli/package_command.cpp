@@ -12,6 +12,7 @@
 //   package participants-import --dataset D --tsv TSV [--sidecar JSON]    package participants-export --dataset D --tsv TSV [--sidecar JSON]
 //   package split   --dataset D --registered-by WHO [--dry-run]            package join --dataset D
 //   package migrate-selections --dataset D [--dry-run]                     package migrate-measurements --dataset D [--dry-run] [--remove-statistics]
+//   package migrate-transitions (--package P | --dataset D --subject S) [--dry-run]
 //   package migrate-frame (--package P | --dataset D --subject S) --rotation R [--to scs] [--system NAME ...] [--manifold NAME ...] [--dry-run]
 //   package migrate-eigensolve --dataset D --subject S [--name STEM]      package migrate-glue --dataset D --subject S [--name GLUED] [--hemispheres L] [--left E] [--right E]
 //   package release --package P --name N --template-version V --released-by WHO --into DIR    package release-redistributable --package P --into DIR --released-by WHO
@@ -21,11 +22,16 @@
 //                            [--max-end-distance MM] [--hcp-points N]] [--accept-unlisted-sources] [--home-dataset N]
 //   package registration-create --package P --name N --from NAME@VERSION --to NAME@VERSION --from-sphere S --to-sphere S [--method shepard|nearest|barycentric]
 //                               [--neighbours K] [--one-direction] [--templates DIR ...] [--home-dataset N] [--source TEXT --licence TEXT --attribution TEXT --redistributable yes|no]
+#include <fstream>
+#include <map>
+
 #include "cli.h"
 #include "nxr/io/catalogue.h"
 #include "nxr/io/migrate.h"
 #include "nxr/io/migrate_frame.h"
+#include "nxr/io/store_from_56.h"
 #include "nxr/io/subject_package.h"
+#include "nxr/io/templates.h"
 #ifdef NXR_NEURO_WITH_PIPELINES
 #include "nxr/pipelines/face.h"
 #include "nxr/pipelines/eigen_migrate.h"
@@ -127,6 +133,20 @@ int package_main(const std::vector<std::string>& argv) {
     t.by = stamp();
     t.dry_run = a.flag.count("--dry-run") > 0;
     emit_result(call(prog, [&] { return migrate_frame_at(a.maybe("--package"), a.maybe("--dataset"), a.maybe("--subject"), t, [](const Json& j) { emit(j); }); }));
+  } else if (action == "migrate-store") {
+    // THE OBJECT STORE (io/store_from_56.h): each package's objects written to its own store.sqlite from its schema-56 rows, which are only read
+    const Args a = parse(prog, rest, {"--dataset", "--subject", "--package"}, {"--dry-run", "--replace"}, {});
+    StoreMigration o;
+    o.dry_run = a.flag.count("--dry-run") > 0;
+    o.replace = a.flag.count("--replace") > 0;
+    emit_result(call(prog, [&] { return migrate_store_at(a.maybe("--package"), a.maybe("--dataset"), a.maybe("--subject"), o, [](const Json& j) { emit(j); }); }));
+  } else if (action == "migrate-transitions") {
+    // TRANSITIONS made what the importers write now (io/migrate_frame.h): the target system's unit, indices from 0 (Brainstorm's T1 frames gain the voxel they missed)
+    const Args a = parse(prog, rest, {"--dataset", "--subject", "--package"}, {"--dry-run"}, {});
+    TransitionRepair t;
+    t.by = stamp();
+    t.dry_run = a.flag.count("--dry-run") > 0;
+    emit_result(call(prog, [&] { return migrate_transitions_at(a.maybe("--package"), a.maybe("--dataset"), a.maybe("--subject"), t, [](const Json& j) { emit(j); }); }));
   } else if (action == "migrate-eigensolve") {
 #ifdef NXR_NEURO_WITH_PIPELINES
     // THE HODGE-DIRAC EIGENSOLVE in the four classes (pipelines/eigen_migrate.h): a stored solve of the earlier form converted in place, no solve, idempotent
@@ -154,6 +174,21 @@ int package_main(const std::vector<std::string>& argv) {
   } else if (action == "release") {
     const Args a = parse(prog, rest, {"--package", "--name", "--template-version", "--released-by", "--into"}, {}, {"--package", "--name", "--template-version", "--released-by", "--into"});
     emit_result(task::release_template({a.get("--package"), a.get("--name"), a.get("--template-version"), a.get("--released-by"), a.get("--into")}).result);
+  } else if (action == "migrate-template") {
+    const Args a = parse(prog, rest, {"--dataset", "--to", "--template-hash"}, {"--dry-run"}, {"--dataset", "--to"}, 0, {"--template-path"});
+    emit_result(task::migrate_template({a.get("--dataset"), a.get("--to"), a.maybe("--template-hash"), values_of(a, "--template-path"), a.flag.count("--dry-run") > 0}).result);
+  } else if (action == "origins") {
+    const Args a = parse(prog, rest, {"--package", "--roots"}, {"--dry-run"}, {"--package"});
+    std::map<std::string, OriginRecord> roots;
+    if (const auto f = a.maybe("--roots")) {
+      std::ifstream in(*f);
+      if (!in) throw Error(code::not_found, *f + ": cannot read the stated origins");
+      const Json stated = Json::parse(in);   // kept: a range over a temporary's items() would dangle
+      for (const auto& [name, o] : stated.items())
+        roots[name] = OriginRecord{o.at("source").get<std::string>(), o.at("licence").get<std::string>(), o.at("attribution").get<std::string>(), o.at("redistributable").get<bool>()};
+    }
+    const OriginCompletion c = complete_origins(a.get("--package"), roots, a.flag.count("--dry-run") > 0);
+    emit_result(Json{{"set", c.set}, {"unresolved", c.unresolved}, {"written", c.written}});
   } else if (action == "release-redistributable") {
     const Args a = parse(prog, rest, {"--package", "--into", "--released-by"}, {}, {"--package", "--into", "--released-by"});
     emit_result(task::release_redistributable({a.get("--package"), a.get("--into"), a.get("--released-by")}).result);
@@ -219,7 +254,7 @@ int package_main(const std::vector<std::string>& argv) {
 #endif
   } else {
     throw Usage("nxr-neuro package: error: argument action: invalid choice: '" + action +
-                "' (choose from 'create', 'verify', 'show', 'register', 'status', 'select', 'index', 'participants-import', 'participants-export', 'split', 'join', 'migrate-selections', 'migrate-template-links', 'migrate-measurements', 'migrate-eigensolve', 'migrate-glue', 'release', 'release-redistributable', 'templates', 'registration-create', 'template-create')");
+                "' (choose from 'create', 'verify', 'show', 'register', 'status', 'select', 'index', 'participants-import', 'participants-export', 'split', 'join', 'migrate-selections', 'migrate-template-links', 'migrate-measurements', 'migrate-eigensolve', 'migrate-glue', 'migrate-template', 'origins', 'release', 'release-redistributable', 'templates', 'registration-create', 'template-create')");
   }
   return 0;
 }

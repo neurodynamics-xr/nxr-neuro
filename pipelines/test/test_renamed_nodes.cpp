@@ -29,6 +29,17 @@ int main() {
   const auto& renamed = g::renamed_steps();
   CHECK(renamed.size() > 100);                                            // the document was loaded
 
+  // 0: a retired prefix may be live again (meeg.* was retired on 2026-12-11 and is the MEG and EEG toolbox's again from 2026-12-15), but no OLD NAME is a live node
+  // (its row would hide the node), and every old name resolves in one step (a row's new name is never itself an old name)
+  {
+    std::set<std::string> live;
+    for (const auto& s : g::registry()) live.insert(s.name);
+    for (const auto& [old_name, new_name] : renamed) {
+      if (live.count(old_name)) { std::printf("  old name '%s' is a live node\n", old_name.c_str()); CHECK(false); }
+      if (renamed.count(new_name)) { std::printf("  '%s' -> '%s' is renamed again: point the row at the final name\n", old_name.c_str(), new_name.c_str()); CHECK(false); }
+    }
+  }
+
   // 1 + 2: new code is refused an old name; a stored record naming it still reads
   for (const auto& [old_name, new_name] : renamed) {
     CHECK(refuses_naming(old_name, new_name));
@@ -68,7 +79,8 @@ int main() {
     const std::string text = slurp(it->path());
     ++scanned;
     for (const auto& [old_name, re] : olds)
-      if (std::regex_search(text, re)) { std::printf("  old node name '%s' in %s\n", old_name.c_str(), fs::relative(it->path(), root).c_str()); ++hits; }
+      // the plain search first: std::regex over every file takes minutes
+      if (text.find(old_name) != std::string::npos && std::regex_search(text, re)) { std::printf("  old node name '%s' in %s\n", old_name.c_str(), fs::relative(it->path(), root).c_str()); ++hits; }
   }
   std::printf("  renamed %zu; scanned %d files; old names found %d\n", renamed.size(), scanned, hits);
   CHECK(scanned > 100);

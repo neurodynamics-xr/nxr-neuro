@@ -1,5 +1,5 @@
 // `run montage` (pipelines/definitions/montage.yaml) on a synthetic template package: a sphere as the scalp `head` and the landmarks as the points manifold `head_landmarks` (as the template importers
-// store them). The montage is stored as the points manifold `eeg_1005` with its names labelling, the `system` partition, aliases and origin; its positions equal nxr::instrument::tenFive with the
+// store them). The montage is stored as the points manifold `eeg_1005` with its names labelling, the `system` partition, aliases and origin; its positions equal nxr::meeg::tenFive with the
 // inion the convention gives; the refusals (a second montage, a missing landmarks manifold, landmarks in another system).
 #include "nxr/io/subject_api.h"
 #include <unistd.h>
@@ -8,13 +8,13 @@
 #include <filesystem>
 
 #include "check.h"
-#include "nxr/bst/entities.h"
+#include "nxr/io/entities.h"
 #include "nxr/io/array_reader.h"
 #include "nxr/io/subject_package.h"
 #include "nxr/io/surface.h"
 #include "nxr/io/task/task.h"
 #include "nxr/io/writer.h"
-#include "nxr/instrument/montage.h"
+#include "nxr/meeg/sensors/montage.h"
 #include "nxr/pipelines/definition.h"
 #include "nxr/pipelines/runner.h"
 #include "synthetic_meshes.h"
@@ -37,9 +37,9 @@ void add_landmarks(SubjectWriter& sub, const std::string& cs_key, const std::vec
   m.geometry = g;
   m.populate = [&sub, path, pos, mid](Store&, const std::string&) { sub.write_array(path, view(pos, {3, 3}), {}, std::nullopt, "manifold", mid); };
   sub.manifold(std::move(m));
-  nxr::bst::LabellingOptions lo;
+  nxr::io::LabellingOptions lo;
   lo.manifold_id = mid; lo.dictionary = name + "_names"; lo.scope = "subject";
-  nxr::bst::labelling(sub, path + "_names", {0, 1, 2}, {"NAS", "LPA", "RPA"}, lo);
+  nxr::io::labelling(sub, path + "_names", {0, 1, 2}, {"NAS", "LPA", "RPA"}, lo);
 }
 void make(const fs::path& pkg, const std::string& lm_cs) {
   ::Mesh m = ::icosphere(4);
@@ -85,10 +85,10 @@ int main() {
     ::Mesh m = ::icosphere(4);
     const double R = 0.095;
     for (auto& x : m.V) x *= R;
-    nxr::instrument::Landmarks L;
+    nxr::meeg::Landmarks L;
     L.nasion = {0, double(float(R)), 0}; L.lpa = {-double(float(R)), 0, 0}; L.rpa = {double(float(R)), 0, 0};
-    L.inion = nxr::instrument::inionFromLandmarks(m.V, m.F, L.nasion, L.lpa, L.rpa);
-    const auto want = nxr::instrument::tenFive(m.V, m.F, L);
+    L.inion = nxr::meeg::inionFromLandmarks(m.V, m.F, L.nasion, L.lpa, L.rpa);
+    const auto want = nxr::meeg::tenFive(m.V, m.F, L);
     CHECK_EQ(want.labels.size(), static_cast<std::size_t>(345));
     for (std::size_t i = 0; i < got.size(); ++i) CHECK(std::abs(got[i] - want.positions[i]) < 1e-5);
     const Json pj = Json::parse(text(*row, "pj"));

@@ -2,9 +2,9 @@
 // the reference; the spec: docs/specs/2026-11-12-chain-graph.md §4. Generic: no analysis-specific code.
 //
 //   plan     the inputs found by the model's links (io/finder.h), the definition written as a graph of nodes and CHECKED ON TYPES by the executor (nxr_expression: arrows, kinds by section,
-//            the halo composed, retiming); every output's manifold known: nothing read yet. `--dry-run` stops here and prints it.
-//   run      the executor does every step (before · each chunk through the chunk and accumulate steps, state carried · after); the runner only streams: io's chunk service (`haloed_loop`)
-//            hands each chunk of the span (always stated by the caller) with the halo the checked graph declares. A spatial band whose eigenmodes are not stored: the runner makes them
+//            the overlap composed, retiming); every output's manifold known: nothing read yet. `--dry-run` stops here and prints it.
+//   run      the executor does every step (before · each chunk through the chunk and accumulate steps, state carried · after); the runner only streams: io's chunk service (`overlapped_loop`)
+//            hands each chunk of the span (always stated by the caller) with the overlap the checked graph declares. A spatial band whose eigenmodes are not stored: the runner makes them
 //            FIRST, as their own `eigenmodes` run (own provenance and cache key), says so, and starts again; nothing is stored hidden inside the run.
 //   store    ONE task::Unit for the run (nodes, arrays, measurements, recipe, cache key together, or nothing): each output a Field of the subject, on the manifold its steps made it on, named `<pipeline>.<output>.<anchor>` in that manifold's folder
 //            (D157), its producer_json the pipeline (name, version, the definition's sha256), the parameters, the inputs' ids, the span and the run's
@@ -20,6 +20,7 @@
 
 #include "nxr/expression/expression.h"
 #include "nxr/io/chunk_loop.h"
+#include "nxr/io/store_option.h"
 #include "nxr/io/database.h"
 #include "nxr/io/writer.h"
 #include "nxr/pipelines/definition.h"
@@ -45,7 +46,7 @@ struct Plan {
   nxr::expression::Types types;                     // its inputs' types, from what was found
   std::string preset;                          // the named parameter set the run was asked for (`--set NAME`): in the provenance only, never the cache key (a preset is only a named parameter set); empty: none
   std::int64_t align = 0;                      // the grid (samples) the span snaps to: the largest a node of the graph asks (Planned::align); 0: none
-  std::shared_ptr<const nxr::expression::Checked> checked;   // the graph as the plan checked it (every value's type, the halo): what `compile` hands back
+  std::shared_ptr<const nxr::expression::Checked> checked;   // the graph as the plan checked it (every value's type, the overlap): what `compile` hands back
 
   std::vector<const Planned*> section(const std::string& sec) const;
   /** the plan as a person reads it (`--dry-run`) */
@@ -73,7 +74,7 @@ struct RunOptions {
   bool replace = false;
   std::string requested_by;                    // the program (`nxr-neuro 0.1 / C++17`) the run's job row names (docs/specs/2026-11-20-data-layer-queries.md, 3.8); empty: no job row (a run made inside another command, e.g. a surrogate's draws)
   std::string preset;                          // the definition's named parameter set to start from (`--set NAME`); empty: the defaults
-  /** the width (samples) of the time SUB-BLOCKS a chunk's pointwise tail runs on: after the last chunk step that needs a halo (a band's taps), every step is pointwise in
+  /** the width (samples) of the time SUB-BLOCKS a chunk's pointwise tail runs on: after the last chunk step that needs an overlap (a band's taps), every step is pointwise in
    *  time, so it runs on the chunk's own columns a sub-block at a time and folds in time order. The result does not depend on it (as on the chunk size); only memory does.
    *  MEMORY held by the tail: about (the tail's rows, e.g. 3 x vertices of a free kernel) x block_samples x 8 bytes per complex value alive at once. 0: the whole chunk. */
   std::int64_t block_samples = 1024;
@@ -85,6 +86,13 @@ struct RunOptions {
    *  Brainstorm's in_fread and MNE-Python read; none; or named), and a node that applies them as its reference does (the inverse's whitener, `meta.projectors`). It is NEVER applied to
    *  the samples by the runner: the chunk service reads them as recorded. What is handed (names and statuses) is in the cache key and the provenance. */
   nxr::io::Projectors projectors = nxr::io::Projectors::active;
+  /** WHERE EACH OBJECT GOES (the store option, nxr/io/store_option.h), the caller's: the outputs to the subject and the intermediates held for the run by default (today's
+   *  behaviour), an output by name otherwise (`run`: computed and handed on, never written; this runner holds nothing in a session; `file:<path>` writes one named, declared field or operator output to an object file). Never in the
+   *  cache key, a derivation or an id: where an object is stored does not change what it is. */
+  nxr::io::StoreOptions store;
+  /** AN INPUT MADE FIRST (`made_by`) THAT THE SUBJECT DOES NOT HOLD: recompute (the default: its pipeline is run first, the recipe stated) or refuse (before anything is computed,
+   *  naming the input and the recipe that would make it). */
+  nxr::io::Missing missing = nxr::io::Missing::recompute;
 };
 /** The per-subject inputs of a GROUP run (a definition of `scope: group`), stacked over the member subjects: for each `per_subject` selection input, the members' measurements (the measures the run's `measures`
  *  parameter names, of the field the member's `per_subject` field input found, when there is one) as ONE array [subjects x measures x rows x members]; the ids of what each member's input found, in the caller's order. */
@@ -115,12 +123,16 @@ struct GroupMember {
  *  were chosen (a list, a filter, a stored group), recorded in the provenance. */
 std::vector<Json> run_group(nxr::io::DatasetWriter& group_ds, nxr::io::SubjectWriter& group_sub, const std::vector<GroupMember>& members, const Definition& d, const Json& set, const RunOptions& opt,
                             bool dry_run = false, const std::function<void(const Json&)>& progress = {}, const Json& chosen = Json());
-/** `d` on the subject: every run planned first (a refusal stops all before any data is read), then each executed; `dry_run` plans only */
+/** `d` on the subject: every run planned first (a refusal stops all before any data is read), then each executed. `dry_run` plans only: each run's report carries its `outputs`
+ *  (planned_outputs) and the `made_by` inputs it plans first (`made_first`); a refusal is RETURNED as one report {pipeline, refused: reason} (a run that executes throws it) */
 std::vector<Json> run(nxr::io::DatasetWriter& ds, nxr::io::SubjectWriter& sub, const Definition& d, const Json& set, const RunOptions& opt, bool dry_run = false,
                       const std::function<void(const Json&)>& progress = {});
 
-/** every run of `d` on the subject planned (one per anchor match), none executed */
-std::vector<Plan> plan_runs(const Definition& d, const nxr::io::Database& db, const std::string& subject_id, const Json& set, const std::string& preset = std::string(), const ChannelFacts& channels = nullptr);
+/** every run of `d` on the subject planned (one per anchor match), none executed. `planned`: inputs not stored that a dry run plans first (`made_by`), handed in as described values (no row) */
+std::vector<Plan> plan_runs(const Definition& d, const nxr::io::Database& db, const std::string& subject_id, const Json& set, const std::string& preset = std::string(), const ChannelFacts& channels = nullptr,
+                            const Values& planned = Values());
+/** what each output of a plan IS and whether it is stored (a dry run's report): [{port, class, name, manifold, from_manifold, to_manifold, cells, from_cells, to_cells, value_type, kind, counts, found, id}] */
+Json planned_outputs(const Plan& P, const nxr::io::Database& db, const std::string& subject_id);
 /** the same on an open subject, its channel facts read from it: what `compile` and a caller outside the runner use (the database handle stays in the runner) */
 std::vector<Plan> plan_runs(const Definition& d, nxr::io::SubjectWriter& sub, const Json& set, const std::string& preset = std::string());
 

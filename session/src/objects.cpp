@@ -1,18 +1,24 @@
 // nxr::session — the maths on the classes' objects (objects.h): the selection algebra, an operator's LinearOperator and its application to a field.
 #include "nxr/session/objects.h"
 
+#include <algorithm>
+#include <cmath>
 #include <complex>
 #include <cstring>
+#include <set>
 #include <stdexcept>
+#include <thread>
 
 #include "nxr/io/errors.h"
 #include "nxr/io/task/handle.h"
 #include "nxr/io/writer.h"
 #include "nxr/pipelines/face.h"
+#include "nxr/expression/node.h"
 #include "nxr/pipelines/input.h"
-#include "nxr/selection/combine.h"
-#include "nxr/spectral/linear_forms.h"
-#include "nxr/spectral/surface/mode_spectrum.h"
+#include "nxr/pipelines/operator_steps.h"
+#include "nxr/grids/combine.h"
+#include "nxr/spectral_geometry/linear_forms.h"
+#include "nxr/spectral_geometry/mode_spectrum.h"
 
 namespace nxr::session {
 
@@ -22,6 +28,23 @@ using nxr::io::Error;
 using nxr::io::Json;
 namespace code = nxr::io::code;
 
+CellKey parse_cell_key(const std::string& key) {
+  CellKey k;
+  std::size_t at = 0;
+  while (at <= key.size()) {
+    const std::size_t comma = key.find(',', at);
+    k.bidegree.push_back(std::stoi(key.substr(at, comma == std::string::npos ? std::string::npos : comma - at)));
+    if (comma == std::string::npos) break;
+    at = comma + 1;
+  }
+  if (k.bidegree.size() == 1) {
+    k.rank = k.bidegree.front();
+    k.bidegree.clear();
+  } else {
+    for (const int r : k.bidegree) k.rank += r;
+  }
+  return k;
+}
 namespace {
 
 template <class T>
@@ -79,11 +102,11 @@ sel::Selection value_of(const cl::Selection& s) {
   throw Error(code::invalid_argument, "'" + s.name() + "' is a " + type + " selection: the algebra takes cells (indices) or spans on a line; pick a labelling's members as cells first");
 }
 
-std::shared_ptr<cl::Selection> made_of(const sel::Selection& v, const std::shared_ptr<cl::Manifold>& on, int rank, const std::string& name) {
+std::shared_ptr<cl::Selection> made_of(const sel::Selection& v, const std::shared_ptr<cl::Manifold>& on, const CellKey& key, const std::string& name) {
   if (v.type == sel::Type::indices) {
     std::vector<std::int64_t> cells(v.indices.begin(), v.indices.end());
     const auto n = static_cast<std::int64_t>(cells.size());
-    return cl::Selection::cells(on, cl::memory_source(std::move(cells), {n}), rank, name);
+    return cl::Selection::cells(on, cl::memory_source(std::move(cells), {n}), key.bidegree.empty() ? key.rank : 0, name, "", key.bidegree);
   }
   std::vector<double> spans;
   auto add = [&](const sel::Selection& m) {
@@ -114,7 +137,7 @@ std::shared_ptr<cl::Selection> combine(const std::shared_ptr<cl::Selection>& a, 
   } catch (const std::invalid_argument& e) {
     throw Error(code::invalid_argument, e.what());
   }
-  return made_of(v, on, std::stoi(ra), name.empty() ? a->name() + " " + sign + " " + b->name() : name);
+  return made_of(v, on, parse_cell_key(ra), name.empty() ? a->name() + " " + sign + " " + b->name() : name);
 }
 
 nxr::operators::Space space_of(const cl::Operator& op, const std::string& which, std::int64_t size) {
@@ -130,13 +153,18 @@ nxr::operators::LinearOperator mode_form(const cl::Operator& op, const cl::Eigen
   const Json params = op.row().value("params", Json::object());
   const std::string kinds = params.value("kinds", std::string("exact_and_constant")), norm = params.value("normalisation", std::string("unit_mass"));
   const auto holder = modes.eigenvectors()->holder();
-  nxr::pipelines::HodgePackageData package;
+  // the basis: read once for these modes (the analysis and the synthesis share it); the exact and constant forms read no coexact stream function
+  const bool coexact = kinds == "coexact" || kinds == "all";
+  const auto basis = std::static_pointer_cast<const nxr::pipelines::HodgePackageData>(modes.kept(coexact ? "basis all" : "basis exact", [&]() -> std::shared_ptr<const void> {
+  auto package = std::make_shared<nxr::pipelines::HodgePackageData>();
   {
     nxr::io::task::Lease lease = nxr::io::task::open_reader(holder->dataset_instance()->folder().string(), holder->name());
     nxr::io::SubjectWriter sub = nxr::io::SubjectWriter::open(*lease, holder->name());
-    package = nxr::pipelines::hodge_package_data(sub, modes.eigenvectors()->name(), std::nullopt);
+    *package = nxr::pipelines::hodge_package_data(sub, modes.eigenvectors()->name(), std::nullopt, coexact);
   }
-  const auto& b = package.basis;
+  return package;
+  }));
+  const auto& b = basis->basis;
   const nxr::spectral::ModeKinds k = kinds == "exact" ? nxr::spectral::ModeKinds::exact : kinds == "coexact" ? nxr::spectral::ModeKinds::coexact
                                      : kinds == "all" ? nxr::spectral::ModeKinds::all : nxr::spectral::ModeKinds::exact_and_constant;
   const nxr::spectral::ModeNormalisation n = norm == "as_stored" ? nxr::spectral::ModeNormalisation::as_stored : nxr::spectral::ModeNormalisation::unit_mass;
@@ -146,7 +174,11 @@ nxr::operators::LinearOperator mode_form(const cl::Operator& op, const cl::Eigen
   nxr::operators::Space s;
   s.manifold = surface;
   s.size = b.mass.size();
-  return synthesis ? nxr::spectral::modeSynthesis(analysis, s, line, n) : nxr::spectral::modeAnalysis(analysis, s, line, n);
+  // which modes the coefficients are: the kinds labelling's members of the kind asked, the constant first for a surface field's coordinates (all: every mode, no within)
+  const std::string labelling = modes.kinds()->name();
+  const std::optional<std::string> within = kinds == "all" ? std::nullopt
+                                          : std::optional<std::string>(kinds == "exact_and_constant" ? "constant + " + labelling + " exact" : labelling + " " + kinds);
+  return synthesis ? nxr::spectral::modeSynthesis(analysis, s, line, n, within) : nxr::spectral::modeAnalysis(analysis, s, line, n, within);
 }
 
 }  // namespace
@@ -230,6 +262,246 @@ std::shared_ptr<cl::Field> apply(const cl::Operator& op, const cl::Field& field,
     for (std::int64_t j = 0; j < y.cols(); ++j) (*buffer)[static_cast<std::size_t>(i * y.cols() + j)] = y(i, j);
   const void* data = buffer->data();
   return cl::Field::made(target, cl::memory_source(std::shared_ptr<const void>(buffer, data), data, "complex128", out_shape), out_name);
+}
+
+// ── the operator applied to a time-resolved field, chunk by chunk ──
+namespace {
+
+// an attribute as text (the class's property: a stored row's column or a made object's own; numbers as their digits), `otherwise` when absent
+std::string attr(const cl::Instance& o, const std::string& name, const std::string& otherwise) {
+  const Json v = o.property(name);
+  return v.is_null() ? otherwise : v.is_string() ? v.get<std::string>() : v.dump();
+}
+
+std::string id_named(const cl::Instance& o) { return "'" + o.name() + "' (" + o.id() + ")"; }
+
+std::vector<float> floats_of(const std::vector<std::uint8_t>& bytes, const std::string& dt, const std::string& what) {
+  std::vector<float> out;
+  if (dt == "float32") {
+    out.resize(bytes.size() / 4);
+    std::memcpy(out.data(), bytes.data(), out.size() * 4);
+  } else if (dt == "float64") {
+    out.resize(bytes.size() / 8);
+    for (std::size_t k = 0; k < out.size(); ++k) { double v; std::memcpy(&v, bytes.data() + k * 8, 8); out[k] = static_cast<float>(v); }
+  } else {
+    throw Error(code::invalid_argument, what + " holds " + dt + " values: real values (float32, float64) are applied");
+  }
+  return out;
+}
+
+}  // namespace
+
+ApplyOverTime::ApplyOverTime(std::shared_ptr<cl::Operator> op, std::shared_ptr<cl::Field> field, std::shared_ptr<cl::Selection> channels, std::int64_t samples_a_chunk,
+                             std::int64_t budget_bytes)
+    : op_(std::move(op)), field_(std::move(field)) {
+  if (!op_ || !field_ || !channels) throw Error(code::invalid_argument, "an operator applied over time takes an operator, a field and a selection of its channels");
+  // ── the plan, from attributes only ──
+  const auto time = field_->time_line(), on = field_->channels();
+  if (!time || !on) throw Error(code::invalid_argument, "'" + field_->name() + "' is not time-resolved: no time line among its manifold's factors");
+  const auto source = manifold_of(*op_, "from_manifold");
+  target_ = manifold_of(*op_, "to_manifold");
+  if (source->id() != on->id())
+    throw Error(code::invalid_argument, "'" + op_->name() + "' maps from " + id_named(*source) + "; '" + field_->name() + "' lies on " + id_named(*on) + " x its time line '" +
+                                            time->name() + "': the operator does not apply to this field");
+  if (manifold_of(*channels)->id() != on->id())
+    throw Error(code::invalid_argument, "the selection '" + channels->name() + "' lies on " + id_named(*manifold_of(*channels)) + ", not on the field's channels " + id_named(*on));
+  if (attr(*channels, "type", std::string()) != "indices")
+    throw Error(code::invalid_argument, "the selection '" + channels->name() + "' is a " + attr(*channels, "type", std::string()) + " selection: the channels are picked as cells (indices)");
+  for (const auto& [what, cell] : {std::pair<std::string, std::string>{"'" + field_->name() + "'", attr(*field_, "cell", std::string("0"))},
+                                   {"the selection '" + channels->name() + "'", attr(*channels, "cell", std::string("0"))},
+                                   {"'" + op_->name() + "' (from)", attr(*op_, "from_cell", std::string("0"))},
+                                   {"'" + op_->name() + "' (to)", attr(*op_, "to_cell", std::string("0"))}})
+    if (cell != "0") throw Error(code::invalid_argument, what + " is on cells " + cell + ": a recording's channels and the operator's ends are vertices (cells 0)");
+  if (attr(*field_, "value_type", std::string("scalar")) != "scalar")
+    throw Error(code::invalid_argument, "'" + field_->name() + "' holds " + attr(*field_, "value_type", std::string()) + " values: the operator applies to real (scalar) samples");
+  if (attr(*op_, "from_value_type", std::string("scalar")) != "scalar")
+    throw Error(code::invalid_argument, "'" + op_->name() + "' reads " + attr(*op_, "from_value_type", std::string()) + " values; the field's are scalar");
+  value_type_ = attr(*op_, "to_value_type", std::string("scalar"));
+  if (value_type_ != "scalar" && value_type_ != "vector3")
+    throw Error(code::invalid_argument, "'" + op_->name() + "' gives " + value_type_ + " values: scalar or vector3 here");
+  components_ = value_type_ == "vector3" ? 3 : 1;
+  if (samples_a_chunk < 1 || (samples_a_chunk & (samples_a_chunk - 1)) != 0)
+    throw Error(code::invalid_argument, "a chunk is 2^n samples of the time line's grid, not " + std::to_string(samples_a_chunk));
+  samples_a_chunk_ = samples_a_chunk;
+  rate_ = field_->property("rate").get<double>();
+  samples_ = field_->property("n_samples").get<std::int64_t>();
+  const Json origin = time->property("origin");
+  origin_ = origin.is_number() ? origin.get<double>() : 0.0;
+  chunks_ = (samples_ + samples_a_chunk_ - 1) / samples_a_chunk_;
+  const std::int64_t n_rows = op_->property("n_rows").get<std::int64_t>(), n_cols = op_->property("n_cols").get<std::int64_t>();
+  const std::int64_t n_targets = target_->property("n_vertices").get<std::int64_t>();
+  if (n_rows != components_ * n_targets)
+    throw Error(code::invalid_argument, "'" + op_->name() + "' has " + std::to_string(n_rows) + " rows: " + std::to_string(components_) + " a vertex of '" + target_->name() + "' (" +
+                                            std::to_string(n_targets) + ") gives " + std::to_string(components_ * n_targets));
+  const Json producer = op_->property("producer");
+  unit_ = producer.is_object() && producer.contains("units") && producer["units"].is_string() ? producer["units"].get<std::string>() : std::string();
+
+  // ── the operator's own channels and the selection's: values (the cells), the same channels ──
+  std::vector<std::int64_t> own;
+  const cl::Related fr = op_->relation("from_selection");
+  const auto* fs = std::get_if<std::shared_ptr<cl::Selection>>(&fr);
+  if (fs && *fs) own = typed<std::int64_t>(*(*fs)->array("values"));
+  else for (std::int64_t j = 0; j < n_cols; ++j) own.push_back(j);
+  if (static_cast<std::int64_t>(own.size()) != n_cols)
+    throw Error(code::invalid_argument, "'" + op_->name() + "' has " + std::to_string(n_cols) + " columns and names " + std::to_string(own.size()) + " channels");
+  rows_ = typed<std::int64_t>(*channels->array("values"));
+  const Json names = on->property("names");
+  auto channel = [&](std::int64_t c) { return names.is_array() && c >= 0 && c < static_cast<std::int64_t>(names.size()) ? names[static_cast<std::size_t>(c)].get<std::string>() : "channel " + std::to_string(c); };
+  const std::set<std::int64_t> own_set(own.begin(), own.end()), picked(rows_.begin(), rows_.end());
+  for (const auto c : own)
+    if (!picked.count(c)) throw Error(code::invalid_argument, "the selection '" + channels->name() + "' lacks " + channel(c) + ", a channel '" + op_->name() + "' reads");
+  for (const auto c : rows_)
+    if (!own_set.count(c)) throw Error(code::invalid_argument, "the selection '" + channels->name() + "' holds " + channel(c) + ", a channel '" + op_->name() + "' does not read");
+  if (picked.size() != rows_.size()) throw Error(code::invalid_argument, "the selection '" + channels->name() + "' names a channel twice");
+  bool labels_checked = false;
+  if (producer.is_object() && producer.contains("ch_names") && producer["ch_names"].is_array() && names.is_array()) {   // the operator's channels by label, as the manifold names them
+    const Json& labels = producer["ch_names"];
+    if (labels.size() != own.size()) throw Error(code::invalid_argument, "'" + op_->name() + "' names " + std::to_string(labels.size()) + " channels by label and reads " + std::to_string(own.size()));
+    for (std::size_t j = 0; j < own.size(); ++j)
+      if (labels[j] != channel(own[j]))
+        throw Error(code::invalid_argument, "'" + op_->name() + "' column " + std::to_string(j) + " is " + labels[j].dump() + " by its label, the channels manifold's " + channel(own[j]));
+    labels_checked = true;
+  }
+
+  // ── composed ONCE: the operator after the selection's matching (operators.compose: second ∘ first) ──
+  namespace ng = nxr::expression;
+  nxr::pipelines::expression::register_operator_nodes();
+  const ng::NodeSpec& compose = ng::registry().at("operators.compose");
+  const std::int64_t S = static_cast<std::int64_t>(rows_.size());
+  ng::Arrays given;
+  ng::Array& first = given["first"];
+  first.rows = n_cols;
+  first.cols = S;
+  first.data.assign(static_cast<std::size_t>(n_cols * S), 0.0);
+  std::map<std::int64_t, std::int64_t> column_of;
+  for (std::int64_t j = 0; j < n_cols; ++j) column_of[own[static_cast<std::size_t>(j)]] = j;
+  for (std::int64_t i = 0; i < S; ++i) first.data[static_cast<std::size_t>(column_of.at(rows_[static_cast<std::size_t>(i)]) * S + i)] = 1.0;
+  first.meta = Json{{"name", channels->name()}, {"id", channels->id()}, {"from_value_type", "scalar"}, {"to_value_type", "scalar"}};
+  ng::Array& second = given["second"];
+  second.rows = n_rows;
+  second.cols = n_cols;
+  {
+    const auto values = op_->array("values");
+    const auto f = floats_of(values->read(), values->dtype(), "'" + op_->name() + "'");
+    second.data.assign(f.begin(), f.end());
+  }
+  second.meta = Json{{"name", op_->name()}, {"id", op_->id()}, {"from_value_type", "scalar"}, {"to_value_type", value_type_}};
+  ng::Shared shared;
+  const std::any prepared = compose.prepare({}, given, Json{{"first_cells", nullptr}}, shared);
+  given.erase("second");   // its copy is in `prepared`
+  ng::Arrays made = compose.run(prepared, given);
+  const ng::Array& composed = made.at("composed");
+  composed_t_ = Eigen::Map<const Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>>(composed.data.data(), composed.rows, composed.cols).transpose();
+  const Json composition = composed.meta.value("describe", Json::object());
+
+  // ── the memory plan: every array alive for one chunk ──
+  const std::int64_t first_row = *std::min_element(rows_.begin(), rows_.end()), read_rows = *std::max_element(rows_.begin(), rows_.end()) - first_row + 1;
+  const std::int64_t bytes_a_chunk = samples_a_chunk_ * (4 * read_rows + 8 * S + 8 * n_rows + 4 * n_rows + 4 * n_targets);
+  if (bytes_a_chunk > budget_bytes)
+    throw Error(code::invalid_argument, "one chunk of " + std::to_string(samples_a_chunk_) + " samples needs " + std::to_string(bytes_a_chunk) + " bytes, over the budget of " +
+                                            std::to_string(budget_bytes) + ": a smaller chunk (2^n samples) or a larger budget");
+  batch_ = std::max<std::int64_t>(1, std::min(chunks_, budget_bytes / bytes_a_chunk));
+
+  const std::string time_text = time->name();
+  const std::string out_on = target_->name() + " x " + time_text + " (a chunk of " + std::to_string(samples_a_chunk_) + " samples)";
+  plan_ = Json{
+      {"nodes",
+       Json::array({
+           Json{{"node", "recording"}, {"class", "field"}, {"id", field_->id()}, {"name", field_->name()}, {"on", on->name() + " x " + time_text}, {"value_type", "scalar"},
+                {"rate", rate_}, {"samples", samples_}, {"channels", on->property("n_vertices")}},
+           Json{{"node", "channels"}, {"class", "selection"}, {"id", channels->id()}, {"name", channels->name()}, {"on", on->name()}, {"members", S},
+                {"labels_checked", labels_checked}},
+           Json{{"node", "restrict to the channels"}, {"operation", "restrict"}, {"in", Json::array({"recording", "channels"})},
+                {"makes", Json{{"class", "field"}, {"on", channels->name() + " x " + time_text}, {"value_type", "scalar"}, {"rows", S}}}},
+           Json{{"node", "chunks"}, {"class", "selection"}, {"on", time_text}, {"grid", "2^n samples"}, {"samples_a_chunk", samples_a_chunk_}, {"chunks", chunks_},
+                {"seconds_a_chunk", samples_a_chunk_ / rate_}},
+           Json{{"node", "restrict to a chunk"}, {"operation", "restrict"}, {"in", Json::array({"restrict to the channels", "chunks"})},
+                {"makes", Json{{"class", "field"}, {"on", channels->name() + " x a chunk of " + time_text}, {"value_type", "scalar"}}}},
+           Json{{"node", "kernel"}, {"class", "operator"}, {"id", op_->id()}, {"name", op_->name()}, {"kind", op_->property("kind")}, {"from", source->name()},
+                {"to", target_->name()}, {"from_value_type", "scalar"}, {"to_value_type", value_type_}, {"channels", n_cols}, {"rows", n_rows}},
+           Json{{"node", "compose"}, {"operation", "operators.compose"}, {"in", Json::array({"channels", "kernel"})}, {"once", true}, {"record", composition}},
+           Json{{"node", "apply"}, {"operation", "apply"}, {"in", Json::array({"restrict to a chunk", "compose"})},
+                {"makes", Json{{"class", "field"}, {"on", out_on}, {"value_type", value_type_}, {"unit", unit_}, {"values", Json::array({n_targets * samples_a_chunk_, components_})}}},
+                {"multiplications_a_chunk", static_cast<double>(samples_a_chunk_) * static_cast<double>(S) * static_cast<double>(n_rows)}},
+           Json{{"node", "norm"}, {"operation", "norm"}, {"in", Json::array({"apply"})},
+                {"makes", Json{{"class", "field"}, {"on", out_on}, {"value_type", "scalar"}, {"unit", unit_}, {"values", Json::array({n_targets * samples_a_chunk_})}}}},
+       })},
+      {"memory", Json{{"bytes_a_chunk", bytes_a_chunk}, {"budget_bytes", budget_bytes}, {"chunks_a_batch", batch_}, {"batches", (chunks_ + batch_ - 1) / batch_},
+                      {"held", Json{{"composed_operator_bytes", 8 * S * n_rows}}}}},
+  };
+}
+
+std::int64_t ApplyOverTime::chunk_at(std::int64_t sample) const {
+  if (sample < 0 || sample >= samples_) throw Error(code::invalid_argument, "sample " + std::to_string(sample) + " is outside 0.." + std::to_string(samples_ - 1));
+  return sample / samples_a_chunk_;
+}
+
+std::vector<ApplyOverTime::Chunk> ApplyOverTime::batch(std::int64_t first, std::int64_t count) const {
+  if (first < 0 || count < 1 || count > batch_ || first + count > chunks_)
+    throw Error(code::invalid_argument, "chunks [" + std::to_string(first) + ", " + std::to_string(first + count) + "): a batch is 1.." + std::to_string(batch_) + " of the " +
+                                            std::to_string(chunks_) + " chunks");
+  const std::int64_t t0 = first * samples_a_chunk_, t1 = std::min(samples_, (first + count) * samples_a_chunk_), T = t1 - t0, S = static_cast<std::int64_t>(rows_.size());
+  // ONE read: the selected rows' span over the batch's samples
+  const std::int64_t r0 = *std::min_element(rows_.begin(), rows_.end()), r1 = *std::max_element(rows_.begin(), rows_.end()) + 1;
+  const auto values = field_->array("values");
+  Eigen::MatrixXd X(T, S);   // [samples x selected], the selection's order
+  if (values->shape().size() == 2) {   // stored: [channels x samples]
+    const auto samples = floats_of(values->read({r0, t0}, {r1, t1}), values->dtype(), "'" + field_->name() + "'");
+    for (std::int64_t i = 0; i < S; ++i) {
+      const float* row = samples.data() + (rows_[static_cast<std::size_t>(i)] - r0) * T;
+      for (std::int64_t t = 0; t < T; ++t) X(t, i) = row[t];
+    }
+  } else {                             // made: one value a point of channels x time, the channels fastest
+    const std::int64_t C = field_->channels()->property("n_vertices").get<std::int64_t>();
+    const auto samples = floats_of(values->read({t0 * C}, {t1 * C}), values->dtype(), "'" + field_->name() + "'");
+    for (std::int64_t t = 0; t < T; ++t)
+      for (std::int64_t i = 0; i < S; ++i) X(t, i) = samples[static_cast<std::size_t>(t * C + rows_[static_cast<std::size_t>(i)])];
+  }
+  // ONE product, [samples x selected] · [selected x target rows], in double; the target rows split between the threads (the result does not depend on it)
+  const std::int64_t R = composed_t_.cols();
+  Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor> Y(T, R);
+  const std::int64_t parts = std::max<std::int64_t>(1, std::min<std::int64_t>(std::thread::hardware_concurrency(), R / components_));
+  std::vector<std::thread> threads;
+  for (std::int64_t p = 0; p < parts; ++p) {
+    const std::int64_t c0 = R / components_ * p / parts * components_, c1 = R / components_ * (p + 1) / parts * components_;
+    threads.emplace_back([&, c0, c1] { Y.middleCols(c0, c1 - c0).noalias() = X * composed_t_.middleCols(c0, c1 - c0); });
+  }
+  for (auto& t : threads) t.join();
+  // each chunk's made fields: the output [points x components] (the target fastest) and its norm [points], on the target x the chunk's line
+  const std::int64_t V = R / components_;
+  std::vector<Chunk> out;
+  for (std::int64_t k = 0; k < count; ++k) {
+    Chunk c;
+    c.index = first + k;
+    c.first_sample = c.index * samples_a_chunk_;
+    c.samples = std::min(samples_a_chunk_, samples_ - c.first_sample);
+    const std::int64_t at = c.first_sample - t0;
+    std::vector<float> y(static_cast<std::size_t>(c.samples * R)), norm(static_cast<std::size_t>(c.samples * V));
+    for (std::int64_t t = 0; t < c.samples; ++t) {
+      const double* r = Y.row(at + t).data();
+      float* o = y.data() + t * R;
+      for (std::int64_t j = 0; j < R; ++j) o[j] = static_cast<float>(r[j]);
+      for (std::int64_t v = 0; v < V; ++v) {
+        double s = 0;
+        for (std::int64_t q = 0; q < components_; ++q) s += r[v * components_ + q] * r[v * components_ + q];
+        norm[static_cast<std::size_t>(t * V + v)] = static_cast<float>(std::sqrt(s));
+      }
+    }
+    const auto line = cl::Manifold::line(c.samples, 1.0 / rate_, "s", origin_ + static_cast<double>(c.first_sample) / rate_, field_->time_line()->name() + " chunk " + std::to_string(c.index));
+    const auto on = cl::product({target_, line});
+    const std::string name = op_->name() + "(" + field_->name() + ") chunk " + std::to_string(c.index);
+    const std::vector<std::int64_t> shape = components_ == 1 ? std::vector<std::int64_t>{V * c.samples} : std::vector<std::int64_t>{V * c.samples, components_};
+    c.output = cl::Field::made(on, cl::memory_source(std::move(y), shape), name, value_type_, unit_);
+    c.norm = cl::Field::made(on, cl::memory_source(std::move(norm), {V * c.samples}), "|" + name + "|", "scalar", unit_);
+    out.push_back(std::move(c));
+  }
+  return out;
+}
+
+void ApplyOverTime::walk(std::int64_t first, std::int64_t stop, const std::function<void(const Chunk&)>& each) const {
+  if (first < 0 || stop > chunks_ || first > stop) throw Error(code::invalid_argument, "chunks [" + std::to_string(first) + ", " + std::to_string(stop) + ") of 0.." + std::to_string(chunks_));
+  for (std::int64_t b = first; b < stop; b += batch_)   // the loop over batches: the only serialisation
+    for (const auto& c : batch(b, std::min(batch_, stop - b))) each(c);
 }
 
 }  // namespace nxr::session

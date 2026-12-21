@@ -3,10 +3,10 @@
 
 #include <cmath>
 
-#include "nxr/bst/frequency.h"
+#include "nxr/io/frequency.h"
 #include "nxr/io/errors.h"
 #include "nxr/io/spatial_bands.h"
-#include "nxr/selection/selection.h"
+#include "nxr/grids/selection.h"
 #include "nxr/io/fibers.h"
 #include "nxr/io/finder.h"
 #include "nxr/io/layout.h"
@@ -16,6 +16,8 @@
 #include "nxr/pipelines/bound.h"
 #include "nxr/expression/node.h"
 #include "nxr/expression/type_json.h"
+#include "nxr/io/classes/classes.h"
+#include "nxr/io/classes/object_file.h"
 
 namespace nxr::pipelines::expression {
 
@@ -159,14 +161,14 @@ std::string default_manifold_id(nxr::io::SubjectWriter& sub, const std::string& 
   throw nxr::io::Error(nxr::io::code::no_such_row, sub.name() + ": no manifold '" + ref.substr(8) + "' in the dataset's template or in the subject (the shared line a band set lies on)");
 }
 // the shared line found, or, when neither the template nor the subject holds it (a dataset made before any band set, a package whose template has none), MADE in the subject
-// (format 56: the line is the subject's own, a closed-form line the same in every subject): the Frequency line (bst::ensure_frequency's grid) and the Eigenvalue line (io::ensure_eigenvalue's)
+// (format 56: the line is the subject's own, a closed-form line the same in every subject): the Frequency line (nxr::io::ensure_frequency's grid) and the Eigenvalue line (io::ensure_eigenvalue's)
 std::string default_manifold_made(task::Unit& unit, nxr::io::SubjectWriter& sub, const std::string& ref) {
   if (const auto id = find_default_manifold(sub, ref)) return *id;
   const std::string name = ref.substr(8);
   task::LineOut l;
   l.name = name;
-  if (name == nxr::bst::kFrequencyName) {
-    l.n = nxr::bst::kFrequencySamples; l.spacing = nxr::bst::kFrequencySpacingHz; l.unit = "Hz"; l.dimension = "frequency"; l.folder = "spectral"; l.cs_key = "frequency:line";
+  if (name == nxr::io::kFrequencyName) {
+    l.n = nxr::io::kFrequencySamples; l.spacing = nxr::io::kFrequencySpacingHz; l.unit = "Hz"; l.dimension = "frequency"; l.folder = "spectral"; l.cs_key = "frequency:line";
   } else if (name == nxr::io::kEigenvalueName) {
     l.n = nxr::io::kEigenvalueSamples; l.spacing = nxr::io::kEigenvalueSpacing; l.unit = "1/m\xc2\xb2"; l.dimension = "eigenvalue"; l.folder = "eigen"; l.cs_key = "eigenvalue:Laplace-Beltrami";
   } else {
@@ -331,6 +333,16 @@ std::vector<std::string> product_factors(const std::string& on) {
   for (std::size_t at; (at = on.find(" x ", from)) != std::string::npos; from = at + 3) out.push_back(on.substr(from, at - from));
   if (!out.empty()) out.push_back(on.substr(from));
   return out;
+}
+
+// a field on a product whose factors include the frequency line MADE in the run (`factors: {NAME: {line: LINE_NAME, of_time: LINK}}`, the statistic axis's convention): those factors by name
+Json made_line_factors(const Json& spec, const std::string& o) {
+  if (!spec.contains("factors")) return Json::object();
+  if (!spec["factors"].is_object()) bad(o, "factors: {NAME: {line: LINE_NAME, of_time: LINK}} (a factor of `on` that is the frequency line made in the run)");
+  for (const auto& [f, fd] : spec["factors"].items())
+    if (!fd.is_object() || !fd.contains("line") || !fd["line"].is_string() || !fd.contains("of_time") || !fd["of_time"].is_string())
+      bad(o, "factors." + f + ": {line: LINE_NAME, of_time: LINK} (the frequency line of a transform of that time line)");
+  return spec["factors"];
 }
 
 std::string acquisition_of(const Plan& P, const std::string& input) {
@@ -505,9 +517,16 @@ void check_declared(const Plan& P, const std::string& o) {
   if (typed) check_typed_axes(P, o);                                        // every axis a stored thing, refused here, before any data flows
   if (k == "field") {
     if (spec.contains("on") && spec["on"].is_string() && !product_factors(spec["on"].get<std::string>()).empty()) {
-      for (const auto& f : product_factors(spec["on"].get<std::string>())) link(P, f, nullptr, o);
+      const Json made_factors = made_line_factors(spec, o);
+      for (const auto& f : product_factors(spec["on"].get<std::string>())) {
+        if (made_factors.contains(f)) link(P, made_factors[f]["of_time"].get<std::string>(), nullptr, o);   // a frequency line made in the run: its time line a link
+        else link(P, f, nullptr, o);
+      }
+      for (const auto& [f, fd] : made_factors.items()) { (void)fd; const auto fs = product_factors(spec["on"].get<std::string>()); if (std::find(fs.begin(), fs.end(), f) == fs.end()) bad(o, "factors: '" + f + "' is not a factor of on: " + spec["on"].get<std::string>()); }
     } else if (spec.contains("on")) link_of(P, spec, "on", nullptr, o);
     else if (v.manifolds.empty()) bad(o, "a field output names the manifold it lies on (on: INPUT.manifold.N)");
+    if (spec.contains("factors") && !(spec.contains("on") && spec["on"].is_string() && !product_factors(spec["on"].get<std::string>()).empty())) bad(o, "factors: belong to a field on a product (on: \"A x B x C\")");
+    if (spec.contains("layout") && spec["layout"] != "factored") bad(o, "layout: factored (the node's array stored as the field's part `draws`) or absent (its values)");
     if (!spec.contains("kind_name") || !spec["kind_name"].is_string()) bad(o, "a field output names its kind (kind_name: …)");
   } else if (k == "statistic") {
     if (!spec.contains("of")) bad(o, "a statistic names what it is of (of: INPUT)");
@@ -602,7 +621,11 @@ std::vector<std::pair<task::Cls, std::string>> declared_places(const Plan& P, co
   std::vector<std::pair<task::Cls, std::string>> out;
   if (k == "field") {
     if (spec.contains("on") && spec["on"].is_string() && !product_factors(spec["on"].get<std::string>()).empty()) {
-      // a product of manifolds: its id is known when io finds or makes it (the store); its node's place is checked there
+      // a product of manifolds: its id is known when io finds or makes it (the store, a made frequency line among its factors); before, the place of a field of that name already
+      // stored is its place, so a re-run is a hit by its key and another job's is refused or replaced (none stored: no place, a miss)
+      task::Want w;
+      w.cls = task::Cls::field; w.name = name;
+      for (const auto& f : ts.find_all(w)) if (f.path) out.emplace_back(task::Cls::field, *f.path);
       return out;
     }
     std::string mid = spec.contains("on") ? link_of(P, spec, "on", nullptr, o) : P.values.at(o).manifolds.at(0);
@@ -614,9 +637,9 @@ std::vector<std::pair<task::Cls, std::string>> declared_places(const Plan& P, co
   } else if (k == "statistic") {
     const std::string of = statistic_of(P, spec, o, true);
     std::string path = "statistics/" + nxr::io::safe_name(name);
-    if (P.found.count(of) && P.found.at(of).row && P.found.at(of).cls == "field") path = text(*P.found.at(of).row, "path") + "_statistics/" + nxr::io::safe_name(name);
+    if (P.found.count(of) && P.found.at(of).row && P.found.at(of).cls == "field") path = nxr::io::node_folder_name(text(*P.found.at(of).row, "path") + "_statistics") + "/" + nxr::io::safe_name(name);
     else if (!P.found.count(of) && P.definition.outputs.contains(of) && kind_of(P.definition.outputs[of]) == "field")        // of a field this run makes: beside it, where it is (or will be) stored
-      for (const auto& [fcls, fpath] : declared_places(P, of, sub)) if (fcls == task::Cls::field) { path = fpath + "_statistics/" + nxr::io::safe_name(name); break; }
+      for (const auto& [fcls, fpath] : declared_places(P, of, sub)) if (fcls == task::Cls::field) { path = nxr::io::node_folder_name(fpath + "_statistics") + "/" + nxr::io::safe_name(name); break; }
     out.emplace_back(task::Cls::statistic, path);
     if (spec.contains("partition")) out.emplace_back(task::Cls::selection, ts.node_path(link_of(P, spec["partition"], "on", nullptr, o), nxr::io::safe_name(fill(P, spec["partition"]["tiling"].get<std::string>()))));
   } else if (k == "operator") {
@@ -764,10 +787,24 @@ Json store_declared(task::Unit& unit, nxr::io::SubjectWriter& sub, const Plan& P
   if (k == "field") {
     task::FieldOut f;
     f.name = name; f.output = o; f.kind = spec["kind_name"].get<std::string>();
+    std::optional<task::ProductOut> on_product;                            // the product it lies on, when it does: made again after another job's field there is replaced (below)
     if (spec.contains("on") && spec["on"].is_string() && !product_factors(spec["on"].get<std::string>()).empty()) {
       task::ProductOut pr;
-      for (const auto& fac : product_factors(spec["on"].get<std::string>())) pr.factors.push_back(link(P, fac, &made, o));
+      const Json made_factors = made_line_factors(spec, o);
+      for (const auto& fac : product_factors(spec["on"].get<std::string>())) {
+        if (!made_factors.contains(fac)) { pr.factors.push_back(link(P, fac, &made, o)); continue; }
+        // A FACTOR THAT IS THE FREQUENCY LINE MADE IN THE RUN (the statistic axis's convention: `line` its name, `of_time` the time line it is of): the full one-sided line of n samples at fs
+        // the node describes (its axis of that name, `line.fft`), keyed by (time line, n, fs), made by the FFT operator (io's frequency_line) when not stored
+        const Json& fd = made_factors[fac];
+        Json fft;
+        for (const auto& ax : d.value("axes", Json::array()))
+          if (ax.value("name", std::string()) == fac && ax.contains("line") && ax["line"].contains("fft")) fft = ax["line"]["fft"];
+        if (!fft.is_object() && d.contains("fft")) fft = d["fft"];
+        if (!fft.is_object() || !fft.contains("n") || !fft.contains("fs")) bad(o, "factor " + fac + ": its node describes no frequency line of a transform (an axis '" + fac + "' with line.fft {n, fs})");
+        pr.factors.push_back(unit.frequency_line(link(P, fd["of_time"].get<std::string>(), &made, o), fft["n"].get<std::int64_t>(), fft["fs"].get<double>(), nxr::io::safe_name(fill(P, fd["line"].get<std::string>()))));
+      }
       f.manifold_id = unit.product(pr);
+      on_product = std::move(pr);
     } else {
       f.manifold_id = spec.contains("on") ? link_of(P, spec, "on", &made, o) : P.values.at(o).manifolds.at(0);
     }
@@ -785,8 +822,13 @@ Json store_declared(task::Unit& unit, nxr::io::SubjectWriter& sub, const Plan& P
       f.of_operator_id = made.at(r);
     }
     if (d.contains("producer") && d["producer"].is_object()) f.producer = d["producer"];
+    if (spec.contains("of") && spec["of"].is_string()) { if (const std::string acq = acquisition_of(P, spec["of"].get<std::string>()); !acq.empty()) f.acquisition = acq; }   // the recording it is of: its acquisition
     const bool sparse = a.meta.value("form", std::string()) == "coo";
-    if (sparse) {
+    if (spec.value("layout", std::string()) == "factored") {
+      // A FACTORED FIELD (layout: factored): the node's array is the field's part `draws` as it is (a cross-spectrum kept as its draws: the chunk spectra [chunks x bins x coordinates], complex;
+      // C(a, b, f) = sum over chunks of z(a, f) conj z(b, f)), the same bytes and order as the node made them, no dense form written; no weights part (every draw weighs 1)
+      f.parts.emplace_back("draws", stored_values_of(a, shape_of(a, d), single_of(d), d, o));
+    } else if (sparse) {
       // a SPARSE field (the node's COO [nnz x 3]: row, column, value; meta.shape the matrix's): stored as its entries, the matrix's layout in the producer record; the precision is the node's
       if (a.cols != 3) bad(o, "a sparse field is COO [nnz x 3]");
       f.data = values_of(a, {a.rows, a.cols}, a.meta.value("precision", std::string("float64")) == "float32", o);
@@ -818,6 +860,8 @@ Json store_declared(task::Unit& unit, nxr::io::SubjectWriter& sub, const Plan& P
     }
     const std::string path = unit.path_of(f);
     clear(task::Cls::field, path);
+    // a PRODUCT exists only for what lies on it: replacing another job's field that was the last on it removed it, so it is found or made again (the same factors, the same path)
+    if (on_product) f.manifold_id = unit.product(*on_product);
     report["id"] = unit.field(f); report["path"] = path;
     made[o] = report["id"].get<std::string>();
     made["path:" + o] = path;
@@ -880,7 +924,7 @@ Json store_declared(task::Unit& unit, nxr::io::SubjectWriter& sub, const Plan& P
       const std::string sref = spec["of_statistic"].get<std::string>();
       if (!P.found.count(sref) || !P.found.at(sref).row || P.found.at(sref).cls != "statistic") bad(o, "of_statistic: '" + sref + "' is not a statistic found as an input");
       own = true;
-      m.path = text(*P.found.at(sref).row, "path") + "_" + nxr::io::safe_name(over_name);
+      m.path = nxr::io::node_folder_name(text(*P.found.at(sref).row, "path") + "_" + nxr::io::safe_name(over_name));
     } else if (spec.contains("of")) {
       const std::string of = spec["of"].get<std::string>();
       if (made.count(of)) {
@@ -894,7 +938,7 @@ Json store_declared(task::Unit& unit, nxr::io::SubjectWriter& sub, const Plan& P
       } else if (P.found.count(of) && P.found.at(of).row && P.found.at(of).cls == "field") {
         own = true;
         m.of_field_id = text(*P.found.at(of).row, "id");
-        m.path = text(*P.found.at(of).row, "path") + "_" + nxr::io::safe_name(over_name);
+        m.path = nxr::io::node_folder_name(text(*P.found.at(of).row, "path") + "_" + nxr::io::safe_name(over_name));
       } else {
         bad(o, "of: '" + of + "' is neither a field output stored before it nor a field found");
       }
@@ -1359,6 +1403,54 @@ Json store_declared(task::Unit& unit, nxr::io::SubjectWriter& sub, const Plan& P
   report["id"] = unit.statistic(st); report["path"] = path;
   made[o] = report["id"].get<std::string>();
   return report;
+}
+
+// AN OBJECT FILE (`NAME=file:<path>`): a declared field or operator made as an object of the subject (on the manifolds it names, which are stored before this run) and written by
+// save_object at the path, its manifolds embedded; nothing of it goes into the subject. Refused: another kind, a product, a sparse (COO) field, a field with no array, a field on the
+// glued cortex (stored restricted back), an end that is a manifold this run makes, a typed operator's axes, and a dataset that is one database (its rows are in no object store)
+Json save_declared_file(nxr::io::SubjectWriter& sub, const Plan& P, const std::string& o, ng::Array& a, const std::string& path, bool replace) {
+  const Json& spec = P.definition.outputs[o];
+  const std::string k = kind_of(spec), why = "the store option " + o + "=file:" + path + ": ";
+  if (k != "field" && k != "operator") bad(o, why + "an object file takes a declared field or operator, not a " + k);
+  const Json& d = describe_of(a, o);
+  auto end = [&](const char* key) {
+    const std::string ref = spec.value(key, std::string());
+    if (P.definition.outputs.contains(ref)) bad(o, why + "its " + std::string(key) + " is " + ref + ", a manifold this run makes (an object file names manifolds stored before the run)");
+    return link_of(P, spec, key, nullptr, o);
+  };
+  if (!sub.dataset().is_package()) bad(o, why + "an object file is made on a subject package's manifolds; this dataset is one database (its rows are in no object store)");
+  if (!std::filesystem::exists(sub.dataset().root() / "store.sqlite")) bad(o, why + "the subject package has no object store, which an object file's rows come from (nxr-neuro migrate store makes it)");
+  const auto dataset = nxr::io::classes::Dataset::open(sub.dataset().root());
+  const auto subject = dataset->subject(sub.name());
+  auto manifold = [&](const std::string& id) {
+    const auto m = subject->manifold(id);
+    if (!m) bad(o, why + "the manifold " + id + " is not among the subject's");
+    return m;
+  };
+  a.fill();
+  const std::vector<std::int64_t> shape = shape_of(a, d);
+  std::shared_ptr<const nxr::io::classes::ArraySource> values = a.is_single() ? nxr::io::classes::memory_source(a.single, shape) : nxr::io::classes::memory_source(a.data, shape);
+  std::shared_ptr<nxr::io::classes::Node> object;
+  if (k == "field") {
+    if (spec.contains("on") && spec["on"].is_string() && !product_factors(spec["on"].get<std::string>()).empty()) bad(o, why + "a field on a product is not written to an object file by this runner");
+    if (a.meta.value("form", std::string()) == "coo") bad(o, why + "a sparse (COO) field is not written to an object file by this runner");
+    if (d.value("no_array", false)) bad(o, why + "a field with no array (its values are its measurements) has nothing to write");
+    const std::string mid = spec.contains("on") ? end("on") : P.values.at(o).manifolds.at(0);
+    if (Bound(sub, nullptr).glue_of(mid)) bad(o, why + "a field on the glued cortex is stored restricted back to the original surface; not written to an object file");
+    std::string unit = d.contains("unit") && d["unit"].is_string() ? d["unit"].get<std::string>() : spec.value("unit", std::string());
+    const int rank = d.contains("cell") && d["cell"].is_string() ? std::stoi(d["cell"].get<std::string>()) : 0;
+    object = nxr::io::classes::Field::made(manifold(mid), values, declared_name(P, o), d.value("value_type", P.values.at(o).value_type), unit, "", rank);
+  } else {
+    if (typed_axes_of(P, o)) bad(o, why + "a typed operator (its axes stored as links) is not written to an object file by this runner");
+    if (d.contains("analytic")) bad(o, why + "an analytic operator has no values to write");
+    const auto from = manifold(end("from")), to = manifold(end("to"));
+    object = nxr::io::classes::Operator::made(from, to, values, declared_name(P, o), d.value("from_cell", std::string("0")), d.value("to_cell", std::string("0")),
+                                              d.value("to_value_type", std::string("scalar")), "", d.value("producer", Json::object()));
+  }
+  nxr::io::classes::SaveOptions so;
+  so.replace = replace;
+  nxr::io::classes::save_object(*object, path, so);
+  return Json{{"output", o}, {"kind", k}, {"stored", true}, {"file", path}, {"id", object->id()}};
 }
 
 }  // namespace nxr::pipelines::expression

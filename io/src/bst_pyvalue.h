@@ -11,10 +11,12 @@
 #include <vector>
 
 #include "nxr/bst/mat.h"
-#include "nxr/bst/pyrepr.h"
+#include "nxr/io/pyrepr.h"
 #include "nxr/io/json_text.h"
 
 namespace nxr::bst::detail {
+using nxr::io::float_repr;
+using nxr::io::str_repr;
 
 using nxr::io::Json;
 

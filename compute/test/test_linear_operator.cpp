@@ -1,4 +1,4 @@
-// THE OPERATOR TYPE (nxr/operators/linear_operator.h, nxr/spectral/linear_forms.h), on random synthetic blocks:
+// THE OPERATOR TYPE (nxr/linear_algebra/linear_operator.h, nxr/spectral_geometry/linear_forms.h), on random synthetic blocks:
 //   1. the dot test in the metrics for EVERY form and combinator (one table, one loop), with each declared inverse and each checkable tag;
 //   2. every fusion rule gives what the unfused chain gives, and says so in its record;
 //   3. a composition of spaces that do not meet is refused before any data;
@@ -13,10 +13,10 @@
 #include "check.h"
 #include "mesh_helpers.h"
 #include "nxr/geometry/surface_arrays.h"
-#include "nxr/geometry/dec.h"
-#include "nxr/operators/linear_operator.h"
-#include "nxr/spectral/linear_forms.h"
-#include "nxr/spectral/line/wavelet.h"
+#include "nxr/exterior_calculus/dec.h"
+#include "nxr/linear_algebra/linear_operator.h"
+#include "nxr/spectral_geometry/linear_forms.h"
+#include "nxr/signal/wavelet.h"
 
 namespace ops = nxr::operators;
 namespace sig = nxr::spectral;
@@ -110,8 +110,9 @@ int main() {
 
   // a time filterbank (Meyer, analytic) on a 64-sample grid, read from its bins
   const double fs = 100.0;
-  auto bank = std::make_shared<const sig::timefilterbank::TimeFilterbank>(
-      sig::timefilterbank::timeBank(sig::timefilterbank::Design(sig::timefilterbank::Family::Meyer, 1.0, sig::timefilterbank::Sides::Analytic), 64, fs));
+  sig::timefilterbank::Design meyerDesign(sig::timefilterbank::Family::Meyer, 1.0, sig::timefilterbank::Sides::Analytic);
+  meyerDesign.halfWidth = 1.0 / 3.0;
+  auto bank = std::make_shared<const sig::timefilterbank::TimeFilterbank>(sig::timefilterbank::timeBank(meyerDesign, 64, fs));
   const LinearOperator rfft64 = sig::fourier(space("time", 64), "frequency");
 
   // a Chebyshev polynomial of a mass pencil

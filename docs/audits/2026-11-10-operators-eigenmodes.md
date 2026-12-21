@@ -24,7 +24,7 @@ Legend: ✅ the same in all four · ⚠️ a real difference in the numbers · �
 | **First-order extrinsic Dirac D** (Gauss map, 4F×4V) | — | — (Rheome's `dirac_extrinsic` is **E = DᵀWD**, not D) 🏷️⚠️ | `diracD` (inside `relativeDirac.ts`) | `DiracD` = registry `extrinsicDirac` |
 | **First-order intrinsic Dirac D_int** (edge vectors) | — | `dirac_intrinsic` (+ `dirac_intrinsic_sq`) | — (read from compute) | `DiracIntrinsicD` = `intrinsicDirac` |
 | **Face Diracs D̃, D̃_int, Ẽ, L̃(τ)** | — | — | — | yes |
-| **Spin Diracs** (face spinors; extrinsic, Hoffmann–Ye, Ye) | — | `operators.spin_dirac`, `eigen.spin_dirac` | `spinDirac.ts`. No production caller. | `ops::spin`, `eigenSpin` |
+| **Spin Diracs** (face spinors; extrinsic, Hoffmann–Ye, Ye) | — | `operators.spin_dirac`, `eigen.spin_dirac` | `spinDirac.ts`. No production caller. | `ops::spin`, `spinEigensolve` |
 | **Covariant / Weitzenböck / connection gradient** | — | — | — | yes (compute only) |
 | **Face gradient, div, curl** | `FaceOperators` (float32 positions) **and** `face_gradient`/`differential.*` (float64, the Rheome port). A duplicate copy also sits in `inverse/fused.py`. | `operators.face_gradient`, `differential.*`, `weak_differential` | `assembleFaceGradient` (float32) | `facegrad::gradient`/`laplacian` (Green–Gauss on faces, a different operator) |
 | **Heat method, vector heat, signed heat** | `geom/heat`, `logmap`, `signedHeatDistance`; **and** a separate Rheome-port `heatDistance` with its own Delaunay | `heatDistance` with its own Delaunay | `HeatMethod`, `#vectorHeat`, `signedHeat` | geometry-central wrappers (embedded) |
@@ -67,7 +67,7 @@ Legend: ✅ the same in all four · ⚠️ a real difference in the numbers · �
 
 ### The consequence: "Laplace–Beltrami modes" are three different discretisations ⚠️
 
-| | nxr / Studio | Rheome `eigen.modes` (`import/bases`) | nxr-compute `eigenOperator(LaplacianCotan)` |
+| | nxr / Studio | Rheome `eigen.modes` (`import/bases`) | nxr-compute `operatorEigensolve(LaplacianCotan)` |
 |---|---|---|---|
 | mesh | intrinsic, mollified | embedded | intrinsic only with the flag, unmollified |
 | mass | mixed Voronoi | Galerkin | Galerkin (default) |
@@ -115,7 +115,7 @@ The Studio's parity test with compute holds only with s = 1 and compute's embedd
 **Two problems that affect us directly:**
 1. 🐛 **nxr-compute's sliced solve is wrong.** `test_hodge_dirac` "sliced (30/window) == single window" fails: max Δλ 14.2, and two returned vectors nearly parallel (M-orthonormality 0.95). Likely cause: the first window sets U exactly at a converged eigenvalue, without the 0.98 margin later windows use, so the next window shifts onto it and a multiplet member is counted twice while another is lost.
 
-   `hodgeDiracModes` slices whenever the count is over 400. That means **any real-cortex solve** through nxr-compute (e.g. 3000 modes) is affected, and so would be nxr-neuro's `eigen solve`. It has to be fixed first.
+   `hodgeDiracEigensolve` slices whenever the count is over 400. That means **any real-cortex solve** through nxr-compute (e.g. 3000 modes) is affected, and so would be nxr-neuro's `eigen solve`. It has to be fixed first.
 2. ⚠️ **Coexact normalisation.** The coexact vertex potentials aren't orthonormal under the vertex mass (Studio measurement: squared norms 0.44–0.71). nxr (`fold`, `fused_weights`) and the Studio's `hodgeProjection.ts` correctly use the Gram matrix. The Studio's `hodge.ts` brush (`a = 2ge…`, `weightsFromCoefficients`) assumes ⟨P, P⟩ = ½ for every mode.
 
 ---

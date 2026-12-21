@@ -22,7 +22,7 @@
 #include <Eigen/Dense>
 
 #include "nxr/expression/node.h"
-#include "nxr/optimisation/opticalflow.h"
+#include "nxr/spectral_geometry/opticalflow.h"
 #include "nxr/statistics/covariance.h"
 #include "nxr/statistics/identification.h"
 
@@ -112,7 +112,7 @@ Json rows_axis(const std::string& name, std::int64_t n, const std::string& parti
 // THE ANALYTIC SIGNAL OF A BAND-PASSED SERIES, STREAMED: z = x + i (h * x), h a type III Hilbert transformer (h_k = 2 / (pi k), odd k) windowed by Kaiser(beta), of half length L chosen for the band:
 // its transition at DC (and Nyquist) spans `lowest` / 2 Hz, so a series band-limited above lowest / 4 is transformed to the window's ripple (beta 8: about 1e-4). The reference transform (MATLAB's
 // hilbert, Brainstorm's hilbert_fcn) is the FFT of the whole window it is handed (a circular response): equal to this one away from the window's ends, within about L samples of them it differs.
-// A block is read with L samples of halo on each side; where the recording ends (or a filter before it made the span its record: 0 outside), the halo is zeros. Pointwise in the result's place: any
+// A block is read with L samples of overlap on each side; where the recording ends (or a filter before it made the span its record: 0 outside), the overlap is zeros. Pointwise in the result's place: any
 // cut of the recording gives the same values.
 std::size_t hilbert_half_length(double sfreq, double lowest, double beta) {
   const double A = beta > 4.5513 ? beta / 0.1102 + 8.7 : 50.0;     // the attenuation a Kaiser window of shape beta gives (the inverse of kaiserord's beta for A > 50)
@@ -120,7 +120,7 @@ std::size_t hilbert_half_length(double sfreq, double lowest, double beta) {
   return static_cast<std::size_t>(std::ceil((A - 7.95) / (2.285 * dw) / 2));
 }
 struct HilbertPrepared { std::size_t half = 0; double beta = 8; bool envelope = false; };
-ng::NodeSpec hilbert() {
+ng::NodeSpec hilbert() {  // time-domain: kept: the fingerprint's analytic-signal node, MATLAB hilbert / Brainstorm parity
   ng::NodeSpec n;
   n.name = "spectral.hilbert";
   n.kind = ng::Kind::chunk;
@@ -145,7 +145,7 @@ ng::NodeSpec hilbert() {
     z.value = tr == "envelope" ? ng::ValueType::real : ng::ValueType::complex;
     z.nonlinear = x.nonlinear || tr == "envelope";
     out.out["z"] = z;
-    out.halo = static_cast<std::int64_t>(hilbert_half_length(*x.sfreq, p["lowest"].get<double>(), p.value("beta", 8.0)));
+    out.overlap = static_cast<std::int64_t>(hilbert_half_length(*x.sfreq, p["lowest"].get<double>(), p.value("beta", 8.0)));
     return out;
   };
   n.prepare = [](const ng::Types& in, const ng::Arrays&, const Json& p, ng::Shared&) {
@@ -163,7 +163,7 @@ ng::NodeSpec hilbert() {
     Eigen::MatrixXd X = Eigen::MatrixXd::Zero(b.rows, W + 2 * L);                       // zeros where the block holds nothing (the recording's ends)
     const std::int64_t a = std::max<std::int64_t>(0, first), e = std::min<std::int64_t>(b.width, first + W + 2 * L);
     if (e > a) X.middleCols(a - first, e - a) = all.middleCols(a, e - a).cast<double>();
-    const Eigen::MatrixXcd Z = nxr::optimisation::hilbert(X, nxr::optimisation::HilbertMethod::Fir, pr.half, pr.beta);
+    const Eigen::MatrixXcd Z = nxr::optimisation::hilbert(X, nxr::optimisation::HilbertMethod::Fir, pr.half, pr.beta);  // time-domain: debt: the analytic signal by FIR taps of samples; the spectral form is analytic_stored
     ng::Block z{b.rows, W, keep, keep, std::vector<float>(static_cast<std::size_t>(b.rows * W)), pr.envelope ? std::vector<float>() : std::vector<float>(static_cast<std::size_t>(b.rows * W))};
     for (std::int64_t r = 0; r < b.rows; ++r)
       for (std::int64_t t = 0; t < W; ++t) {
@@ -414,7 +414,7 @@ ng::NodeSpec connectome_feature() {
 
 void register_fingerprint_feature_nodes() {
   ng::Registry& r = ng::registry();
-  for (ng::NodeSpec n : {hilbert(), cov(), correlation(), spectral_feature(), connectome_feature()})
+  for (ng::NodeSpec n : {hilbert(), cov(), correlation(), spectral_feature(), connectome_feature()})  // time-domain: kept: registers the Brainstorm-parity Hilbert node
     if (!r.find(n.name)) r.add(std::move(n));
 }
 

@@ -151,8 +151,8 @@ const geometry::Anatomical& SurfaceNavigation::anatomical() const {
   return *anatomical_;
 }
 
-Forward screen_forward(const SurfaceNavigation& nav, const Camera& camera, double threshold) {
-  const Eigen::Vector3d up = camera.up.normalized();
+Forward screen_forward(const SurfaceNavigation& nav, const ScreenDirections& screen, double threshold) {
+  const Eigen::Vector3d up = screen.up.normalized();
   return [&nav, up, threshold](std::int64_t v) -> std::optional<Eigen::Vector3d> {
     const Eigen::Vector3d n = nav.normal(v), t = up - up.dot(n) * n;
     if (!(t.norm() >= threshold)) return std::nullopt;

@@ -11,9 +11,9 @@
 #include <Eigen/Dense>
 
 #include "nxr/expression/node.h"
-#include "nxr/spectral/surface/hodge_synthesis_weights.h"
-#include "nxr/spectral/surface/mode_spectrum.h"
-#include "nxr/spectral/joint/source_flow.h"
+#include "nxr/spectral_geometry/hodge_synthesis_weights.h"
+#include "nxr/spectral_geometry/mode_spectrum.h"
+#include "nxr/spectral_geometry/source_flow.h"
 #include "source_flow_readers.h"
 
 namespace nxr::pipelines::expression {

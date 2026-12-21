@@ -20,10 +20,10 @@
 
 #include "nxr/geometry/surface_arrays.h"
 #include "chunk_spectra_readers.h"
-#include "nxr/spectral/line/kernel_gains.h"
+#include "nxr/grids/kernel_gains.h"
 #include "nxr/expression/node.h"
-#include "nxr/spectral/surface/intrinsic_forms.h"
-#include "nxr/spectral/surface/mode_spectrum.h"
+#include "nxr/spectral_geometry/intrinsic_forms.h"
+#include "nxr/spectral_geometry/mode_spectrum.h"
 #include <tuple>
 
 namespace nxr::pipelines::expression {
@@ -211,7 +211,7 @@ ng::NodeSpec hodge_one_form_parts() {
   n.outputs = {{"forms1", "the modes' 1-form parts on the complex's edges [nE x K] (an operator from the mode axis, cell 0, to the complex, cell 1)", false}};
   n.parameters = {{"modes", Json(), "the first K modes of the package; null: all", "-", {}, true}};
   n.traits = ng::node_traits(ng::TimeBehaviour::pointwise, ng::Precision::float64, ng::OutputPrecision::float64, "made in double, once a run, a block of modes at a time; stored as float32 like the 2-form parts");
-  n.matches = "compute nxr::spectral::oneFormParts (the eigensolve's own 1-form rows: nxr::geometry::hodgeDiracModes)";
+  n.matches = "compute nxr::spectral::oneFormParts (the eigensolve's own 1-form rows: nxr::geometry::hodgeDiracEigensolve)";
   n.description = "the 1-form parts of a Hodge-Dirac package's modes on its complex's edges: dpsi/(mu sqrt2) for an exact mode, *1^-1 d1^T *2 chi/(mu sqrt2) for a coexact one";
   n.plan = [](const ng::Types& in, const Json&) {
     if (!in.count("package")) ng::refuse("spectral.hodge_one_form_parts: package is not given");

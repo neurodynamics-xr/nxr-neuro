@@ -9,12 +9,13 @@
 #include <map>
 #include <optional>
 
-#include "nxr/geometry/dec.h"
-#include "nxr/geometry/dirac.h"
-#include "nxr/geometry/eigen.h"
-#include "nxr/geometry/factorization.h"
-#include "nxr/spectral/surface/intrinsic_forms.h"
-#include "nxr/spectral/surface/phase_gradient.h"
+#include "nxr/exterior_calculus/dec.h"
+#include "nxr/spectral_geometry/dirac.h"
+#include "nxr/spectral_geometry/eigen.h"
+#include "nxr/exterior_calculus/factorization.h"
+#include "nxr/spectral_geometry/hodge_atoms.h"
+#include "nxr/spectral_geometry/intrinsic_forms.h"
+#include "nxr/grids/phase_gradient.h"
 #include "surface.h"
 
 namespace nxrpy {
@@ -143,7 +144,7 @@ nb::dict hodge_dirac_modes(const nb::dict& pencil, int count, bool both_signs, c
   ops::EigenResult r;
   {
     nb::gil_scoped_release release;
-    r = ops::hodgeDiracModes(h, count, both_signs, opt);
+    r = ops::hodgeDiracEigensolve(h, count, both_signs, opt);
   }
   return eigen_out(std::move(r));
 }
@@ -153,7 +154,7 @@ nb::dict hodge_ladders(const Sparse& L0, const Sparse& M0, const Sparse& S2, con
   ops::HodgeLadders lad;
   {
     nb::gil_scoped_release release;
-    lad = ops::hodgeLadders(L0, M0, S2, M2, count, opt);
+    lad = ops::hodgeDiracLaddersEigensolve(L0, M0, S2, M2, count, opt);
   }
   Eigen::VectorXd mu(lad.modes.size());
   Eigen::VectorXi kind(lad.modes.size()), col(lad.modes.size());
@@ -239,12 +240,35 @@ nb::dict intrinsic_complex(const nb::dict& surface, double star1_floor) {
   return intrinsic_complex_out(std::move(c));
 }
 
-// the 1-forms of the intrinsic complex (nxr/spectral/surface/intrinsic_forms.h) <-> tangent vectors
+// the 1-forms of the intrinsic complex (nxr/spectral_geometry/intrinsic_forms.h) <-> tangent vectors
 Eigen::MatrixXd sharp(const nb::dict& complex, const Eigen::MatrixXd& w) {
   const nxr::spectral::IntrinsicComplex c = intrinsic_complex_in(complex);
   if (w.rows() != c.nE) throw std::invalid_argument("the 1-form has " + std::to_string(w.rows()) + " rows; the intrinsic complex has " + std::to_string(c.nE) + " edges");
   nb::gil_scoped_release release;
   return nxr::spectral::sharp(c, w);
+}
+
+nb::dict current_dipoles(const nb::dict& complex) {
+  const nxr::spectral::IntrinsicComplex c = intrinsic_complex_in(complex);
+  nxr::spectral::CurrentDipoles d;
+  {
+    nb::gil_scoped_release release;
+    d = nxr::spectral::currentDipoles(c);
+  }
+  nb::dict out;
+  out["normal"] = std::move(d.normal); out["tangential"] = std::move(d.tangential);
+  return out;
+}
+
+Eigen::MatrixXd hodge_atoms(const Eigen::MatrixXd& P, const Eigen::VectorXd& kind, const Eigen::VectorXd& mass, const Eigen::VectorXd& gains,
+                            const std::vector<int>& vertices, const std::string& type) {
+  nxr::spectral::AtomType t;
+  if (type == "normal") t = nxr::spectral::AtomType::Normal;
+  else if (type == "exact") t = nxr::spectral::AtomType::Exact;
+  else if (type == "coexact") t = nxr::spectral::AtomType::Coexact;
+  else throw std::invalid_argument("hodgeAtoms: type '" + type + "' (normal, exact or coexact)");
+  nb::gil_scoped_release release;
+  return nxr::spectral::hodgeAtoms(P, kind, mass, gains, vertices, t);
 }
 
 Eigen::MatrixXd flat(const nb::dict& complex, const Eigen::MatrixXd& J) {
@@ -319,7 +343,7 @@ Eigen::MatrixXd phase_gradient_edges(const nb::dict& complex, const Eigen::Matri
   return on_complex(complex, [&](const nxr::spectral::IntrinsicComplex& c) { return nxr::spectral::phaseGradient(c, x); });
 }
 
-// the vertex discretisation (nxr/spectral/surface/phase_gradient.h, the reference): the mesh's vertex gradient, the current and the gradient as vectors at the vertices
+// the vertex discretisation (nxr/grids/phase_gradient.h, the reference): the mesh's vertex gradient, the current and the gradient as vectors at the vertices
 nb::tuple vertex_gradient(const Array2<double>& positions, const Array2<int32_t>& faces) {
   if (positions.shape(1) != 3 || faces.shape(1) != 3) throw std::invalid_argument("positions and faces are [n, 3]");
   const Eigen::MatrixXd P = to_matrix<double>(positions);
@@ -375,12 +399,14 @@ void bind_operators(nb::module_& m) {
   m.def("geometry_assembleDECOperators", &dec_operators, arg("surface"));
   // operators_assemble = nxr::geometry::hodgedirac::assemble (the native names are <toolbox>_<word>; the package calls it operators.hodgedirac.assemble)
   m.def("geometry_assemble", &hodge_dirac_assemble, arg("surface"), arg("star1_floor"), arg("mollify"), arg("flip_eps"));
-  m.def("geometry_hodgeDiracModes", &hodge_dirac_modes, arg("pencil"), arg("count"), arg("both_signs"), arg("options"));
-  m.def("geometry_hodgeLadders", &hodge_ladders, arg("L0"), arg("M0"), arg("S2"), arg("M2"), arg("count"), arg("options"));
+  m.def("geometry_hodgeDiracEigensolve", &hodge_dirac_modes, arg("pencil"), arg("count"), arg("both_signs"), arg("options"));
+  m.def("geometry_hodgeDiracLaddersEigensolve", &hodge_ladders, arg("L0"), arg("M0"), arg("S2"), arg("M2"), arg("count"), arg("options"));
   m.def("geometry_poisson", &poisson, arg("K"), arg("M"), arg("density_vertices"), arg("density_values"));
   m.def("spectral_intrinsicComplex", &intrinsic_complex, arg("surface"), arg("star1_floor"));
   m.def("spectral_sharp", &sharp, arg("complex"), arg("w"));
   m.def("spectral_flat", &flat, arg("complex"), arg("J"));
+  m.def("spectral_currentDipoles", &current_dipoles, arg("complex"));
+  m.def("spectral_hodgeAtoms", &hodge_atoms, arg("P"), arg("kind"), arg("mass"), arg("gains"), arg("vertices"), arg("type"));
   m.def("spectral_modesOf", &modes_of, arg("eigenvectors"), arg("eigenvalues"), arg("kind"), arg("nV"), arg("nE"), arg("nF"));
   m.def("spectral_projectOneForm", &project_one_form, arg("complex"), arg("modes"), arg("w"));
   m.def("spectral_synthesizeOneForm", &synthesize_one_form, arg("complex"), arg("modes"), arg("coef"));

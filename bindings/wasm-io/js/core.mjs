@@ -1,5 +1,5 @@
 // nxr-neuro in WebAssembly, THE CORE'S OBJECTS AND SESSION: the same classes, operations and names as the Python face (nxr_neuro: Session, Manifold, Field,
-// Selection (Python's StoredSelection), Operator, Measurements, Dataset, Subject, Eigenmodes, product, factor, open_dataset), over src/core.cpp.
+// Selection (Python's StoredSelection), Operator, Dataset, Subject, Eigenmodes, product, factor, open_dataset), over src/core.cpp.
 //
 //   const nxr = await nxrNeuro()
 //   const sphere = nxr.Manifold.surface(nxr.array(positions, [n, 3]), nxr.array(faces, [m, 3]), 'sphere')   // a MADE surface (no row, a new UUIDv7 id)
@@ -67,7 +67,7 @@ export function coreApi(M, NxrError) {
   /** an array argument as src/core.cpp takes it: { dtype, shape, heap | bytes | read } */
   function spec(value, what) {
     if (value && value.device && value.dtype && value.shape && !ArrayBuffer.isView(value))
-      return { dtype: value.dtype, shape: Array.from(value.shape, Number), device: value.device, layout: value.layout, executor: value.executor, owner: value.owner, read: value.read };
+      return { dtype: value.dtype, shape: Array.from(value.shape, Number), device: value.device, layout: value.layout, executor: value.executor, owner: value.owner, read: value.read, free: value.free };
     let data = value, shape = value?.shape, dtype = value?.dtype;
     if (value && !ArrayBuffer.isView(value) && ArrayBuffer.isView(value.data)) ({ data, shape, dtype } = value);
     if (!ArrayBuffer.isView(data) || data instanceof DataView) throw invalid(`${what}: an array is a typed array, nxr.array(data, shape, dtype), nxr.alloc(dtype, shape) or nxr.device(device, dtype, shape, {...})`);
@@ -102,8 +102,10 @@ export function coreApi(M, NxrError) {
    *  source is) and read to RAM by region only when asked. `read(start, stop)` gives the region's bytes, C order, little-endian, at once; an executor whose
    *  readback is asynchronous (WebGPU's mapAsync) gives `readback(start, stop) -> Promise<Uint8Array>` instead, and the region is PREPARED first:
    *  `await array.prepare(start, stop)` (no arguments: the whole array), after which a read of it (or of any region inside a whole prepared array)
-   *  is served from RAM; reading a region not prepared is refused with the reason. `layout`: the device's element order, 'C' or 'F' (recorded). */
-  function device(name, dtype, shape, { read, readback, owner = null, layout = 'C', executor = 'javascript' } = {}) {
+   *  is served from RAM; reading a region not prepared is refused with the reason. `layout`: the device's element order, 'C' or 'F' (recorded).
+   *  `free()` (optional): the engine's free step (the TSL engine removes the attribute from its renderer's table, the WGSL device destroys its buffer),
+   *  run once when the session releases the object (`release`, the history limit), never while a display layer draws it. */
+  function device(name, dtype, shape, { read, readback, owner = null, layout = 'C', executor = 'javascript', free = null } = {}) {
     shape = Array.from(shape, Number);
     if (!read && !readback) throw invalid(`a device array on ${name} needs read or readback`);
     const prepared = new Map();   // "start|stop" -> bytes; the whole array under "*"
@@ -125,7 +127,7 @@ export function coreApi(M, NxrError) {
       prepared.set(whole(start, stop) ? '*' : key(start, stop), bytes);
       return bytes;
     }
-    return { dtype, shape, device: name, layout, executor, owner, prepare, read: read ?? served, release: () => prepared.clear() };
+    return { dtype, shape, device: name, layout, executor, owner, prepare, read: read ?? served, release: () => prepared.clear(), free: free ? () => { prepared.clear(); free(); } : null };
   }
   /** the C-order region [start, stop) of an array's bytes (`item` bytes a value) */
   function region(bytes, shape, item, start, stop) {
@@ -166,6 +168,18 @@ export function coreApi(M, NxrError) {
   };
   const idOf = (x) => (x === null || x === undefined || typeof x === 'string' ? x : x.id);
 
+  /** the frame a made manifold's positions are in: null, {name, unit, axes} (the axes: three letters of R L A P S I, kept when given, else filled for a known name such as scs), or a Manifold whose coordinate system it inherits (refused when that one has none).
+   *  A manifold stored to a subject must state one (the store is refused otherwise). */
+  const frameOf = (given) => {
+    if (given === null || given === undefined) return null;
+    if (given instanceof Instance) {
+      const cs = given.property('coordinate_system');
+      if (!cs || typeof cs !== 'object') throw invalid(`coordinate_system: '${given.name}' has no coordinate system to inherit`);
+      return cs;
+    }
+    if (typeof given !== 'object') throw invalid('coordinate_system: {name, unit} or a Manifold');
+    return given;
+  };
   class Instance {
     constructor(h) { Object.defineProperty(this, '_h', { value: h }); }
     get id() { return this._h.id(); }
@@ -182,6 +196,8 @@ export function coreApi(M, NxrError) {
     /** one of its arrays through its source: a made object's memory as a view (no copy), a stored one's read; `start`/`stop` (a number along the first axis,
      *  or one per axis): only that region (a stored array's touched chunks only) */
     array(name, start, stop) { return call(() => typedOf(this._h.array(name, start ?? null, stop ?? null))); }
+    /** one property by name (its attributes from the store's rows, else the class's own) */
+    property(name) { return call(() => this._h.property(name)); }
     /** where array `name` comes from, without reading it: {shape, dtype, in_memory} */
     array_source(name) { return call(() => this._h.array_source(name)); }
   }
@@ -206,34 +222,43 @@ export function coreApi(M, NxrError) {
     static line(count, spacing, unit = '', origin = 0, name = 'line', dimension = 'time') { return call(() => wrap(M.manifold_line(count, spacing, unit, origin, name, dimension))); }
     /** A MADE surface from its mesh: positions [n x 3] (float32 or float64), faces [m x 3] (int32 or int64); `tree` its grid tree made elsewhere
      *  (`grid().tree()`: {codes, record}), so its grid is read from it rather than made here */
-    static surface(positions, faces, name = 'surface', tree = null) {
-      return call(() => wrap(M.manifold_surface(spec(positions, 'positions'), spec(faces, 'faces'), name, tree ? { codes: spec(tree.codes, 'tree codes'), record: tree.record } : null)));
+    static surface(positions, faces, name = 'surface', tree = null, coordinate_system = null) {
+      return call(() => wrap(M.manifold_surface(spec(positions, 'positions'), spec(faces, 'faces'), name, tree ? { codes: spec(tree.codes, 'tree codes'), record: tree.record } : null, frameOf(coordinate_system))));
     }
     /** MADE points from their positions [n x 3] (or [n]) */
-    static points(positions, name = 'points') { return call(() => wrap(M.manifold_points(spec(positions, 'positions'), name))); }
+    /** a MADE VOLUME: a lattice of voxels [i, j, k] (the last fastest) with its voxel-to-mm transform (16 numbers, row major; default the identity) and its
+     *  axes' names; a field on it is [i*j*k] or [i*j*k x channels]. Its properties (shape, axes, voxel_to_mm, dimensions) are a stored volume's. */
+    static volume(shape, { voxel_to_mm = null, axes = ['i', 'j', 'k'], name = 'volume', coordinate_system = null } = {}) {
+      return call(() => wrap(M.manifold_volume({ shape: Array.from(shape, Number), voxel_to_mm: voxel_to_mm ? Array.from(voxel_to_mm, Number) : null, axes, name, coordinate_system: frameOf(coordinate_system) })));
+    }
+    static points(positions, name = 'points', coordinate_system = null) { return call(() => wrap(M.manifold_points(spec(positions, 'positions'), name, frameOf(coordinate_system)))); }
     /** {operation: 'product', of: [factors]} for a manifold made by a product, else null */
     get made_by() { return call(() => { const m = this._h.made_by(); return m && { ...m, of: wrapAll(m.of) }; }); }
     cells(rank) { return call(() => this._h.cells(rank)); }
+    /** a VOLUME's factors: the three lines whose product is its lattice (its axes in order), made from its attributes alone, each with the volume's id and the axis as its id */
+    factor_manifolds() { return call(() => wrapAll(this._h.factor_manifolds())); }
     eigenmodes() { return call(() => new Eigenmodes(this._h.eigenmodes())); }
     /** the manifold's grid (a LineGrid, SurfaceGrid, PointGrid, ... as a FactorGrid; a product's a ProductGrid); points go `through` [surface, vertex_channel] */
     grid(through = null) { return call(() => gridOf(this._h.grid(through ? unwrap(through[0], 'through') : null, through ? Array.from(through[1], Number) : []))); }
     /** the grid's structure from the rows alone (levels with their grid cells, sizes and scales; the measure; lambda_max; where each came from) */
     grid_structure(mode = null) { return call(() => this._h.grid_structure(mode)); }
-    /** the manifold's filterbank on its own domain: one filter per grid level of the mode (a product's: the joint filterbank of its factors') */
-    filterbank(mode = null, half_width = 1 / 3) { return call(() => new Filterbank(this._h.filterbank(mode, half_width))); }
+    /** the manifold's filterbank on its own domain: one filter per grid level of the mode (a product's: the joint filterbank of its factors'); `half_width` (octaves) has no default: a bank with transition edges refuses without it */
+    filterbank(mode = null, half_width = null) { return call(() => new Filterbank(this._h.filterbank(mode, half_width))); }
   }
   class Field extends Node {
     /** A MADE field on any manifold from its values [n] or [n x components ...]; complex values (complex64, complex128) are kept as given */
-    static made(manifold, values, name = 'field', value_type = 'scalar', unit = '') { return call(() => wrap(M.field_made(unwrap(manifold, 'manifold'), spec(values, 'values'), name, value_type, unit))); }
+    static made(manifold, values, name = 'field', value_type = 'scalar', unit = '', rank = 0, bidegree = []) { return call(() => wrap(M.field_made(unwrap(manifold, 'manifold'), spec(values, 'values'), name, value_type, unit, rank, bidegree))); }
+    /** A MADE labelling: a code a cell [n] (int32 or int64, -1 none) and the codes' names; an integer field into its lookup table (`parts`) */
+    static labelling(manifold, codes, names = [], rank = 0, name = 'labelling', bidegree = []) { return call(() => wrap(M.field_labelling(unwrap(manifold, 'manifold'), spec(codes, 'codes'), names, rank, name, bidegree))); }
+    /** a labelling's parts: its lookup table, a points manifold whose point k is code k (what its parts' measurements lie on) */
+    get parts() { return call(() => wrap(this._h.parts())); }
     get values() { return this.array('values'); }
     time_line() { return call(() => wrap(this._h.time_line())); }
     channels() { return call(() => wrap(this._h.channels())); }
   }
   class Selection extends Node {
     /** A MADE selection of cells [k] (int32 or int64) of a rank of a manifold */
-    static cells(manifold, cells, rank = 0, name = 'selection') { return call(() => wrap(M.selection_cells(unwrap(manifold, 'manifold'), spec(cells, 'cells'), rank, name))); }
-    /** A MADE labelling: a code a cell [n] (int32 or int64, -1 none) and the codes' names */
-    static labelling(manifold, codes, names = [], rank = 0, name = 'labelling') { return call(() => wrap(M.selection_labelling(unwrap(manifold, 'manifold'), spec(codes, 'codes'), names, rank, name))); }
+    static cells(manifold, cells, rank = 0, name = 'selection', bidegree = []) { return call(() => wrap(M.selection_cells(unwrap(manifold, 'manifold'), spec(cells, 'cells'), rank, name, bidegree))); }
     /** MADE spans on a line: [k x 2] (start, stop) or [k x 3] (with a code), float32 or float64, in the line's unit */
     static spans(line, spans, names = [], name = 'spans') { return call(() => wrap(M.selection_spans(unwrap(line, 'line'), spec(spans, 'spans'), names, name))); }
     get made_by() { return call(() => { const m = this._h.made_by(); return m && { ...m, of: wrapAll(m.of) }; }); }
@@ -253,77 +278,39 @@ export function coreApi(M, NxrError) {
     }
     /** the operator applied to a field on its source: a made field on its target */
     apply(field, name = '') { return call(() => wrap(this._h.apply(unwrap(field, 'field'), name))); }
-    /** the operator as a LinearOperator: a made one's matrix (dense or sparse), a stored one's values, stored eigenmodes' synthesis or analysis as the mode form */
-    linear() { return linearOf(call(() => M.operator_linear(this._h))); }
+    /** AN OPERATOR OF A DECLARED FORM (convolution, dense, add, multiply, maximum, neighbour_sum, sample_at_points, channel_map, reduce, ...): its numbers `params` and its arrays
+     *  by role; its library id and linearity are its declaration's (property('library'), property('linear')). Refused: a form no operation declares */
+    static function(form, source, target, params = {}, arrays = {}, name = '') {
+      return call(() => wrap(M.operator_function(form, unwrap(source, 'source'), unwrap(target, 'target'), params,
+        Object.fromEntries(Object.entries(arrays).map(([role, a]) => [role, spec(a, role)])), name)));
+    }
   }
 
-  // ── THE LINEAR OPERATOR (nxr/operators/linear_operator.h): built from its forms, applied by the core, DESCRIBED for another executor (WebGPU) ──
-  const spaceOf = (s, what) => {
-    if (s && s.of) return { of: s.of, side: s.side };   // an operator's own space (its metric kept)
-    if (!s || s.manifold === undefined || s.size === undefined) throw invalid(`${what}: a space is { manifold, size, cells, value, within }`);
-    return { manifold: String(s.manifold), size: Number(s.size), cells: s.cells ?? '0', value: s.value ?? 'real', within: s.within ?? null };
-  };
-  const linearOf = (h) => own(new LinearOperator(h), h);
-  class LinearOperator {
-    constructor(h) { this._h = h; }
-    get form() { return this._h.form(); }
-    /** its spaces (with a hidden handle, so that a space given back keeps its metric) */
-    get domain() { return Object.defineProperties(this._h.domain(), { of: { value: this._h }, side: { value: 'domain' } }); }
-    get codomain() { return Object.defineProperties(this._h.codomain(), { of: { value: this._h }, side: { value: 'codomain' } }); }
-    get structure() { return this._h.structure(); }
-    /** its declared inverse, or null */
-    inverse() { const i = call(() => this._h.inverse()); return i ? linearOf(i) : null; }
-    get H() { return linearOf(this._h.adjoint()); }
-    /** applied by the core to a vector [domain size] or a block [domain size x columns], C order: float64 on a real codomain, complex128 otherwise */
-    apply(x) { return typedOf(call(() => this._h.apply(spec(x, 'x')))); }
-    /** THE SERIALISED OPERATOR ($defs.linear_description): {document, arrays: {id: typed array (shape, dtype; a matrix column-major as the document says)}}.
-     *  `input`: the field it will be applied to, checked against the domain on its properties (nothing read); `tolerance` relative to the result's peak */
-    describe({ input = null, result_name, result_id, tolerance, computed_where, precision } = {}) {
-      const options = { input: unwrap(input, 'input'), result_name, result_id, tolerance, computed_where, precision };
-      const r = call(() => this._h.describe(Object.fromEntries(Object.entries(options).filter(([, v]) => v !== undefined))));
-      return { document: r.document, arrays: Object.fromEntries(Object.entries(r.arrays).map(([id, a]) => [id, typedOf(a)])) };
-    }
-    static identity(space) { return linearOf(call(() => M.linear_identity(spaceOf(space, 'space')))); }
-    /** a matrix [codomain size x domain size], C order, real or complex */
-    static dense(matrix, domain, codomain) { return linearOf(call(() => M.linear_dense(spec(matrix, 'matrix'), spaceOf(domain, 'domain'), spaceOf(codomain, 'codomain')))); }
-    static diagonal(gains, space) { return linearOf(call(() => M.linear_diagonal(spec(gains, 'gains'), spaceOf(space, 'space')))); }
-    /** a FILTER: a band shape (meyer, morlet) at the space's coordinates, its band from its centre and width (octaves); centre and width are uniforms */
-    static filter(space, coordinates, shape, centre, width, half_width = 0.5) {
-      return linearOf(call(() => M.linear_filter(spaceOf(space, 'space'), spec(coordinates, 'coordinates'), shape, centre, width, half_width)));
-    }
-    static restriction(space, members, selection) { return linearOf(call(() => M.linear_restriction(spaceOf(space, 'space'), Array.from(members, Number), selection))); }
-    static embedding(space, members, selection) { return linearOf(call(() => M.linear_embedding(spaceOf(space, 'space'), Array.from(members, Number), selection))); }
-    static restrictionOfCodes(space, labels, codes, selection) { return linearOf(call(() => M.linear_restriction_of_codes(spaceOf(space, 'space'), Array.from(labels, Number), Array.from(codes, Number), selection))); }
-    static embeddingOfCodes(space, labels, codes, selection) { return linearOf(call(() => M.linear_embedding_of_codes(spaceOf(space, 'space'), Array.from(labels, Number), Array.from(codes, Number), selection))); }
-    static fourier(time, frequency_line = 'frequency', norm = 'backward') { return linearOf(call(() => M.linear_fourier(spaceOf(time, 'time'), frequency_line, norm))); }
-    /** a chain, outermost first */
-    static compose(chain) { return linearOf(call(() => M.linear_compose(chain.map((a) => a._h)))); }
-    /** first ⊗ second on a product whose first factor varies fastest */
-    static kronecker(first, second) { return linearOf(call(() => M.linear_kronecker(first._h, second._h))); }
-    static sum(a, b) { return linearOf(call(() => M.linear_sum(a._h, b._h))); }
-    /** a sparse matrix [codomain x domain] in compressed rows: indptr [codomain size + 1], indices, values (real) */
-    static sparse(indptr, indices, values, domain, codomain) {
-      return linearOf(call(() => M.linear_sparse(Array.from(indptr, Number), Array.from(indices, Number), spec(values, 'values'), spaceOf(domain, 'domain'), spaceOf(codomain, 'codomain'))));
-    }
-    /** U Vᴴ: U [codomain size x rank], V [domain size x rank], C order, real or complex */
-    static lowRank(U, V, domain, codomain) { return linearOf(call(() => M.linear_low_rank(spec(U, 'U'), spec(V, 'V'), spaceOf(domain, 'domain'), spaceOf(codomain, 'codomain')))); }
-    /** one domain, the codomains stacked */
-    static verticalStack(parts) { return linearOf(call(() => M.linear_stack('vertical', parts.map((a) => a._h)))); }
-    /** one codomain, the domains stacked (the parts' results summed) */
-    static horizontalStack(parts) { return linearOf(call(() => M.linear_stack('horizontal', parts.map((a) => a._h)))); }
-    static blockDiagonal(parts) { return linearOf(call(() => M.linear_stack('block_diagonal', parts.map((a) => a._h)))); }
-    static scaled(factor, a) { const [re, im] = typeof factor === 'number' ? [factor, 0] : factor; return linearOf(call(() => M.linear_scaled(re, im, a._h))); }
+  // OBJECT FILES (io/include/nxr/io/classes/object_file.h; the Python face's save_object, open_object, open_object_folder, ObjectFolder): each of the four classes in
+  // a Zarr group of its own, with no subject and no database. Opening reads one zarr.json (the arrays are read when first asked for).
+  /** a folder of object files and its index: one row a file (path, class, id, name, content_hash, labels, kind, value_type, references); no array is read */
+  class ObjectFolder {
+    constructor(h) { Object.defineProperty(this, '_h', { value: h }); }
+    get folder() { return call(() => this._h.folder()); }
+    /** the index's rows */
+    rows() { return call(() => this._h.rows()); }
+    /** rows of a class ('': any) carrying every one of the grouping labels */
+    list(cls = '', labels = null) { return call(() => this._h.list(cls, labels ? JSON.stringify(labels) : '')); }
+    /** the index row of an object by id, else by content hash, else by name; null when the folder holds none */
+    find(key) { return call(() => this._h.find(String(key))); }
+    /** an object of the folder by id, content hash or name (what it names found in the folder): one instance an id while the folder is held */
+    open_object(key) { return call(() => wrap(this._h.open_object(String(key)))); }
   }
-  class Measurements extends Node {
-    /** MADE measurements: `members` [k] and one row of `values` a member; `merge` (sum, max, min, mean, none) declares a measure the registry does not know */
-    static made(selection, measure, members, values, unit = '', field = null, merge = '') {
-      return call(() => wrap(M.measurements_made(unwrap(selection, 'selection'), measure, spec(members, 'members'), spec(values, 'values'), unit, unwrap(field, 'field'), merge)));
-    }
-    get members() { return this.array('members'); }
-    get values() { return this.array('values'); }
-  }
+  if (io) ObjectFolder.prototype.open_object_io = function (key) { return later(async () => wrap(await M.folder_open_object_io(this._h, String(key)))); };
+  const saveArguments = (object, path, { embed = true, labels = null, replace = false } = {}) => [unwrap(object, 'object'), String(path), Boolean(embed), labels ? JSON.stringify(labels) : '', Boolean(replace)];
+  const wrapFolder = (h) => own(new ObjectFolder(h), h);
 
-  Object.assign(CLASSES, { dataset: Dataset, subject: Subject, manifold: Manifold, field: Field, selection: Selection, operator: Operator, selection_measurement: Measurements });
+  const compositionOf = (c) => ({
+    fields: (c.fields ?? []).map((f) => unwrap(f, 'field')),
+    steps: c.steps.map((s) => ({ operator: unwrap(s.operator, 'operator'), inputs: s.inputs ?? {}, output: s.output ?? '', name: s.name ?? '' })),
+    held: c.held ?? [],
+  });
+  Object.assign(CLASSES, { dataset: Dataset, subject: Subject, manifold: Manifold, field: Field, selection: Selection, operator: Operator });
   // the generated properties and relations (the schema's columns and foreign keys, class_schema.h) as getters, as the Python face makes them
   for (const [table, C] of Object.entries(CLASSES)) {
     for (const name of M.class_property_names(table))
@@ -347,6 +334,17 @@ export function coreApi(M, NxrError) {
     Dataset.prototype.subject_io = function (name_or_id) { return later(async () => wrap(await M.subject_io(this._h, name_or_id))); };
     for (const cls of ['manifold', 'field', 'selection', 'operator'])
       Subject.prototype[`${cls}_io`] = function (n) { return later(async () => wrap(await M.node_io(this._h, cls, n))); };
+    /** `relations()` of an object of a granted folder: a relation (a coordinate system, a manifold, ...) may be read from it */
+    Instance.prototype.relations_io = function () {
+      return later(async () => {
+        const out = {};
+        for (const r of M.class_relation_names(this.class_name)) { const v = await M.relation_io(this._h, r); out[r] = wrap(v); }
+        return out;
+      });
+    };
+    Dataset.prototype.subjects_io = function () { return later(async () => wrapAll(await M.list_io(this._h, 'subjects'))); };
+    for (const what of ['manifolds', 'fields', 'selections', 'operators'])
+      Subject.prototype[`${what}_io`] = function () { return later(async () => wrapAll(await M.list_io(this._h, what))); };
     Subject.prototype.measurements_io = function (selection, measure) { return later(async () => wrap(await M.measurements_io(this._h, unwrap(selection, 'selection'), measure))); };
     Node.prototype.array_io = function (name, start, stop) { return later(async () => typedOf(await M.array_io(this._h, name, start ?? null, stop ?? null))); };
   }
@@ -409,6 +407,12 @@ export function coreApi(M, NxrError) {
     gains(coordinates, members = null) {
       return call(() => { const g = this._h.gains(coordinates, members === null ? null : Array.from(members.indices ?? members, Number)); return Object.defineProperties(g.data, { shape: { value: g.shape }, dtype: { value: 'float64' } }); });
     }
+    /** the analysis in the spectral form: coefficients {re, im?, shape: [points, columns]} at the factors' points times each filter's gains; one block a filter wanted */
+    analysis(coordinates, coefficients, members = null) {
+      return call(() => this._h.analysis(coordinates, coefficients, members === null ? null : Array.from(members.indices ?? members, Number)));
+    }
+    /** the synthesis in the spectral form: the sum of every filter's block times its canonical dual g / sum g^2 */
+    synthesis(coordinates, blocks) { return call(() => this._h.synthesis(coordinates, blocks)); }
     coverage(solved_top) { return call(() => this._h.coverage(solved_top)); }
     filters_of(atom) { return call(() => this._h.filters_of(atom)); }
     levels_of(atom) { return call(() => this._h.levels_of(atom)); }
@@ -417,6 +421,8 @@ export function coreApi(M, NxrError) {
   }
 
   // ── the session ──
+  /** the screen's directions a move under the screen preset is given ({right, up, view}: three 3-vectors; the session holds no camera) */
+  const screenDirections = (screen) => (screen ? { right: Array.from(screen.right, Number), up: Array.from(screen.up, Number), view: Array.from(screen.view, Number) } : {});
   const step = (part, neighbour, field) => Object.fromEntries(Object.entries({ part, neighbour, field: idOf(field) }).filter(([, v]) => v !== undefined && v !== null));
   const given = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== null));
   class Session {
@@ -443,6 +449,10 @@ export function coreApi(M, NxrError) {
     /** THE DEVICE MEMORY PLAN: the bytes `device` may hold for this copy's made objects (null: no limit); a put or a budget over it is refused */
     set_device_budget(device, bytes) { call(() => this._s.set_device_budget(device, bytes === null || bytes === undefined ? -1 : Number(bytes))); }
     get device_plan() { return JSON.parse(call(() => this._s.device_plan())); }
+    /** RELEASE a made object (or its id): out of the session, the state and every undo and redo step (not undoable); its device arrays' free steps run */
+    release(made) { return this.run('release', { id: typeof made === 'string' ? made : made.id }); }
+    /** a compute graph's run admitted on `device` before anything is uploaded (its description's bytes against the budget): {device, resident, budget, peak} */
+    admit_run(device, description) { return call(() => this._s.admit_run(device, description)); }
     put_array(id, values) { call(() => this._s.put_array(id, Array.from(values, Number))); }
     // what it holds
     get origin() { return this._s.origin(); }
@@ -450,8 +460,8 @@ export function coreApi(M, NxrError) {
     /** the state ($defs.session_state) */
     get state() { return JSON.parse(call(() => this._s.state())); }
     get log() { return JSON.parse(this._s.log()); }
-    /** this copy's camera {right, up, view} (local: not in `state`, never sent), or null */
-    get camera() { return JSON.parse(this._s.camera()); }
+    /** the open subject (by id or name) as this session holds it: its objects are this session's instances (null: not open here) */
+    subject(key) { return call(() => wrap(this._s.subject(key))); }
     object(id) { return call(() => wrap(this._s.object(id))); }
     /** a selection's elements in play (an Int32Array), or null */
     value(id) { return call(() => this._s.value(id)); }
@@ -460,6 +470,9 @@ export function coreApi(M, NxrError) {
     cell() { return call(() => this._s.cell()); }
     /** the union [start, stop) (s) of the time lines in play, each with its own origin (the clock's span when none is set); null: none */
     extent() { return JSON.parse(call(() => this._s.extent())); }
+    /** the time chunk of a time-resolved field's array by the array's own chunking: `index`, or the one holding the clock's time (attributes only):
+     *  {axis, chunk_samples, chunks, index (null: the time is outside the line), start, stop} */
+    chunk(field, name = 'values', index = null) { return JSON.parse(call(() => this._s.chunk(idOf(field), name, index))); }
     cell_record(manifold) { return JSON.parse(call(() => this._s.cell_record(idOf(manifold)))); }
     trace_geodesic(length) { return JSON.parse(call(() => this._s.trace_geodesic(length))); }
     trace_field(steps = 1000, sense = 1) { return JSON.parse(call(() => this._s.trace_field(steps, sense))); }
@@ -488,11 +501,122 @@ export function coreApi(M, NxrError) {
       return this.run_io('store', given({ id: idOf(made), name, subject }));
     }
     close_subject(subject) { return this.run('close_subject', { subject }); }
-    make_selection(manifold, cells, name = null, gesture = '') {
-      const op = this.propose('make_selection', given({ manifold: idOf(manifold), name }), gesture);
+    /** `rank` (0 to 3) or a product's `bidegree` (one rank a factor, a volume x a line's [3, 1]): the cells picked are of that rank, vertices by default */
+    make_selection(manifold, cells, name = null, gesture = '', rank = 0, bidegree = null) {
+      const op = this.propose('make_selection', given({ manifold: idOf(manifold), name, rank: rank || null, bidegree: bidegree && bidegree.length ? bidegree : null }), gesture);
       this.put_array(op.arguments.id, cells);
       return this.apply(op);
     }
+    /** the Hodge-Dirac eigensolve of a surface of one closed piece, made in the session: the made objects' ids in the result's arguments.made
+     *  (line, eigenvalues, kinds, triangulation when no stored intrinsic is named, eigenvectors); options as the eigensolve definition states them */
+    eigensolve(surface, options = {}) { return this.run('eigensolve', given({ surface: idOf(surface), ...options, intrinsic: options.intrinsic ? idOf(options.intrinsic) : null })); }
+    /** a parametric surface made on the CPU: the cells of `domain` ({lattice: {vertices, origin, spacing, periodic: [along u, along v]}} in coordinates u v, L-M26 (a periodic axis glues its last row to its first: both a torus, one a cylinder), or {icosahedral: {subdivisions}} on the
+     *  unit sphere in coordinates x y z, L-M27) with positions given by three formulas of the domain's coordinates, evaluated once; its id in the result's arguments.made.surface */
+    parametric(domain, positions, coordinate_system = null, name = null) { return this.run('parametric', given({ domain, positions, coordinate_system, name })); }
+    /** a SLICE of a volume made in the session: the cells with `axis` (the name of one of the volume's axes) at voxel `index`; the made ids in the result's arguments.made:
+     *  first_line and second_line (the remaining factor lines, the later axis first), manifold (their product placed in millimetres: slice_of, placement) and operator
+     *  (a `restriction`, L-M14, from the volume to it; run it with operations.execute to gather a field's values). The same volume, axis and index make the same ids */
+    slice(volume, axis, index) { return this.run('slice', { volume: idOf(volume), axis, index }); }
+    /** an affine registration of volumes (L-M28) made in the session: `moving` and `template` fields on volumes, `brain` a field on the template's lattice, and the options
+     *  (levels, iterations, learning_rate, foreground, start_pitches, start_rises, head_level, max_cut); the made ids in the result's arguments.made: transition (an operator from the
+     *  template volume's millimetres to the moving volume's: one affine [3 x 4]), record (a manifold of one point) and the scalar fields loss, start_pitch, start_rise, cut_fraction */
+    register_affine(moving, template, brain, options = {}) { return this.run('register_affine', given({ moving: idOf(moving), template: idOf(template), brain: idOf(brain), ...options })); }
+    /** what lies in a transition's from volume carried into its to volume (L-M23, L-M25) made in the session: `transition` (register_affine's), `surfaces` (surface
+     *  manifolds in the from volume's millimetres) and/or `field` (a field on the from lattice) with the options interpolation (nearest or trilinear, no default), fill (0)
+     *  and level (a mask: at or above it 1); the made ids in the result's arguments.made: surface_0, surface_1, ... and field, in the to volume */
+    carry_by_transition(transition, surfaces = null, field = null, options = {}) {
+      return this.run('carry_by_transition', given({ transition: idOf(transition), ...(surfaces ? { surfaces: surfaces.map(idOf) } : {}), ...(field ? { field: idOf(field) } : {}), ...options }));
+    }
+    /** a topography as a continuous map (L-M23) made in the session: the spherical spline of the values at `from` (a points manifold: the sensors) onto `to` (a surface or points
+     *  manifold in the same coordinate system), as one dense operator [to cells x sensors]; options stiffness (4), legendre_terms (50), regularization (1e-5) and centre (three numbers;
+     *  omitted: the sphere fitted to the sensors); the made id in the result's arguments.made: interpolation */
+    interpolate_sensors(from, to, options = {}) { return this.run('interpolate_sensors', given({ from: idOf(from), to: idOf(to), ...options })); }
+    /** the sphere a set of points lies on (L-M23, nxr::optimisation::fitSphere): `points` a manifold with positions; `options.cost` "geometric" (the default) or "algebraic". Nothing
+     *  is made: the answer is the applied operation's `note`, the JSON {centre, radius, cost, rms_distance, unit, coordinate_system, points}, in the points' frame and unit */
+    fit_sphere(points, options = {}) { return this.run('fit_sphere', given({ points: idOf(points), ...options })); }
+    /** a white and pial pair repaired (L-M29) made in the session: `white` and `pial` surfaces of one topology, `gap` (above 0, no default) and the options (max_rounds and
+     *  the white's smoothing fallback, smoothing_times and smoothing_rings; the flow back toward the inputs under the non-crossing barrier, share, least, step_share, tolerance, move_tolerance,
+     *  max_steps, stall_steps: 0 off, else the flow also ends when the count of vertices at their inputs has not improved over that many steps; gap_within_surface: true, the gap
+     *  kept within each surface too, false between the white and the pial only; band, 1e-6, relative: a pair started within it of the gap counts as at the gap and keeps it;
+     *  resolution, 0: a distance below which a pair is not brought closer at all); the made ids in the result's arguments.made: white and pial (the repaired surfaces), record (a manifold of one point) and its scalar fields (the counts
+     *  before and after, white_pial_crossing_before and _after, untangle_rounds, smoothing_time, smoothed_vertices, fold_time, fold_vertices, offset, steps, held, reached, mean_moved, largest_moved) */
+    repair_white_pial(white, pial, gap, options = {}) { return this.run('repair_white_pial', given({ white: idOf(white), pial: idOf(pial), gap, ...options })); }
+    /** the cortex's thickness (L-ME18) made in the session: `white` and `pial` surfaces of one topology and `cap` (above 0, no default); the field's id in the result's arguments.made.thickness:
+     *  on the pial's vertices, the mean of the distance from each white vertex to the pial and from the pial vertex to the white, capped at `cap` */
+    thickness(white, pial, cap) { return this.run('thickness', { white: idOf(white), pial: idOf(pial), cap }); }
+    /** the Fourier transform of a field on a lattice (L-B01 on its three axes) made in the session: `direction` 'forward' ({field}) or 'inverse' ({spectrum, volume, read_shape}); the made
+     *  ids in the result's arguments.made: forward: frequencies (a points manifold of the half spectrum's bins), spectrum (complex) and radius (|k|); inverse: values (a real field on the
+     *  volume, or on the finer lattice made as `lattice` when read_shape, three counts each at least the volume's, is given) */
+    lattice_fourier(direction, options = {}) {
+      const { field, spectrum, volume, read_shape } = options;
+      return this.run('lattice_fourier', given({ direction, field: field ? idOf(field) : null, spectrum: spectrum ? idOf(spectrum) : null, volume: volume ? idOf(volume) : null, read_shape }));
+    }
+    /** a bank read on a lattice (L-F02 on the frequency radius) made in the session: `spectrum` (made by lattice_fourier), the `volume` it was made from, `members` ([{shape, parameters, multiplier}]:
+     *  a level each, shapes of the shared gain library), `riesz_order` (0 the band, 1 the band and its Riesz parts, 2 the Riesz transform twice) and optionally `read_shape` (a finer lattice);
+     *  the made ids in the result's arguments.made: band | even, odd_0..2 | h_00, h_11, h_22, h_01, h_02, h_12 (fields [voxels x levels]), levels and noise_gain */
+    lattice_bank(spectrum, volume, members, riesz_order, read_shape = null) { return this.run('lattice_bank', given({ spectrum: idOf(spectrum), volume: idOf(volume), members, riesz_order, read_shape })); }
+    /** one member of the gain library applied to a field through a surface's stored eigenmodes (L-F02 through L-B05), made in the session: `field` (a scalar field on the surface's vertices,
+     *  [V] or [V x channels]), `eigenvalues`, `kinds` and `eigenvectors` (an eigensolve's made objects), `mass` (the vertex mass: exterior_calculus's hodge0 of the same triangulation), `shape`
+     *  (a real shape of lambda of the gain library) and its `parameters`; the analysis onto the exact modes and the constant, the gain at each eigenvalue and the synthesis are ONE
+     *  composed application on the coefficients; arguments.made.filtered is a field on the same surface */
+    eigenmode_gain(field, eigenvalues, kinds, eigenvectors, mass, shape, parameters = {}) { return this.run('eigenmode_gain', { field: idOf(field), eigenvalues: idOf(eigenvalues), kinds: idOf(kinds), eigenvectors: idOf(eigenvectors), mass: idOf(mass), shape, parameters }); }
+    /** a field of random values on a manifold's cells of `rank` (default 0), L-C04: `seed` (a whole number) and `distribution` ('normal' with mean 0 and standard_deviation 1, or 'uniform' with low 0 and
+     *  high 1; stated in `options`) have no default; the same seed and distribution make the same values in every copy; arguments.made.noise */
+    noise_field(manifold, seed, distribution, options = {}) { return this.run('noise_field', given({ manifold: idOf(manifold), seed, distribution, ...options })); }
+    /** a field that is `amplitude` (default 1) at the cell `cell` (no default) of the manifold's cells of `rank` (default 0) and 0 elsewhere, L-C04; arguments.made.delta */
+    delta_field(manifold, cell, options = {}) { return this.run('delta_field', given({ manifold: idOf(manifold), cell, ...options })); }
+    recording_spectrum(field, samples_a_chunk, overlap_samples, transform_samples, options = {}) { return this.run('recording_spectrum', given({ field: idOf(field), samples_a_chunk, overlap_samples, transform_samples, ...options })); }
+    filterbank_analysis(spectrum, bands, shape, decimation, options = {}) { return this.run('filterbank_analysis', given({ spectrum: idOf(spectrum), bands, shape, decimation, ...options })); }
+    /** the eigen-decomposition of a symmetric 3 x 3 field (L-P12) at every voxel and level: the six components as fields; arguments.made: largest, middle, smallest, direction_0..2 */
+    lattice_symmetric_eigen(h_00, h_11, h_22, h_01, h_02, h_12) { return this.run('lattice_symmetric_eigen', { h_00: idOf(h_00), h_11: idOf(h_11), h_22: idOf(h_22), h_01: idOf(h_01), h_02: idOf(h_02), h_12: idOf(h_12) }); }
+    /** the best level of a bank (L-P13) at every voxel: `score` [voxels x levels], `level_values`, `logarithmic` (no default); arguments.made: best, level (refined), index */
+    lattice_argmax_levels(score, level_values, logarithmic) { return this.run('lattice_argmax_levels', { score: idOf(score), level_values, logarithmic }); }
+    /** the monogenic signal (L-T02 on a lattice) of a bank's order-1 read; arguments.made: amplitude, phase, orientation_0..2 */
+    lattice_monogenic(even, odd_0, odd_1, odd_2) { return this.run('lattice_monogenic', { even: idOf(even), odd_0: idOf(odd_0), odd_1: idOf(odd_1), odd_2: idOf(odd_2) }); }
+    lattice_clip(field, level) { return this.run('lattice_clip', { field: idOf(field), level }); }
+    /** a cross-spectrum as a field on M x M held as its draws (L-M40); arguments.made: spectrum */
+    cross_spectrum(draws, right_draws = null) { return this.run('cross_spectrum', given({ draws: idOf(draws), right_draws: right_draws === null ? undefined : idOf(right_draws) })); }
+    /** the swap of the two factors (L-E14); arguments.made: swapped */
+    product_swap(spectrum) { return this.run('product_swap', { spectrum: idOf(spectrum) }); }
+    /** the pullback to the diagonal (L-M41); arguments.made: power */
+    diagonal_pullback(spectrum) { return this.run('diagonal_pullback', { spectrum: idOf(spectrum) }); }
+    /** the phase current on the factor's named edges (L-D12); arguments.made: current */
+    phase_current(spectrum, interpolation, triangulation) { return this.run('phase_current', interpolation === undefined ? { spectrum: idOf(spectrum) } : { spectrum: idOf(spectrum), interpolation: idOf(interpolation), triangulation: idOf(triangulation) }); }
+    /** the standing part Re C of a cross-spectrum analysed apart (L-M04): its leading patterns and their shares, and the standing and travelling parts' energies; arguments.made: patterns, pattern_numbers, eigenvalues, shares, parts, energies, balance, events, event_energies, event_balance, sums, travelling_energies */
+    standing_patterns(spectrum, count) { return this.run('standing_patterns', { spectrum: idOf(spectrum), count }); }
+    flow_split(current, surface, eigenvalues, kinds, eigenvectors, options = {}) { return this.run('flow_split', { current: idOf(current), surface: idOf(surface), eigenvalues: idOf(eigenvalues), kinds: idOf(kinds), eigenvectors: idOf(eigenvectors), ...options }); }
+    /** the spectrum at the pairs within `rings` edges of the diagonal (L-M42); arguments.made: pairs, values */
+    near_diagonal(spectrum, rings) { return this.run('near_diagonal', { spectrum: idOf(spectrum), rings }); }
+    /** a separable gain on the cells (L-E15); arguments.made: gained */
+    product_gain(spectrum, left_gain, right_gain) { return this.run('product_gain', { spectrum: idOf(spectrum), left_gain: idOf(left_gain), right_gain: idOf(right_gain) }); }
+    /** the product Laplacian of a spectrum on a line of eigenmodes (L-E13); arguments.made: laplacian */
+    product_laplacian(spectrum, eigenvalues) { return this.run('product_laplacian', { spectrum: idOf(spectrum), eigenvalues: idOf(eigenvalues) }); }
+    /** the product complex of points, line and surface manifolds (L-M40); arguments.made: degrees, cells, betti, residual */
+    product_complex(factors) { return this.run('product_complex', { factors: factors.map(idOf) }); }
+    /** a bin or a band of a cross-spectrum on M x M x F, read from its draws (L-E15): band = { bin } | { gains } | { shape, parameters }; arguments.made: band */
+    cross_spectrum_band(spectrum, band) { return this.run('cross_spectrum_band', { spectrum: idOf(spectrum), ...band }); }
+    mode_power(spectrum, interpolation, eigenvalues, kinds, eigenvectors, mass) { return this.run('mode_power', { spectrum: idOf(spectrum), interpolation: idOf(interpolation), eigenvalues: idOf(eigenvalues), kinds: idOf(kinds), eigenvectors: idOf(eigenvectors), mass: idOf(mass) }); }
+    sheet_position(even, odd_0, odd_1, odd_2, noise_volume, members, numbers) { return this.run('sheet_position', { even: idOf(even), odd_0: idOf(odd_0), odd_1: idOf(odd_1), odd_2: idOf(odd_2), noise_volume: idOf(noise_volume), members, ...numbers }); }
+    sheet_width(position, normal_0, normal_1, normal_2, largest, lowpass, numbers) { return this.run('sheet_width', { position: idOf(position), normal_0: idOf(normal_0), normal_1: idOf(normal_1), normal_2: idOf(normal_2), largest: idOf(largest), lowpass: idOf(lowpass), ...numbers }); }
+    /** a manifold's Betti numbers (L-ME19: pieces, independent loops, cavities, over the field with two elements) found on request and kept as its rows; `options.boundary` the operator
+     *  of cells 1 to 2 of a surface whose edges are named by an operator (an intrinsic triangulation). A manifold with rows is answered from them, reading no array. The applied
+     *  operation's `note` is the JSON {betti, euler_characteristic} */
+    homology(manifold, options = {}) { return this.run('homology', given({ manifold: idOf(manifold), boundary: options.boundary ? idOf(options.boundary) : null })); }
+    /** the Betti numbers of a mask (L-ME19): `field` one channel on a volume and `threshold` (no default), the voxels above it as closed cubes; made as a record (arguments.made.record,
+     *  a manifold of one point, with the scalar fields b0, b1, b2); the `note` of the applied operation is the JSON {betti, euler_characteristic} */
+    homology_of_mask(field, threshold) { return this.run('homology', { field: idOf(field), threshold }); }
+    /** nested closed surfaces repaired (L-M29) made in the session: `shells` (at least two surface manifolds, innermost first, each with its own faces), `gap` (above 0, no default: a number for every pair or a
+     *  list with one for each) and the options (max_rounds, max_passes); the made ids in the result's arguments.made: shell_0, shell_1, ... (the repaired surfaces) and record (a manifold of one point) with
+     *  its scalar fields (passes, settled, and self_crossing, crossing, nesting_violations, within_gap, least_gap before and after) */
+    repair_shells(shells, gap, options = {}) { return this.run('repair_shells', given({ shells: shells.map(idOf), gap, ...options })); }
+    /** nested closed surfaces checked (L-M29) made in the session: the same `shells` and `gap`, nothing moved; the made record's scalar fields (shell_i_closed, _b0, _b1, _b2, _self_crossing, _boundary_edges,
+     *  _nonmanifold_edges; pair_k_crossing, _inner_not_inside, _outer_not_outside, _within_gap, _vertex_gap, _least_gap) */
+    check_shells(shells, gap) { return this.run('check_shells', given({ shells: shells.map(idOf), gap })); }
+    /** the exterior calculus of a surface made in the session: its operator mesh and d0, d1, the Hodge stars as sparse operators (ids in arguments.made) */
+    exterior_calculus(surface, options = {}) { return this.run('exterior_calculus', given({ surface: idOf(surface), ...options })); }
+    /** a manifold's filterbank design made in the session: each member's gains a diagonal operator on the spectral points (`lines`: an eigenvalues field
+     *  or a frequency line a factor); the filters' ids in the result's arguments.made (filter_<member>; a product's points: on) */
+    filterbank_design(manifold, lines, options = {}) { return this.run('filterbank_design', given({ manifold: idOf(manifold), lines: lines.map(idOf), ...options })); }
     combine(how, first, second, name = null, gesture = '') { return this.run('combine_selections', given({ how, first, second, name }), gesture); }
     select(id = null) { return this.run('select', { id }); }
     /** store a made object under its id: a selection made in the session (its id), or a MADE object (its made inputs stored with it first) */
@@ -514,15 +638,14 @@ export function coreApi(M, NxrError) {
     set_loop(on) { return this.run('set_loop', { on: !!on }); }
     set_span(span = null) { return this.run('set_span', { span }); }
     set_clip_span(span = null) { return this.run('set_clip_span', { span }); }
-    /** the selected cell (a window picked on a time ruler); the address reads its centre when the playhead is outside it; null: none */
+    /** the address's time cell moved to the cell holding the span's centre (a cell picked on a time ruler); the cursor stays; null: back to the cursor's cell */
     set_cell_span(span = null) { return this.run('set_cell_span', { span }); }
-    set_navigation_preset(preset, field = null, threshold = null) { return this.run('set_navigation_preset', given({ preset, field: idOf(field), threshold })); }
+    set_navigation_preset(preset, field = null, threshold = null, screen = null) { return this.run('set_navigation_preset', given({ preset, field: idOf(field), threshold, ...screenDirections(screen) })); }
     set_heading(angle) { return this.run('set_heading', { angle }); }
-    set_camera(right, up, view) { return this.run('set_camera', { right: Array.from(right, Number), up: Array.from(up, Number), view: Array.from(view, Number) }); }
-    turn_left() { return this.run('turn_left'); }
-    turn_right() { return this.run('turn_right'); }
-    step_forward(part = null, neighbour = null, field = null) { return this.run('step_forward', step(part, neighbour, field)); }
-    step_backward(part = null, neighbour = null, field = null) { return this.run('step_backward', step(part, neighbour, field)); }
+    turn_left(screen = null) { return this.run('turn_left', screenDirections(screen)); }
+    turn_right(screen = null) { return this.run('turn_right', screenDirections(screen)); }
+    step_forward(part = null, neighbour = null, field = null, screen = null) { return this.run('step_forward', { ...step(part, neighbour, field), ...screenDirections(screen) }); }
+    step_backward(part = null, neighbour = null, field = null, screen = null) { return this.run('step_backward', { ...step(part, neighbour, field), ...screenDirections(screen) }); }
     // the display layers
     /** kind field, selection, labelling (`object`), grid (`manifold`, `level`), surface (`manifold`), address or heading; on top unless `index` */
     add_display_layer(kind, { object = null, manifold = null, level = null, name, looks, slots, opacity, mask, index, params, gesture = '' } = {}) {
@@ -556,6 +679,8 @@ export function coreApi(M, NxrError) {
   const face = (t) => ({
     _t: t,
     receive(structured, buffers = []) { call(() => t.receive(typeof structured === 'string' ? structured : JSON.stringify(structured), buffers)); },
+    /** the browser module with a granted folder: `receive` where answering may read the folder (a Promise, in order with the other `_io` calls) */
+    receive_io(structured, buffers = []) { return later(() => M.transport_receive_io(t, typeof structured === 'string' ? structured : JSON.stringify(structured), buffers)); },
     closed() { call(() => t.closed()); },
     get open() { return t.open(); },
   });
@@ -568,7 +693,8 @@ export function coreApi(M, NxrError) {
   /** a MessagePort (a worker's, a MessageChannel's, a window's through a channel) as a transport: the buffers are TRANSFERRED (each message's own copies) */
   function message_port(port) {
     const t = transport((structured, buffers) => port.postMessage({ structured, buffers }, buffers.map((b) => b.buffer)));
-    port.onmessage = (e) => t.receive(e.data.structured, e.data.buffers);
+    // with a folder granted, answering may read it: handed in through the asynchronous call, one message at a time in arrival order (`later`)
+    port.onmessage = (e) => (io && M.nxrGranted?.size ? t.receive_io(e.data.structured, e.data.buffers) : t.receive(e.data.structured, e.data.buffers));
     port.addEventListener?.('close', () => t.closed());
     return t;
   }
@@ -594,6 +720,15 @@ export function coreApi(M, NxrError) {
     read(object, name, { start = [], stop = [] } = {}) { return this.#ask((done) => this._r.read(idOf(object), name, start, stop, done)); }
     /** a follower: a field's values at joint grid cells [[space cell, time cell], ...] of the levels given, each cell's elements in the grid's order (`counts`) */
     read_cells(field, space_level, time_level, cells, name = 'values') { return this.#ask((done) => this._r.read_cells(idOf(field), space_level, time_level, cells, done, name)); }
+    /** a follower: time chunk `index` of a field's array (Session.chunk), read through the sequencer, which keeps the last chunks read resident:
+     *  {structured (start, stop, chunk, resident), buffers, array} */
+    read_chunk(field, index, name = 'values') { return this.#ask((done) => this._r.read_chunk(idOf(field), name, index, done)); }
+    /** a sequencer: the chunks it keeps resident (default 4; 0: none) */
+    get resident_chunks() { return this._r.resident_chunks(); }
+    set resident_chunks(n) { call(() => this._r.set_resident_chunks(n)); }
+    /** a follower: this copy HOLDS a stored object's array in `source`, the GPU source (nxr.device(...): the buffer an executor filled with what `read`
+     *  gave). Its dtype and shape are the ones described; from then on the array reads back from there, by region, and the device plan counts it */
+    hold(object, name, source) { call(() => this._r.hold(idOf(object), name, spec(source, 'source'))); }
     #ask(send) {
       return new Promise((resolve, reject) => call(() => send((text, buffers) => {
         const structured = JSON.parse(text);
@@ -652,17 +787,45 @@ export function coreApi(M, NxrError) {
   }
 
   return {
-    Session, Replica, transport, loopback, message_port, Dataset, Subject, Manifold, Field, Selection, Operator, Measurements, Eigenmodes, FactorGrid, ProductGrid, Filterbank,
-    LinearOperator,
+    Session, Replica, transport, loopback, message_port, Dataset, Subject, Manifold, Field, Selection, Operator, Eigenmodes, FactorGrid, ProductGrid, Filterbank,
     /** open a dataset read only (no lock, nothing written): a Dataset */
     open_dataset: (folder) => call(() => wrap(M.open_dataset(String(folder)))),
     /** the browser module: open a dataset in a granted folder read only (a Promise) */
     open_dataset_io: (folder) => later(async () => wrap(await M.open_dataset_io(String(folder)))),
+    /** save a manifold, field, selection or operator to an object file at `path` (a Zarr group; its rows in zarr.json, its arrays beside them); what it relates to is
+     *  embedded unless `embed` is false; `labels` {name: text} group it in an index; an existing file is refused unless `replace`. The folder's `index.json` (the listing a
+     *  read-only store over HTTP reads) is rewritten. Returns the file's attributes (`nxr_object`) */
+    save_object: (object, path, options) => call(() => M.save_object(...saveArguments(object, path, options))),
+    /** open an object file alone: the object made from its rows, its arrays read from the file when first read */
+    open_object: (path) => call(() => wrap(M.open_object(String(path)))),
+    /** open a folder of object files: its index (each file's zarr.json only, no array read) */
+    open_object_folder: (folder) => call(() => wrapFolder(M.open_object_folder(String(folder)))),
+    ...(io ? {
+      /** the browser module, a granted folder or an HTTP store: the same calls, each a Promise */
+      save_object_io: (object, path, options) => later(async () => await M.save_object_io(...saveArguments(object, path, options))),
+      open_object_io: (path) => later(async () => wrap(await M.open_object_io(String(path)))),
+      open_object_folder_io: (folder) => later(async () => wrapFolder(await M.open_object_folder_io(String(folder)))),
+    } : {}),
+    ObjectFolder,
     /** the manifold (or stored selection) made by the product a x b: the stored one when the stored factors have one, else a MADE product */
     product: (a, b) => call(() => wrap(M.product(unwrap(a, 'a'), unwrap(b, 'b')))),
     /** the factors of a manifold (selection) made by a product */
     factor: (made) => call(() => wrapAll(M.factor(unwrap(made, 'made')))),
     array, alloc, device,
+    /** THE ONE DESCRIPTION ($defs.description): a composition {fields: [Field], steps: [{operator, inputs, output, name}], held} of Operators applied to
+     *  Fields, its fields checked from attributes (check_fits) or its document (describe); two linear Operators as one (compose) */
+    operations: {
+      check_fits: (c) => call(() => M.session_check_fits(compositionOf(c))),
+      describe: (c) => call(() => M.session_describe(compositionOf(c))),
+      /** the composition run by the C++ engine (planned by check_fits and describe first): its held outputs by id, each a made Field, or for a threshold the
+       *  Selection of the cells it keeps; a form the C++ engine does not run is refused */
+      execute: (c) => call(() => Object.fromEntries(Object.entries(M.session_execute(compositionOf(c))).map(([id, h]) => [id, wrap(h)]))),
+      compose: (outer, inner, name = '') => call(() => wrap(M.operations_compose(unwrap(outer, 'outer'), unwrap(inner, 'inner'), name))),
+      /** a convolution's output volume made from its input volume (the shape torch gives, each output voxel placed where its window is centred): the to manifold
+       *  a convolution's check_fits accepts */
+      convolution_grid: (input, kernel, stride = 1, pad = 0, transpose = false, name = '', id = '') =>
+        call(() => wrap(M.session_convolution_grid(unwrap(input, 'input'), Number(kernel), Number(stride), Number(pad), Boolean(transpose), String(name), String(id)))),
+    },
     cannotWrite,
     ...(io ? granted() : {}),
   };

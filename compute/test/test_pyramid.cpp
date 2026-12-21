@@ -3,8 +3,8 @@
 //     (power, env, envmax, the good samples a frame): `nxr::selection::reduce` over the PRODUCT of the frame of each sample and the leaf of each vertex (the joint partition), with the
 //     power-partition bank on the whole record in one block (parity up to nxr's float32); the frame of a sample is the golden's (the frame grid is a selection, its tiles one of the inputs);
 //   - the result does not depend on the block size or on how the record is cut into blocks (sums add, maxima merge);
-//   - the power partition's band powers add to the broadband power; the Morlet shape chunked with a halo matches the same filter over the whole record.
-#include "nxr/spectral/line/wavelet.h"
+//   - the power partition's band powers add to the broadband power; the Morlet shape chunked with an overlap matches the same filter over the whole record.
+#include "nxr/signal/wavelet.h"
 #include <cmath>
 #include <limits>
 #include <fstream>
@@ -16,12 +16,12 @@
 
 #include <algorithm>
 #include <complex>
-#include "nxr/grid/dyadic.h"
-#include "nxr/selection/reduce.h"
-#include "nxr/spectral/line/timefilterbank.h"
-#include "nxr/instrument/inverse.h"
-#include "nxr/grid/bands.h"
-#include "nxr/selection/resolved.h"
+#include "nxr/grids/dyadic.h"
+#include "nxr/grids/reduce.h"
+#include "nxr/signal/timefilterbank.h"
+#include "nxr/meeg/kernels/inverse.h"
+#include "nxr/grids/bands.h"
+#include "nxr/grids/resolved.h"
 
 static int fails = 0;
 #define EXPECT(c, m) do { if (!(c)) { ++fails; std::cout << "  [FAIL] " << m << "\n"; } } while (0)
@@ -37,6 +37,7 @@ Spec spectrumOf(const Eigen::MatrixXd& block, double sfreq) { return {block, nxr
 Eigen::MatrixXcd bandAnalytic(const Spec& s, const Bands& bands, tb::Family family, std::size_t b) {
   tb::Design d(family, 2.0, tb::Sides::Analytic);
   d.bands = bands;
+  if (family == tb::Family::Meyer) d.halfWidth = 1.0 / 3.0;   // a Meyer design states its half-width
   d.edgeBins = tb::EdgeBins::Drop;
   return nxr::spectral::wt(tb::timeBank(d, static_cast<std::size_t>(s.block.rows()), s.sfreq), s.block)[b];
 }
@@ -106,7 +107,7 @@ struct TensorCells {
   std::vector<ms::Ingredients> sums;
   explicit TensorCells(std::int64_t cells) : sums(10, ms::Ingredients(1, cells)) {}
 };
-void add_tensor_block(TensorCells& out, const sel::ProductForm& cells, const nxr::instrument::FrameKernel& fk, const Eigen::MatrixXcd& A, const std::uint8_t* good, const double* wt, const double* wtot,
+void add_tensor_block(TensorCells& out, const sel::ProductForm& cells, const nxr::meeg::FrameKernel& fk, const Eigen::MatrixXcd& A, const std::uint8_t* good, const double* wt, const double* wtot,
                       std::int64_t first, std::int64_t sub) {
   ms::Request r; r.measures = {"sum"}; r.weighting = ms::Weighting::given;
   const std::int64_t n = A.rows();
@@ -270,7 +271,7 @@ int main() {
     broad = analyticBroadband(st).cwiseAbs2().sum();
     EXPECT(std::abs(total / broad - 1) < 1e-3, "band powers add to broadband: " << total / broad);
   }
-  // Morlet: a halo'd block (the chunk service's way) equals the whole-record filter over the samples kept
+  // Morlet: an overlap'd block (the chunk service's way) equals the whole-record filter over the samples kept
   {
     const int N = 6000;
     Eigen::MatrixXd x(N, 2);
@@ -278,14 +279,14 @@ int main() {
     const Bands bd{{8.0, 16.0}};
     const Spec whole = spectrumOf(x, 250.0);
     const Eigen::MatrixXcd Aw = bandAnalytic(whole, bd, tb::Family::Morlet, 0);
-    const int own0 = 2000, own1 = 3500, halo = 8 * 250;                             // 8 s of context
-    const Eigen::MatrixXd part = x.middleRows(own0 - halo, own1 - own0 + 2 * halo);
+    const int own0 = 2000, own1 = 3500, overlap = 8 * 250;                             // 8 s of context
+    const Eigen::MatrixXd part = x.middleRows(own0 - overlap, own1 - own0 + 2 * overlap);
     const Spec sp = spectrumOf(part, 250.0);
     const Eigen::MatrixXcd Ap = bandAnalytic(sp, bd, tb::Family::Morlet, 0);
     double e = 0, sc = 0;
-    for (int t = 0; t < own1 - own0; ++t) for (int c = 0; c < 2; ++c) { e = std::max(e, std::abs(Ap(halo + t, c) - Aw(own0 + t, c))); sc = std::max(sc, std::abs(Aw(own0 + t, c))); }
-    std::cout << "  morlet 8-16 Hz, 8 s halo vs whole record: max rel error " << e / sc << "\n";
-    EXPECT(e / sc < 1e-3, "Morlet in a halo'd block matches the whole-record filter: " << e / sc);
+    for (int t = 0; t < own1 - own0; ++t) for (int c = 0; c < 2; ++c) { e = std::max(e, std::abs(Ap(overlap + t, c) - Aw(own0 + t, c))); sc = std::max(sc, std::abs(Aw(own0 + t, c))); }
+    std::cout << "  morlet 8-16 Hz, 8 s overlap vs whole record: max rel error " << e / sc << "\n";
+    EXPECT(e / sc < 1e-3, "Morlet in an overlap'd block matches the whole-record filter: " << e / sc);
   }
   // THE FREE-ORIENTATION TENSOR against nxr's band_tensor (the power-partition bank, the whole record in one block; synthetic frames with singular vertices, a free kernel [3V x M])
   {
@@ -295,7 +296,7 @@ int main() {
     for (int r = 0; r < 3 * NV; ++r) for (int c = 0; c < M; ++c) K3m(r, c) = K3[static_cast<std::size_t>(r) * M + c];
     std::vector<char> sing(NV, 0);
     for (int i : singular) { sing[i] = 1; for (int k = 0; k < 3; ++k) e1m(i, k) = e2m(i, k) = enm(i, k) = std::numeric_limits<double>::quiet_NaN(); }
-    const nxr::instrument::FrameKernel fk = nxr::instrument::frameKernel(K3m, e1m, e2m, enm, sing);
+    const nxr::meeg::FrameKernel fk = nxr::meeg::frameKernel(K3m, e1m, e2m, enm, sing);
     std::vector<double> wt(NV), wtot = a;
     for (int v = 0; v < NV; ++v) wt[v] = sing[v] ? 0.0 : a[v];                 // a vertex with no frame is out of the nine sums, in the total
     auto runT = [&](std::int64_t sub, std::int64_t cut, std::vector<TensorCells>& o) {

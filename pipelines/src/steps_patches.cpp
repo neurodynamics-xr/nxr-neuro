@@ -12,24 +12,24 @@
 
 #include <Eigen/Dense>
 
-#include "nxr/selection/track_crossings.h"
-#include "nxr/selection/events.h"
-#include "nxr/grid/dyadic.h"
+#include "nxr/geometry/track_crossings.h"
+#include "nxr/statistics/events.h"
+#include "nxr/grids/dyadic.h"
 #include "nxr/pipelines/registry.h"
 #include "nxr/pipelines/run_repeat.h"
 #include "nxr/pipelines/select_nodes.h"
 #include "nxr/core/quantity.h"
 #include "nxr/pipelines/spatial_band.h"
-#include "nxr/core/algebra.h"
-#include "nxr/selection/congruence_norms.h"
+#include "nxr/linear_algebra/algebra.h"
+#include "nxr/grids/congruence_norms.h"
 #include "nxr/geometry/mesh.h"
-#include "nxr/spectral/line/complex_signal.h"
-#include "nxr/spectral/line/crossspectral.h"
-#include "nxr/spectral/line/crossspectral_decomposition.h"
-#include "nxr/spectral/surface/phase_gradient.h"
+#include "nxr/signal/complex_signal.h"
+#include "nxr/signal/crossspectral.h"
+#include "nxr/linear_algebra/crossspectral_decomposition.h"
+#include "nxr/grids/phase_gradient.h"
 #include "nxr/statistics/circular.h"
-#include "nxr/selection/congruence_norms.h"
-#include "nxr/selection/regions.h"
+#include "nxr/grids/congruence_norms.h"
+#include "nxr/geometry/regions.h"
 #include "nxr/statistics/summary.h"
 
 namespace nxr::pipelines::expression {
@@ -118,7 +118,7 @@ StepSpec run_repeat_step() {
                " needs rows " + std::to_string(2 * sg) + " and " + std::to_string(2 * sg + 1));
     const nxr::selection::track_crossings::Pooled pa = pooled_of(A, sa, tiles), pb = pooled_of(B, sb, tiles);
     const nxr::selection::track_crossings::Repeat rep = nxr::selection::track_crossings::repeat(pa, pb, min_crossings);
-    const Json warnings = Json::array({"a repeat is two runs of one subject agreeing: they share the cortex, the kernel and the instrument's leakage, so it is evidence only against the lag-free null (piece 10), whose p-value this statistic waits for",
+    const Json warnings = Json::array({"a repeat is two runs of one subject agreeing: they share the cortex, the kernel and the inverse's leakage, so it is evidence only against the lag-free null (piece 10), whose p-value this statistic waits for",
                                        "a tile counts only with at least min_crossings crossings in both runs (the senses pooled); the whole recording's cosine is the count-weighted mean over those tiles"});
     Json pj = Json{{"warnings", warnings}, {"reference", "nxr vortex_cores.repeat, tile_dot (NMIN_TILE 10)"}};
     pj["rows"] = std::string("stage ") + (stage_name ? *stage_name : std::to_string(stage)) + ": rows " + std::to_string(2 * sa) + "/" + std::to_string(2 * sa + 1) + " of " + name_a + ", " + std::to_string(2 * sb) + "/" + std::to_string(2 * sb + 1) + " of " + name_b + " (sense +1 and -1, pooled)";
@@ -161,6 +161,7 @@ SpatialBandOptions band_options(const Json& p) {
   if (!p["order"].is_null()) bo.order = p["order"].get<int>();
   if (!p["tolerance"].is_null()) bo.tolerance = p["tolerance"].get<double>();
   if (!p["modes"].is_null()) bo.modes = p["modes"].get<int>();
+  if (p.contains("spatial_half_width") && p["spatial_half_width"].is_number()) bo.spatial_half_width = p["spatial_half_width"].get<double>();
   return bo;
 }
 // an area given as a quantity ("400 mm^2", "area 100-400 mm^2"; a limit is its upper end) in m^2; null stays null. A bare number is refused: an area is a quantity with a unit.
@@ -181,7 +182,7 @@ StepSpec cellquadrature_step() {
   s.inputs = {"cross_spectrum", "recording", "kernel", "joint", "bursts"};
   s.optional = {"bursts"};
   s.outputs = {"cells", "cell_pairs", "bursts", "burst_pairs"};
-  s.parameters = Json{{"spatial_scale", nullptr}, {"weights", "area"}, {"tile_pairs", true}, {"transform", "auto"}, {"modes", nullptr}, {"order", nullptr}, {"tolerance", nullptr}};
+  s.parameters = Json{{"spatial_scale", nullptr}, {"weights", "area"}, {"tile_pairs", true}, {"transform", "auto"}, {"modes", nullptr}, {"order", nullptr}, {"tolerance", nullptr}, {"spatial_half_width", nullptr}};
   s.matches = "compute nxr::selection::groupedCongruenceNorms, pairCongruenceNorms; the merge rule sum (nxr::measurement)";
   s.description = "the quadrature ingredients of the kernel's spatial tiles (and touching tile pairs) per time tile of the joint cells and per burst, from an analytic cross-spectrum";
   s.traits = nxr::expression::node_traits(nxr::expression::TimeBehaviour::pointwise, nxr::expression::Precision::float64, nxr::expression::OutputPrecision::float64, "in double from stored windows");
@@ -384,7 +385,7 @@ StepSpec cellquadrature_step() {
 // PATCHES ON A STATIC CORTICAL MAP (the hand-wired `patches compute` it replaces; spec docs/specs/2026-11-13-cortical-events.md, phase 1): the map filtered to a level's Weyl band (the band, a field), the band's
 // mean / max / min / abs_max per tile of the level (barycentric weights), the median and robust SD of the tile means (the baseline), the regions of the signed tile means that reach median + enter_sd SDs and
 // extend over tiles at median + exit_sd SDs (hysteresis over the tile graph: the patches, a set Selection), the band's values over the patches, the patches' own measures (area, tiles, centre), and the
-// summaries across the patches of each. It builds no instrument limit into the detection: the caller's min_area, named. It does not merge patches that do not touch.
+// summaries across the patches of each. It builds no resolution limit into the detection: the caller's min_area, named. It does not merge patches that do not touch.
 struct PatchState { Value map, tiles; Json p; };
 StepSpec patches_step() {
   StepSpec s;
@@ -392,7 +393,7 @@ StepSpec patches_step() {
   s.kind = "setup";
   s.inputs = {"map", "tiles"};
   s.outputs = {"band", "tile_measures", "baseline", "patches", "patch_measures", "patch_own", "area", "n_tiles", "mean", "peak"};
-  s.parameters = Json{{"spatial_scale", nullptr}, {"sign", "positive"}, {"enter_sd", 1.5}, {"exit_sd", 1.0}, {"min_area", nullptr}, {"max_area", nullptr}, {"transform", "auto"}, {"modes", nullptr}, {"order", nullptr}, {"tolerance", nullptr},
+  s.parameters = Json{{"spatial_scale", nullptr}, {"sign", "positive"}, {"enter_sd", 1.5}, {"exit_sd", 1.0}, {"min_area", nullptr}, {"max_area", nullptr}, {"transform", "auto"}, {"modes", nullptr}, {"order", nullptr}, {"tolerance", nullptr}, {"spatial_half_width", nullptr},
                       {"summaries", Json::array({"count", "sum", "median", "mean", "sd", "percentile:25", "percentile:75", "percentile:90"})}};
   s.matches = "nxr patches; compute nxr::selection::detectRegions, nxr::selection::median/mad, nxr::select";
   s.description = "the patches of a scalar map: its band at a level of the surface's ladder, the tiles' measurements and baseline, the regions above it, their measurements and summaries";

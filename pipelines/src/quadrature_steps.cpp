@@ -12,7 +12,7 @@
 // cross-spectrum and the kernel, never a recording. Every reduction over time is the cross-spectrum's (a statistic over the segment partition); this node is a pointwise function
 // of matrices (a factorisation and Gram products), with no neighbourhood: the kernel's rows are the source axis, one member each.
 // Studio: the rows' linear map reads the chain BEFORE any non-linear transform (D106): here the kernel is applied to the cross-spectrum's factor, never to a squared quantity.
-// Reference: nxr.spectral.lagged (compute nxr/spectral/line/crossspectral.h).
+// Reference: nxr.spectral.lagged (compute nxr/signal/crossspectral.h).
 #include <algorithm>
 #include <cmath>
 #include <complex>
@@ -23,15 +23,15 @@
 
 #include "nxr/expression/node.h"
 #include "nxr/pipelines/meeg_steps.h"
-#include "nxr/core/algebra.h"
-#include "nxr/selection/congruence_norms.h"
+#include "nxr/linear_algebra/algebra.h"
+#include "nxr/grids/congruence_norms.h"
 #include "nxr/geometry/mesh.h"
-#include "nxr/spectral/line/complex_signal.h"
-#include "nxr/spectral/line/crossspectral.h"
-#include "nxr/spectral/line/crossspectral_decomposition.h"
-#include "nxr/spectral/surface/phase_gradient.h"
+#include "nxr/signal/complex_signal.h"
+#include "nxr/signal/crossspectral.h"
+#include "nxr/linear_algebra/crossspectral_decomposition.h"
+#include "nxr/grids/phase_gradient.h"
 #include "nxr/statistics/circular.h"
-#include "nxr/selection/congruence_norms.h"
+#include "nxr/grids/congruence_norms.h"
 
 namespace nxr::pipelines::expression {
 

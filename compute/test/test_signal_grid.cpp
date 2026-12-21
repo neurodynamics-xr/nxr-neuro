@@ -1,11 +1,11 @@
 // The windowed graph Fourier transform, jft / ijft, a bank on an operator's Chebyshev bound, TimeFilterbank kinds, xwt and wcoherence. Goldens from golden/gen_signal_grid_golden.py (NumPy applied to the
 // published formulas of Shuman et al. 2016, GSPBox's jft, Grinsted et al. 2004; synthetic data only).
-#include "nxr/spectral/surface/graphfilterbank.h"
-#include "nxr/spectral/surface/graphtransforms.h"
-#include "nxr/spectral/joint/jointtransforms.h"
-#include "nxr/spectral/line/timefilterbank.h"
-#include "nxr/spectral/line/wavelet_cross.h"
-#include "nxr/spectral/surface/windowed_graphtransforms.h"
+#include "nxr/signal/graphfilterbank.h"
+#include "nxr/signal/graphtransforms.h"
+#include "nxr/spectral_geometry/jointtransforms.h"
+#include "nxr/signal/timefilterbank.h"
+#include "nxr/signal/wavelet_cross.h"
+#include "nxr/spectral_geometry/windowed_graphtransforms.h"
 #include "golden_keyvalues.h"
 #include "mesh_helpers.h"
 #include <Eigen/Sparse>
@@ -106,6 +106,7 @@ int main() {
         for (std::size_t i = 1; ok && i + 1 < k.size(); ++i) ok = k[i] == "band";
         EXPECT(ok, "kinds (itersine, analytic): lowpass, then bands, then highpass: " + std::to_string(k.size()) + " members");
         Design m(Family::Meyer, 1.0, Sides::Analytic);
+        m.halfWidth = 1.0 / 3.0;
         const auto km = kinds(timeBank(m, 1024, 128.0));
         EXPECT(km.front() == "lowpass" && km.back() == "highpass", "kinds (Meyer): the scaling member is a low-pass, the top member a high-pass");
         Design two(Family::Itersine, 1.0, Sides::TwoSided); two.voices = 2;

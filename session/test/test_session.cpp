@@ -2,6 +2,7 @@
 // channels (points, one more than its vertices), a time line, their products; the grid of each, cached while the instance is held.
 #include <unistd.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -13,6 +14,7 @@
 #include "nxr/io/classes/classes.h"
 #include "nxr/io/task/commands.h"
 #include "nxr/io/array_reader.h"
+#include "nxr/io/writer.h"
 #include "nxr/session/grid_of.h"
 #include "nxr/session/session.h"
 #include <fstream>
@@ -222,9 +224,10 @@ int main() {
       CHECK(applied(ss.run("set_address", {{"manifold", late->id()}, {"vertex", 0}, {"time_level", 2}})) && at().sample == 400 && at().time_cell == -1);   // 9 s: past its end
       CHECK(applied(ss.run("seek", {{"time", 5.5}})) && at().sample == 50 && at().time_cell == 50 >> 2);
       CHECK(applied(ss.run("seek", {{"time", 0.5}})) && at().time_cell == -1 && at().sample == -450);          // before its origin
-      // the selected cell: the address reads its centre while the playhead is outside it, the playhead inside it
-      CHECK(applied(ss.run("set_cell_span", {{"span", {5.2, 5.6}}})) && at().sample == 40 && ss.state().clock.cell_span == std::make_pair(5.2, 5.6));
-      CHECK(applied(ss.run("seek", {{"time", 5.3}})) && at().sample == 30 && applied(ss.run("set_cell_span", {{"span", nullptr}})) && at().sample == 30);
+      // a cell picked on a time ruler is the address's time cell: the address moves to the cell holding its centre, the cursor stays; null: back to the cursor's
+      CHECK(applied(ss.run("set_cell_span", {{"span", {5.2, 5.6}}})) && at().sample == 40 && ss.state().clock.time == 0.5 && !ss.state_json()["clock"].contains("cell_span"));
+      CHECK(applied(ss.run("set_cell_span", {{"span", nullptr}})) && at().time_cell == -1 && at().sample == -450);
+      CHECK(applied(ss.run("set_cell_span", {{"span", {5.2, 5.6}}})) && applied(ss.run("seek", {{"time", 5.3}})) && at().sample == 30);   // the next seek moves it with the cursor
       CHECK(applied(ss.run("seek", {{"time", 2.5}})) && at().time_cell == -1);
       CHECK(applied(ss.run("set_address", {{"manifold", hc->id()}, {"vertex", 10}, {"space_level", 3}, {"time_level", 9}})) && at().sample == 500 && at().time_cell == j->time().cellOf(9, 500));
     }
@@ -285,39 +288,37 @@ int main() {
       const std::int64_t side = nearest(0, 0.1, 0), pole = nearest(0, 0, 0.1);
       const auto undo = ss.undo_depth();
       const auto first = ss.run("set_address", {{"manifold", hc->id()}, {"vertex", side}, {"space_level", finest}, {"time_level", 3}});
-      CHECK(applied(first) && at().preset == "screen" && first.note.find("no camera set") != std::string::npos);   // the starting preset, with no camera yet
-      CHECK(refusal(ss.run("set_camera", {{"right", {1, 0, 0}}, {"up", {0, 0, 0}}, {"view", {0, -1, 0}}}), "nonzero"));
-      const auto logged = ss.log().size();
-      CHECK(applied(ss.run("set_camera", {{"right", {-1, 0, 0}}, {"up", {0, 0, 1}}, {"view", {0, -1, 0}}})) && ss.camera());   // looking at the +y side, z up
-      {   // THE CAMERA IS LOCAL: not numbered, not logged (never sent); another copy's set_camera is refused, this copy's camera kept
-        auto other = ss.propose("set_camera", {{"right", {1, 0, 0}}, {"up", {0, 1, 0}}, {"view", {0, 0, -1}}});
-        other.origin = "copy-2";
-        CHECK(refusal(ss.apply(other), "local to each copy") && ss.log().size() == logged && ss.camera()->up.z() == 1);
-      }
-      const auto screen = ss.run("set_navigation_preset", {{"preset", "screen"}});
+      CHECK(applied(first) && at().preset == "screen" && first.note.empty());   // the starting preset, no screen directions given: the move was resolved, its heading is the next operation's
+      // THE SCREEN'S DIRECTIONS ARE GIVEN BY THE MOVE (the host's camera is not the session's): a move names right, up and view; a zero vector is refused
+      CHECK(refusal(ss.run("step_forward", {{"right", {1, 0, 0}}, {"up", {0, 0, 0}}, {"view", {0, -1, 0}}}), "nonzero"));
+      CHECK(refusal(ss.run("step_forward", {{"right", {1, 0, 0}}, {"up", {0, 0, 1}}}), "`view`"));
+      const Json looking{{"right", {-1, 0, 0}}, {"up", {0, 0, 1}}, {"view", {0, -1, 0}}};   // looking at the +y side, z up
+      auto given = [](Json args, const Json& directions) { for (auto it = directions.begin(); it != directions.end(); ++it) args[it.key()] = it.value(); return args; };
+      const auto screen = ss.run("set_navigation_preset", given({{"preset", "screen"}}, looking));
       CHECK(applied(screen) && screen.note.empty() && at().preset_threshold == nxr::session::kScreenEdgeOn);
       const nxr::session::SurfaceNavigation nav(mesh.p, mesh.f);
       CHECK(nav.direction(side, at().heading).z() > 0.95);                                   // up the screen
-      const auto stepped = ss.run("step_forward");
+      const auto stepped = ss.run("step_forward", looking);
       CHECK(applied(stepped) && stepped.note.empty() && p(at().vertex, 2) > p(side, 2) && at().space_cell == sphere->cellOf(finest, at().vertex));
       const std::int64_t ahead = at().vertex;
-      CHECK(applied(ss.run("step_backward")) && p(at().vertex, 2) < p(ahead, 2));
+      CHECK(applied(ss.run("step_backward", looking)) && p(at().vertex, 2) < p(ahead, 2));
       const double h = at().heading;
       CHECK(applied(ss.run("turn_left")) && at().heading != h);
       const double left = at().heading;   // now on an edge's direction: left then right comes back to it
       CHECK(applied(ss.run("turn_left")) && applied(ss.run("turn_right")) && std::abs(at().heading - left) < 1e-12);
       CHECK(applied(ss.run("set_heading", {{"angle", 0.25}})) && at().heading == 0.25 && refusal(ss.run("set_heading", {}), "`angle`"));
-      {   // A SCREEN-PRESET MOVE CROSSES COPIES RESOLVED: copy-2 has another camera (up is -z), and reaches the same state from the sent operations
+      {   // A SCREEN-PRESET MOVE CROSSES COPIES RESOLVED: copy-2 is sent the operations resolved from a view looking the other way (up is -z), and reaches the same state from the sent operations
         Session other("copy-2");
         CHECK(applied(other.run("open_subject", {{"dataset", ds}, {"subject", "S1"}})));
-        CHECK(applied(other.run("set_camera", {{"right", {1, 0, 0}}, {"up", {0, 0, -1}}, {"view", {0, 1, 0}}})) && other.camera()->up.z() < 0);
+        const Json other_view{{"right", {1, 0, 0}}, {"up", {0, 0, -1}}, {"view", {0, 1, 0}}};
         const auto a0 = at();
         CHECK(applied(other.run("set_address", {{"manifold", hc->id()}, {"vertex", a0.vertex}, {"space_level", a0.space_level}, {"time_level", a0.time_level}, {"time_cell", a0.time_cell}})));
         CHECK(applied(other.run("set_heading", {{"angle", a0.heading}})));
         auto same = [&] { return ss.state_json()["address"] == other.state_json()["address"]; };
         CHECK(same());
         for (const char* name : {"step_forward", "step_forward", "step_backward", "set_navigation_preset"}) {
-          const auto sent = ss.resolve(ss.propose(name, {{"preset", "screen"}}));
+          const auto sent = ss.resolve(ss.propose(name, given({{"preset", "screen"}}, looking)));
+          for (const auto& op : sent) CHECK(std::string(name) == "set_navigation_preset" || (!op.arguments.contains("up") && !op.arguments.contains("right") && !op.arguments.contains("view")));   // a move is sent without the screen directions (a change of preset keeps them)
           CHECK(!sent.empty() && sent.back().name == "set_heading" && sent.back().note.find(std::string("resolved from ") + name) == 0);
           if (std::string(name) != "set_navigation_preset") CHECK(sent.size() == 2 && sent[0].name == "set_address");
           for (const auto& op : sent) { const auto done = ss.apply(op); CHECK(applied(done) && applied(other.apply(done))); }   // the sequencer's echo
@@ -325,17 +326,17 @@ int main() {
         }
         auto echo = [&](std::size_t from) { bool ok = true; for (std::size_t k = from; k < ss.log().size(); ++k) ok = applied(other.apply(ss.log()[k])) && ok; return ok; };
         const auto before_level = ss.log().size();
-        CHECK(applied(ss.run("address_level", {{"part", "space"}, {"level", 3}})) && echo(before_level) && same());
+        CHECK(applied(ss.run("address_level", given({{"part", "space"}, {"level", 3}}, looking))) && echo(before_level) && same());
         const auto before3 = ss.log().size();
-        CHECK(applied(ss.run("step_forward")) && ss.log().size() == before3 + 2 && ss.log()[before3].name == "set_address" && ss.log()[before3 + 1].name == "set_heading");   // the log holds the resolved operations
+        CHECK(applied(ss.run("step_forward", looking)) && ss.log().size() == before3 + 2 && ss.log()[before3].name == "set_address" && ss.log()[before3 + 1].name == "set_heading");   // the log holds the resolved operations
         CHECK(echo(before3) && same());
         const auto before_finest = ss.log().size();
-        CHECK(applied(ss.run("address_level", {{"part", "space"}, {"level", finest}})) && echo(before_finest) && same());
+        CHECK(applied(ss.run("address_level", given({{"part", "space"}, {"level", finest}}, looking))) && echo(before_finest) && same());
         const auto before_turn = ss.log().size();
-        CHECK(applied(ss.run("turn_left")) && echo(before_turn) && same());   // not camera-dependent: sent as it is
+        CHECK(applied(ss.run("turn_left")) && echo(before_turn) && same());   // reads no preset: sent as it is
         CHECK(ss.log().back().name == "turn_left");
-        // the camera would have mattered: copy-2's own screen preset reads its own camera
-        CHECK(applied(other.run("set_navigation_preset", {{"preset", "screen"}})) && !same());
+        // the directions would have mattered: given the other view, the screen preset reads another heading
+        CHECK(applied(other.run("set_navigation_preset", given({{"preset", "screen"}}, other_view))) && !same());
         CHECK(applied(ss.run("address_level", {{"part", "space"}, {"level", a0.space_level}})) && applied(ss.run("set_address", {{"manifold", hc->id()}, {"vertex", a0.vertex}})) && applied(ss.run("set_heading", {{"angle", a0.heading}})));   // back where it was
       }
       // anatomical: anterior (+x); walking forward reaches the frontal pole, where it is undefined: the heading carried by the geodesic rule, and said
@@ -478,7 +479,7 @@ int main() {
     CHECK(st.size() == want.size());
     for (auto it = want.begin(); it != want.end(); ++it) CHECK(st.contains(it.key()));
     CHECK(st["address"].size() == schema["$defs"]["session_state"]["properties"]["address"]["oneOf"][1]["properties"].size());
-    CHECK(!st.contains("camera") && st["display_layers"].size() == 2);   // the camera is not shared state
+    CHECK(!st.contains("camera") && st["display_layers"].size() == 2);   // no camera in the state
     for (const auto& l : st["display_layers"]) {   // every required key; the optional ones (provenance) only when set
       CHECK(l.size() >= schema["$defs"]["display_layer"]["required"].size() && l.size() <= schema["$defs"]["display_layer"]["properties"].size());
       for (const auto& k : schema["$defs"]["display_layer"]["required"]) CHECK(l.contains(k.get<std::string>()));
@@ -512,22 +513,23 @@ int main() {
     CHECK(applied(p.run("remove_display_layer", {{"id", src}})) && p.state().display_layers.back().derived_from.empty());
   }
 
-  // ---- THE STORED TREE: stored once (explicitly, or when a result per cell first needs it), reused by another session, a mismatch refused ----
+  // ---- THE GRID BELONGS TO THE MANIFOLD: stored with it by the writer, its record in the manifold's row, reused by another session ----
   {
     auto applied = [&](const Operation& op) { if (!op.applied()) std::printf("  refused: %s %s\n", op.name.c_str(), op.result.c_str()); return op.applied(); };
     Session a("copy-a");
     CHECK(applied(a.run("open_subject", {{"dataset", ds}, {"subject", "S1"}})));
     auto sa = cl::Dataset::open(ds)->subject("S1");
     const auto helmet_a = sa->manifold("helmet");
-    CHECK(applied(a.run("store_grid_tree", {{"manifold", helmet_a->id()}})));
-    const auto tree = sa->selection(nxr::session::tree_name("helmet"));
-    CHECK(tree && sa->selection(nxr::session::order_name("helmet")));
+    const Json grid = helmet_a->property("grid_record");   // made when the surface was added: no selection, no lookup by name
+    CHECK(grid.is_object() && grid["version"] == nxr::grid::kTreeVersion && grid["pieces"].size() == 1 && grid["occupied"].size() == grid["depth"].get<std::size_t>() + 1);
+    CHECK(!grid.contains("codes") && grid["measure"].is_number());   // the arrays' paths stay the store's
+    const auto names = helmet_a->array_names();
+    CHECK(std::find(names.begin(), names.end(), "grid_codes") != names.end() && std::find(names.begin(), names.end(), "grid_order") != names.end());
+    CHECK(applied(a.run("store_grid_tree", {{"manifold", helmet_a->id()}})));               // it has its grid: nothing added
     const Json record = a.cell_record(sa->manifold("helmet x clock")->id());
-    CHECK(record["grid_tree"] == tree->id() && record["grid_mode"]["ratio"] == 2);
+    CHECK(record["grid_tree"] == helmet_a->id() && record["grid_mode"]["ratio"] == 2);
     CHECK(a.cell_record(sa->manifold("clock")->id())["grid_tree"].is_null());               // a line: its own order, no tree stored
-    CHECK(nxr::session::store_tree(helmet_a) == tree->id());                                // found, not stored twice
-    const Json producer = tree->property("params")["producer"];
-    CHECK(producer["element_order"] == "stored" && producer["grid_tree"]["version"] == nxr::grid::kTreeVersion && producer["grid_tree"]["pieces"].size() == 1);
+    CHECK(nxr::session::store_tree(helmet_a) == helmet_a->id());
     // another session, another instance: the stored tree is READ, its codes the only array opened (no geometry), the same order
     auto sb = cl::Dataset::open(ds)->subject("S1");
     const auto helmet_b = sb->manifold("helmet");
@@ -536,7 +538,7 @@ int main() {
     const auto opened_for_grid = nxr::io::arrays_opened() - opened_before;
     if (opened_for_grid != 1) std::printf("  arrays opened for a stored tree's grid: %llu\n", static_cast<unsigned long long>(opened_for_grid));
     CHECK(opened_for_grid == 1 && gb && !gb->geometryRead());
-    CHECK(gb && gb->storedTree() == tree->id() && gb->order().order == std::dynamic_pointer_cast<const nxr::grid::SurfaceGrid>(grid_of(helmet_a).factor)->order().order);
+    CHECK(gb && gb->storedTree() == helmet_a->id() && gb->order().order == std::dynamic_pointer_cast<const nxr::grid::SurfaceGrid>(grid_of(helmet_a).factor)->order().order);
     CHECK(gb->occupied(2) == std::dynamic_pointer_cast<const nxr::grid::SurfaceGrid>(grid_of(helmet_a).factor)->occupied(2) && !gb->geometryRead());
     {   // the method's tree, made again from the geometry, is the stored one (the check every open used to make, here once)
       const nxr::grid::SurfaceGrid again(gb->positions(), gb->faces(), "helmet");
@@ -569,24 +571,30 @@ int main() {
     bad.indices = memory("i.npy", "int32", {1}, std::vector<std::int32_t>{0});
     bad.producer = Json{{"element_order", "grid"}}.dump();
     CHECK(refused([&] { task::add_selection(bad); }, "stored order"));
-    // a stored tree the method does not make: READ as stored (one grid cell at depth 0), never recomputed on open
-    const std::string other = make_dataset(root / "other", mesh);
-    std::vector<std::int32_t> codes(static_cast<std::size_t>(V), 0), order(static_cast<std::size_t>(V));
-    for (std::int64_t v = 0; v < V; ++v) order[v] = static_cast<std::int32_t>(v);
-    for (const auto& [name, type] : {std::pair<std::string, std::string>{nxr::session::tree_name("helmet"), "partition"}, {nxr::session::order_name("helmet"), "indices"}}) {
-      task::AddSelectionRequest r;
-      r.dataset = other; r.subject = "S1"; r.name = name; r.manifold = "helmet"; r.type = type; r.created_by = "test_session";
-      (type == "partition" ? r.members : r.indices) = memory("x.npy", "int32", {V}, type == "partition" ? codes : order);
-      r.producer = Json{{"grid_tree", Json{{"method", nxr::grid::kTreeMethod}, {"version", nxr::grid::kTreeVersion}, {"depth", 0}, {"slots", 2}}}, {"element_order", "stored"}}.dump();
-      task::add_selection(r);
-    }
+    // a manifold stored before grids were stored with it (no maker installed): its structure computed, and says so; the writer's step adds its grid
+    const nxr::io::GridMaker maker = nxr::io::grid_maker();
+    nxr::io::set_grid_maker({});
+    const std::string other = make_dataset(root / "other", mesh), third = make_dataset(root / "third", mesh);
+    nxr::io::set_grid_maker(maker);
     {
+      const auto old = cl::Dataset::open(third)->subject("S1")->manifold("helmet");
+      CHECK(old->property("grid_record").is_null());
+      CHECK(nxr::session::structure_of(old)["source"].get<std::string>().find("the tree from the geometry") != std::string::npos);
+      CHECK(nxr::session::store_tree(old) == old->id());
+      const auto again = cl::Dataset::open(third)->subject("S1")->manifold("helmet");
+      const auto before = nxr::io::arrays_opened();
+      CHECK(nxr::session::structure_of(again)["source"] == "rows" && nxr::io::arrays_opened() == before && again->property("grid_record")["version"] == nxr::grid::kTreeVersion);
+      CHECK(refused([&] { nxr::io::task::add_grid({third, "S1", "helmet", nxr::io::ManifoldGrid{}, "test_session"}); }, "has its grid"));
+    }
+    // a stored grid the method does not make: READ as stored (one grid cell at depth 0), never recomputed on open
+    {
+      nxr::io::ManifoldGrid g;
+      g.codes.assign(static_cast<std::size_t>(V), 0);
+      for (std::int64_t v = 0; v < V; ++v) g.order.push_back(static_cast<std::int32_t>(v));
+      g.record = Json{{"method", nxr::grid::kTreeMethod}, {"version", nxr::grid::kTreeVersion}, {"depth", 0}, {"slots", 2}, {"pieces", Json::array({Json::array({0, V})})}, {"occupied", Json::array({1})}};
+      task::add_grid({other, "S1", "helmet", g, "test_session"});
       const auto read_as_stored = std::dynamic_pointer_cast<const nxr::grid::SurfaceGrid>(grid_of(cl::Dataset::open(other)->subject("S1")->manifold("helmet")).factor);
       CHECK(read_as_stored && read_as_stored->depth() == 0 && read_as_stored->occupied(0) == 1);
-    }
-    {  // no stored tree: the structure is computed from the arrays, and says so
-      const Json st = nxr::session::structure_of(cl::Dataset::open(make_dataset(root / "third", mesh))->subject("S1")->manifold("helmet"));
-      CHECK(st["source"].get<std::string>().find("the tree from the geometry") != std::string::npos);
     }
   }
 

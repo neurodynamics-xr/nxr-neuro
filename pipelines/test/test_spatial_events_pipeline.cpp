@@ -19,8 +19,8 @@
 #include "check.h"
 #include "hemispheres.h"
 #include "store_at.h"
-#include "nxr/bst/entities.h"
-#include "nxr/spectral/surface/graphfilterbank.h"
+#include "nxr/io/entities.h"
+#include "nxr/signal/graphfilterbank.h"
 #include "nxr/io.h"
 #include "nxr/io/task/task.h"
 #include "nxr/io/yaml.h"
@@ -28,7 +28,7 @@
 #include "run_definition.h"
 #include "nxr/pipelines/runner.h"
 #include "nxr/pipelines/spatial_band.h"
-#include "nxr/spectral/line/filters_fir.h"
+#include "nxr/signal/filters_fir.h"
 #include "make_grids.h"
 
 // the frames of the 8-12 Hz band: the definition `select_time_grid` rule frames gives 36 frames to a cycle of the band's centre (the geometric mean of its ends), exactly (not a power-of-two tile)
@@ -99,12 +99,12 @@ int main() {
         rec.data = view(xf, {M, T}); rec.array.chunks = Shape{M, width}; rec.array.compress = false; rec.cols.set("unit", "A");
         const std::string rid = sub.field(std::move(rec));
         if (first_rid.empty()) first_rid = rid;
-        nxr::bst::TimeSpansOptions bo; bo.line_id = tid; bo.of_field_id = rid; bo.description = "bad segments";
-        nxr::bst::time_spans(sub, "time/" + name + "_bad_segments", {{bad0, bad1, 0}, {bad2, bad3, 0}}, {"BAD"}, bo);
+        nxr::io::TimeSpansOptions bo; bo.line_id = tid; bo.of_field_id = rid; bo.description = "bad segments";
+        nxr::io::time_spans(sub, "time/" + name + "_bad_segments", {{bad0, bad1, 0}, {bad2, bad3, 0}}, {"BAD"}, bo);
       }
-      nxr::bst::TimeSpansOptions wo; wo.line_id = tid; wo.of_field_id = first_rid; wo.description = "the bursts";
-      nxr::bst::time_spans(sub, "time/window", {{w0, w1, 0}}, {"burst"}, wo);
-      nxr::bst::time_spans(sub, "time/whole_run", {{0.0, 100.0, 0}}, {"burst"}, wo);
+      nxr::io::TimeSpansOptions wo; wo.line_id = tid; wo.of_field_id = first_rid; wo.description = "the bursts";
+      nxr::io::time_spans(sub, "time/window", {{w0, w1, 0}}, {"burst"}, wo);
+      nxr::io::time_spans(sub, "time/whole_run", {{0.0, 100.0, 0}}, {"burst"}, wo);
       std::vector<std::int32_t> chans(static_cast<std::size_t>(M));
       for (int i = 0; i < M; ++i) chans[static_cast<std::size_t>(i)] = i;
       SelectionSpec ss; ss.name = "kern_channels"; ss.path = ss.name; ss.type = "indices"; ss.manifold_id = cid; ss.data = view(chans, {M}); ss.picked = true;
@@ -128,7 +128,7 @@ int main() {
   // ── THE DIRECT COMPUTATION: the band's analytic signal on the sensors (Morlet taps), sampled at the frames by the Kaiser sinc, each level's free current through its dense exact hat on the glued surface ──
   const std::vector<int> lvs = {2, 3};
   const SurfaceInput S = read_surface(sub, std::string("cortex"), true);
-  SpatialBandOptions sbo; sbo.transform = "exact"; sbo.spatial_shape = "mexhat"; sbo.glued = true;
+  SpatialBandOptions sbo; sbo.spatial_half_width = 1.0 / 3.0; sbo.transform = "exact"; sbo.spatial_shape = "mexhat"; sbo.glued = true;
   std::vector<SpatialBand> bands;
   for (const int l : lvs) bands.push_back(make_spatial_band(ds, sub, S, read_surface_level(sub, S, l), sbo));
   const std::int64_t Vg = bands[0].glued_vertices, L = static_cast<std::int64_t>(lvs.size());
@@ -178,7 +178,7 @@ int main() {
   double e = 0, top = 0;
   for (std::int64_t i = 0; i < Vg * L; ++i) { top = std::max(top, base_direct(i)); e = std::max(e, std::abs(B.values[static_cast<std::size_t>(i)] - base_direct(i))); }
   std::printf("  the stored baseline vs the direct one (taps, sinc, dense exact hats): max difference %.2e of the largest value\n", e / top);
-  // the frames are read in blocks with the band's halo (its impulse response down to 1e-12 of its L1 norm), the direct one on the whole record: the two agree to the float32 storage
+  // the frames are read in blocks with the band's overlap (its impulse response down to 1e-12 of its L1 norm), the direct one on the whole record: the two agree to the float32 storage
   CHECK(e < 5e-4 * top && top > 0);
   { double lvl = 0;                                                            // the levels are distinct (not one operator repeated)
     for (std::int64_t v = 0; v < Vg; ++v) lvl = std::max(lvl, std::abs(B.values[static_cast<std::size_t>(v * L)] - B.values[static_cast<std::size_t>(v * L + 1)]));
@@ -208,7 +208,7 @@ int main() {
            "  tiling: {selection: spans, manifold: recording.time, where: {name: \"{recording} time grid frames 8-12 Hz 36 per cycle\"}}\n  bursts: {selection: spans, manifold: recording.time, where: {name: window}}\n"
            "  bad: {selection: spans, manifold: recording.time, where: {name: \"{recording}_bad_segments\"}, required: false}\n  baseline: {statistic: mean, where: {name: spatial_baseline.baseline.rest}}\n"
            "steps:\n  chunks:\n    over: recording\n    do:\n      - {node: spectral.analytic_frames, in: {x: recording, tiling: tiling, within: bursts}, with: {band: [8.0, 12.0], frames_per_cycle: 36}, out: zf}\n"
-           "      - {node: operators.apply_kernel, in: {x: zf, kernel: kernel, tiles: tiles, glued: glued}, with: {spatial_scales: [\"index:2\", \"index:3\"], transform: exact" + extra + "}, out: j}\n      - {node: spectral.field_form, in: {x: j}, with: {form: power}, out: p}\n" + x_step +
+           "      - {node: operators.apply_kernel, in: {x: zf, kernel: kernel, tiles: tiles, glued: glued}, with: {spatial_scales: [\"index:2\", \"index:3\"], transform: exact" + extra + "}, out: [j, fused_operator]}\n      - {node: spectral.field_form, in: {x: j}, with: {form: power}, out: p}\n" + x_step +
            "      - {node: grid.at_level, in: {x: r}, with: {scale: \"index:2\"}, out: r2}\n      - {node: grid.at_level, in: {x: r}, with: {scale: \"index:3\"}, out: r3}\n"
            "      - {node: statistics.estimate, in: {x: r2, exclude: bad}, with: {method: sample, bad_segments: exclude}, out: rel2}\n      - {node: statistics.estimate, in: {x: r3, exclude: bad}, with: {method: sample, bad_segments: exclude}, out: rel3}\noutputs:\n  rel2: {kind: statistic}\n  rel3: {kind: statistic}\n";
   };
@@ -227,7 +227,7 @@ int main() {
     }
   }
   // a baseline of another chain is no baseline of this one; a field that is no power is refused
-  { const std::string t = def(rel_step, ", spatial_shape: meyer");
+  { const std::string t = def(rel_step, ", spatial_shape: meyer, spatial_half_width: 0.3333333333333333");
     CHECK(what_of([&] { g::run(ds, sub, g::parse(parse_yaml(t, "f.yaml"), "f.yaml", t), Json::object(), g::RunOptions{}); }).find("another spatial_band") != std::string::npos); }
   { const std::string t = def("      - {node: selection.relative, in: {x: j, baseline: baseline}, out: r}\n", "");
     CHECK(what_of([&] { g::run(ds, sub, g::parse(parse_yaml(t, "f.yaml"), "f.yaml", t), Json::object(), g::RunOptions{}); }).find("band's power") != std::string::npos); }

@@ -11,13 +11,13 @@
 #include <vector>
 
 #include "nxr/geometry/surface_arrays.h"
-#include "nxr/geometry/dec.h"
+#include "nxr/exterior_calculus/dec.h"
 #include "nxr/pipelines/input.h"
 #include "nxr/pipelines/registry.h"
 #include "nxr/pipelines/select_nodes.h"
 #include "nxr/pipelines/spatial_band.h"
-#include "nxr/grid/dyadic.h"
-#include "nxr/grid/levels.h"
+#include "nxr/grids/dyadic.h"
+#include "nxr/grids/levels.h"
 
 namespace nxr::pipelines::expression {
 

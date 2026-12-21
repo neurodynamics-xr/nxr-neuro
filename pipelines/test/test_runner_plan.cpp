@@ -11,7 +11,7 @@
 
 #include "brain_helpers.h"
 #include "check.h"
-#include "nxr/bst/entities.h"
+#include "nxr/io/entities.h"
 #include "nxr/io/yaml.h"
 #include "nxr/pipelines/frames.h"
 #include "nxr/pipelines/runner.h"
@@ -102,8 +102,8 @@ int main() {
         const std::string id = sub.field(std::move(rec));
         if (std::string(name) == "rest") rid = id;
       }
-      nxr::bst::TimeSpansOptions bo; bo.line_id = tid; bo.of_field_id = rid; bo.description = "bad segments";
-      nxr::bst::time_spans(sub, "time/rest_bad_segments", {{1.0, 1.5, 0}}, {"BAD"}, bo);
+      nxr::io::TimeSpansOptions bo; bo.line_id = tid; bo.of_field_id = rid; bo.description = "bad segments";
+      nxr::io::time_spans(sub, "time/rest_bad_segments", {{1.0, 1.5, 0}}, {"BAD"}, bo);
       auto kernel = [&](const std::string& name, const std::vector<float>& k, int rows, const char* to, const char* method) {
         OperatorSpec op;
         op.name = name; op.path = name; op.kind = "inverse kernel"; op.from_manifold_id = cid; op.layout = "dense"; op.n_rows = rows; op.n_cols = M;
@@ -166,7 +166,7 @@ int main() {
 
   // 5. THE PHASE CHAIN: band → analytic → kernel → phase current (vector3 ℝ on the cortex × time) → measure (out of the loop)
   const std::string phase = chain("      - {node: spectral.band_filter, in: {x: recording}, with: {band: [8, 12]}, out: xb}\n      - {node: spectral.analytic, in: {x: xb}, out: z}\n"
-                                  "      - {node: operators.apply_kernel, in: {x: z, kernel: kernel}, out: j}\n      - {node: spectral.field_form, in: {x: j}, with: {form: phase_current}, out: h}\n"
+                                  "      - {node: operators.apply_kernel, in: {x: z, kernel: kernel}, out: [j, fused_operator]}\n      - {node: spectral.field_form, in: {x: j}, with: {form: phase_current}, out: h}\n"
                                   "      - {node: spectral.gradient_power, in: {x: j}, out: q}\n      - {node: statistics.estimate, in: {x: h}, with: {method: sample}, out: out}\n");
   const auto pr = g::plan_runs(def(phase), sub.db(), sid, Json::object());
   CHECK(pr.size() == 1);
@@ -176,20 +176,20 @@ int main() {
   }
   auto plan_of = [&](const std::string& body) { const std::string r = refusal([&] { g::plan_runs(def(chain(body)), sub.db(), sid, Json::object()); }); return r; };
   // a real field has no phase
-  CHECK(has(plan_of("      - {node: operators.apply_kernel, in: {x: recording, kernel: kernel}, out: j}\n      - {node: spectral.field_form, in: {x: j}, with: {form: phase_current}, out: h}\n      - {node: statistics.estimate, in: {x: h}, with: {method: sample}, out: out}\n"),
+  CHECK(has(plan_of("      - {node: operators.apply_kernel, in: {x: recording, kernel: kernel}, out: [j, fused_operator]}\n      - {node: spectral.field_form, in: {x: j}, with: {form: phase_current}, out: h}\n      - {node: statistics.estimate, in: {x: h}, with: {method: sample}, out: out}\n"),
             "x must be complex"));
   // the phase current's discretisation: a named option of that form only (vertex_gradient, the reference, or intrinsic_edges)
   {
-    const std::string zj = "      - {node: spectral.analytic, in: {x: recording}, out: z}\n      - {node: operators.apply_kernel, in: {x: z, kernel: kernel}, out: j}\n";
+    const std::string zj = "      - {node: spectral.analytic, in: {x: recording}, out: z}\n      - {node: operators.apply_kernel, in: {x: z, kernel: kernel}, out: [j, fused_operator]}\n";
     CHECK(has(plan_of(zj + "      - {node: spectral.field_form, in: {x: j}, with: {form: phase_current, discretisation: cotan}, out: h}\n      - {node: statistics.estimate, in: {x: h}, with: {method: sample}, out: out}\n"),
               "discretisation"));
     CHECK(has(plan_of(zj + "      - {node: spectral.field_form, in: {x: j}, with: {form: power, discretisation: intrinsic_edges}, out: h}\n      - {node: statistics.estimate, in: {x: h}, with: {method: sample}, out: out}\n"),
               "discretisation"));
   }
   // D106: no linear map after the envelope
-  CHECK(has(plan_of("      - {node: spectral.envelope, in: {x: recording}, out: e}\n      - {node: operators.apply_kernel, in: {x: e, kernel: kernel}, out: j}\n      - {node: statistics.estimate, in: {x: j}, with: {method: sample}, out: out}\n"),
+  CHECK(has(plan_of("      - {node: spectral.envelope, in: {x: recording}, out: e}\n      - {node: operators.apply_kernel, in: {x: e, kernel: kernel}, out: [j, fused_operator]}\n      - {node: statistics.estimate, in: {x: j}, with: {method: sample}, out: out}\n"),
             "(D106)"));
-  const std::string head = "      - {node: spectral.analytic, in: {x: recording}, out: z}\n      - {node: operators.apply_kernel, in: {x: z, kernel: kernel}, out: j}\n";
+  const std::string head = "      - {node: spectral.analytic, in: {x: recording}, out: z}\n      - {node: operators.apply_kernel, in: {x: z, kernel: kernel}, out: [j, fused_operator]}\n";
   // a form: |q| of the current is its envelope (no phase); nx keeps it; a form the type lacks is refused with the type's forms
   CHECK(has(plan_of(head + "      - {node: spectral.form, in: {x: j}, with: {form: absq}, out: a}\n      - {node: spectral.field_form, in: {x: a}, with: {form: phase_current}, out: h}\n      - {node: statistics.estimate, in: {x: h}, with: {method: sample}, out: out}\n"),
             "x must be complex"));

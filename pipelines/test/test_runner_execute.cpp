@@ -1,6 +1,6 @@
 // The runner's execution on a small synthetic subject (no real data): the band_power_test fixture definition (pipelines/test/definitions/, not shipped) run through io's chunk service, its band power
 // equal to a direct computation on the whole recording (the band's taps over every sample, the kernel, |x|², the mean over the span, the bad span left out);
-// the same result from a recording stored in another chunk width (the halo makes each chunk exact); chunk 0 by default; the field stored on the kernel's
+// the same result from a recording stored in another chunk width (the overlap makes each chunk exact); chunk 0 by default; the field stored on the kernel's
 // target with its provenance; a rerun a cache hit; another key refused, then replaced with --replace (moved aside); the analytic chain's power equal to
 // re² + im² of the band's even and odd taps; the phase current stored as a vector3 field; and the command.
 #include <cstdlib>
@@ -15,14 +15,16 @@
 #include "brain_helpers.h"
 #include "check.h"
 #include "store_at.h"
-#include "nxr/bst/entities.h"
-#include "nxr/spectral/line/timefilterbank.h"
+#include "nxr/io/array_reader.h"
+#include "nxr/io/entities.h"
+#include "nxr/io/testing/probe.h"
+#include "nxr/signal/timefilterbank.h"
 #include "nxr/io/yaml.h"
 #include "nxr/pipelines/frames.h"
 #include "nxr/pipelines/runner.h"
-#include "nxr/spectral/line/filters_fir.h"
+#include "nxr/signal/filters_fir.h"
 #include "nxr/geometry/surface_arrays.h"
-#include "nxr/spectral/surface/intrinsic_forms.h"
+#include "nxr/spectral_geometry/intrinsic_forms.h"
 #include "nxr/pipelines/registry.h"
 
 using namespace nxr::io;
@@ -110,8 +112,8 @@ int main() {
         rec.name = name; rec.path = node_path(sub.db(), prod, name); rec.kind = "recording"; rec.manifold_id = prod;
         rec.data = view(xf, {M, T}); rec.array.chunks = Shape{M, width}; rec.array.compress = false; rec.cols.set("unit", "T");
         const std::string rid = sub.field(std::move(rec));
-        nxr::bst::TimeSpansOptions bo; bo.line_id = tid; bo.of_field_id = rid; bo.description = "bad segments";
-        nxr::bst::time_spans(sub, "time/" + name + "_bad_segments", {{bad0, bad1, 0}}, {"BAD"}, bo);
+        nxr::io::TimeSpansOptions bo; bo.line_id = tid; bo.of_field_id = rid; bo.description = "bad segments";
+        nxr::io::time_spans(sub, "time/" + name + "_bad_segments", {{bad0, bad1, 0}}, {"BAD"}, bo);
       }
       std::vector<std::int32_t> chans = {0, 1, 2};
       SelectionSpec ss; ss.name = "kern_channels"; ss.path = ss.name; ss.type = "indices"; ss.manifold_id = cid; ss.data = view(chans, {M}); ss.picked = true;
@@ -133,7 +135,7 @@ int main() {
   // THE DIRECT COMPUTATION on the whole recording: the band's taps over every sample (reflected at the recording's ends), the kernel, |x|² summed over a
   // source's three rows, the mean over [s0, s1) without the bad samples
   auto direct = [&](const std::vector<float>& K, int rows, int per, double lo, double hi, std::int64_t s0, std::int64_t s1, bool analytic) {
-    const auto gain = [&](double f) { return nxr::spectral::timefilterbank::morletBand(f, lo, hi); };
+    const auto gain = [&](double f) { return nxr::spectral::shapes::morletBand(f, lo, hi); };
     const auto h = nxr::spectral::gainTaps(gain, sfreq, false), q = nxr::spectral::gainTaps(gain, sfreq, true);
     const auto re = nxr::spectral::convolveRows(xf.data(), M, T, h, 0, T, false);
     const auto im = analytic ? nxr::spectral::convolveRows(xf.data(), M, T, q, 0, T, true) : std::vector<float>();
@@ -206,14 +208,19 @@ steps:
     over: recording
     do:
       - {node: spectral.analytic, in: {x: recording}, with: {band: $band}, out: z}
-      - {node: operators.apply_kernel, in: {x: z, kernel: kernel}, out: j}
+      - {node: operators.apply_kernel, in: {x: z, kernel: kernel}, out: [j, fused_operator]}
       - {node: spectral.field_form, in: {x: j}, with: {form: power}, out: p}
       - {node: statistics.estimate, in: {x: p}, with: {method: sample}, out: power}
 outputs:
   power: {kind: statistic}
 )";
   const g::Definition pd = g::parse(parse_yaml(phase, "phase.yaml"), "phase.yaml", phase);
-  const auto r4 = g::run(ds, sub, pd, Json::object(), all);
+  // THE FUSED OPERATOR is apply_kernel's `operator` output, named `fused_operator` by the definitions: written under its key by the caller's store option. The band power runs
+  // above wrote theirs (the outputs' default, subject); the node writes nothing itself
+  const auto fused_rows = [&] { return nxr::io::testing::Probe(sub).rows("operator", {{"kind", nxr::io::V("fused kernel")}}).size(); };
+  const std::size_t fused_before_r4 = fused_rows();
+  CHECK(fused_before_r4 >= 1);
+  const auto r4 = g::run(ds, sub, pd, Json::object(), [&] { g::RunOptions o = all; o.store.assign("fused_operator=run"); return o; }());
   CHECK(r4.size() == 1);
   if (r4.size() == 1) {
     bad0 = bad1;   // ignore: no sample left out (the direct computation's bad span emptied)
@@ -221,9 +228,33 @@ outputs:
     CHECK(rel(read_statistic((sub.folder() / (r4[0]["stored"][0]["path"].get<std::string>()))), refa) < 1e-5);
     // (the phase current is a vector: its measure is `reduce`'s phase_current, tested with the measure pipeline; `estimate` takes a scalar)
   }
+  // the fixed kernel's fused operator was held for the run by the caller (`--store fused_operator=run`, below): nothing of it is written, and the report says why
+  if (r4.size() == 1) {
+    bool held = false;
+    for (const auto& e : r4[0]["stored"]) held = held || (e.value("output", std::string()) == "fused_operator" && e.value("stored", true) == false);
+    std::printf("  the fixed kernel's run with fused_operator=run: fused operator held %s, fused operators stored %zu (before: %zu)\n", held ? "yes" : "no", fused_rows(), fused_before_r4);
+    CHECK(held);
+  }
+  CHECK_EQ(fused_rows(), fused_before_r4);
+  // a WRITTEN fused operator is copied once, when written, in its inputs' precision: the kernels here are float32, so are their fused operators
+  for (const auto& r : nxr::io::testing::Probe(sub).rows("operator", {{"kind", nxr::io::V("fused kernel")}}))
+    CHECK(nxr::io::ArrayReader::open(sub.store(), nxr::io::text(r, "path")).dtype() == nxr::io::DType::Float32);
+  {
+    // an array copied only when read: its shape and meta are there, its values made by `fill` (as `values()` reads them), once
+    int copies = 0;
+    nxr::expression::Array held;
+    held.rows = 2; held.cols = 2;
+    held.fill_values = std::make_shared<const std::function<void(nxr::expression::Array&)>>([&copies](nxr::expression::Array& out) { ++copies; out.single = {1, 2, 3, 4}; });
+    CHECK(held.deferred() && held.size() == 0 && copies == 0);
+    CHECK(held.values() == std::vector<double>({1, 2, 3, 4}) && copies == 1 && held.deferred());   // a read of the values copies a copy; the held array stays uncopied
+    held.fill();
+    CHECK(!held.deferred() && held.is_single() && held.size() == 4 && copies == 2);
+    held.fill();
+    CHECK(copies == 2);
+  }
   // the phase current's DISCRETISATION is a named option of the form (default the vertex gradient): `intrinsic_edges` binds, in preparation, the intrinsic Delaunay complex of the
   // field's stored surface, and per block gives Im(z̄_tail z_tip) on its edges back at the vertices by sharp (= the direct computation); a scalar field and a free current's three
-  // components (summed) alike; the halo kept is the caller's
+  // components (summed) alike; the overlap kept is the caller's
   {
     const g::StepSpec& ff = g::step("spectral.field_form");
     g::Bound bound(sub, &ds);
@@ -268,7 +299,7 @@ steps:
     over: recording
     do:
       - {node: spectral.analytic, in: {x: recording}, with: {band: [8.0, 12.0]}, out: z}
-      - {node: operators.apply_kernel, in: {x: z, kernel: kernel}, out: j}
+      - {node: operators.apply_kernel, in: {x: z, kernel: kernel}, out: [j, fused_operator]}
       - {node: spectral.form, in: {x: j}, with: {form: nx}, out: n}
       - {node: spectral.field_form, in: {x: n}, with: {form: power}, out: p}
       - {node: statistics.estimate, in: {x: p}, with: {method: sample}, out: power}

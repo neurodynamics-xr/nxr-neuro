@@ -1,4 +1,4 @@
-"""The grid of a manifold through the binding (session/include/nxr/grid/grid.h): `Manifold.grid()` on a synthetic dataset (a sphere, its channels, a
+"""The grid of a manifold through the binding (compute/include/nxr/grids/grid.h): `Manifold.grid()` on a synthetic dataset (a sphere, its channels, a
 line, their products), the modes, the order and the boundary (Manifold.to_grid / from_grid), the degenerate cases. The numbers themselves are the C++ tests' (test_grid, test_session)."""
 
 import numpy as np
@@ -141,10 +141,11 @@ def test_modes_and_operations(demo):
     assert session.set_grid_mode("dyadic", ratio=4)["result"] == "applied" and session.state["grid_mode"]["ratio"] == 4 and session.grid_mode == four
     assert session.state["address"]["time_level"] == 8
     assert session.set_grid_mode("dyadic", ratio=3)["result"].startswith("refused") and session.grid_mode == four
-    # the tree, stored when asked, is what a result per grid unit records, and another session reads it back
-    assert session.store_grid_tree(s.manifold("helmet"))["result"] == "applied"
-    tree = nn.open_dataset(ds).subject("S1").selection("helmet grid tree")
-    assert session.cell_record(s.manifold("helmet x clock")) == {"grid_tree": tree.id, "grid_mode": {"kind": "dyadic", "ratio": 4, "grid_cell_vertices": 0, "grid_cell_samples": 0}}
+    # the grid belongs to the manifold: stored with it when it was added (its record a property from its row), what a result per grid unit records
+    helmet = nn.open_dataset(ds).subject("S1").manifold("helmet")
+    assert helmet.grid_record["version"] == 1 and {"grid_codes", "grid_order"} <= set(helmet.array_names())
+    assert session.store_grid_tree(s.manifold("helmet"))["result"] == "applied"   # it has its grid: nothing added
+    assert session.cell_record(s.manifold("helmet x clock")) == {"grid_tree": helmet.id, "grid_mode": {"kind": "dyadic", "ratio": 4, "grid_cell_vertices": 0, "grid_cell_samples": 0}}
     again = nn.open_dataset(ds).subject("S1").manifold("helmet").grid()
     assert np.array_equal(again.order.order, g.order.order)
 
@@ -213,7 +214,7 @@ def test_lattice_grid():
 
 
 def test_session_navigation(demo):
-    """the heading and its preset through the binding: the camera, turning, stepping, a traced geodesic, a field followed (the numbers: test_navigation, test_session)"""
+    """the heading and its preset through the binding: the screen directions, turning, stepping, a traced geodesic, a field followed (the numbers: test_navigation, test_session)"""
     ds, P, F = demo
     spin = np.cross([0, 0, 1], P)   # a rotation about z
     nn.add.field(dataset=ds, subject="S1", name="spin", manifold="helmet", values=spin, value_type="vector3")
@@ -223,14 +224,14 @@ def test_session_navigation(demo):
     session = nn.Session()
     session.open_subject(ds, "S1")
     first = session.set_address(s.manifold("helmet x clock"), vertex=side, space_level=helmet.grid().levels[-1], time_level=3)
-    assert first["result"] == "applied" and "no camera set" in first["note"] and session.state["address"]["preset"] == "screen"
-    assert session.set_camera(right=(-1, 0, 0), up=(0, 0, 1), view=(0, -1, 0))["result"] == "applied" and session.camera["up"] == [0, 0, 1]
-    assert "camera" not in session.state and not any(op["name"] == "set_camera" for op in session.log)   # local to the copy: not shared, not logged
-    assert session.set_navigation_preset("screen")["note"] == ""
-    step = session.step_forward()
+    assert first["result"] == "applied" and first["note"] == "" and session.state["address"]["preset"] == "screen"
+    looking = dict(right=(-1, 0, 0), up=(0, 0, 1), view=(0, -1, 0))   # the host's camera: the session holds none, the move is given it
+    assert "camera" not in session.state and not any("up" in op["arguments"] for op in session.log)
+    assert session.set_navigation_preset("screen", screen=looking)["note"] == ""
+    step = session.step_forward(screen=looking)
     assert step["result"] == "applied" and P[session.state["address"]["vertex"], 2] > P[side, 2]
     ahead = session.state["address"]["vertex"]
-    assert session.step_backward()["result"] == "applied" and P[session.state["address"]["vertex"], 2] < P[ahead, 2]
+    assert session.step_backward(screen=looking)["result"] == "applied" and P[session.state["address"]["vertex"], 2] < P[ahead, 2]
     assert session.turn_left()["result"] == "applied"
     left = session.state["address"]["heading"]   # on an edge's direction now: left then right comes back to it
     assert session.turn_left()["result"] == "applied" and session.turn_right()["result"] == "applied" and session.state["address"]["heading"] == pytest.approx(left)
@@ -261,8 +262,8 @@ def test_filterbank_from_rows(demo):
     s = nn.open_dataset(ds).subject("S1")
     helmet, clock, product = s.manifold("helmet"), s.manifold("clock"), s.manifold("helmet x clock")
     before = nn._core.arrays_opened()
-    banks = {"helmet": helmet.filterbank(), "clock": clock.filterbank()}
-    ratio4, uniform, joint = helmet.filterbank(nn.GridMode(ratio=4)), clock.filterbank(nn.GridMode(kind="uniform", grid_cell_samples=8)), product.filterbank()
+    banks = {"helmet": helmet.filterbank(half_width=1 / 3), "clock": clock.filterbank(half_width=1 / 3)}
+    ratio4, uniform, joint = helmet.filterbank(nn.GridMode(ratio=4), half_width=1 / 3), clock.filterbank(nn.GridMode(kind="uniform", grid_cell_samples=8), half_width=1 / 3), product.filterbank(half_width=1 / 3)
     assert nn._core.arrays_opened() == before
     st = helmet.grid_structure()
     surface = banks["helmet"].factors[0]
@@ -280,6 +281,11 @@ def test_filterbank_from_rows(demo):
     assert len(a) == 1 and joint.levels_of(a[0]) == [surface["filters"][2]["level"], line["filters"][4]["level"]]
     cover = banks["helmet"].coverage(st["lambda_max"] / 4)
     assert cover[0] == 1 and cover[-1] < 1
+    coefficients = np.random.default_rng(0).standard_normal((lam.size, 2)) + 0j   # the spectral form: analysis by every filter, synthesis by the duals
+    blocks = banks["helmet"].analysis([lam], coefficients)
+    assert len(blocks) == banks["helmet"].size and np.allclose(banks["helmet"].synthesis([lam], blocks), coefficients, atol=1e-12)
+    assert np.allclose(nn.compute.spectral.gain("heat", lam, t=0.01), np.exp(-lam * 0.01))   # the gain library by name
+    assert {"heat", "wave", "meyer_band", "kind_indicator"} <= {s["name"] for s in nn.compute.spectral.gainShapes()}
 
 
 def test_made_manifolds_filterbank(demo, tmp_path):
@@ -290,9 +296,9 @@ def test_made_manifolds_filterbank(demo, tmp_path):
     helmet, product = s.manifold("helmet"), s.manifold("helmet x clock")
     clock = s.manifold("clock")
     line = nn.Manifold.line(clock.n_vertices, clock.spacing, clock.unit, name="made clock")
-    assert not line.stored and line.filterbank().size == clock.filterbank().size
+    assert not line.stored and line.filterbank(half_width=1 / 3).size == clock.filterbank(half_width=1 / 3).size
     freq = np.linspace(0, 1 / (2 * clock.spacing), 65)
-    assert np.array_equal(line.filterbank().gains([freq]), clock.filterbank().gains([freq]))
+    assert np.array_equal(line.filterbank(half_width=1 / 3).gains([freq]), clock.filterbank(half_width=1 / 3).gains([freq]))
     faces = np.ascontiguousarray(helmet.array("faces"))
     single = np.ascontiguousarray(P, dtype=np.float32)   # float32 stays float32, held without a copy
     held = nn.Manifold.surface(single, faces).array("positions")
@@ -300,11 +306,11 @@ def test_made_manifolds_filterbank(demo, tmp_path):
     again = nn.Manifold.surface(held, faces)   # a read-only view is held as it is, again without a copy
     assert np.shares_memory(again.array("positions"), single)
     positions = np.ascontiguousarray(helmet.array("positions"))   # the stored helmet's precision, for an equal tree
-    surface = nn.Manifold.surface(positions, faces, name="made helmet")
+    surface = nn.Manifold.surface(positions, faces, name="made helmet", coordinate_system={"name": "scs", "unit": "m"})
     joint = nn.product(surface, line)
-    stored = product.filterbank()
+    stored = product.filterbank(half_width=1 / 3)
     lam = np.linspace(0, 2 * stored.factors[0]["domain"]["top"], 101)
-    made = joint.filterbank()
+    made = joint.filterbank(half_width=1 / 3)
     assert made.size == stored.size
     assert np.array_equal(made.gains([lam, freq]), stored.gains([lam, freq]))
     chosen = made.gains([lam, freq], members=[3, 0])

@@ -2,24 +2,24 @@
 // pencil, spectrum slicing, the explicit-shift indefinite solve, the ⋆1 floor.
 #include "nxr/geometry/curvature.h"
 #include "nxr/geometry/parametrization.h"
-#include "nxr/spectral/surface/surface_calculus.h"
+#include "nxr/exterior_calculus/surface_calculus.h"
 #include "nxr/geometry/intrinsic_surface.h"
 #include "nxr/geometry/mesh.h"
 #include "nxr/geometry/frames.h"
 #include "nxr/geometry/geodesics.h"
 #include "nxr/geometry/direction_fields.h"
-#include "nxr/geometry/trivial_connection.h"
+#include "nxr/exterior_calculus/trivial_connection.h"
 #include "nxr/geometry/transport.h"
-#include "nxr/geometry/factorization.h"
-#include "nxr/geometry/dec.h"
-#include "nxr/geometry/dirac.h"
-#include "nxr/geometry/laplacians.h"
-#include "nxr/geometry/eigen.h"
-#include "nxr/spectral/surface/hodge_decomposition.h"
-#include "nxr/geometry/assembled.h"
-#include "nxr/geometry/fields.h"
+#include "nxr/exterior_calculus/factorization.h"
+#include "nxr/exterior_calculus/dec.h"
+#include "nxr/spectral_geometry/dirac.h"
+#include "nxr/exterior_calculus/laplacians.h"
+#include "nxr/spectral_geometry/eigen.h"
+#include "nxr/exterior_calculus/hodge_split.h"
+#include "nxr/exterior_calculus/assembled.h"
+#include "nxr/spectral_geometry/fields.h"
 #include "mesh_helpers.h"
-#include "nxr/geometry/registry/operator_registry.h"
+#include "nxr/spectral_geometry/registry/operator_registry.h"
 #include <Eigen/Eigenvalues>
 #include <algorithm>
 #include <functional>
@@ -66,7 +66,7 @@ static void testSpectrumAndSplit() {
 
     const int k = 40;
     nxr::geometry::HodgeSolveOptions lim; lim.limit = k;
-    nxr::geometry::EigenResult r = nxr::geometry::hodgeDiracModes(h, 2 * k + 8, false, lim);   // the reference holds ABOUT count modes (the single λ cut): ask more, keep the k lowest
+    nxr::geometry::EigenResult r = nxr::geometry::hodgeDiracEigensolve(h, 2 * k + 8, false, lim);   // the reference holds ABOUT count modes (the single λ cut): ask more, keep the k lowest
     EXPECT(r.k == k && r.kind.size() == k, "40 modes with kinds");
     double dmu = 0; for (int i = 0; i < k; ++i) dmu = std::max(dmu, std::abs(r.eigenvalues(i) - pos[i]) / pos[i]);
     EXPECT(dmu < 1e-8, "split mu == dense pencil mu (lowest 40 positive), max rel diff " + std::to_string(dmu));
@@ -77,7 +77,7 @@ static void testSpectrumAndSplit() {
     EXPECT(orth < 1e-9, "modes M-orthonormal " + std::to_string(orth));
     int nEx = (r.kind.array() == 0).count(), nCo = (r.kind.array() == 2).count();
     EXPECT(nEx > 0 && nCo > 0 && nEx + nCo == k, "both kinds present: exact " + std::to_string(nEx) + ", coexact " + std::to_string(nCo));
-    nxr::geometry::EigenResult rs = nxr::geometry::hodgeDiracModes(h, 28, /*bothSigns=*/true, [] { nxr::geometry::HodgeSolveOptions o; o.limit = 10; return o; }());
+    nxr::geometry::EigenResult rs = nxr::geometry::hodgeDiracEigensolve(h, 28, /*bothSigns=*/true, [] { nxr::geometry::HodgeSolveOptions o; o.limit = 10; return o; }());
     double mres = (Kd * rs.eigenvectors - Md * rs.eigenvectors * rs.eigenvalues.asDiagonal()).cwiseAbs().maxCoeff();
     EXPECT(rs.k == 20 && rs.eigenvalues(10) == -rs.eigenvalues(9) && std::is_sorted(rs.eigenvalues.data(), rs.eigenvalues.data() + 20) && mres < 1e-9, "bothSigns: -mu mirror (1-form block negated) is an eigenvector, residual " + std::to_string(mres));
     // the kind from the dense eigenvectors agrees with the split's kind
@@ -95,8 +95,8 @@ static void testSlicingAndShift() {
     HodgeDirac h = nxr::geometry::hodgedirac::assemble(m);
     Eigen::SparseMatrix<double> L0 = h.d0.transpose() * h.star1.asDiagonal() * h.d0, M0(h.nV, h.nV);
     M0 = h.star0.asDiagonal();
-    auto one = nxr::geometry::eigenSliced(L0, M0, 150, 400);          // one window
-    auto sl  = nxr::geometry::eigenSliced(L0, M0, 150, 30);           // 5+ windows
+    auto one = nxr::geometry::slicedEigensolve(L0, M0, 150, 400);          // one window
+    auto sl  = nxr::geometry::slicedEigensolve(L0, M0, 150, 30);           // 5+ windows
     double d = (one.eigenvalues - sl.eigenvalues).cwiseAbs().maxCoeff();
     EXPECT(sl.k == 150 && d < 1e-7, "sliced (30/window) == single window, 150 modes, max diff " + std::to_string(d));
     double res = (L0 * sl.eigenvectors - M0 * sl.eigenvectors * sl.eigenvalues.asDiagonal()).cwiseAbs().maxCoeff();
@@ -107,7 +107,7 @@ static void testSlicingAndShift() {
     EXPECT(std::abs(sl.eigenvalues(1) - 2.0) < 0.05 && std::abs(sl.eigenvalues(3) - 2.0) < 0.05 && std::abs(sl.eigenvalues(4) - 6.0) < 0.2, "lambda_2..4 ~ 2, lambda_5 ~ 6");
 
     // thousands of modes through the split: ask for 300 positive modes
-    nxr::geometry::EigenResult r = nxr::geometry::hodgeDiracModes(h, 620, false, [] { nxr::geometry::HodgeSolveOptions o; o.limit = 300; o.slice = 60; o.normalize = true; return o; }());
+    nxr::geometry::EigenResult r = nxr::geometry::hodgeDiracEigensolve(h, 620, false, [] { nxr::geometry::HodgeSolveOptions o; o.limit = 300; o.slice = 60; o.normalize = true; return o; }());
     EXPECT(r.k == 300 && std::is_sorted(r.eigenvalues.data(), r.eigenvalues.data() + 300), "300 +mu modes, sorted");
     Eigen::SparseMatrix<double> M = nxr::geometry::hodgedirac::massMatrix(h);
     double res2 = (h.K * r.eigenvectors - M * r.eigenvectors * r.eigenvalues.asDiagonal()).cwiseAbs().maxCoeff();
@@ -134,7 +134,7 @@ static void testSlicingAndShift() {
         Eigen::GeneralizedSelfAdjointEigenSolver<Eigen::MatrixXd> dn(dense(L0), dense(M0));
         for (int slice : {12, 17, 40}) {
             const int cnt = 220;
-            auto t = nxr::geometry::eigenSliced(L0, M0, cnt, slice);
+            auto t = nxr::geometry::slicedEigensolve(L0, M0, cnt, slice);
             double dv = (t.eigenvalues - dn.eigenvalues().head(cnt)).cwiseAbs().maxCoeff();
             Eigen::MatrixXd G = t.eigenvectors.transpose() * M0 * t.eigenvectors - Eigen::MatrixXd::Identity(cnt, cnt);
             double dr = (L0 * t.eigenvectors - M0 * t.eigenvectors * t.eigenvalues.asDiagonal()).cwiseAbs().maxCoeff();
@@ -145,9 +145,9 @@ static void testSlicingAndShift() {
 
     // explicit shift on the indefinite pencil: 8 nearest 3.0, both signs
     nxr::geometry::EigenOperatorSpec spec{nxr::geometry::EigenOperator::HodgeDirac};
-    nxr::geometry::EigenResult s = nxr::geometry::eigenOperator(m, spec, 8, 0.01, true);
+    nxr::geometry::EigenResult s = nxr::geometry::operatorEigensolve(m, spec, 8, 0.01, true);
     double rs = (h.K * s.eigenvectors - M * s.eigenvectors * s.eigenvalues.asDiagonal()).cwiseAbs().maxCoeff();
-    EXPECT(s.k == 8 && s.kind.size() == 8 && rs < 1e-7, "eigenOperator(HodgeDirac, sigma=0.01): 8 pairs, kinds, residual " + std::to_string(rs));
+    EXPECT(s.k == 8 && s.kind.size() == 8 && rs < 1e-7, "operatorEigensolve(HodgeDirac, sigma=0.01): 8 pairs, kinds, residual " + std::to_string(rs));
     bool hasZero = false, hasNeg = false;
     for (int i = 0; i < s.k; ++i) { hasZero |= std::abs(s.eigenvalues(i)) < 1e-6; hasNeg |= s.eigenvalues(i) < -1e-6; }
     EXPECT(hasZero && hasNeg, "window around 0 holds the two harmonic zero modes and negative mu");
@@ -178,13 +178,13 @@ static void testReferenceMethod() {
     HodgeDirac h = nxr::geometry::hodgedirac::assemble(m);
     EXPECT(h.star1Clamped == 0, "no *1 floor by default (nxr), clamped " + std::to_string(h.star1Clamped));
     const int count = 100;
-    nxr::geometry::EigenResult ref = nxr::geometry::hodgeDiracModes(h, count);
+    nxr::geometry::EigenResult ref = nxr::geometry::hodgeDiracEigensolve(h, count);
     const int want = count / 2 + 1;
     EXPECT(ref.k >= count - 12 && ref.k <= 2 * want, "about count modes under the single lambda cut: " + std::to_string(ref.k) + " for " + std::to_string(count));
     nxr::geometry::HodgeSolveOptions rel; rel.shift = nxr::geometry::HodgeShift::RelativeLadder; rel.normalize = true;
-    nxr::geometry::EigenResult rr = nxr::geometry::hodgeDiracModes(h, count, false, rel);
+    nxr::geometry::EigenResult rr = nxr::geometry::hodgeDiracEigensolve(h, count, false, rel);
     nxr::geometry::HodgeSolveOptions sl; sl.slice = 40; sl.normalize = true;
-    nxr::geometry::EigenResult rs = nxr::geometry::hodgeDiracModes(h, count, false, sl);
+    nxr::geometry::EigenResult rs = nxr::geometry::hodgeDiracEigensolve(h, count, false, sl);
     EXPECT(rr.k == ref.k && rs.k == ref.k, "relative and sliced options keep the same modes (" + std::to_string(rr.k) + ", " + std::to_string(rs.k) + ")");
     // the dense ladders are the truth: every option against them
     Eigen::SparseMatrix<double> s1(h.nE, h.nE), s1i(h.nE, h.nE), M0(h.nV, h.nV), M2(h.nF, h.nF);
@@ -239,7 +239,7 @@ static void testTopologyAndGuards() {
         EXPECT(h.eulerCharacteristic == 1 && h.boundaryLoops == 1 && h.genus == 0, "disc: chi 1, one loop, genus 0");
         EXPECT(h.star1Negative == 0, "disc of right triangles: no negative weight");
         nxr::geometry::HodgeSolveOptions lim; lim.limit = 10;
-        nxr::geometry::EigenResult r = nxr::geometry::hodgeDiracModes(h, 24, false, lim);
+        nxr::geometry::EigenResult r = nxr::geometry::hodgeDiracEigensolve(h, 24, false, lim);
         EXPECT(r.k == 10 && (r.kind.array() != 1).all(), "disc: modes solved, none harmonic");
     }
     {   // an annulus (two loops): one harmonic 1-form missing, refused
@@ -247,7 +247,7 @@ static void testTopologyAndGuards() {
         const auto m = surfaceOf(V.data(), (int)V.size() / 3, F.data(), (int)F.size() / 3);
         HodgeDirac h = nxr::geometry::hodgedirac::assemble(m);
         EXPECT(h.eulerCharacteristic == 0 && h.boundaryLoops == 2 && h.genus == 0, "annulus: chi 0, two loops");
-        EXPECT(throwsCode([&] { nxr::geometry::hodgeDiracModes(h, 24); }, nxr::core::ErrorCode::ClosedMeshRequired), "annulus: hodgeDiracModes refused");
+        EXPECT(throwsCode([&] { nxr::geometry::hodgeDiracEigensolve(h, 24); }, nxr::core::ErrorCode::ClosedMeshRequired), "annulus: hodgeDiracEigensolve refused");
     }
     {   // one triangle whose angle opposite a boundary edge is obtuse: a genuinely negative weight, refused unless a floor is named
         std::vector<double> V = {0, 0, 0, 2, 0, 0, 1, 0.2, 0}; std::vector<int32_t> F = {0, 1, 2};
@@ -266,7 +266,7 @@ static void testTopologyAndGuards() {
 // together nE modes (every edge 1-form), and the constant with the exact vertex rows is an M-orthonormal basis of the vertex functions (as many as vertices). The iterative
 // solve of the same count stops short (the issue it fixes); its lowest modes agree with the dense ones.
 static void testCompleteSolve() {
-    std::cout << "\n=== hodgeDiracModes: the complete dense solve of a small mesh ===\n";
+    std::cout << "\n=== hodgeDiracEigensolve: the complete dense solve of a small mesh ===\n";
     // residualTolerance: the grid's diagonal edges have a cotan weight of 0, raised to the floor (1e-9 of the mean): the coexact ladder's condition is about 1e11, and its
     // residual about eps times that
     auto check = [](const char* what, const std::vector<double>& V, const std::vector<int32_t>& F, bool closed, double residualTolerance) {
@@ -274,7 +274,7 @@ static void testCompleteSolve() {
         const HodgeDirac h = nxr::geometry::hodgedirac::assemble(m);
         nxr::geometry::HodgeSolveOptions dense; dense.denseLimit = 3000;
         const int count = h.nV + h.nF;
-        const nxr::geometry::EigenResult r = nxr::geometry::hodgeDiracModes(h, count, false, dense);
+        const nxr::geometry::EigenResult r = nxr::geometry::hodgeDiracEigensolve(h, count, false, dense);
         const int exact = (int)(r.kind.array() == 0).count(), coexact = (int)(r.kind.array() == 2).count();
         std::printf("  %s: nV %d nE %d nF %d: exact %d coexact %d\n", what, h.nV, h.nE, h.nF, exact, coexact);
         EXPECT(exact == h.nV - 1, std::string(what) + ": every exact mode (nV - 1)");
@@ -302,7 +302,7 @@ static void testCompleteSolve() {
         EXPECT(residual < residualTolerance, std::string(what) + ": every mode solves K x = mu M x, relative residual " + std::to_string(residual));
         // the iterative solve of the same count: short of complete; its lowest exact modes agree (its coexact ladder may lose low modes to its null rule when the ladder's top is
         // very large, as on this grid's floored diagonal weights: an issue of the reference rule)
-        const nxr::geometry::EigenResult it = nxr::geometry::hodgeDiracModes(h, count);
+        const nxr::geometry::EigenResult it = nxr::geometry::hodgeDiracEigensolve(h, count);
         EXPECT(it.k < r.k, std::string(what) + ": the iterative solve is short of complete");
         std::vector<double> denseExact, iterativeExact;
         for (int c = 0; c < r.k; ++c) if (r.kind(c) == 0) denseExact.push_back(r.eigenvalues(c));

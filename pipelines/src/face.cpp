@@ -1,6 +1,7 @@
 // nxr-pipelines — what a face asks (face.h). The command line's own calls (runner.h run, listing.h, io's catalogue and task API) made from a JSON
 // description of the arguments, so the Python wheel and the MATLAB binding hold no logic of their own.
 #include "nxr/io/subject_api.h"
+#include "nxr/io/object_store.h"
 #include "nxr/pipelines/face.h"
 
 #include <algorithm>
@@ -15,9 +16,10 @@
 #include <set>
 #include <sstream>
 
-#include "nxr/bst/entities.h"
+#include "nxr/io/entities.h"
 #include "nxr/io.h"
 #include "nxr/io/catalogue.h"
+#include "nxr/grids/grid.h"
 #include "nxr/io/errors.h"
 #include "nxr/io/finder.h"
 #include "nxr/io/npy.h"
@@ -27,8 +29,8 @@
 #include "nxr/io/task/task.h"
 #include "nxr/io/default_subject.h"
 #include "nxr/io/selection_store.h"
-#include "nxr/selection/roll_up.h"
-#include "nxr/selection/measures.h"
+#include "nxr/grids/roll_up.h"
+#include "nxr/grids/measures.h"
 #include "nxr/pipelines/selection_bridge.h"
 #include "nxr/core/quantity.h"
 #include "nxr/pipelines/definition.h"
@@ -39,11 +41,40 @@
 #include "nxr/pipelines/runner.h"
 #include "nxr/pipelines/step_nodes.h"
 #include "nxr/expression/type_json.h"
-#include "nxr/operators/linear_operator.h"
-#include "nxr/spectral/linear_forms.h"
-#include "nxr/spectral/line/spectral.h"
+#include "nxr/linear_algebra/linear_operator.h"
+#include "nxr/spectral_geometry/linear_forms.h"
+#include "nxr/signal/spectral.h"
 
 namespace nxr::pipelines::face {
+
+nxr::io::ManifoldGrid stored_grid(const nxr::grid::TreeGrid& g) {
+  const auto t = g.tree();
+  Json pieces = Json::array();
+  for (const auto& [a, n] : g.pieces()) pieces.push_back(Json::array({a, n}));
+  Json occupied = Json::array();   // each tree level's grid cells holding a vertex: the structure is read from these rows, with no array
+  for (int j = 0; j <= t.depth; ++j) occupied.push_back(g.occupied(j));
+  const bool graph = dynamic_cast<const nxr::grid::GraphGrid*>(&g) != nullptr;
+  nxr::io::ManifoldGrid out;
+  out.record = Json{{"method", graph ? nxr::grid::kGraphTreeMethod : nxr::grid::kTreeMethod}, {"version", nxr::grid::kTreeVersion}, {"depth", t.depth}, {"slots", t.slots},
+                    {"pieces", pieces}, {"occupied", occupied}, {"measure", g.totalMeasure()}};
+  if (graph) out.record["lambda_max"] = g.lambdaMax();   // Gershgorin's bound needs the edges: kept with the tree, so the structure is read from the rows
+  out.codes.assign(t.codes.begin(), t.codes.end());
+  out.order.resize(static_cast<std::size_t>(g.order().count));
+  for (std::int64_t k = 0; k < g.order().count; ++k) out.order[static_cast<std::size_t>(k)] = static_cast<std::int32_t>(g.order().at(k));
+  return out;
+}
+
+namespace {
+// io computes nothing: this library, where compute and io meet, installs the maker every writer of a surface or a graph manifold stores its grid with
+const bool grid_maker_installed = [] {
+  nxr::io::set_grid_maker([](const std::string& kind, const std::vector<double>& positions, const std::vector<std::int32_t>& cells, const std::string& name) {
+    if (kind == "graph") return stored_grid(nxr::grid::GraphGrid(positions, cells, name));
+    if (kind == "surface") return stored_grid(nxr::grid::SurfaceGrid(positions, cells, name));
+    throw std::invalid_argument("'" + name + "' (" + kind + "): a grid is stored for a surface or a graph manifold only");
+  });
+  return true;
+}();
+}  // namespace
 
 using namespace nxr::io;
 namespace fs = std::filesystem;
@@ -140,7 +171,7 @@ Json run(const fs::path& dataset, const std::string& subject, const RunRequest& 
     for (const Json& r : g::run(ds, sub, d, params, o, rq.dry_run, say)) {
       const bool hit = r.value("hit", false);
       all_hit = all_hit && hit;
-      runs.push_back(Json{{"cache", rq.dry_run ? "planned" : hit ? "hit" : "computed"}, {"info", r}});
+      runs.push_back(Json{{"cache", r.contains("refused") ? "refused" : rq.dry_run ? "planned" : hit ? "hit" : "computed"}, {"info", r}});
       if (r.contains("stored"))
         for (const Json& s : r["stored"]) {   // the stored thing's own name: a statistic, a selection or a field by its record; a measurement by what it is over
           std::string name = s.value("statistic", s.value("selection", s.value("name", std::string())));
@@ -387,6 +418,25 @@ Json roll_grid_of(const task::Subject& ts, const task::Node& sel) {
   else grid["level"] = static_cast<int>(sel.member_ordinal.value_or(grid["levels"].empty() ? 0 : static_cast<std::int64_t>(grid["levels"].size()) - 1));
   return grid;
 }
+// a product's factor named by the caller (`--factor`): the name of the factor's stored selection (io's record of the product: params.product[k].selection, its id), or its place
+// (0 the first); anything else is refused, naming the factors (issue #304: the grid JSON carried no names, so a name was never found)
+std::size_t product_factor_of(const task::Subject& ts, const task::Node& sel, const std::string& factor, std::size_t n_factors) {
+  const Json record = sel.params.is_object() && sel.params.contains("product") && sel.params["product"].is_array() ? sel.params["product"] : Json::array();
+  std::string names;
+  for (std::size_t k = 0; k < record.size(); ++k) {
+    const std::string id = record[k].value("selection", std::string());
+    const auto f = id.empty() ? std::nullopt : ts.by_id(task::Cls::selection, id);
+    const std::string name = f ? f->name : id;
+    if (name == factor || (!id.empty() && id == factor)) return k;
+    names += (k ? ", '" : "'") + name + "'";
+  }
+  if (!factor.empty() && std::all_of(factor.begin(), factor.end(), [](char c) { return std::isdigit(static_cast<unsigned char>(c)) != 0; })) {
+    const std::size_t k = std::stoul(factor);
+    if (k < n_factors) return k;
+  }
+  refuse("measurement query: the product has no factor '" + factor + "' (its factors: " + (names.empty() ? std::string("none recorded") : names) + "; or its place, 0 to " +
+         std::to_string(static_cast<long>(n_factors) - 1) + ")");
+}
 // the code shift io's SQL query rolls up by, from the selection's own level to `target` (kWhole: -1 is the whole, a shift no code survives)
 std::int64_t roll_shift(const Json& grid, int target) {
   const int from = grid.value("level", 0);
@@ -587,11 +637,7 @@ static Json measurement_query_once(const fs::path& dataset, const std::string& s
           const nxr::selection::Selection grid_selection = nxr::pipelines::made(nxr::io::selection::load(sub, sel->id).description);
           try {
             if (q.factor) {
-              // the factor by its place in the product (0 the first): a product's factors carry no names in its stored description
-              std::size_t factor = grid_selection.factors.size();
-              if (!q.factor->empty() && std::all_of(q.factor->begin(), q.factor->end(), [](char c) { return std::isdigit(static_cast<unsigned char>(c)) != 0; })) factor = std::stoul(*q.factor);
-              if (factor >= grid_selection.factors.size())
-                refuse("measurement query: the product has no factor '" + *q.factor + "' (name it by its place, 0 to " + std::to_string(static_cast<long>(grid_selection.factors.size()) - 1) + ")");
+              const std::size_t factor = product_factor_of(ts, *sel, *q.factor, grid_selection.factors.size());   // by its stored selection's name, or its place
               groups = nxr::selection::coarser_groups(grid_selection, factor, from_level, to_level);
             } else {
               groups = nxr::selection::coarser_groups(grid_selection, from_level, to_level);
@@ -671,7 +717,7 @@ static Json measurement_query_once(const fs::path& dataset, const std::string& s
     const int from_level = roll_grid_of(ts, *sel).value("level", 0);   // the level the selection is at (a time grid's own k), not the first of its dictionary
     const nxr::selection::Selection grid_selection = nxr::pipelines::made(nxr::io::selection::load(sub, sel->id).description);
     const nxr::selection::Elements groups = grid.value("kind", std::string()) == "product" && q.factor
-                                                ? nxr::selection::coarser_groups(grid_selection, [&] { const Json fs = grid.value("factors", Json::array()); for (std::size_t i = 0; i < fs.size(); ++i) if (fs[i].value("name", std::string()) == *q.factor) return i; refuse("measurement query: the product has no factor '" + *q.factor + "'"); }(), from_level, to_level)
+                                                ? nxr::selection::coarser_groups(grid_selection, product_factor_of(ts, *sel, *q.factor, grid_selection.factors.size()), from_level, to_level)
                                                 : nxr::selection::coarser_groups(grid_selection, from_level, to_level);
     ing = nxr::selection::roll_up(ing, groups, request);
     level_json = Json{{"level", to_level}, {"snapped", snapped}};
@@ -1215,6 +1261,11 @@ Stored read(const fs::path& dataset, const std::string& subject, const std::stri
         const std::string other = task::to_string(c);
         throw Error(code::no_such_row, "subject " + subject + " holds no " + rq.cls + " named '" + name + "': it is " + (std::string("aeiou").find(other.front()) != std::string::npos ? "an " : "a ") + other + " (read " + other + ")");
       }
+  // A STORED OBJECT KEPT AS A RECIPE (rows and derivation, no arrays): refused naming its recipe; the face computes nothing, the session's read makes it again
+  if (ds.is_package())
+    if (const auto recipe = io::recipe_named(ds.root() / "store.sqlite", sub.id(), name, rq.cls))
+      throw task::Refused("subject " + subject + ": '" + name + "' was not written: it is kept as a recipe (" + *recipe + "). The face reads stored arrays only: "
+                          "read it through the session (Session::object, Python Session.object), which makes it again from its recipe under the session's missing option");
   throw Error(code::no_such_row, "subject " + subject + " holds no " + (rq.cls.empty() ? std::string("statistic, field, operator, selection or manifold") : rq.cls) + " named '" + name + "'");
 }
 
@@ -1441,14 +1492,14 @@ fs::path synthetic_dataset(const fs::path& datastore, const std::string& name, c
         number[static_cast<std::size_t>(i)] = i;
         channel_names.push_back("C" + std::to_string(i));
       }
-      nxr::bst::LabellingOptions names;   // the channel names, one level a channel (as an importer stores a montage's)
+      nxr::io::LabellingOptions names;   // the channel names, one level a channel (as an importer stores a montage's)
       names.manifold_id = cid;
       names.dictionary = "sensors_names";
       names.description = "the channel names";
-      nxr::bst::labelling(sub, "sensor/sensors_names", number, channel_names, names);
+      nxr::io::labelling(sub, "sensor/sensors_names", number, channel_names, names);
       std::vector<std::int64_t> family(static_cast<std::size_t>(M), 0), quality(static_cast<std::size_t>(M), 0);
       quality.back() = 1;
-      nxr::bst::label_set(sub, "sensor/sensors_labels", {{"type", family, {"MEG MAG"}, {}}, {"unit", family, {"T"}, {}}, {"quality", quality, {"good", "bad"}, {}}}, cid, "the montage families", std::nullopt,
+      nxr::io::label_set(sub, "sensor/sensors_labels", {{"type", family, {"MEG MAG"}, {}}, {"unit", family, {"T"}, {}}, {"quality", quality, {"good", "bad"}, {}}}, cid, "the montage families", std::nullopt,
                           [](const std::string& fam) { return std::make_pair(fam, std::string("app")); });
       ManifoldSpec tm;
       tm.name = recording + "_time";
@@ -1482,11 +1533,11 @@ fs::path synthetic_dataset(const fs::path& datastore, const std::string& name, c
       rec.cols.set("unit", "T");
       rec.cols.json("producer_json", Json{{"kind", "recording"}});
       const std::string rid = sub.field(std::move(rec));
-      nxr::bst::TimeSpansOptions so;
+      nxr::io::TimeSpansOptions so;
       so.line_id = tid;
       so.of_field_id = rid;
       so.description = "bad segments";
-      nxr::bst::time_spans(sub, "time/" + recording + "_bad_segments", {{bad_start, bad_stop, 0}}, {"BAD"}, so);
+      nxr::io::time_spans(sub, "time/" + recording + "_bad_segments", {{bad_start, bad_stop, 0}}, {"BAD"}, so);
     });
   }
   const fs::path folder = ds.folder();

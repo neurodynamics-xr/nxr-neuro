@@ -32,6 +32,7 @@ verb add	Add to a subject what was computed elsewhere: a surface, a field, a sel
 verb register	Register subject packages in a dataset's catalogue
 verb split	Split a one-database dataset into subject packages with a catalogue
 verb join	Join subject packages back into a one-database dataset
+verb complete	Complete what a template must record before its release: the origin of every item
 verb release	Release a template or registration as a frozen, versioned package
 verb verify	Verify a subject package against the hashes it records
 verb migrate	Migrate a dataset's stored layout in place
@@ -122,6 +123,10 @@ R"TBL(--convention	scs|ras	Axes in which the surface's own coordinates are given
 --draws	N	Number of lag-free Wishart draws a burst (surrogate_lagfree_pairs)	1000	draws
 --dry-run		Report what would change (compact: files and folders before and after; run: inputs found and arrows checked) without changing or computing anything.	off	-
 --dry-run@compact dataset		Report the files and folders before and after compacting, without changing anything.	off	-
+--store@run	NAME=VALUE	Where an object the run makes goes, by the definition's name for it (an output or a step's out): subject (written to the subject package) or run (computed and handed on to the steps that need it, never written). Repeatable. Not part of the cache key: a later run that needs an object not written makes it again.	outputs subject, intermediates run	-
+--store-default@run	VALUE	Where the run's outputs go unless --store names them: subject or run.	subject	-
+--store-intermediates@run	VALUE	Where the objects the run makes that are not outputs go: run (held while the run lasts) or subject.	run	-
+--missing@run	recompute|refuse	An input made first by another pipeline (made_by) that the subject does not hold: recompute runs that pipeline first and says what it runs; refuse stops before anything is computed, naming the input and the pipeline that would make it.	recompute	-
 --dry-run@run		Print the plan (inputs found, every connection checked, every output's place) without reading data or writing anything.	off	-
 --edge-lag	frame|frame-normal|frame-tangent|axial|ambient	How each edge's phase lag is read: in the surface's own frame (frame), its normal or tangent part alone, modulo pi (axial), or from the x y z components as they are (ambient).	frame	-
 --eeg-conductivities	S1,S2,S3	Conductivities of the EEG sphere shells, innermost to outermost (brain, skull, scalp)	0.33,0.0042,0.33	S/m
@@ -177,7 +182,7 @@ R"TBL(--extra-surface	FILE	An extra surface file to import with the condition (r
 --graph-filters	N	Number of members of the graph (eigenvalue) filterbank; 0 means derived from --graph-voices.	0	filters
 --graph-voices	N	Members per octave of the spatial (graph) filterbank	3	members/octave
 --half-width	OCT	Meyer family: half-width of each transition between members, in octaves.	0.3333 (1/3)	octaves
---halo-seconds	SECONDS	Context read on each side of a chunk so the band filter's edge effects fall inside it	8	s
+--overlap-seconds	SECONDS	Context read on each side of a chunk so the band filter's edge effects fall inside it	8	s
 --harmonics	N	With --line, the number of harmonics of the line frequency to notch.	every multiple below the Nyquist frequency	-
 )TBL",
 R"TBL(--include-imported		Also import conditions that were themselves imported.	off	-
@@ -235,7 +240,7 @@ R"TBL(--min-area	M2	Smallest patch kept.	none	m^2
 --min-value@query measurements	X	Keep only rows whose rolled-up value is at least this.	none	measure's unit
 --mne		Use MNE-Python's conventions for the kernel: joint types, ridge over the rank, PCA whitener, depth exponent 0.8 by the spectral norm.	off	-
 --mne-eeg-layers		Use MNE-Python's EEG sphere layers and conductivities instead of the default three-shell layers.	off	-
---modes	K	Number of Hodge-Dirac eigenmodes (run eigenmodes, dataset create: how many to solve; pointspread, cellquadrature, patches: size of the package when it must be computed, 0 = standard; speedspectrum, hodgepower: use the first K of the stored package)	eigen solve: 3000; dataset create: none; speedspectrum, hodgepower: all; pointspread, cellquadrature, patches: 0	modes
+--modes	K	Number of Hodge-Dirac eigenmodes (run eigensolve, dataset create: how many to solve; pointspread, cellquadrature, patches: size of the package when it must be computed, 0 = standard; speedspectrum, hodgepower: use the first K of the stored package)	eigen solve: 3000; dataset create: none; speedspectrum, hodgepower: all; pointspread, cellquadrature, patches: 0	modes
 --modes@create dataset	K	Solve the default subject's pial Hodge-Dirac eigenmode basis with about this many modes and store it; needs --templates.	none (no basis is solved)	modes
 --name	NAME	Name of what is stored: the dataset, subject or surface, or the stem of the stored result (filters: <recording>_<verb>).	derived from the inputs	-
 --name@add surface	NAME	Name the surface is stored under for the subject.	the mesh file's name without its extension, made safe as a node name	-
@@ -243,6 +248,7 @@ R"TBL(--min-area	M2	Smallest patch kept.	none	m^2
 --name@create subject	NAME	Name of the new subject in the dataset.	required	-
 --name@delete dataset	NAME	Name of the dataset's folder to delete, inside the folder given by --datastore	required	-
 --subject@delete replaced	NAME	The subject whose kept copies are listed or dropped.	required	-
+--object@delete object	NAME	The object to delete: its name in the subject, or its id, whatever class it is (a manifold, field, selection or operator) and wherever it is held. What is made only from it, and its placement, are deleted with it; an object that other objects use is refused, naming them.	required	-
 --dataset@delete replaced	PATH	The dataset holding the subject.	required	-
 --yes@delete replaced		Drop the superseded copies; without it they are only listed (a dry run).	off	-
 --name@import covariance	NAME	Name of the stored statistic.	<condition>_noise_covariance or <condition>_data_covariance	-
@@ -344,8 +350,11 @@ R"TBL(--recipe	NAME	Name of the recipe (the recorded set of choices) the measure
 --scale-filters	N	Number of members of the per-scale graph filterbank (method perscale); 0 derives it from the voices	0	members
 --scale-voices	N	Per-scale flow method: voices per octave of the graph filter bank.	3	voices/octave
 --scale@add surface	X	Factor multiplied into every vertex coordinate of the mesh file to bring it to metres.	1	-
---coordinate-system@add surface	KEY	The coordinate system the positions are in (scs, mri, ...).	scs	-
+--coordinate-system@add surface	KEY	The coordinate system the positions are in (scs, mri, ...).	required	-
 --left-vertices@add surface	N	The surface is two hemispheres: the first N vertices the left, the rest the right (no face joining them), stored as its components <name>_1 and <name>_2, as the template importer stores them.	none	-
+--sphere@add surface	FILE.npy	The registration sphere [n x 3], vertex i of the sphere vertex i of the surface, stored as the sibling <name>_sphere (coordinate system freesurfer-sphere).	none	-
+--atlas-codes@add surface	FILE.npy	The parcellations' level numbers [atlases x n], one row an atlas (with --atlases).	none	-
+--atlases@add surface	JSON	The parcellations, a list of {family, levels, colours}: the level names (level 0 first, the unassigned) and an [r, g, b] colour a level; stored as the set <name>_atlases.	none	-
 --scaling	density|spectrum|chain	How the spectrum is scaled: power per Hz, power per bin, or the chain scaling (measure export: stored|density|power|amplitude|amplitude-density|db|db-density, applied to the stored values).	density (measure export: stored)	-
 --scaling@export measurements	NAME	Scaling applied to the values at read: stored, density, power, amplitude, amplitude-density, db or db-density (needs the Field's recorded spectral scaling)	stored	-
 --seed	N	crossspectrum read: the channel index to read against every channel (alternative to --pair); surrogate_lagfree_pairs: seed of the random draws	surrogate_lagfree_pairs: 0; crossspectrum read: none	-
@@ -368,7 +377,7 @@ R"TBL(--segment-samples	N	Welch segment length in samples; wins over --segment-s
 --set@run	NAME=VALUE	Override a parameter of the pipeline definition; the value is read as YAML (8, [15, 29], dSPM). Repeatable.	none (the definition's own values)	-
 --shape	morlet|meyer|power_partition	Band filter shape: morlet (Gaussian centred on the band, FWHM equal to its width) or meyer (surrogate_lagfree_pairs).	morlet	-
 --shift	absolute|relative	How the eigenvalue solve is shifted: at one absolute shift (reference method) or by a scale-aware relative ladder.	absolute	-
---shift@run eigenmodes	absolute|relative	Shift of the shift-invert solve: absolute (one solve per ladder at --sigma, the reference method) or relative (a ladder scaled to the spectrum).	absolute	-
+--shift@run eigensolve	absolute|relative	Shift of the shift-invert solve: absolute (one solve per ladder at --sigma, the reference method) or relative (a ladder scaled to the spectrum).	absolute	-
 --side	auto|left|right	Hemisphere of a single-piece surface	auto	-
 --sides	analytic|two-sided	Whether the time bank is one-sided (analytic, positive frequencies) or two-sided.	none (required)	-
 --sign	positive|negative|magnitude	Which tile means form patches: high values, low values, or absolute value	positive	-
@@ -396,7 +405,7 @@ R"TBL(--segment-samples	N	Welch segment length in samples; wins over --segment-s
 R"TBL(--stage	NAME|INDEX	Stage of the stored crossings to use, by name (burst, onset, within, offset) or by index	0 (the first stage, burst)	-
 --stage@run surrogate_lagfree_vortex_compare	NAME|INDEX	The stage of the stored crossings to test, by name (burst, onset, within, offset) or index	0	-
 --star1-floor	X	Floor on the cotangent weights of the Hodge star; values at or below 0 mean no floor.	none	-
---star1-floor@run eigenmodes	F	Raise the edge cotan weights (the 1-form Hodge star) that fall below F up to F; unset means no floor.	none	-
+--star1-floor@run eigensolve	F	Raise the edge cotan weights (the 1-form Hodge star) that fall below F up to F; unset means no floor.	none	-
 --start	SEC	Start of the span read, in seconds on the recording's clock; give together with --stop. Exclusive with --chunks.	none (one chunk)	s
 --start-s	SECONDS	Time of the recording's first sample as seconds from local midnight, anchoring the time-tile levels	the anchor is the recording	s
 --statistics	LIST	Comma-separated statistics written per subject in the exported table (e.g. mean,sd).	see the command's description	-
@@ -419,9 +428,29 @@ R"TBL(--stage	NAME|INDEX	Stage of the stored crossings to use, by name (burst, o
 --symmetric		Use the symmetric form of the taper window instead of the periodic one	off (the window form follows --set)	-
 --table	NAME	Name of the exported table.	none (required)	-
 --table@export measurements	NAME	Name of the table; it names the data_table and the output files	required	-
+--id@list operations	ID	One operation's whole declaration, by its library id (L-...).	none	-
+--words@list operations	WORDS	Words to search for, each a whole word or its start, in the id, name, family, toolbox, tags, form and function names (several in one quoted argument).	none	-
+--from@list operations	KIND:CELLS:VALUE	The operation's input end: manifold kind, cells and value type, an empty part for any (graph:0: for a graph's vertices).	any	-
+--to@list operations	KIND:CELLS:VALUE	The operation's output end, as --from.	any	-
+--engine@list operations	ENGINE	Only operations an engine realises (C++, torch, numpy, TS CPU, WebGPU, TSL).	any	-
+--lacks-engine@list operations	ENGINE	Only operations an engine does not realise.	none	-
+--layer@list operations	N	Only operations of one layer (0 mathematics, 1 spaces, 2 domain compositions, 3 analyses).	any	-
+--toolbox@list operations	NAME	Only operations of one home toolbox.	any	-
+--linear@list operations		Only linear operations.	off	-
+--nonlinear@list operations		Only operations that are not linear.	off	-
+--coverage@list operations		Which engines realise each operation, and whether an engine runs it from a description.	off	-
+--table@list operations		The library's table (CSV), written from the declarations.	off	-
 --template	SUBJECT	Template subject whose anatomical frame is carried over through the registered spheres.	none (the surface's own axes)	-
 --template-surface	NAME	Surface of the template subject whose frame is carried over	the template's primary surface	-
 --templates	DIR	A folder of released templates to look in (repeatable), before NXR_TEMPLATE_PATH and the user setting template_path; read only when a template's arrays are used.	none (the environment variable and the user setting only)	-
+--template@create dataset	NAME@VERSION	A released template fetched into the new dataset as its template (copied whole, recording the release it is a copy of); nothing is built.	none (no template)	-
+--template-hash@create dataset	HASH	The content hash of the release --template names (needed when two releases of that name and version are found).	the one release found	-
+--template-path@create dataset	DIR	A folder of released templates, searched before NXR_TEMPLATE_PATH and the user setting template_path; repeat for several.	none	-
+--dataset@migrate template	PATH	The catalogue dataset whose template is compared, or replaced.	required	-
+--to@migrate template	NAME@VERSION	The released template it is compared with, or replaced by.	required	-
+--template-hash@migrate template	HASH	The content hash of that release, when two are found.	the one release found	-
+--template-path@migrate template	DIR	A folder of released templates, searched first; repeat for several.	none	-
+--dry-run@migrate template		Compare and report, writing nothing; without it the release REPLACES the template (the old one kept aside as <package>.replaced).	off	-
 --templates@create dataset	DIR	A FreeSurfer subjects folder; the dataset is created together with its default subject (surfaces, parcellations, frames, group tree) read from it.	none (no default subject is written)	-
 --threads	N	Workers for the kernel products; the result is identical for every count (0 = the machine's performance cores, 1 = serial).	0	threads
 --through	NAME	Name of a stored 2-row operator (a rotation plane) over the channels: compute the two-sided rotary spectrum of its complex signal	none	-
@@ -479,6 +508,12 @@ R"TBL(--transform	auto|eigen|chebyshev|exact	How the spatial band is applied: au
 --manifold@migrate frame	NAME	A manifold to turn whatever system it claims (positions stored under a wrong name: a template's fibres); repeat the option for several.	none	-
 --description@migrate frame	TEXT	What the turn is, in words; recorded in every turned item's producer (frame_turn).	none	-
 --dry-run@migrate frame		Report the positions, manifolds, fields and statistics that would turn, without changing anything.	off	-
+--package@migrate store	PATH	The folder of one subject package to convert; instead of --dataset.	none	-
+--subject@migrate store	NAME	The subject of the dataset to convert, by name or id.	every subject of the dataset	-
+--dry-run@migrate store		Map every package and report its objects, names and notes, writing nothing.	off	-
+--replace@migrate store		Write a package's store again when it has one (the old one renamed store.sqlite.replaced).	off	-
+--package@migrate transitions	PATH	The folder of a subject package to repair in place (a template bundle outside any dataset); instead of --dataset and --subject.	none	-
+--dry-run@migrate transitions		Report the transitions that would be repaired (their units, and whether a voxel is added), without changing anything.	off	-
 --name@migrate eigensolve	STEM	The stem of the stored eigensolve to convert (hodgeDirac, hodgeDirac__<surface>).	every stored eigensolve of the subject	-
 --dry-run@migrate selections		Report, per subject, the selections that would be converted to the member form, without changing anything.	off	-
 --dry-run@migrate measurements		Report, per subject, the statistics that would become measurements, the products and tilings that would be rewritten, and the conflicts, without changing anything.	off	-
@@ -489,6 +524,9 @@ R"TBL(--transform	auto|eigen|chebyshev|exact	How the spatial band is applied: au
 --package@verify package	PATH	The folder of the subject package to verify.	required	-
 --rehash@verify package		Also write the package's record anew from its rows and digests (after a change made outside a writer).	off	-
 --package@show package	PATH	The folder of the subject package to show.	required	-
+--package@complete origins	PATH	The folder of the template package whose items without an origin record are completed.	required	-
+--roots@complete origins	FILE	A JSON object {item name: {source, licence, attribution, redistributable}}: the stated origin of each item that has no source with one.	none (only inheritance)	-
+--dry-run@complete origins		Report what would be set and what is unresolved, without writing anything.	off	-
 --package@release template	PATH	The folder of the template or registration package to release; it is left as it was.	required	-
 --name@release template	NAME	Name the template is released under.	required	-
 --template-version@release template	VERSION	Version string of the release (e.g. 1.0); name@version must be new, a released version is frozen.	required	-
@@ -776,7 +814,7 @@ R"TBL(@ create dataset
 old: dataset create
 alias: refused
 summary: Create a dataset: a folder holding a catalogue of subject packages (the default form). --datastore makes the old one-database form.
-opts: --atlas-finest --dataset --datastore --default --lc-scales --modes --name --source-path --source-protocol --source-tool --store-format --templates
+opts: --atlas-finest --dataset --datastore --default --lc-scales --modes --name --source-path --source-protocol --source-tool --store-format --template --template-hash --template-path+ --templates
 )TBL",
 R"TBL(@ list datasets
 old: dataset list
@@ -890,6 +928,27 @@ summary: Turn a subject's positions into another frame in place by a fixed rotat
 opts: --dataset --subject --package --rotation* --to --system+ --manifold+ --description --dry-run
 example: nxr-neuro migrate frame --package @default_subject.nxr.zarr --rotation ras-to-scs --system fsaverage --to scs
 )TBL",
+R"TBL(@ migrate transitions
+old: package migrate-transitions
+alias: no
+summary: Make a subject's transitions what the importers write now: numbers in the target coordinate system's unit over voxel indices counted from 0. Brainstorm's T1 frames written before gain the voxel they missed (Brainstorm counts from 1) and SCS's metres; a transition whose producer states another output unit is scaled to its target's. Arrays rewritten in place, the repair recorded in the producer; idempotent. Back the package up first.
+opts: --dataset --subject --package --dry-run
+example: nxr-neuro migrate transitions --dataset D --subject sub-01 --dry-run
+)TBL",
+R"TBL(@ migrate store
+old: package migrate-store
+alias: no
+summary: Write each subject package's objects to its own object store (store.sqlite) from its schema-56 rows, which are only read: manifolds, fields, selections and operators as objects with their types, the operations library, and every name as a ref. Checked before it replaces anything.
+opts: --dataset --subject --package --dry-run --replace
+example: nxr-neuro migrate store --dataset D --dry-run
+)TBL",
+R"TBL(@ migrate template
+old: package migrate-template
+alias: no
+summary: Compare a dataset's template with a released template, by their manifests: forms the same, differing, missing and extra, whether it records being a copy of that release, and the members' rows anchored on it. Only the dry run: nothing is written.
+opts: --dataset* --dry-run --template-hash --template-path+ --to*
+example: nxr-neuro migrate template --dataset D --to nxr-template@1 --dry-run
+)TBL",
 R"TBL(@ migrate glue
 old: package migrate-glue
 alias: no
@@ -927,6 +986,12 @@ old: package release
 alias: no
 summary: Release a template (or registration) package as a frozen, versioned copy; refuses an item with no origin record.
 opts: --into* --name* --package* --released-by* --template-version*
+)TBL",
+R"TBL(@ complete origins
+old: package origins
+alias: no
+summary: Complete a template's origin records before its release: stated ones for its roots, the others inherited from their sources; dry run reports only.
+opts: --dry-run --package* --roots
 )TBL",
 R"TBL(@ release redistributable
 old: package release-redistributable
@@ -978,6 +1043,12 @@ alias: refused
 summary: Delete a subject, or one of its nodes (--node CLASS:NAME, or measurement:SELECTION:MEASURE), from a dataset.
 opts: --by --dataset* --node --of-field --of-statistic --rows-on --subject*
 )TBL",
+R"TBL(@ delete object
+old: subject object
+alias: refused
+summary: Delete one stored object of a subject by its name or id: its rows and array files together, what is made only from it with it; refused, naming them, while another object uses it.
+opts: --dataset* --object* --subject*
+)TBL",
 R"TBL(@ delete replaced
 old: subject replaced
 alias: refused
@@ -990,7 +1061,7 @@ alias: refused
 summary: Add a surface to a subject: a mesh file (OBJ, PLY or STL), or its vertices and faces as .npy files.
 pos: FILE?
 example: nxr-neuro add surface bunny.obj --dataset /data/study --subject sub-01
-opts: --by --coordinate-system --dataset* --faces --left-vertices --name --no-primary --primary --scale --subject* --vertices
+opts: --atlas-codes --atlases --by --coordinate-system --dataset* --faces --left-vertices --name --no-primary --primary --scale --sphere --subject* --vertices
 )TBL",
 R"TBL(@ list recordings
 old: __list recordings
@@ -1006,6 +1077,14 @@ R"TBL(@ list results
 old: __list results
 summary: List the fields and statistics the computations stored for a subject.
 opts: --dataset* --subject*
+)TBL",
+R"TBL(@ list operations
+old: __list operations
+alias: no
+summary: List the operations of the library: a search by words, ends, linearity, engine, layer or toolbox; one by id; which engines realise each; the table.
+unprobed: yes
+opts: --id --words --from --to --engine --lacks-engine --layer --toolbox --linear --nonlinear --coverage --table
+example: nxr-neuro list operations --words laplacian --from graph:0:
 )TBL",
 R"TBL(@ list pipelines
 old: run --list
@@ -1358,7 +1437,7 @@ R"TBL(--templates@add points	DIR	A folder of released templates to look in (repe
 --name@add points	NAME	Name the manifold of points is stored under in the subject; a name already used is refused unless --replace.	required	-
 --description@add points	TEXT	A sentence on what the values are and how they were made, kept with the node and in its producer record.	none	-
 --positions@add points	FILE.npy	The points: positions [n x 3], or one coordinate each [n]; stored in float64.	required	-
---coordinate-system@add points	KEY	The coordinate system the positions are in (scs, mni, ...).	scs for [n x 3]; a system of the points' own name for [n]	-
+--coordinate-system@add points	KEY	The coordinate system the positions are in (scs, mni, ...).	required for [n x 3]; a system of the points' own name for [n]	-
 )TBL",
 R"TBL(--templates@add line	DIR	A folder of released templates to look in (repeatable) for the template the subject's package is registered to, before NXR_TEMPLATE_PATH and the user setting template_path; read only when this command uses an array of the template.	none (the environment variable and the user setting only)	-
 --name@add line	NAME	Name the line is stored under in the subject; a name already used is refused unless --replace.	required	-
@@ -1451,6 +1530,20 @@ R"TBL(--name@add fibres	NAME	Name the bundle (a curve manifold at fibre/NAME) is
 --comment@add fibres	TEXT	A comment kept with the manifold.	none	-
 --producer@add fibres	JSON	What the maker says of how the fibres were made (the tractography, its parameters), a JSON object kept in the producer record (not under the record's own keys: command, program, inputs, points_per_component, precision, origin, description).	none	-
 --by@add fibres	TEXT	Who made the node, recorded as its author (created_by); the producer record still names the program. Use it for the person or the application that computed the values.	the program (nxr-neuro and its version)	-
+)TBL",
+R"TBL(@ add volume
+old: __add volume
+summary: Store a volume: a lattice of voxels (its shape) placed in millimetres by a voxel-to-mm transform, as one unit. Its voxel values are fields on it.
+example: nxr-neuro add volume --dataset /data/study --subject sub-01 --name grid --shape 24,24,24 --voxel-to-mm 2,0,0,0,0,2,0,0,0,0,2,0,0,0,0,1
+opts: --axes --by --coordinate-system --dataset* --description --name* --replace --shape* --subject* --voxel-to-mm
+)TBL",
+R"TBL(--by@add volume	TEXT	Who made the node, recorded as its author (created_by); the producer record still names the program. Use it for the person or the application that computed the values.	the program (nxr-neuro and its version)	-
+--name@add volume	NAME	Name the volume is stored under in the subject; a name already used is refused unless --replace.	required	-
+--shape@add volume	NI,NJ,NK	The voxels along each of the three axes: three positive whole numbers.	required	voxels
+--voxel-to-mm@add volume	N,N,...|FILE.npy	The 4 x 4 transform from voxel indices to millimetres, 16 numbers row by row (its last row is 0 0 0 1): comma-separated, or a .npy of [16] or [4 x 4]. Each axis's voxel size is the length of its column.	the identity (1 mm voxels)	mm
+--axes@add volume	NAME,NAME,NAME	The names of the three axes, in the order of --shape.	i,j,k	-
+--coordinate-system@add volume	KEY	The coordinate system the transform leads to (scs, mni, ...), recorded with the volume.	none	-
+--description@add volume	TEXT	A sentence on what the volume is and how it was made, kept with the node and in its producer record.	none	-
 )TBL",
 R"TBL(@ add line
 old: __add line

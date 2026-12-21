@@ -2,12 +2,14 @@
 // (2) Horn–Schunck on a bump rotating on a sphere gives a velocity in the bump's direction;
 // (3) the Hodge–Dirac reading of a velocity field: a pure-divergence flow (-grad of an exact mode) reads only exact coefficients, a pure rotational one
 //     (n x grad of a coexact mode) only coexact ones, and the divergence / curl readouts agree in sign.
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 
 #include "golden_io.h"
 #include "mesh_helpers.h"
-#include "nxr/optimisation/opticalflow.h"
+#include "nxr/geometry/frames.h"
+#include "nxr/spectral_geometry/opticalflow.h"
 
 using namespace nxr::spectral; using namespace nxr::optimisation;
 using Eigen::MatrixXd;
@@ -20,6 +22,15 @@ int main() {
     EXPECT(g.good(), "golden file");
     const MatrixXd Vg = g.mat("positions"), Fg = g.mat("faces"), N = g.mat("normals"), A = g.mat("A"), e1 = g.mat("e1"), e2 = g.mat("e2"), v1 = g.mat("v1"), v2 = g.mat("v2"),
                    dv = g.mat("div"), cu = g.mat("curl"), sp = g.mat("speed"), J = g.mat("J"), an = g.mat("act_analytic"), nm = g.mat("act_norm");
+    {   // the shared vertex normals: rheomeVertexNormals IS nxr::geometry::vertexNormals with the area weight, on a fan whose faces around the centre differ in size, where the weight matters
+        RowMat3 fan(6, 3); fan << 0, 0, 0.3,  1, 0, 0,  0, 0.2, 0,  -3, 0, 0,  0, -0.2, 0,  0.5, 0.5, 0.1;
+        nxr::spectral::FaceMat ff(5, 3); ff << 0, 1, 2,  0, 2, 3,  0, 3, 4,  0, 4, 1,  1, 5, 2;
+        const RowMat3 shared = nxr::geometry::vertexNormals(fan.data(), 6, ff.data(), 5, nxr::geometry::VertexNormalWeight::area);
+        const RowMat3 byAngle = nxr::geometry::vertexNormals(fan.data(), 6, ff.data(), 5);
+        EXPECT(rel(rheomeVertexNormals(fan, ff), shared) < 1e-14, "rheomeVertexNormals is the shared area-weighted vertexNormals");
+        EXPECT(rel(nxr::spectral::FaceOperators(fan, ff, false).normals, shared) < 1e-14, "the face operators' normals are the shared area-weighted vertexNormals");
+        EXPECT((shared.row(0) - byAngle.row(0)).norm() > 1e-3, "on this fan the area weight differs from the corner-angle weight (the comparison is not vacuous)");
+    }
     const RowMat3 pos = Vg;
     const nxr::spectral::FaceMat faces = Fg.cast<std::int32_t>();
     const RowMat3 nrm = N;
@@ -129,7 +140,7 @@ int main() {
         const Eigen::MatrixXcd piece = hilbert(MatrixXd(x.middleCols(500, 300)), HilbertMethod::Fir, 100);
         double d = 0;
         for (int t = 100; t < 200; ++t) d = std::max(d, std::abs(piece(0, t) - fir(0, 500 + t)));
-        EXPECT(d == 0, "the FIR Hilbert of a sample depends on its halo alone: any cut of the record gives it bit for bit");
+        EXPECT(d == 0, "the FIR Hilbert of a sample depends on its overlap alone: any cut of the record gives it bit for bit");
         EXPECT(piece(0, 50) == std::complex<double>(x(0, 550), 0.0), "inside the first halfLength samples the quadrature part is not computed (0)");
     }
     std::cout << (g_failures ? "FAILED\n" : "ok\n");

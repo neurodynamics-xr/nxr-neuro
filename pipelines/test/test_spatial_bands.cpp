@@ -13,8 +13,8 @@
 
 #include "brain_helpers.h"
 #include "check.h"
-#include "nxr/bst/frequency.h"
-#include "nxr/spectral/surface/graphfilterbank.h"
+#include "nxr/io/frequency.h"
+#include "nxr/signal/graphfilterbank.h"
 #include "nxr/io/measures.h"
 #include "nxr/io/spatial_bands.h"
 #include "nxr/io/task/task.h"
@@ -42,7 +42,7 @@ int main() {
   std::string def_id;
   {
     SubjectWriter def = SubjectWriter::create(ds, "default_template", [] { SubjectOptions o; o.kind = "template"; return o; }());
-    def.compose([&] { nxr::bst::ensure_frequency(def); ensure_eigenvalue(def); });
+    def.compose([&] { nxr::io::ensure_frequency(def); ensure_eigenvalue(def); });
     def_id = def.id();
   }
   {

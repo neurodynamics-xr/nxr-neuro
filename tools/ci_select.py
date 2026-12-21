@@ -28,14 +28,14 @@ import tests as T  # noqa: E402
 # library label -> libraries that depend on it (their integration tests run)
 DEPENDENTS = {
     "compute": ["pipelines_expression", "pipelines", "cli"],
-    "instrument": ["pipelines", "cli"],
+    "meeg": ["pipelines", "cli"],
     "io_formats": ["io", "pipelines", "cli"],
     "io": ["pipelines", "cli"],
     "pipelines_expression": ["pipelines", "cli"],
     "pipelines": ["cli"],
     "cli": [],
 }
-PREFIXES = [("compute/", "compute"), ("instrument/", "instrument"), ("io/formats/", "io_formats"), ("io/", "io"), ("pipelines/expression/", "pipelines_expression"),
+PREFIXES = [("compute/", "compute"), ("meeg/", "meeg"), ("io/formats/", "io_formats"), ("io/", "io"), ("pipelines/expression/", "pipelines_expression"),
             ("pipelines/", "pipelines"), ("cli/", "cli")]
 
 

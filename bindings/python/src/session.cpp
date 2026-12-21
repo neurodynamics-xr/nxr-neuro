@@ -2,6 +2,7 @@
 // nxr_neuro/session.py makes them dictionaries and gives each operation its method). A face: arguments and results converted, the library called.
 #include <nanobind/eigen/dense.h>
 #include <nanobind/nanobind.h>
+#include <nanobind/stl/filesystem.h>
 #include <nanobind/stl/function.h>
 #include <nanobind/stl/optional.h>
 #include <nanobind/stl/pair.h>
@@ -78,21 +79,22 @@ void bind_session(nb::module_& m) {
       .def("put_array", &ss::Session::put_array, "id"_a, "values"_a)
       .def_prop_rw("history_limit", &ss::Session::history_limit, &ss::Session::set_history_limit)
       .def("put_made", &ss::Session::put_made, "made"_a)
+      .def("open_file", [](ss::Session& s, const std::filesystem::path& path) { return s.open_file(path); }, "path"_a)
       .def("set_device_budget", &ss::Session::set_device_budget, "device"_a, "bytes"_a.none())
       .def("device_plan", [](const ss::Session& s) { return s.device_plan().dump(); })
+      .def("admit_run", [](const ss::Session& s, const std::string& device, const std::string& description) { return s.admit_run(device, nxr::io::Json::parse(description)).dump(); },
+           "device"_a, "description"_a)
       .def("state", [](const ss::Session& s) { return s.state_json().dump(); })
-      .def("camera", [](const ss::Session& s) {   // this copy's camera (local, not in the state): {right, up, view} or null
-        const auto& c = s.camera();
-        if (!c) return Json().dump();
-        auto v = [](const Eigen::Vector3d& x) { return Json::array({x[0], x[1], x[2]}); };
-        return Json{{"right", v(c->right)}, {"up", v(c->up)}, {"view", v(c->view)}}.dump();
-      })
       .def("log", [](const ss::Session& s) {
         Json l = Json::array();
         for (const auto& op : s.log()) l.push_back(op.to_json());
         return l.dump();
       })
+      .def("subject", &ss::Session::subject, "subject"_a)
       .def("object", [](const ss::Session& s, const std::string& id) { return s.object(id); }, "id"_a)
+      // what reading an object that was not written (kept as a recipe) does: "recompute" (the default) or "refuse"
+      .def_prop_rw("missing", [](const ss::Session& s) { return nxr::io::text(s.missing()); },
+                   [](ss::Session& s, const std::string& missing) { s.set_missing(nxr::io::missing_from(missing)); })
       .def("value", [](const ss::Session& s, const std::string& id) -> std::optional<Eigen::Matrix<std::int32_t, Eigen::Dynamic, 1>> {
         const auto v = s.value(id);
         if (!v) return std::nullopt;
@@ -105,6 +107,8 @@ void bind_session(nb::module_& m) {
       }, "manifold"_a, "through"_a = nb::none())
       .def("cell", &ss::Session::cell)
       .def("extent", &ss::Session::extent)
+      .def("chunk", [](const ss::Session& s, const std::string& field, const std::string& name, std::optional<std::int64_t> index) { return s.chunk(field, name, index).dump(); },
+           "field"_a, "name"_a = "values", "index"_a = nb::none())
       .def("trace_geodesic", [](ss::Session& s, double length) { return s.trace_geodesic(length).dump(); }, "length"_a)
       .def("trace_field", [](ss::Session& s, int steps, int sense) { return s.trace_field(steps, sense).dump(); }, "steps"_a, "sense"_a = 1)
       .def("shortest_path", [](ss::Session& s, std::int64_t to) { return s.shortest_path(to).dump(); }, "to"_a)
@@ -144,6 +148,10 @@ void bind_session(nb::module_& m) {
       .def("read_cells", [](ss::Replica& r, const std::string& field, int space_level, int time_level, const std::vector<std::pair<std::int64_t, std::int64_t>>& cells,
                             nb::callable done, const std::string& name) { r.read_cells(field, space_level, time_level, cells, callback_of(std::move(done)), name); },
            "field"_a, "space_level"_a, "time_level"_a, "cells"_a, "done"_a, "name"_a = "values")
+      .def("read_chunk", [](ss::Replica& r, const std::string& field, const std::string& name, std::int64_t index, nb::callable done) {
+        r.read_chunk(field, name, index, callback_of(std::move(done)));
+      }, "field"_a, "name"_a, "index"_a, "done"_a)
+      .def_prop_rw("resident_chunks", &ss::Replica::resident_chunks, &ss::Replica::set_resident_chunks)
       .def_prop_ro("role", [](const ss::Replica& r) { return std::string(r.role() == ss::Replica::Role::sequencer ? "sequencer" : "follower"); })
       .def_prop_ro("connected", &ss::Replica::connected)
       .def_prop_ro("diverged", &ss::Replica::diverged)

@@ -1,5 +1,5 @@
 classdef ComputePcaManifoldTest < SliceTestBase
-%OPSPCAMANIFOLDTEST  nxr.compute.pca against the C++ golden (numpy's SVD) and the wheel's test_pca.py; nxr.compute.geometry.eigen against the sphere's
+%OPSPCAMANIFOLDTEST  nxr.compute.pca against the C++ golden (numpy's SVD) and the wheel's test_pca.py; nxr.compute.geometry.eigensolve against the sphere's
 %   spectrum (the wheel's test_manifold.py).
 
     methods (Test)
@@ -78,7 +78,7 @@ classdef ComputePcaManifoldTest < SliceTestBase
 
         function sphereSpectrumIsLTimesLPlusOne(tc)
             [v, f] = icosphere(3);                          % 642 vertices, unit radius
-            r = nxr.compute.geometry.eigen(v, f, 25);
+            r = nxr.compute.geometry.eigensolve(v, f, 25);
             want = [0, repmat(2, 1, 3), repmat(6, 1, 5), repmat(12, 1, 7), repmat(20, 1, 9)]';
             tc.verifyEqual(r.n_converged, 25);
             tc.verifyEqual(size(r.eigenvectors), [642 25]);
@@ -92,7 +92,7 @@ classdef ComputePcaManifoldTest < SliceTestBase
             % individual vectors of a multiple eigenvalue are not unique; the SUBSPACE of each shell is: the linear (l = 1) and quadratic (l = 2)
             % harmonics restricted to the vertices lie in the span of the modes of their shell
             [v, f] = icosphere(3);
-            r = nxr.compute.geometry.eigen(v, f, 25, normalize=true);
+            r = nxr.compute.geometry.eigensolve(v, f, 25, normalize=true);
             x = v(:, 1); y = v(:, 2); z = v(:, 3);
             shell1 = r.eigenvectors(:, 2:4);
             shell2 = r.eigenvectors(:, 5:9);
@@ -106,29 +106,29 @@ classdef ComputePcaManifoldTest < SliceTestBase
 
         function removeDcDropsTheConstantMode(tc)
             [v, f] = icosphere(2);
-            r = nxr.compute.geometry.eigen(v, f, 10, remove_dc=true, normalize=true);
+            r = nxr.compute.geometry.eigensolve(v, f, 10, remove_dc=true, normalize=true);
             tc.verifyGreaterThan(r.eigenvalues(1), 1);
             tc.verifyEqual(size(r.eigenvectors), [162 9]);   % the constant mode is gone
         end
 
         function agreesWithTheSurfaceCommands(tc)
             [v, f] = icosphere(2);
-            r = nxr.compute.geometry.eigen(v, f, 8);
+            r = nxr.compute.geometry.eigensolve(v, f, 8);
             s = nxr_compute('geometry.surfaceArrays', v, f);
             ops = nxr_compute('geometry.assembleManifoldOperators', s);
-            e = nxr_compute('geometry.eigen', ops.cotanLaplacian, ops.mass, 8);
+            e = nxr_compute('geometry.eigensolve', ops.cotanLaplacian, ops.mass, 8);
             tc.verifyEqual(r.eigenvalues, e.eigenvalues(:), 'AbsTol', 1e-8);
         end
 
         function meshErrorsAreValuesNotCrashes(tc)
             [v, f] = icosphere(1);
             bad = f; bad(f == 4) = 999;
-            tc.verifyError(@() nxr.compute.geometry.eigen(v, bad, 3), 'nxr:invalidArgument');
-            tc.verifyError(@() nxr.compute.geometry.eigen(v(:, 1:2), f, 3), 'nxr:invalidArgument');
-            tc.verifyError(@() nxr.compute.geometry.eigen(v, f - 1, 3), 'nxr:invalidArgument');   % 0-based indices are refused: faces are 1-based
+            tc.verifyError(@() nxr.compute.geometry.eigensolve(v, bad, 3), 'nxr:invalidArgument');
+            tc.verifyError(@() nxr.compute.geometry.eigensolve(v(:, 1:2), f, 3), 'nxr:invalidArgument');
+            tc.verifyError(@() nxr.compute.geometry.eigensolve(v, f - 1, 3), 'nxr:invalidArgument');   % 0-based indices are refused: faces are 1-based
             threw = false;
             try
-                nxr.compute.geometry.eigen(v, f, 0);     % the library's own refusal: an error with a code, not a crash
+                nxr.compute.geometry.eigensolve(v, f, 0);     % the library's own refusal: an error with a code, not a crash
             catch e
                 threw = true;
                 tc.verifyTrue(startsWith(e.identifier, 'nxr:'));

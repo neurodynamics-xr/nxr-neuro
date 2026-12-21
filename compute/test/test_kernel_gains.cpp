@@ -11,11 +11,11 @@
 #include <string>
 #include <vector>
 
-#include "nxr/selection/selection.h"
-#include "nxr/spectral/surface/graphfilterbank.h"
-#include "nxr/spectral/line/kernel_gains.h"
-#include "nxr/spectral/joint/spectral_flow.h"
-#include "nxr/spectral/line/timefilterbank.h"
+#include "nxr/grids/selection.h"
+#include "nxr/signal/graphfilterbank.h"
+#include "nxr/grids/kernel_gains.h"
+#include "nxr/signal/spectral_flow.h"
+#include "nxr/signal/timefilterbank.h"
 
 static int failures = 0;
 #define EXPECT(cond, msg) do { if (cond) std::cout << "  [PASS] " << msg << "\n"; else { std::cout << "  [FAIL] " << msg << "\n"; ++failures; } } while (0)
@@ -105,8 +105,8 @@ int main() {
     for (std::size_t b = 0; b < bands.size(); ++b)
       for (Eigen::Index i = 0; i < frequency.size(); ++i) {
         const double f = frequency(i);
-        const double wantMorlet = f > 0 ? 2.0 * ns::timefilterbank::morletBand(f, bands[b].start, bands[b].stop) : 0.0;
-        const double wantMeyer = f > 0 ? 2.0 * ns::timefilterbank::meyerBand(f, bands[b].start, bands[b].stop, 1.0 / 3.0) : 0.0;
+        const double wantMorlet = f > 0 ? 2.0 * ns::shapes::morletBand(f, bands[b].start, bands[b].stop) : 0.0;
+        const double wantMeyer = f > 0 ? 2.0 * ns::shapes::meyerBand(f, bands[b].start, bands[b].stop, 1.0 / 3.0) : 0.0;
         same = same && morlet.gains(static_cast<Eigen::Index>(b), i) == wantMorlet && meyer.gains(static_cast<Eigen::Index>(b), i) == wantMeyer;
       }
     EXPECT(same, "bank_families: morlet_band and meyer_band are the time bank's own band shapes times the gain");
@@ -114,7 +114,7 @@ int main() {
     const auto hat = ns::kernelGains(kernelSet("mexican_hat", "linear", at({0.2, 0.8}), {}), mu, zero);
     bool hatSame = true;
     for (Eigen::Index i = 0; i < mu.size(); ++i)
-      for (Eigen::Index m = 0; m < 2; ++m) hatSame = hatSame && hat.gains(m, i) == (mu(i) > 0 ? ns::graphfilterbank::mexicanHat(mu(i), m == 0 ? 0.2 : 0.8) : 0.0);
+      for (Eigen::Index m = 0; m < 2; ++m) hatSame = hatSame && hat.gains(m, i) == (mu(i) > 0 ? ns::shapes::mexicanHat(mu(i), m == 0 ? 0.2 : 0.8) : 0.0);
     EXPECT(hatSame, "bank_families: mexican_hat is the graph bank's own hat");
   }
   {  // zero_and_negative_coordinates
@@ -151,6 +151,10 @@ int main() {
     EXPECT(refuses([&] { ns::kernelGains(kernelSet("meyer_band", "log2", {{8.0, 12.0}}, {}), frequency, zero); }, "half_width"), "refusals: meyer_band without half_width");
     EXPECT(refuses([&] { ns::kernelGains(kernelSet("gaussian", "linear", {{8.0, 12.0}}, {{"fwhm", 1.0}}), frequency, zero); }, "centre"),
            "refusals: a span anchor for a family anchored at its centre");
+    EXPECT(refuses([&] { ns::kernelGains(kernelSet("cos2_partition", "log2", at(centres), {{"fwhm", 1.0}}), frequency, zero); }, "does not take the parameter fwhm"),
+           "refusals: a parameter its family does not take (a fwhm on a cos2_partition member), named");
+    EXPECT(refuses([&] { ns::kernelGains(kernelSet("meyer_band", "log2", {{8.0, 12.0}}, {{"half_width", 0.3}, {"halfwidth", 0.3}}), frequency, zero); }, "halfwidth"),
+           "refusals: a misnamed parameter beside a family's own, named");
     EXPECT(refuses([&] { ns::kernelGains(kernelSet("heat", "linear", at({2.0}), {}), frequency, zero); }, "heat"), "refusals: an unknown family, named");
     EXPECT(refuses([&] { ns::kernelGains(sel::set({}), frequency, zero); }, "no member"), "refusals: a set with no member");
   }

@@ -68,12 +68,12 @@ int main() {
   const int L = 3;
   const SurfaceLevel SL = read_surface_level(s1, S, L);
   const Eigen::MatrixXd X = field(S, 3);
-  SpatialBandOptions dense; dense.transform = "exact";
+  SpatialBandOptions dense; dense.spatial_half_width = 1.0 / 3.0; dense.transform = "exact";
   const Eigen::MatrixXd want = make_spatial_band(S, SL, dense).apply(X);       // the dense modes of the mesh itself: the reference
   CHECK(want.cwiseAbs().maxCoeff() > 1e-3);
 
   // the plan reads and writes nothing: no package yet, so it would COMPUTE; the key names the transform and the package
-  SpatialBandOptions o; o.modes = 100;            // 100 modes: ~50 exact, plenty for level 3 (Weyl: about 30) on this small mesh
+  SpatialBandOptions o; o.spatial_half_width = 1.0 / 3.0; o.modes = 100;            // 100 modes: ~50 exact, plenty for level 3 (Weyl: about 30) on this small mesh
   const SpatialBandPlan p0 = plan_spatial_band(s1, S, SL, o);
   CHECK(p0.transform == "eigen" && p0.source == "computed" && p0.package == "hodgeDirac" && p0.compute_modes == 100 && !p0.messages.empty() && p0.warnings.empty());
   CHECK(!s1.find("operator", "hodgeDirac_eigenvectors").has_value());          // planning stored nothing
@@ -83,7 +83,7 @@ int main() {
   CHECK(pc.transform == "chebyshev" && pc.key["transform"] == "chebyshev" && pc.key != p0.key && pc.warnings.empty());   // forced: silent, no warning
   SpatialBandOptions oe = o; oe.transform = "exact";
   CHECK(plan_spatial_band(s1, S, SL, oe).key != p0.key);
-  CHECK(code_of([&] { SpatialBandOptions b; b.transform = "fourier"; plan_spatial_band(s1, S, SL, b); }) == std::string(code::invalid_argument));
+  CHECK(code_of([&] { SpatialBandOptions b; b.spatial_half_width = 1.0 / 3.0; b.transform = "fourier"; plan_spatial_band(s1, S, SL, b); }) == std::string(code::invalid_argument));
 
   // `auto` with no stored modes: computed, stored, said
   std::vector<Json> said;
@@ -111,7 +111,7 @@ int main() {
   // forced eigen uses them too (the default and the forced request agree)
   SpatialBandOptions of = o; of.transform = "eigen";
   CHECK(rel(make_spatial_band(ds, s1, S, SL, of).apply(X), b1.apply(X)) < 1e-12);
-  // THE RIESZ PART of the band (the spatial analytic signal, nxr/spectral/surface/riesz.h): R_l = ∇ Δ^{-1/2} F_l; stored eigenmodes = the dense exact reference; the series follows; absent unless asked
+  // THE RIESZ PART of the band (the spatial analytic signal, nxr/geometry/riesz.h): R_l = ∇ Δ^{-1/2} F_l; stored eigenmodes = the dense exact reference; the series follows; absent unless asked
   {
     CHECK(!b1.apply_riesz && !make_spatial_band(S, SL, dense).apply_riesz);
     SpatialBandOptions dr = dense; dr.riesz = true;
@@ -168,15 +168,15 @@ int main() {
   const SurfaceInput S2 = read_surface(s2, std::string("cortex"), true);
   const SurfaceLevel SL2 = read_surface_level(s2, S2, L);
   {
-    SpatialBandOptions few; few.modes = 8;      // about 4 exact modes: the level needs about 30 (Weyl)
+    SpatialBandOptions few; few.spatial_half_width = 1.0 / 3.0; few.modes = 8;      // about 4 exact modes: the level needs about 30 (Weyl)
     const SpatialBandPlan pf = plan_spatial_band(s2, S2, SL2, few);
     CHECK(pf.transform == "chebyshev" && pf.warnings.size() == 1 && has(pf.warnings[0], "cannot be computed") && has(pf.warnings[0], "Weyl"));
     few.transform = "eigen";
     CHECK(code_of([&] { plan_spatial_band(s2, S2, SL2, few); }) == std::string(code::invalid_argument));
-    SpatialBandOptions cap; cap.max_modes = 50;
+    SpatialBandOptions cap; cap.spatial_half_width = 1.0 / 3.0; cap.max_modes = 50;
     CHECK(plan_spatial_band(s2, S2, SL2, cap).transform == "chebyshev" && has(plan_spatial_band(s2, S2, SL2, cap).warnings[0], "cap"));
     // forced chebyshev builds the series and writes NOTHING
-    SpatialBandOptions fc; fc.transform = "chebyshev";
+    SpatialBandOptions fc; fc.spatial_half_width = 1.0 / 3.0; fc.transform = "chebyshev";
     const SpatialBand bc = make_spatial_band(ds, s2, S2, SL2, fc);
     CHECK(bc.warnings.empty() && bc.info["transform"] == "chebyshev" && !s2.find("operator", "hodgeDirac_eigenvectors").has_value());
   }
@@ -235,7 +235,7 @@ int main() {
     Eigen::MatrixXd Xg = Eigen::MatrixXd::Zero(Vg, X4.cols());
     for (int i = 0; i < Vg; ++i) if (gm.keep[static_cast<std::size_t>(i)] >= 0) Xg.row(i) = X4.row(gm.keep[static_cast<std::size_t>(i)]);
     Eigen::VectorXd g(lam.size());
-    for (Eigen::Index j = 0; j < lam.size(); ++j) g(j) = SL4.bank.members[static_cast<std::size_t>(L)].gain(lam(j));
+    for (Eigen::Index j = 0; j < lam.size(); ++j) g(j) = nxr::spectral::graphfilterbank::weyl(SL4.piece_area, L + 1, 1.0 / 3.0).members[static_cast<std::size_t>(L)].gain(lam(j));
     const Eigen::MatrixXd Yg = es.eigenvectors() * g.asDiagonal() * es.eigenvectors().transpose() * Md * Xg;
     Eigen::MatrixXd ref = Eigen::MatrixXd::Zero(S4.n_vertices(), X4.cols());
     for (int i = 0; i < Vg; ++i) if (gm.keep[static_cast<std::size_t>(i)] >= 0) ref.row(gm.keep[static_cast<std::size_t>(i)]) = Yg.row(i);

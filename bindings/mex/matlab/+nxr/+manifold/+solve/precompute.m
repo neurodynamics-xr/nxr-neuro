@@ -9,5 +9,5 @@ function eig = precompute(mctx, k)
 %       e = nxr_compute('geometry.removeDC', e);
 %
 %   One call of `operators.eigen` with its normalize and removeDC options.
-    eig = nxr_compute('geometry.eigen', mctx.K, mctx.M, k, NaN, true, true);
+    eig = nxr_compute('geometry.eigensolve', mctx.K, mctx.M, k, NaN, true, true);
 end

@@ -1,6 +1,6 @@
 // nxr-pipelines — `nxr-neuro migrate eigensolve`: a stored Hodge–Dirac eigensolve of the earlier form converted IN PLACE to the four classes (eigen.h), with no solve.
 //
-// The earlier form (what `run eigenmodes` stored before): the eigenvalue line; a kind FIELD on it; three operators from it, `_eigenvectors` (-> the surface, cell 0: the vertex potentials), `_forms1`
+// The earlier form (what `run eigensolve` stored before): the eigenvalue line; a kind FIELD on it; three operators from it, `_eigenvectors` (-> the surface, cell 0: the vertex potentials), `_forms1`
 // (-> the triangulation's edges; absent in a solve made before the 1-form parts were stored) and `_forms2` (-> its faces); the triangulation with its own copy of the positions, d0 and d1 as stored
 // csr operators and the stars and signposts as fields. The new form: ONE eigenvectors operator (line -> triangulation, cell key '0+1+2', rows 0-forms · 1-forms · 2-forms, the same float32 numbers),
 // the kinds as a LABELLING selection of the line, the eigenvalues as a field of the new operator, no support (the glue's correspondence is derived), the triangulation sharing the surface's positions, d0, d1 and the stars as ANALYTIC rows (method
@@ -21,8 +21,8 @@
 #include "nxr/pipelines/eigen.h"
 #include "nxr/pipelines/eigen_migrate.h"
 #include "nxr/pipelines/input.h"
-#include "nxr/selection/selection.h"
-#include "nxr/spectral/surface/intrinsic_forms.h"
+#include "nxr/grids/selection.h"
+#include "nxr/spectral_geometry/intrinsic_forms.h"
 
 namespace nxr::pipelines {
 
@@ -379,7 +379,7 @@ Json migrate_one(SubjectWriter& sub, const std::string& stem, const std::functio
   c.derived_from_id = js(*surf, "id"); c.geometry_of = js(*surf, "id");
   c.edges = edges; c.faces = faces;
   c.description = "the intrinsic (mollified) Delaunay triangulation of " + js(*surf, "name") + ": its positions, its own edges (lengths along the surface) and faces";
-  c.producer = Json{{"intrinsic_of", js(*surf, "name")}, {"delaunay", delaunay}};
+  c.producer = Json{{"intrinsic_of", js(*surf, "name")}, {"intrinsic", true}, {"delaunay", delaunay}};
   if (tri_prod.contains("mesh")) c.producer["mesh"] = tri_prod["mesh"];
   const std::string tid = u.cell_complex(c);
   const double mollify = delaunay.is_object() ? delaunay.value("mollify", 1e-6) : 1e-6, flip_eps = delaunay.is_object() ? delaunay.value("flip_eps", 1e-6) : 1e-6;

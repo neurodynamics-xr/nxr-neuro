@@ -1,8 +1,38 @@
 # nxr-neuro (Python)
 
-The Python face of nxr-neuro: pure functions over NumPy arrays (`nxr_neuro.compute`), the readers of the field's file formats (`nxr_neuro.io`), and **every command of
-the `nxr-neuro` command line as a function** (the dataset API: reading and writing datasets, `run`), as one compiled module over the same C++ library as the command line.
-Install a wheel and `import nxr_neuro as nn`. See `docs/reference.md`, section "The Python face", in the repository.
+The Python face of nxr-neuro: **the four classes** (manifolds, fields, selections, operators) and **compositions** of operators applied to fields
+(`nxr_neuro.operations`: checked on attributes, described as the one document every engine runs, run by the C++ engine), **every command of the
+`nxr-neuro` command line as a function** (the dataset API: reading and writing datasets, `run`), and the readers of the field's file formats
+(`nxr_neuro.io`), as one compiled module over the same C++ library as the command line. Install a wheel and `import nxr_neuro as nn`. See
+`docs/reference.md`, section "The Python face", in the repository.
+
+```python
+import numpy as np
+import nxr_neuro as nn
+
+# the objects: built from their rows, no array read to learn what they are
+cortex = nn.open_dataset("study").subject("sub-01").manifold("cortex")
+cortex.kind, cortex.n_vertices                                  # "surface", its count of vertices
+
+# a session; geometry and sparse operators are made in it on the CPU (procured before anything is compiled)
+session = nn.Session()
+session.open_subject("study", "sub-01")
+made = session.exterior_calculus(cortex, mesh="embedded")["arguments"]["made"]
+d0 = session.object(made["d0"])                                 # the exterior derivative: values on vertices -> values on edges
+mesh = d0.from_manifold                                         # the cortex's own vertices, edges and faces
+
+# a field made at runtime (not stored): one value a vertex
+f = nn.Field.made(mesh, np.asarray(mesh.array("positions"))[:, 0], name="f")
+
+# a composition: Operators applied to Fields by id; `held` names the results kept
+composition = {"fields": [f], "steps": [{"operator": d0, "inputs": {"x": f.id}, "output": "gradient"}], "held": ["gradient"]}
+nn.operations.check_fits(composition)                           # checked on attributes, nothing read: the gradient lies on the edges
+description, arrays = nn.operations.describe(composition)       # the document every engine runs (C++, PyTorch, TSL, WGSL)
+gradient = nn.operations.execute(composition)["gradient"]       # run by the C++ engine: a Field, one value an edge (tip minus tail)
+```
+
+The bare functions over NumPy arrays (`nxr_neuro.compute`) and `Operator @ Field` compute outside the description: they are deprecated, kept until the
+faces call the session for everything, and listed below only for reading older code.
 
 ## The dataset API: the command line as functions
 
@@ -49,14 +79,14 @@ manifold(dataset=, subject=, name=, ...)` (a recording's range as `from_`/`to` i
 `nn.list.results(dataset, subject, kind)` is `nn.list.results | recordings | kernels(dataset=, subject=)`; `nn.list.subjects(names=)` is `subjects=`; the lists return the
 command's result dict (`nn.list.datasets(datastore=d)["datasets"]`). `nn.Stored` and `nn.RunResult` are gone (results are `nn.Result` dicts).
 
-## The surface and its operators
+## The surface and its operators (deprecated: bare functions; the session's `exterior_calculus` and `eigensolve` make these as objects)
 
 ```python
 s = nn.compute.geometry.surfaceArrays(V, F)          # made once: the intrinsic Delaunay triangulation and its record, a dict of arrays
 c = nn.compute.geometry.complex(s)                   # intrinsic faces, edges (tail -> tip), signed face edges, lengths
 dec = nn.compute.geometry.assembleDECOperators(s)   # d0, d1, hodge0..2, hodge1Inverse (scipy.sparse)
 h = nn.compute.geometry.hodgedirac.assemble(s)      # the pencil (K, M), the topology, the star1 counts
-m = nn.compute.geometry.hodgeDiracModes(h, 60)      # mu, vectors (0-, 1-, 2-form rows), kind
+m = nn.compute.geometry.hodgeDiracEigensolve(h, 60)      # mu, vectors (0-, 1-, 2-form rows), kind
 ic = nn.compute.spectral.intrinsicComplex(s)          # the intrinsic complex, built once, passed to the forms
 v = nn.compute.spectral.sharp(ic, w)                   # a 1-form on the intrinsic edges -> tangent vectors at the vertices
 
@@ -68,6 +98,34 @@ Psi = nn.compute.spectral.coexactStream(ic, md, c)      # the stream function of
 ```
 
 Every surface function takes the dict `surfaceArrays` made; none triangulates again. See `docs/reference.md` for the full list.
+
+## The objects: manifolds, fields, selections and operators
+
+`nn.open_dataset(folder)` gives a `nn.Dataset`; its subjects give the four classes as instances built from the object store's rows (no array is read to learn a kind, a size or a shape):
+`nn.Manifold`, `nn.Field`, `nn.Selection` (the class of a stored selection, also `nn.StoredSelection`) and `nn.Operator`. Arrays are fetched by region only when their values are needed.
+A made object is built in memory with the same properties (`Manifold.line`, `Field.made`, `Operator.function`, ...).
+
+- **A labelling is an integer field** into its lookup table: `Field.labelling(manifold, codes, names=...)` makes one, `field.parts` is its lookup table (a points manifold whose point k is code k).
+  A selection no longer has a `labelling` property.
+- **Measurements of a selection's parts are fields on those parts**: `subject.measurements(selection, measure, field=None, rows_on=None)`, and `selection.measurements(measure)`. (The `statistic` and
+  `selection_measurement` tables of schema 56 still exist and their commands, `nn.add.statistic`, `nn.read.statistic`, `nn.query.measurements`, still work; they are being retired.)
+- `nxr_neuro.Session` and `nxr_neuro.Replica` hold the objects in play and keep copies of a session identical.
+
+## Computing: `nxr_neuro.operations`
+
+One way to compute: Operators applied to Fields, checked on attributes, described, and run by an engine (`ARCHITECTURE.md`, "Decided structure (2026-12-16): one way to compute").
+
+```python
+ops = nn.operations
+ops.get("L-P11")                      # the declaration of one operation of the library (`ops.all()`, `ops.of_toolbox(...)`, `ops.table()`)
+fields = ops.check_fits(composition)  # the fields of a composition, checked on attributes; nothing is read
+description, arrays = ops.describe(composition)   # composed first: the document an engine runs, and its host arrays by id
+held = ops.execute(composition)       # run by the C++ engine: the held outputs as Fields (or a Selection for a threshold)
+one = ops.compose(outer, inner)       # two linear Operators as one Operator
+```
+
+A `composition` is `{"fields": [...], "steps": [{"operator": op, "inputs": {...}, "output": name}, ...], "held": [...]}`. `Operator.apply` is deprecated (it warns); the classes `LinearOperator`
+and `Space` and `Operator.linear()` are not exposed.
 
 ## A local build
 

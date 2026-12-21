@@ -185,9 +185,9 @@ def test_a_later_write_by_each_opens_for_the_other(pair, tmp_path):
     shutil.copytree(pair / "py" / "ds", tmp_path / "ds")
     d = tmp_path / "ds" / "demo"
     run_io("subject", "create", "--dataset", d, "--name", "S2", ok=True)
-    run_io("surface", "add", "--dataset", d, "--subject", "S2", pair / "sphere.obj", "--name", "sph", ok=True)
+    run_io("surface", "add", "--coordinate-system", "scs", "--dataset", d, "--subject", "S2", pair / "sphere.obj", "--name", "sph", ok=True)
     run_nxr("subject", "create", "--dataset", d, "--name", "S3", ok=True)
-    run_nxr("surface", "add", "--dataset", d, "--subject", "S3", pair / "sphere.obj", "--name", "sph", ok=True)
+    run_nxr("surface", "add", "--coordinate-system", "scs", "--dataset", d, "--subject", "S3", pair / "sphere.obj", "--name", "sph", ok=True)
     from nxr.io.database import open_database, text_parity
     db = open_database(d / "dataset.sqlite")
     assert text_parity(db, d.parent)["mismatched"] == 0
@@ -217,9 +217,9 @@ def test_the_commands_print_what_nxr_prints(tmp_path, fmt):
                  ["subject", "create", "--dataset", d, "--name", "B"],
                  ["subject", "list", "--dataset", d], ["subject", "show", "--dataset", d, "--subject", "A"],
                  ["subject", "show", "--dataset", d, "--subject", "nobody"],
-                 ["surface", "add", "--dataset", d, "--subject", "A", tmp_path / "bunny.obj"],
-                 ["surface", "add", "--dataset", d, "--subject", "A", tmp_path / "bunny.obj"],      # refused: the node is taken
-                 ["surface", "add", "--dataset", d, "--subject", "A", tmp_path / "bunny.obj", "--name", "second", "--scale", "0.001", "--no-primary"],
+                 ["surface", "add", "--coordinate-system", "scs", "--dataset", d, "--subject", "A", tmp_path / "bunny.obj"],
+                 ["surface", "add", "--coordinate-system", "scs", "--dataset", d, "--subject", "A", tmp_path / "bunny.obj"],      # refused: the node is taken
+                 ["surface", "add", "--coordinate-system", "scs", "--dataset", d, "--subject", "A", tmp_path / "bunny.obj", "--name", "second", "--scale", "0.001", "--no-primary"],
                  ["subject", "show", "--dataset", d, "--subject", "A"],
                  ["subject", "delete", "--dataset", d, "--subject", "A", "--node", "source/second"],
                  ["subject", "delete", "--dataset", d, "--subject", "A", "--node", "source/nothing"],
@@ -288,7 +288,7 @@ def test_surface_add_reads_obj_ply_stl_like_nxr(tmp_path, fmt):
             d = root / "demo"
             run("dataset", "create", "--datastore", root, "--name", "demo", "--store-format", fmt, ok=True)
             run("subject", "create", "--dataset", d, "--name", "S", ok=True)
-            p = run("surface", "add", "--dataset", d, "--subject", "S", path, ok=True)
+            p = run("surface", "add", "--coordinate-system", "scs", "--dataset", d, "--subject", "S", path, ok=True)
             st = d / "S.nxr.zarr" / "source" / ssub(path)
             got[who] = (lines(p)[0], small_files.open_array(st / "vertices", mode="r")[...], small_files.open_array(st / "faces", mode="r")[...],
                         ws.dump_rows(d))
@@ -468,7 +468,7 @@ def test_a_failed_composition_rolls_back_what_it_created(pair, tmp_path):
     shutil.copytree(pair / "cpp" / "ds", tmp_path / "ds")
     d = tmp_path / "ds" / "demo"
     before = (ws.dump_rows(d), ws.dump_files(d.parent))
-    assert run_io("surface", "add", "--dataset", d, "--subject", "S1", pair / "sphere.obj").returncode == 1
+    assert run_io("surface", "add", "--coordinate-system", "scs", "--dataset", d, "--subject", "S1", pair / "sphere.obj").returncode == 1
     after = (ws.dump_rows(d), ws.dump_files(d.parent))
     for t in before[0]:
         if t != "sync_job":
@@ -555,18 +555,10 @@ def test_deleting_a_manifold_and_a_subject_is_nxrs(tmp_path, fmt):
 
 
 # ── the schema ──────────────────────────────────────────────────────────────────────────────────────────────────
-def _without_statistic(sql: bytes) -> bytes:
-    """the schema without the statistic block (docs/specs/2026-11-13-statistics.md): proposed for the shared model, started in nxr-neuro (maintainers,
-    2026-11-13); until nxr adopts it the rest stays byte for byte, and sync_job's table list is compared without 'statistic'"""
-    a, b = sql.find("-- \u2500\u2500 statistic (begin".encode()), sql.find("-- \u2500\u2500 statistic (end)".encode())
-    if a >= 0 and b > a:
-        sql = sql[:a] + sql[sql.find(b"\n", b) + 1:].lstrip(b"\n")
-    return sql.replace(b"'field', 'operator', 'statistic'))", b"'field', 'operator'))")
-
-
-def test_the_embedded_schema_is_nxrs_byte_for_byte():
-    ours = (Path(__file__).parents[2] / "schema" / "model.sql").read_bytes()
-    theirs = (NXR / "src" / "nxr" / "io" / "model.sql").read_bytes()
-    assert _without_statistic(ours) == _without_statistic(theirs)
+def test_the_embedded_schema_is_the_one_the_binary_reports():
+    # What this guarded, a byte comparison with the Python package's copy of the schema, lost its meaning: that package is deprecated and the schema
+    # has moved on without it (statistics, factored fields, ...). What still matters here is that the binary embeds the schema file of this tree.
+    ours = (Path(__file__).parents[2] / "schema" / "model.sql").read_text(encoding="utf-8")
+    version = re.findall(r"^PRAGMA user_version = (\d+);", ours, re.M)[-1]
     p = run_io("--version")
-    assert "database schema 50" in p.stdout
+    assert f"database schema {version}" in p.stdout

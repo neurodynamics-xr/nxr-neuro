@@ -13,8 +13,8 @@
 #include <set>
 
 #include "np.h"
-#include "nxr/bst/entities.h"
-#include "nxr/bst/pyrepr.h"
+#include "nxr/io/entities.h"
+#include "nxr/io/pyrepr.h"
 #include "nxr/bst/projectors.h"
 #include "nxr/bst/session.h"
 #include "nxr/convert/recording.h"
@@ -25,6 +25,15 @@
 #include "nxr/io/selection_store.h"
 
 namespace nxr::bst {
+using nxr::io::labelling;
+using nxr::io::flag_levels;
+using nxr::io::time_spans;
+using nxr::io::LabellingOptions;
+using nxr::io::FlagLevels;
+using nxr::io::TimeSpan;
+using nxr::io::TimeSpansOptions;
+using nxr::io::float_repr;
+using nxr::io::str_repr;
 
 namespace fs = std::filesystem;
 namespace code = nxr::io::code;
@@ -36,19 +45,13 @@ using nxr::io::SubjectWriter;
 using nxr::io::view;
 
 namespace {
-constexpr std::int64_t kRawChunk = 1 << 15, kBlock = 1 << 17, kWindow = 1 << 5, kEnvChunk = kBlock / kWindow;
+constexpr std::int64_t kBlock = 1 << 17, kWindow = 1 << 5, kEnvChunk = kBlock / kWindow;
 
 [[noreturn]] void value_error(const std::string& m) { throw nxr::io::Error(code::invalid_argument, m); }
 std::string i2s(std::int64_t x) { return std::to_string(x); }
 
 ArrayMeta recording_meta(std::int64_t n_chan, std::int64_t n_samples) {
-  const std::int64_t c = std::min(kRawChunk, std::max<std::int64_t>(1, n_samples));
-  const std::int64_t s = n_samples >= kRawChunk ? kBlock : c;
-  ArrayOptions o;
-  o.chunks = nxr::io::Shape{1, c};
-  o.shards = nxr::io::Shape{std::max<std::int64_t>(1, n_chan), s};
-  o.compress = false;
-  return nxr::io::array_meta(nxr::io::DType::Float32, {n_chan, n_samples}, o);
+  return nxr::io::array_meta(nxr::io::DType::Float32, {n_chan, n_samples}, nxr::io::recording_array_options(n_chan, n_samples));   // the shared raw recording layout
 }
 
 // the array at key `at` laid out (its zarr.json written): `at` back
@@ -494,7 +497,7 @@ std::unique_ptr<RawSamples> raw_samples(const Value& sfile, const fs::path& bst_
   if (resample && *resample != rs->sfreq) {
     std::int64_t n_new = 0;
     const std::int64_t n_t = rs->n_t;
-    rs->resampled = resample_rows([&](std::int64_t c0, std::int64_t c1) {
+    rs->resampled = resample_rows([&](std::int64_t c0, std::int64_t c1) {  // time-domain: kept: Brainstorm-parity resampling at import, a rate change of samples made once when a recording is imported
       std::vector<float> b;
       rs->read(0, n_t, c0, c1, b);
       return std::vector<double>(b.begin(), b.end());
@@ -732,7 +735,7 @@ Json export_timeseries(SubjectWriter& sub, const std::string& name, const fs::pa
   if (resample && *resample != sfreq) {
     producer["resample"] = Json{{"from", sfreq}, {"to", *resample}, {"method", "resample_poly"}};
     std::int64_t n_new = 0;
-    resampled = resample_rows([&](std::int64_t c0, std::int64_t c1) {
+    resampled = resample_rows([&](std::int64_t c0, std::int64_t c1) {  // time-domain: kept: Brainstorm-parity resampling at import
       std::vector<float> all;
       mf.read_columns_f32("F", 0, static_cast<std::size_t>(n_t), all);   // an excerpt: the .mat holds at most 2 GB
       return std::vector<double>(all.begin() + c0 * n_t, all.begin() + c1 * n_t);
@@ -784,7 +787,7 @@ Json add_resampled(SubjectWriter& sub, const std::string& recording, double to, 
   const auto reader = nxr::io::ArrayReader::open(sub.store(), nxr::io::text(*rec, "path"));
   const std::int64_t n_chan = reader.shape().at(0), n_t = reader.shape().at(1);
   std::int64_t n_new = 0;
-  std::vector<float> x = resample_rows([&](std::int64_t c0, std::int64_t c1) {
+  std::vector<float> x = resample_rows([&](std::int64_t c0, std::int64_t c1) {  // time-domain: kept: Brainstorm-parity resampling at import
     const auto bytes = reader.read({c0, 0}, {c1, n_t});
     std::vector<float> f(bytes.size() / 4);
     std::memcpy(f.data(), bytes.data(), bytes.size());

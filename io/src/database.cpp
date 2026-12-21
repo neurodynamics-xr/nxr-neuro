@@ -151,7 +151,7 @@ void bind(sqlite3_stmt* st, const std::vector<Value>& params) {
 }  // namespace
 
 Database::Database(Database&& o) noexcept
-    : path_(std::move(o.path_)), read_only_(o.read_only_), db_(o.db_), depth_(o.depth_), stmts_(std::move(o.stmts_)), cols_(std::move(o.cols_)), pk_(std::move(o.pk_)) {
+    : path_(std::move(o.path_)), read_only_(o.read_only_), db_(o.db_), depth_(o.depth_), on_commit_(std::move(o.on_commit_)), before_commit_(std::move(o.before_commit_)), stmts_(std::move(o.stmts_)), cols_(std::move(o.cols_)), pk_(std::move(o.pk_)) {
   o.db_ = nullptr;
   o.stmts_.clear();
 }
@@ -162,6 +162,8 @@ Database& Database::operator=(Database&& o) noexcept {
     read_only_ = o.read_only_;
     db_ = o.db_;
     depth_ = o.depth_;
+    on_commit_ = std::move(o.on_commit_);
+    before_commit_ = std::move(o.before_commit_);
     stmts_ = std::move(o.stmts_);
     o.stmts_.clear();
     cols_ = std::move(o.cols_);
@@ -560,6 +562,17 @@ void Database::tx_commit() {
   sqlite3* db = H(db_);
   --depth_;
   if (depth_ == 0) {
+    if (before_commit_ && !in_commit_hook_) {   // refused before the commit: the transaction is rolled back
+      in_commit_hook_ = true;
+      try {
+        before_commit_(*this);
+      } catch (...) {
+        in_commit_hook_ = false;
+        try { exec(db, "ROLLBACK"); } catch (...) {}
+        throw;
+      }
+      in_commit_hook_ = false;
+    }
     try {
       exec(db, "COMMIT");
     } catch (const Error& e) {
@@ -574,6 +587,11 @@ void Database::tx_commit() {
       } catch (...) {}
       try { exec(db, "ROLLBACK"); } catch (...) {}
       throw Error(code::sqlite, std::string(e.what()) + (bad.empty() ? "" : ": " + bad));
+    }
+    if (on_commit_ && !in_commit_hook_) {
+      in_commit_hook_ = true;
+      try { on_commit_(*this); } catch (...) { in_commit_hook_ = false; throw; }
+      in_commit_hook_ = false;
     }
   } else {
     exec(db, "RELEASE sp" + std::to_string(depth_));
@@ -997,6 +1015,40 @@ bool allow_value_type(Database& db, const std::string& value_type) {
   const auto ok = db.one("PRAGMA quick_check");
   if (!ok || text(*ok, "quick_check") != "ok") throw Error(code::schema_version, "the database failed its check after " + value_type + " was allowed");
   db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", {V("value_type:" + value_type), V(now_utc() + " allowed in place (additive; user_version unchanged)")});
+  return true;
+}
+
+bool allow_factored_layout(Database& db) {
+  static const std::string kBefore = "CHECK (layout IN ('dense', 'csc'))", kAfter = "CHECK (layout IN ('dense', 'csc', 'factored'))";
+  const auto table = db.one("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'field'");
+  if (!table) throw Error(code::schema_version, "no table 'field': the factored layout cannot be allowed");
+  const std::string sql = text(*table, "sql");
+  const bool need_check = sql.find("'factored'") == std::string::npos;
+  bool need_column = true;
+  for (const Row& c : db.all("PRAGMA table_info(field)")) if (text(c, "name") == "parts_json") need_column = false;
+  if (!need_check && !need_column) return false;
+  if (need_check && sql.find(kBefore) == std::string::npos) throw Error(code::schema_version, "table field: its layout list is not the schema's; the factored layout cannot be allowed in place");
+  if (need_column) {
+    // the column, and the field's zarr.json view made again with it (the view's text otherwise as stored)
+    const auto view = db.one("SELECT sql FROM sqlite_master WHERE type = 'view' AND name = 'field_attributes'");
+    static const std::string kViewBefore = "'producer_json', f.producer_json,", kViewAfter = "'producer_json', f.producer_json, 'parts_json', f.parts_json,";
+    if (!view || text(*view, "sql").find(kViewBefore) == std::string::npos) throw Error(code::schema_version, "field_attributes: its column list is not the schema's; the factored layout cannot be allowed in place");
+    std::string vsql = text(*view, "sql");
+    vsql.replace(vsql.find(kViewBefore), kViewBefore.size(), kViewAfter);
+    db.tx([&] { db.exec_script("ALTER TABLE field ADD COLUMN parts_json TEXT;\nDROP VIEW field_attributes;\n" + vsql + ";"); });
+  }
+  if (need_check) {
+    const std::int64_t v = integer(*db.one("PRAGMA schema_version"), "schema_version");
+    db.with_writable_schema([&] {
+      db.execute("UPDATE sqlite_master SET sql = replace(sql, ?, ?) WHERE type = 'table' AND name = 'field' AND instr(sql, ?) = 0", {V(kBefore), V(kAfter), V(std::string("'factored'"))});
+      db.execute("PRAGMA schema_version = " + std::to_string(v + 1));
+    });
+  } else {
+    db.with_writable_schema([] {});   // the column cache forgets the field table's columns
+  }
+  const auto ok = db.one("PRAGMA quick_check");
+  if (!ok || text(*ok, "quick_check") != "ok") throw Error(code::schema_version, "the database failed its check after the factored layout was allowed");
+  db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", {V(std::string("layout:factored")), V(now_utc() + " allowed in place (additive; user_version unchanged)")});
   return true;
 }
 

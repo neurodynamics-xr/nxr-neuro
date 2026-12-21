@@ -25,11 +25,11 @@
 #include "nxr/io/task/task.h"
 #include "nxr/io/testing/probe.h"
 #include "nxr/io/yaml.h"
-#include "nxr/grid/dyadic.h"
+#include "nxr/grids/dyadic.h"
 #include "nxr/pipelines/runner.h"
 #include "nxr/pipelines/spatial_band.h"
-#include "nxr/spectral/line/filters_fir.h"
-#include "nxr/spectral/line/timefilterbank.h"
+#include "nxr/signal/filters_fir.h"
+#include "nxr/signal/timefilterbank.h"
 #include "make_grids.h"
 #include "run_definition.h"
 
@@ -114,7 +114,7 @@ int main() {
   nxrtest::make_tiles(ds, sub);
   const SurfaceInput S0 = read_surface(sub, std::string("cortex"), true);
   const SurfaceLevel SL = read_surface_level(sub, S0, L);
-  SpatialBandOptions sbo; sbo.transform = "exact";
+  SpatialBandOptions sbo; sbo.spatial_half_width = 1.0 / 3.0; sbo.transform = "exact";
   const SpatialBand sband = make_spatial_band(S0, SL, sbo);
   // THE PLANTED EPISODES: the level's own pattern of one tile in each hemisphere (left: tile 2; right: tile 16 + 5), 12 Hz under a double sigmoid a = S((t - on)/tr) S(-(t - off)/tf)
   const std::vector<std::int32_t> centres = [&] {
@@ -181,7 +181,7 @@ int main() {
   const std::vector<double> va = nxr::grid::vertexAreas(lm);
   std::vector<double> tarea(static_cast<std::size_t>(tiles), 0.0);
   for (int v = 0; v < N; ++v) tarea[static_cast<std::size_t>(SL.tile[static_cast<std::size_t>(v)])] += va[static_cast<std::size_t>(v)];
-  const auto gain = [&](double f) { return nxr::spectral::timefilterbank::morletBand(f, 8.0, 16.0); };
+  const auto gain = [&](double f) { return nxr::spectral::shapes::morletBand(f, 8.0, 16.0); };
   const auto hh = nxr::spectral::gainTaps(gain, sfreq, false), qq = nxr::spectral::gainTaps(gain, sfreq, true);
   const auto re = nxr::spectral::convolveRows(xf.data(), M, T, hh, 0, T, false);
   const auto im = nxr::spectral::convolveRows(xf.data(), M, T, qq, 0, T, true);

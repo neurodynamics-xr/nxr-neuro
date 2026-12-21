@@ -14,16 +14,18 @@
 
 #include "check.h"
 #include "mesh_helpers.h"
-#include "nxr/geometry/dec.h"
+#include "nxr/exterior_calculus/dec.h"
 #include "nxr/geometry/surface_arrays.h"
 #include "nxr/session/grid_of.h"
-#include "nxr/spectral/surface/graphwavelet.h"
+#include "nxr/spectral_geometry/graphwavelet.h"
 
 namespace mf = nxr::session;
 namespace fb = nxr::spectral::graphfilterbank;
 namespace gt = nxr::spectral::graphtransforms;
 
 namespace {
+// the banks on given domains with the half-width the caller states (the session has no default): 1/3 octave here
+mf::Filterbank bank_on(const std::vector<mf::FilterDomain>& domains, std::optional<double> halfWidth = 1.0 / 3.0) { return mf::filterbank_on(domains, halfWidth); }
 // a line of 1024 samples at 250 Hz: level k (0 the finest) stands for 125 / 2^k Hz
 mf::FilterDomain line(const std::string& mode, int ratio, int uniformLevel = 5) {
   mf::FilterDomain d;
@@ -53,7 +55,7 @@ double tightness(const mf::Filterbank& bank) {
   return (G.array().square().rowwise().sum() - 1).abs().maxCoeff();
 }
 bool refused(const mf::FilterDomain& d) {
-  try { mf::filterbank_on({d}); } catch (const std::invalid_argument&) { return true; }
+  try { bank_on({d}); } catch (const std::invalid_argument&) { return true; }
   return false;
 }
 }  // namespace
@@ -61,26 +63,26 @@ bool refused(const mf::FilterDomain& d) {
 int main() {
   // 1. one filter per grid level in each mode
   {
-    const mf::Filterbank two = mf::filterbank_on({line("dyadic", 2)}), four = mf::filterbank_on({line("dyadic", 4)}), uniform = mf::filterbank_on({line("uniform", 0)});
+    const mf::Filterbank two = bank_on({line("dyadic", 2)}), four = bank_on({line("dyadic", 4)}), uniform = bank_on({line("uniform", 0)});
     CHECK(two.time && !two.graph && two.size() == 11 && four.size() == 6);
     for (const auto* bank : {&two, &four})
       for (int level : bank->domains[0].levels) CHECK(bank->atomsAt({level}).size() == 1);
     CHECK(two.levels[0].back() == 0 && two.time->members.back().lo == 62.5);   // the top filter: above the next coarser level
     CHECK(four.time->members[1].lo == 125.0 / 1024 && four.time->members[1].hi == 125.0 / 256);   // a ratio-4 filter spans two octaves
     CHECK(uniform.size() == 2 && uniform.levels[0] == (std::vector<int>{5, -1}) && uniform.time->members[0].hi == 125.0 / 32);
-    const mf::Filterbank atTop = mf::filterbank_on({line("uniform", 0, 0)});   // the level at the top: one filter, the all-pass
+    const mf::Filterbank atTop = bank_on({line("uniform", 0, 0)});   // the level at the top: one filter, the all-pass
     CHECK(atTop.size() == 1 && atTop.levels[0] == (std::vector<int>{0}));
     mf::FilterDomain bad = line("dyadic", 2);
     std::swap(bad.scales[0], bad.scales[1]);
     CHECK(refused(bad));
-    const mf::Filterbank space = mf::filterbank_on({surface(4 * M_PI)});
+    const mf::Filterbank space = bank_on({surface(4 * M_PI)});
     CHECK(space.graph && !space.time && space.size() == 9);
   }
 
   // 2. a tight frame, whatever the spacing of the levels
   {
-    for (const auto& d : {line("dyadic", 2), line("dyadic", 4), line("uniform", 0), surface(4 * M_PI)}) CHECK(tightness(mf::filterbank_on({d})) < 1e-12);
-    const mf::Filterbank close = mf::filterbank_on({surface(4 * M_PI)});
+    for (const auto& d : {line("dyadic", 2), line("dyadic", 4), line("uniform", 0), surface(4 * M_PI)}) CHECK(tightness(bank_on({d})) < 1e-12);
+    const mf::Filterbank close = bank_on({surface(4 * M_PI)});
     CHECK(close.graph->halfWidths[1] < 1.0 / 3 && std::abs(close.graph->halfWidths[1] - std::log2(1.5) / 2) < 1e-12);   // levels 2 and 3 cells: 0.58 octave apart
     CHECK(close.graph->halfWidths[4] == 1.0 / 3);   // 8, 16, 32 cells: an octave each side
   }
@@ -98,7 +100,7 @@ int main() {
     Eigen::GeneralizedSelfAdjointEigenSolver<Eigen::MatrixXd> full{Eigen::MatrixXd(L), Eigen::MatrixXd(M)};
     const Eigen::VectorXd lambda = full.eigenvalues().cwiseMax(0.0);
     const Eigen::MatrixXd Phi = full.eigenvectors();   // Phi' M Phi = I
-    const mf::Filterbank bank = mf::filterbank_on({surface(star0.sum())});
+    const mf::Filterbank bank = bank_on({surface(star0.sum())});
     const fb::GraphFilterbank& g = *bank.graph;
     const int K = 60, order = 80;
     const double lambdaK = lambda(K - 1);
@@ -136,7 +138,7 @@ int main() {
 
   // 4. a product: the joint filterbank; atoms are pairs of filters, their gains the products of the factors'
   {
-    const mf::Filterbank joint = mf::filterbank_on({surface(4 * M_PI), line("dyadic", 4)});
+    const mf::Filterbank joint = bank_on({surface(4 * M_PI), line("dyadic", 4)});
     CHECK(joint.joint && joint.size() == joint.joint->size() && joint.size() == joint.graph->size() * joint.time->size());
     for (int level : joint.domains[0].levels)
       for (int k : joint.domains[1].levels) {
@@ -156,12 +158,12 @@ int main() {
           worst = std::max(worst, std::abs(G(p1 + lambda.size() * p2, a) - Gs(p1, b[0]) * Gt(p2, b[1])));
     }
     CHECK(worst < 1e-15);
-    const mf::Filterbank swapped = mf::filterbank_on({line("dyadic", 4), surface(4 * M_PI)});   // a line first: the line's points fastest
+    const mf::Filterbank swapped = bank_on({line("dyadic", 4), surface(4 * M_PI)});   // a line first: the line's points fastest
     const Eigen::MatrixXd H = mf::filterbank_gains(swapped, {f, lambda});
     const std::int64_t a = swapped.atomOf({2, 3});
     CHECK(std::abs(H(1 + f.size() * 4, a) - Gt(1, 2) * Gs(4, 3)) < 1e-15);
     bool twoLines = false;
-    try { mf::filterbank_on({line("dyadic", 2), line("dyadic", 4)}); } catch (const std::invalid_argument&) { twoLines = true; }
+    try { bank_on({line("dyadic", 2), line("dyadic", 4)}); } catch (const std::invalid_argument&) { twoLines = true; }
     CHECK(twoLines);
   }
   // 5. a filterbank with one member is a filter: one grid level gives the all-pass filter, in each kind; and gains for chosen filters only
@@ -169,23 +171,42 @@ int main() {
     mf::FilterDomain oneLine = line("dyadic", 2), oneSurface = surface(4 * M_PI);
     oneLine.levels = {3}; oneLine.scales = {125.0 / 8};
     oneSurface.levels = {8}; oneSurface.scales = {oneSurface.top};
-    const mf::Filterbank t = mf::filterbank_on({oneLine}), g = mf::filterbank_on({oneSurface}), j = mf::filterbank_on({oneSurface, oneLine});
+    const mf::Filterbank t = bank_on({oneLine}), g = bank_on({oneSurface}), j = bank_on({oneSurface, oneLine});
     CHECK(t.size() == 1 && g.size() == 1 && j.size() == 1 && j.joint && j.levelsOf(0) == (std::vector<int>{8, 3}));
     const Eigen::VectorXd f = spaced(0.5, 124.5, 9), lambda = spaced(0, 300, 11);
     CHECK((mf::filterbank_gains(t, {f}).array() - 1).abs().maxCoeff() < 1e-15);   // all-pass over (0, Nyquist)
     CHECK((mf::filterbank_gains(g, {lambda}).array() - 1).abs().maxCoeff() < 1e-15);
     CHECK((mf::filterbank_gains(j, {lambda, f}).array() - 1).abs().maxCoeff() < 1e-15);
     CHECK(tightness(t) < 1e-12 && tightness(g) < 1e-12);
-    CHECK(fb::dyadic({}).size() == 1);   // the graph filterbank itself
-    const mf::Filterbank joint = mf::filterbank_on({surface(4 * M_PI), line("dyadic", 4)});
+    CHECK(fb::dyadic({}, 1.0 / 3.0).size() == 1);   // the graph filterbank itself (no edges: the half-width is stated, unused)
+    const mf::Filterbank joint = bank_on({surface(4 * M_PI), line("dyadic", 4)});
     const Eigen::MatrixXd all = mf::filterbank_gains(joint, {lambda, f}), two = mf::filterbank_gains(joint, {lambda, f}, std::vector<std::int64_t>{5, 0});
     CHECK(two.cols() == 2 && (two.col(0) - all.col(5)).cwiseAbs().maxCoeff() == 0 && (two.col(1) - all.col(0)).cwiseAbs().maxCoeff() == 0);
-    const mf::Filterbank space = mf::filterbank_on({surface(4 * M_PI)});
+    const mf::Filterbank space = bank_on({surface(4 * M_PI)});
     const Eigen::MatrixXd spaceAll = mf::filterbank_gains(space, {lambda}), spaceOne = mf::filterbank_gains(space, {lambda}, std::vector<std::int64_t>{3});
     CHECK((spaceOne.col(0) - spaceAll.col(3)).cwiseAbs().maxCoeff() == 0);
     bool outside = false;
     try { mf::filterbank_gains(space, {lambda}, std::vector<std::int64_t>{99}); } catch (const std::invalid_argument&) { outside = true; }
     CHECK(outside);
+    // the spectral form's analysis and synthesis: a field's coefficients at the points, analysed by every filter and synthesised by the duals, come back
+    // where the bank covers (a tight Meyer frame: everywhere); the joint bank on the product's points the same; one filter wanted is the filter
+    for (const auto* b : {&space, &joint}) {
+      const std::vector<Eigen::VectorXd> at = b == &space ? std::vector<Eigen::VectorXd>{lambda} : std::vector<Eigen::VectorXd>{lambda, f};
+      const Eigen::Index points = b == &space ? lambda.size() : lambda.size() * f.size();
+      const Eigen::MatrixXcd C = Eigen::MatrixXcd::Random(points, 3);
+      const auto W = mf::filterbank_analysis(*b, at, C);
+      CHECK(static_cast<std::int64_t>(W.size()) == b->size() && (mf::filterbank_synthesis(*b, at, W) - C).cwiseAbs().maxCoeff() < 1e-12);
+      const auto one = mf::filterbank_analysis(*b, at, C, std::vector<std::int64_t>{1});
+      CHECK(one.size() == 1 && (one[0] - W[1]).cwiseAbs().maxCoeff() == 0);
+    }
+  }
+  {   // no default half-width: a bank refuses without one, naming the option
+    std::string why;
+    try { bank_on({line("dyadic", 2)}, std::nullopt); } catch (const std::invalid_argument& e) { why = e.what(); }
+    CHECK(why.find("half-width") != std::string::npos && why.find("no default") != std::string::npos);
+    why.clear();
+    try { bank_on({surface(4 * M_PI)}, std::nullopt); } catch (const std::invalid_argument& e) { why = e.what(); }
+    CHECK(why.find("half-width") != std::string::npos);
   }
   return nxrtest::finish("test_filterbank_of");
 }

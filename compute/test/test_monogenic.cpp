@@ -6,7 +6,7 @@
 //   THE ORIENTATION is the pattern's gradient direction (along the meridian, with the sign of P_5');
 //   R by the eigenmodes equals R by a dense reference (the symmetric matrix function Δ^{-1/2}), the Chebyshev series follows it within its tolerance;
 //   a mode's sign flip leaves R and A unchanged;  A is the same for a complex field read part by part (A² adds Re and Im);  refusals.
-#include "nxr/spectral/surface/riesz.h"
+#include "nxr/geometry/riesz.h"
 
 #include <Eigen/Eigenvalues>
 #include <cmath>
@@ -14,9 +14,9 @@
 
 #include "mesh_helpers.h"
 #include "nxr/geometry/intrinsic_surface.h"
-#include "nxr/spectral/surface/graphfilterbank.h"
-#include "nxr/spectral/surface/graphtransforms.h"
-#include "nxr/spectral/surface/phase_gradient.h"
+#include "nxr/signal/graphfilterbank.h"
+#include "nxr/signal/graphtransforms.h"
+#include "nxr/grids/phase_gradient.h"
 
 using namespace nxr::spectral;
 

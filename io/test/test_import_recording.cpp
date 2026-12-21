@@ -10,7 +10,7 @@
 #include <fstream>
 
 #include "check.h"
-#include "nxr/bst/entities.h"
+#include "nxr/io/entities.h"
 #include "nxr/io/layout.h"
 #include "nxr/convert/recording.h"
 #include "nxr/convert/sensor_frames.h"
@@ -117,9 +117,9 @@ int main() {
     m.populate = [&sub, mpath, pos, mid](Store&, const std::string&) { sub.write_array(mpath, view(pos, {3, 3}), {}, std::nullopt, "manifold", mid); };
     m.cols.json("producer_json", Json{{"aliases", Json{{"MAG000", "T7"}}}});
     sub.manifold(std::move(m));
-    nxr::bst::LabellingOptions lo;
+    nxr::io::LabellingOptions lo;
     lo.manifold_id = mid; lo.dictionary = mname + "_names"; lo.scope = "subject";
-    nxr::bst::labelling(sub, mpath + "_names", {0, 1, 2}, {"EEG004", "eeg005", "T7"}, lo);   // "eeg005" differs in case from the file's EEG005: not a match
+    nxr::io::labelling(sub, mpath + "_names", {0, 1, 2}, {"EEG004", "eeg005", "T7"}, lo);   // "eeg005" differs in case from the file's EEG005: not a match
     sub.complete();
     }
     DatasetWriter w = open_package_writer(pkg);
@@ -407,6 +407,10 @@ int main() {
     const std::int64_t width = chunk_width(ra.fact("chunk_shape_json"));
     const ArrayReader arr = ArrayReader::open(b.store(), *rb.path);                // laid out (shape, type), holding no samples
     CHECK(arr.shape() == ArrayReader::open(a.store(), *ra.path).shape());
+    {   // an inner chunk is a whole time tile (every channel), so a tile is one contiguous read
+      const Json shape = ra.fact("chunk_shape_json");
+      CHECK(shape.is_array() && shape[0] == ArrayReader::open(a.store(), *ra.path).shape()[0] && shape[1] == width);
+    }
     const ChunkSource sa(a.store(), *ra.path, width, 1.0, 0.0), sl(b.store(), *rb.path, width, 1.0, 0.0, {}, std::nullopt, cv::open_linked(link));
     CHECK_EQ(sa.count(), sl.count());
     for (std::int64_t k = 0; k < sa.count(); ++k) {

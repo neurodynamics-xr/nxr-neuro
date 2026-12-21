@@ -1,7 +1,7 @@
-// The two isoline methods (nxr/spectral/surface/surface_calculus.h, IsolineMethod) on a synthetic mesh (an icosphere, 10242 vertices): the same
+// The two isoline methods (nxr/exterior_calculus/surface_calculus.h, IsolineMethod) on a synthetic mesh (an icosphere, 10242 vertices): the same
 // segments (each segment's endpoints, as a set, to rounding). Their speed is measured in bench/, not here.
 #include "nxr/geometry/surface_arrays.h"
-#include "nxr/spectral/surface/surface_calculus.h"
+#include "nxr/exterior_calculus/surface_calculus.h"
 
 #include <algorithm>
 #include <array>

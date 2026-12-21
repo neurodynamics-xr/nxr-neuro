@@ -181,7 +181,7 @@ def generated(tmp_path_factory):
     ds = store / "gen"
     for argv in (["dataset", "create", "--datastore", store, "--name", "gen"],
                  ["subject", "create", "--dataset", ds, "--name", "sub-01"],
-                 ["surface", "add", "--dataset", ds, "--subject", "sub-01", obj, "--name", "sphere"]):
+                 ["surface", "add", "--coordinate-system", "scs", "--dataset", ds, "--subject", "sub-01", obj, "--name", "sphere"]):
         assert main([str(a) for a in argv]) == 0
     rng = np.random.default_rng(7)
     with writer.open_writer(ds) as w:

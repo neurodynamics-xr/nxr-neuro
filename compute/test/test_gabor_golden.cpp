@@ -1,17 +1,18 @@
 // The Gabor bursts' compute functions against the reference detector the spec ports (golden/gabor_golden.txt, written by golden/gen_gabor_golden.py on a SYNTHETIC signal): the grid
 // (gaborGrid = widths + channel_atoms' frequencies), each of the reference's candidates fitted (gaborFit = refine: f, σ, amplitude, phase, |W|, cycles), the burst test (gaborWidthPeak and the cycles
 // = is_burst), the merge (suppress), and the tangent onset and offset of each merged burst (the envelope as the `edges` rule reads it, then tangentEdges = tangent_edges).
+#include <algorithm>
 #include <cmath>
 #include <complex>
 #include <iostream>
 #include <vector>
 
 #include "golden_io.h"
-#include "nxr/selection/edges.h"
-#include "nxr/selection/peaks.h"
+#include "nxr/grids/edges.h"
+#include "nxr/grids/peaks.h"
 #include "nxr/optimisation/gabor.h"
-#include "nxr/spectral/line/timefilterbank.h"
-#include "nxr/spectral/line/wavelet.h"
+#include "nxr/signal/timefilterbank.h"
+#include "nxr/signal/wavelet.h"
 
 static int failures = 0;
 #define EXPECT(cond, msg) do { if (cond) std::cout << "  [PASS] " << msg << "\n"; else { std::cout << "  [FAIL] " << msg << "\n"; ++failures; } } while (0)

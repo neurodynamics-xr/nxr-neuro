@@ -19,11 +19,11 @@
 
 #include "arrays.h"
 #include "nxr/geometry/charts.h"
-#include "nxr/grid/addresses.h"
-#include "nxr/grid/independence.h"
-#include "nxr/selection/combine.h"
-#include "nxr/selection/resolved.h"
-#include "nxr/selection/selection.h"
+#include "nxr/grids/addresses.h"
+#include "nxr/grids/independence.h"
+#include "nxr/grids/combine.h"
+#include "nxr/grids/resolved.h"
+#include "nxr/grids/selection.h"
 
 namespace nxrpy {
 

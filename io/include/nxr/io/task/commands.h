@@ -11,6 +11,7 @@
 // a data problem is an `nxr::io::Error` with its code. Progress goes to the optional `Progress` callback: the command line's JSON lines, and `{"stage": "note", "note": TEXT}`
 // for a note the command line prints on stderr as `note: TEXT`.
 #pragma once
+#include "nxr/io/object_store.h"
 #include <array>
 #include <cstdint>
 #include <filesystem>
@@ -22,6 +23,7 @@
 #include <vector>
 
 #include "nxr/io/finder.h"
+#include "nxr/io/manifold_grid.h"
 #include "nxr/io/json_text.h"
 #include "nxr/io/writer.h"
 
@@ -84,9 +86,14 @@ struct CreateDatasetRequest {
   std::optional<std::vector<std::string>> lc_scales;               // quantities ("parts 16", "20 mm")
   std::optional<int> modes;
   std::optional<std::string> store_format;                         // "51" | "52"
+  std::optional<std::string> template_ref, template_hash;          // a catalogue's template, fetched from a release: NAME@VERSION[:edition] and, optionally, its content hash
+  std::vector<std::string> template_path;                          // where to look for it before NXR_TEMPLATE_PATH and the user setting
   std::string created_by;                                           // the producer stamp
 };
 CommandResult create_dataset(const CreateDatasetRequest& request, const Progress& progress = {});
+// a dataset's template compared with a release (`migrate template`): the dry run only; applying it is not offered
+struct MigrateTemplateRequest { std::string dataset, to; std::optional<std::string> template_hash; std::vector<std::string> template_path; bool dry_run = true; };
+CommandResult migrate_template(const MigrateTemplateRequest& request);
 /** the one-database form's checks (a name; the default subject's options need `templates`; the store format) and its options: shared by create_dataset and the face's
  *  templated form (`datastore` given, `dataset` not) */
 CreateOptions one_database_options(const CreateDatasetRequest& request, const Progress& progress = {});
@@ -164,6 +171,15 @@ struct MeasurementWhich { std::optional<std::string> of_field, of_statistic, row
 CommandResult delete_node(DatasetWriter& ds, const std::string& subject, const std::string& node, const std::string& created_by, const std::optional<std::string>& by = std::nullopt,
                           const MeasurementWhich& which = {});
 
+/** `delete object`: ONE STORED OBJECT of a subject, by its name or id, whatever class it is and wherever it is held (a row of the subject's tables, or the object store
+ *  alone, as a pipeline's outputs are): its rows and its array files go together. What is made ONLY from it goes with it: its placement (the field of its positions), and the
+ *  objects made from it and nothing else, which nothing else uses. Refused, with the reason and nothing deleted, while another object uses it: those are named, and deleted
+ *  first by the caller. A name several classes hold is refused, naming the CLASS:NAME forms of `delete subject --node`. The result lists what was removed. */
+struct DeleteObjectRequest {
+  std::string dataset, subject, object, created_by;
+};
+CommandResult delete_object(const DeleteObjectRequest& request, const Progress& progress = {});
+
 /** `read subject` (docs/specs/2026-11-20-data-layer-queries.md, 3.1): every node's DESCRIPTION, no arrays, as nxr-neuro's typed model: {schema: "nxr-neuro-subject@1", subject: {id, name, kind, template},
  *  manifolds, fields, selections, operators, statistics, dictionaries, spaces, acquisitions: [description...]} (only the `classes` asked for), each node named and nested, never a table row (docs/reference.md,
  *  "Queries over a dataset"); with `related`, `related`: [{subject, kind, relation, description}] for the subjects this one refers to (its template, the owners of the manifolds its operators map between
@@ -205,13 +221,30 @@ struct AddSurfaceRequest {
   // 2026-11-29 (a source space as MNE's inverse indexes it): the coordinate system its positions are in (default scs), and its two hemispheres as COMPONENTS:
   // the first `left_vertices` vertices the left, the rest the right, stored as the template importer stores them (`<name>_1`, `<name>_2`)
   std::optional<std::string> coordinate_system;
+  bool require_coordinate_system = false;   // the command line sets it: a frame left out is refused, never given the subject's reference frame silently (#425)
   std::optional<std::int64_t> left_vertices;
+  // a reconstruction's registration sphere and parcellations, stored as a Brainstorm import stores them (SurfaceOptions.sphere, .atlases): the sphere
+  // [n x 3] (vertex i of the sphere is vertex i: the sibling `<name>_sphere`); the parcellations' codes [atlases x n] (a level number a vertex) with
+  // `atlases`, a JSON list of {family, levels: [names, level 0 first], colours: [[r, g, b] a level]} (the set `<name>_atlases`)
+  std::optional<ArrayInput> sphere, atlas_codes;
+  std::optional<std::string> atlases;
+  std::optional<std::string> producer;     // JSON text: what the maker says of how it was made, added to the surface's producer record (as a field's `producer`)
   std::optional<std::string> id;           // the row's id when the maker already gave it one (no option: a face that makes an object before storing it, the session, passes it; it is kept); default: a new UUIDv7. An id the subject holds is refused
  
   std::optional<std::string> by;         // the author recorded as the node's created_by (`--by`); default: the program (`created_by`), which the producer record always names
   std::string created_by;
 };
 CommandResult add_surface(const AddSurfaceRequest& request, const Progress& progress = {});
+
+/** `add grid`: A MANIFOLD'S GRID added to a surface or a graph manifold stored before grids were stored with it (Unit::grid; writer.h, ManifoldGrid): the grid is the
+ *  caller's, made by the library that computes grids (the session's `store_grid_tree`). One unit: the arrays and the record, or nothing. */
+struct AddGridRequest {
+  std::string dataset, subject;
+  std::string manifold;                    // by id or name
+  ManifoldGrid grid;
+  std::string created_by;
+};
+CommandResult add_grid(const AddGridRequest& request, const Progress& progress = {});
 
 /** `add fibres`: a FIBRE BUNDLE computed elsewhere (a tractography, a synthetic bundle), stored exactly as the template importers store one (nxr::io::fibers::store_bundle: the
  *  `curve` manifold `<name>` at `fibre/<name>`, fibre-major points in the subject's SCS in metres, its producer record naming the points per fibre, the precision and the origin),
@@ -273,6 +306,29 @@ struct AddFieldRequest {
   std::string created_by;
 };
 CommandResult add_field(const AddFieldRequest& request, const Progress& progress = {});
+
+/** `keep object`: THE STORE AS THE WRITER. An object kept straight in the subject package's object store (store.sqlite): its record and the records of
+ *  the objects it names that the store lacks (`records`, those first, the object last: what a made object's rows are in the memory store), its arrays
+ *  (in memory, by part) written into the package's Zarr tree at `objects/<id>/<part>`, and its name in the subject's scope. For what schema 56 has no
+ *  table for (a field on a labelling's lookup table: a measurement of its parts; a statistic). Refused: a package with no store, an array not given. */
+struct KeepObjectRequest {
+  std::string dataset, subject, name, id;
+  std::vector<ObjectRecord> records;
+  std::map<std::string, ArrayInput> arrays;   // by part
+  std::string created_by;
+  // written: its arrays written (each part's values in `arrays`); recipe: its rows and derivation only, no array written (its array rows describe the arrays it
+  // would have, at the path it would have them; `arrays` may be empty): an unwritten input of a written object
+  StoredState state = StoredState::written;
+};
+CommandResult keep_object(const KeepObjectRequest& request, const Progress& progress = {});
+
+/** `keep homology`: a stored manifold's Betti numbers by rank (0 .. its rank) as its rows of the `homology` table, when it was stored without; on request, never at open.
+ *  The same numbers again are nothing; different numbers are refused (a manifold's homology does not change). Refused: a package with no store, a manifold the store lacks. */
+struct KeepHomologyRequest {
+  std::string dataset, subject, manifold;
+  std::vector<std::int64_t> betti;
+};
+CommandResult keep_homology(const KeepHomologyRequest& request, const Progress& progress = {});
 
 /** `add selection`: a partition or set (a label per element, -1: none; `members`), a pick of elements in order (`indices`), or spans on a time line (`spans`: [k x 2] start,
  *  stop or [k x 3] start, stop, code; in the line's unit); `entries` name the labels (codes) 0, 1, ... */
@@ -362,6 +418,7 @@ struct AddPointsRequest {
   std::string dataset, subject, name;
   ArrayInput positions;
   std::optional<std::string> coordinate_system, description;
+  bool require_coordinate_system = false;   // the command line sets it: positions [n x 3] with no frame are refused, never given the subject's reference frame silently (#425)
   std::optional<std::string> id;           // the row's id when the maker already gave it one (the session's made points); an id the subject holds is refused
   bool replace = false;
  
@@ -369,6 +426,24 @@ struct AddPointsRequest {
   std::string created_by;
 };
 CommandResult add_points(const AddPointsRequest& request, const Progress& progress = {});
+
+/** `add volume`: a lattice of `shape` voxels (three positive counts) placed in millimetres by `voxel_to_mm` (4 x 4, 16 numbers row-major, last row 0 0 0 1; from `voxel_to_mm_values`
+ *  or the array `voxel_to_mm` ([16] or [4 x 4]); neither: the identity). Its axes are named `axes` (default i, j, k). It stores the manifold alone, in the form the MRI importer stores
+ *  a volume's; the values of its voxels are fields on it ([i*j*k], first axis fastest as stored). */
+struct AddVolumeRequest {
+  std::string dataset, subject, name;
+  std::vector<std::int64_t> shape;
+  std::optional<ArrayInput> voxel_to_mm;
+  std::vector<double> voxel_to_mm_values;
+  std::vector<std::string> axes;           // three names; empty: i, j, k
+  std::optional<std::string> coordinate_system, description;   // the frame the transform leads to, by name (recorded)
+  std::optional<std::string> id;           // the row's id when the maker already gave it one (the session's made volume); an id the subject holds is refused
+  bool replace = false;
+
+  std::optional<std::string> by;         // the author recorded as the node's created_by (`--by`); default: the program (`created_by`), which the producer record always names
+  std::string created_by;
+};
+CommandResult add_volume(const AddVolumeRequest& request, const Progress& progress = {});
 
 /** `add line`: a closed-form line, `n` points `spacing` apart from `origin`, in `unit`; `dimension` time (a clock in s: a time line fields can be time-resolved on), frequency, ... */
 struct AddLineRequest {

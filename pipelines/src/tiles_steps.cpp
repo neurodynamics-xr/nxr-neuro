@@ -24,13 +24,13 @@
 
 #include "nxr/geometry/intrinsic_surface.h"
 #include "nxr/geometry/frames.h"
-#include "nxr/grid/dyadic.h"
-#include "nxr/selection/reduce.h"
+#include "nxr/grids/dyadic.h"
+#include "nxr/grids/reduce.h"
 #include "nxr/pipelines/registry.h"
 #include "nxr/pipelines/select_nodes.h"
 #include "nxr/core/quantity.h"
-#include "nxr/grid/addresses.h"
-#include "nxr/grid/partition.h"
+#include "nxr/grids/addresses.h"
+#include "nxr/grids/partition.h"
 
 namespace nxr::pipelines::expression {
 
@@ -136,6 +136,7 @@ StepSpec tile_grid_step() {
     v.cls = "selection";
     v.manifolds = ins.at("surface").manifolds;
     v.facts["names"] = Json{{"tiles", "tiles"}};                             // the grid's name `<surface> tiles` (the subject's own, or the template's group tree)
+    v.facts["attributes"] = Json{{"cells", "0"}};
     return Values{{"tiles", v}};
   };
   s.prepare = [](const Values& ins, const Json& p, ExecContext& ctx) {
@@ -267,11 +268,16 @@ StepSpec group_tile_grid_step() {
       "template; template_surface: the template's surface by name, null: the subject's surface name), hemisphere (piece) by piece, in the default subject's group ladder: the leaves of the group tree at depth D are the SAME tiles in every subject, and what is measured on them adds cell for cell "
       "across subjects. The grid keeps the template's codes (a tile no vertex reaches is an empty member) and its level dictionaries; level l is the finest code >> (finest - l).";
   s.traits = node_traits(TimeBehaviour::pointwise, Precision::float64, OutputPrecision::float64, "runs once on the surface and the registered spheres: double");
-  s.plan = [](const Values& ins, const Json&, const PlanContext&) {
+  s.plan = [](const Values& ins, const Json&, const PlanContext& ctx) {
     need(ins.count("surface") != 0, "group_tile_grid: the input `surface` is missing");
+    if (ins.at("surface").row) {                                             // carried through the subject's registered sphere: refused here from the rows when it is not stored
+      const std::string name = nxr::io::text(*ins.at("surface").row, "name");
+      need(ctx.bound.manifold_named(name + "_sphere").has_value(), "grid.dyadic_surface (rule transfer): " + name + " has no registered sphere (" + name + "_sphere) to carry the group tree through");
+    }
     Value v;
     v.cls = "selection";
     v.manifolds = ins.at("surface").manifolds;
+    v.facts["attributes"] = Json{{"cells", "0"}};
     v.facts["names"] = Json{{"tiles", "tiles transfer"}};                    // its own name, `<surface> tiles transfer`: the subject's own grid `<surface> tiles` and the transferred one coexist
     return Values{{"tiles", v}};
   };

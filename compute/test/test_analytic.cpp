@@ -1,5 +1,5 @@
 // nxr::analytic: abs / angle / unwrap / instfreq on known series.
-#include "nxr/spectral/line/complex_signal.h"
+#include "nxr/signal/complex_signal.h"
 
 #include <cmath>
 #include <cstdio>

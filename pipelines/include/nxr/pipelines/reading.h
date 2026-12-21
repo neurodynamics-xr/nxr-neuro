@@ -35,4 +35,17 @@ nxr::io::ChunkSource source_of(nxr::io::SubjectWriter& sub, const task::Node& fi
 nxr::io::ChunkSource shape_source_of(nxr::io::SubjectWriter& sub, const nxr::io::Row& field, double sfreq, double t0,
                                      const std::optional<std::vector<std::pair<double, double>>>& bad = std::nullopt);
 
+/** A REGION OF A STORED CHUNK SPECTRUM: the stored array [chunks x bins x cells x 2] float32 at `path` (a statistic's chunk FFT, or a factored field's
+ *  `draws`), its `producer` recording `chunks` (each with its `first` sample), `first_bin`, `sfreq` and `transform_samples`. `region`: `chunks: run`
+ *  reads only the chunks of the run's `span`; `frequency_span: [lo, hi)` Hz (already resolved, no `$name`) only the bins in it. Only that region is
+ *  read, in its stored float32 (no double copy); the producer returned is the region's (its first bin, bins and chunks, and `region` saying which). */
+struct ChunkSpectraRegion {
+  std::vector<float> values;
+  std::vector<std::int64_t> shape;   // [chunks x bins x cells x 2] of the region
+  std::int64_t first_chunk = 0, end_chunk = 0;   // the region's chunks [first, end) of the stored ones
+  nxr::io::Json producer;
+};
+ChunkSpectraRegion chunk_spectra_region(const nxr::io::Store& store, const std::string& path, const nxr::io::Json& producer, const nxr::io::Json& region,
+                                        const std::optional<nxr::io::Span>& span, const std::string& who);
+
 }  // namespace nxr::pipelines

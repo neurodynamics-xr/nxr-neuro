@@ -356,12 +356,15 @@ namespace { std::atomic<std::uint64_t> opened_{0}; }
 std::uint64_t arrays_opened() { return opened_.load(); }
 
 ArrayReader ArrayReader::open(const Store& store, const std::string& key) {
+  const auto doc = store.get(join_key(key, "zarr.json"));
+  if (!doc) throw ZarrIOError("[nxr/io] no array at " + key);
+  return open_described(store, key, json::parse(doc->begin(), doc->end()));
+}
+
+ArrayReader ArrayReader::open_described(const Store& store, const std::string& key, const json& j) {
   ++opened_;
   static const bool blosc_ready = [] { blosc_init(); return true; }();
   (void)blosc_ready;
-  const auto doc = store.get(join_key(key, "zarr.json"));
-  if (!doc) throw ZarrIOError("[nxr/io] no array at " + key);
-  const json j = json::parse(doc->begin(), doc->end());
   if (j.value("zarr_format", 0) != 3) bad("only Zarr v3 is read");
   if (j.value("node_type", std::string()) != "array") bad(key + " is not an array");
   auto im = std::make_unique<Impl>();

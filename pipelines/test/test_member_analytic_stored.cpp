@@ -17,9 +17,9 @@
 #include "nxr/expression/dispatch.h"
 #include "nxr/expression/node.h"
 #include "nxr/pipelines/flow_steps.h"
-#include "nxr/spectral/line/fourier.h"
-#include "nxr/spectral/line/timefilterbank.h"
-#include "nxr/spectral/line/wavelet.h"
+#include "nxr/signal/fourier.h"
+#include "nxr/signal/timefilterbank.h"
+#include "nxr/signal/wavelet.h"
 
 namespace ng = nxr::expression;
 namespace tb = nxr::spectral::timefilterbank;
@@ -76,7 +76,7 @@ int main() {
   // the bank as the node designs it, and the member's reach to the node's tolerance: the stored FFT's overlap is made to hold it
   tb::Design d(tb::Family::Morlet, 2.0, tb::Sides::Analytic); d.centres = {10.0}; d.cycles = 6.0;
   const tb::TimeFilterbank bank = tb::timeBank(d, nxr::spectral::next_fast_len(static_cast<std::size_t>(std::ceil(fwi::kFs / 0.5)), true), fwi::kFs);
-  const std::int64_t reach = static_cast<std::int64_t>(tb::haloOf(bank, 0, 1e-6)), overlap = reach + 16;
+  const std::int64_t reach = static_cast<std::int64_t>(tb::overlapOf(bank, 0, 1e-6)), overlap = reach + 16;
   std::printf("  the member's reach %lld samples, the stored FFT's overlap %lld, transform %lld\n", static_cast<long long>(reach), static_cast<long long>(overlap), static_cast<long long>(chunk + 2 * overlap));
 
   ng::Types in;
@@ -94,7 +94,7 @@ int main() {
   const ng::PortType& z = planned.out.at("z");
   CHECK(z.axis == ng::Axis::frames && z.value == ng::ValueType::complex);
   CHECK(z.sfreq && std::fabs(*z.sfreq - fwi::kFs / fwi::kHop) < 1e-9);
-  CHECK(planned.halo == 0);                                          // no context read from the recording: the stored FFT's overlap is it
+  CHECK(planned.overlap == 0);                                          // no context read from the recording: the stored FFT's overlap is it
 
   // a projector P = I - u u^T (one unit vector removed), applied by the node to the stored bins
   Eigen::VectorXd u(R); u << 1.0, -2.0, 0.5; u.normalize();

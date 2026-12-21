@@ -1,4 +1,4 @@
-// nxr-neuro noisecov · inverse — MEG/EEG source imaging (nxr_instrument through the pipelines).
+// nxr-neuro noisecov · inverse — MEG/EEG source imaging (nxr_meeg through the pipelines).
 //
 //   nxr-neuro noisecov compute --dataset D/N --subject S --recording R [--name N] [--chunks K|A-B|all | --start SEC --stop SEC] [--block-seconds SEC]
 //                              [--types "MEG MAG,MEG GRAD,EEG"] [--no-remove-mean] [--divisor samples-minus-blocks|samples|samples-minus-one] [--replace]
@@ -78,12 +78,12 @@
 //             lowpass: --fpass HZ · highpass: --fpass HZ · bandpass: --fpass LOW,HIGH · bandstop: --fstop LOW,HIGH · notch: --frequencies F1,F2,... | --line F [--harmonics N]
 //             [--bandwidth HZ (notch: the 3-dB bandwidth, 1)] [--order N (bandstop: Butterworth prototype order, 4)] [--ripple R (FIR deviation, 1e-3: 60 dB)] [--transition HZ]
 //             [--padding mean|zeros] [--transient-samples K] [--no-remove-mean] [--tolerance T]
-//     A temporal filter (MATLAB's names), zero phase and no delay, applied chunk by chunk (nxr/spectral/line/filters.h); the defaults are Brainstorm's filters (a linear-phase Kaiser FIR for the
+//     A temporal filter (MATLAB's names), zero phase and no delay, applied chunk by chunk (nxr/signal/filters.h); the defaults are Brainstorm's filters (a linear-phase Kaiser FIR for the
 //     first three, forward-backward IIR for the last two). Writes a NEW recording `<R>_<verb>` on the same channels and time line, stored as recordings are, with the source's channel flags,
 //     events, bad segments, projectors and CTF compensation carried over, and the verb, every option and the design in its producer_json.
 //     One command per verb (not `filter <kind>`): the verbs are MATLAB's own names and each takes its own edges, as `psd`, `noisecov` and `inverse` take theirs.
 //
-// JSON lines out, as `nxr-neuro run eigenmodes`; the result line adds "cache": "hit" | "miss".
+// JSON lines out, as `nxr-neuro run eigensolve`; the result line adds "cache": "hit" | "miss".
 #include <iostream>
 #include <map>
 #include <sstream>
@@ -105,14 +105,6 @@ std::vector<std::string> split(const std::string& s, char sep) {
 }
 [[noreturn]] void usage(const std::string& prog, const std::string& m) { throw cli::Usage(prog + ": error: " + m); }
 
-
-std::vector<double> numbers(const std::string& prog, const std::string& flag, const std::string& v) {
-  std::vector<double> out;
-  for (const auto& t : split(v, ',')) {
-    try { out.push_back(std::stod(t)); } catch (...) { usage(prog, flag + " needs comma-separated numbers"); }
-  }
-  return out;
-}
 
 }  // namespace
 
@@ -156,8 +148,8 @@ void welch_args(const std::string& prog, const cli::Args& a, Options& o) {
 }
 
 // --bands name:lo-hi,name:lo-hi (Hz) into a list of bands
-std::vector<nxr::instrument::Band> bands_arg(const std::string& prog, const std::string& v) {
-  std::vector<nxr::instrument::Band> out;
+std::vector<nxr::grid::BandSpec> bands_arg(const std::string& prog, const std::string& v) {
+  std::vector<nxr::grid::BandSpec> out;
   for (const std::string& item : split(v, ',')) {
     const auto colon = item.find(':'), dash = item.find('-', colon == std::string::npos ? 0 : colon);
     if (colon == std::string::npos || dash == std::string::npos) usage(prog, "--bands is name:lo-hi,name:lo-hi (Hz), e.g. alpha:8-12");

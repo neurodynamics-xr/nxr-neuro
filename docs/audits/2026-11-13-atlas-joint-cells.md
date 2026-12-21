@@ -97,7 +97,7 @@ This audit records what the references do. It is not a design, and it does not r
   tile still holds the feature (`+geom/jointcell.m:12-14, 68-75`).
 - **Stored where:** the row says what CAN be measured; what IS measured is "stored at the row's address"; power rolls up exactly, a trajectory or speed
   does not (`jointladder.m:11-15`).
-- **Instrument columns** (`nodeAdmissible`, `R50mm`) are the instrument's bound, not the ladder's (`:45-47`). Not for our tools.
+- **Bound columns** (`nodeAdmissible`, `R50mm`) are the measurement's bound, not the ladder's (`:45-47`). Not for our tools.
 
 ### 2.2 The spatial ladder and the "forbidden" rule (`+geom/ladder.m`)
 - **One spatial octave = TWO depths** (area halves, diameter ÷√2; `:13-17`). Level-for-level between time and space is "off by a factor of two per

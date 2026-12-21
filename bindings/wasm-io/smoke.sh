@@ -23,6 +23,6 @@ check "the CLI lists the subject the WASM wrote" '"name": "sub-wasm"' "$CLI" lis
 printf 'v 0.01 0 0\nv -0.01 0 0\nv 0 0.01 0\nv 0 -0.01 0\nv 0 0 0.01\nv 0 0 -0.01\nf 1 3 5\nf 3 2 5\nf 2 4 5\nf 4 1 5\nf 3 1 6\nf 2 3 6\nf 4 2 6\nf 1 4 6\n' > "$S/oct.obj"
 "$CLI" create dataset --datastore "$S" --name native >/dev/null
 "$CLI" create subject --dataset "$S/native" --name sub-native >/dev/null
-"$CLI" add surface --dataset "$S/native" --subject sub-native "$S/oct.obj" >/dev/null
+"$CLI" add surface --dataset "$S/native" --subject sub-native --coordinate-system scs "$S/oct.obj" >/dev/null
 check "WASM reads what the CLI wrote" '"surfaces":[{"name":"oct","values":18}]' $SMOKE read "$S/native"
 echo "wasm-io smoke: PASS"

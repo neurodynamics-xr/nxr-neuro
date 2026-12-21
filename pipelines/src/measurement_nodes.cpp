@@ -19,18 +19,18 @@
 #include <set>
 
 #include "nxr/geometry/intrinsic_surface.h"
-#include "nxr/grid/dyadic.h"
+#include "nxr/grids/dyadic.h"
 #include "nxr/statistics/estimate.h"
-#include "nxr/selection/measures.h"
-#include "nxr/selection/reduce.h"
-#include "nxr/selection/roll_up.h"
+#include "nxr/grids/measures.h"
+#include "nxr/grids/reduce.h"
+#include "nxr/grids/roll_up.h"
 #include "nxr/statistics/summarize.h"
 #include "nxr/core/quantity.h"
-#include "nxr/selection/events.h"
-#include "nxr/grid/addresses.h"
-#include "nxr/grid/partition.h"
-#include "nxr/selection/resolved.h"
-#include "nxr/selection/selection.h"
+#include "nxr/statistics/events.h"
+#include "nxr/grids/addresses.h"
+#include "nxr/grids/partition.h"
+#include "nxr/grids/resolved.h"
+#include "nxr/grids/selection.h"
 
 namespace nxr::pipelines::expression {
 
@@ -129,11 +129,11 @@ StepSpec combine_by_param(const std::string& name, const std::string& param, std
     return {part_of(*shared, w.which, name, param_name), w.inner};
   };
   s.record = [inner](const std::any& st) { auto [p, in] = inner(st); return p.record ? p.record(in) : Json::object(); };
-  s.halo = [inner](const std::any& st) { auto [p, in] = inner(st); return p.halo ? p.halo(in) : std::int64_t(0); };
-  s.halo_at_plan = [shared, name, param_name, sees, pick](const Values& ins, const Json& p) {
+  s.overlap = [inner](const std::any& st) { auto [p, in] = inner(st); return p.overlap ? p.overlap(in) : std::int64_t(0); };
+  s.overlap_at_plan = [shared, name, param_name, sees, pick](const Values& ins, const Json& p) {
     const std::string which = pick(ins, p);
     const StepSpec& part = part_of(*shared, which, name, param_name);
-    return part.halo_at_plan ? part.halo_at_plan(ins, sees(p, which)) : std::int64_t(0);
+    return part.overlap_at_plan ? part.overlap_at_plan(ins, sees(p, which)) : std::int64_t(0);
   };
   s.chunk = [inner](const std::any& st, const Blocks& ins, std::int64_t keep) { auto [p, in] = inner(st); return p.chunk(in, ins, keep); };
   s.start = [inner](const std::any& st) { auto [p, in] = inner(st); return p.start(in); };

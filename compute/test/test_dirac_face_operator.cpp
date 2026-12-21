@@ -1,20 +1,20 @@
 #include "nxr/geometry/curvature.h"
 #include "nxr/geometry/frames.h"
 #include "nxr/geometry/transport.h"
-#include "nxr/spectral/surface/surface_calculus.h"
+#include "nxr/exterior_calculus/surface_calculus.h"
 #include "nxr/geometry/intrinsic_surface.h"
 #include "nxr/geometry/mesh.h"
 #include "nxr/geometry/geodesics.h"
 #include "nxr/geometry/direction_fields.h"
-#include "nxr/geometry/trivial_connection.h"
-#include "nxr/geometry/factorization.h"
-#include "nxr/geometry/dec.h"
-#include "nxr/geometry/dirac.h"
-#include "nxr/geometry/laplacians.h"
-#include "nxr/geometry/eigen.h"
-#include "nxr/spectral/surface/hodge_decomposition.h"
-#include "nxr/geometry/assembled.h"
-#include "nxr/geometry/fields.h"
+#include "nxr/exterior_calculus/trivial_connection.h"
+#include "nxr/exterior_calculus/factorization.h"
+#include "nxr/exterior_calculus/dec.h"
+#include "nxr/spectral_geometry/dirac.h"
+#include "nxr/exterior_calculus/laplacians.h"
+#include "nxr/spectral_geometry/eigen.h"
+#include "nxr/exterior_calculus/hodge_split.h"
+#include "nxr/exterior_calculus/assembled.h"
+#include "nxr/spectral_geometry/fields.h"
 #include "nxr/geometry/parametrization.h"
 #include "geometrycentral/surface/manifold_surface_mesh.h"
 #include "geometrycentral/surface/vertex_position_geometry.h"
@@ -181,7 +181,7 @@ static void testDiracFaceEigenbasis() {
 
     // B-orthonormal face eigenbasis via the production solver (Spectra path).
     const int k = 8;
-    nxr::geometry::EigenResult er = nxr::geometry::eigen(L, B, k);
+    nxr::geometry::EigenResult er = nxr::geometry::eigensolve(L, B, k);
     Eigen::MatrixXd Phi = nxr::geometry::normalize(er.eigenvectors, B);
     Eigen::MatrixXd gram = Phi.transpose() * (B * Phi);
     EXPECT((gram - Eigen::MatrixXd::Identity(gram.rows(), gram.cols())).cwiseAbs().maxCoeff() < 1e-9,

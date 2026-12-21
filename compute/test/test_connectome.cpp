@@ -6,8 +6,8 @@
 #include <stdexcept>
 
 #include "connectome_helpers.h"
-#include "nxr/core/congruence.h"
-#include "nxr/geometry/connectome.h"
+#include "nxr/linear_algebra/congruence.h"
+#include "nxr/anatomy/connectome.h"
 #include "nxr/geometry/surface_maps.h"
 
 using namespace nxr::geometry;

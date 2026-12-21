@@ -32,12 +32,13 @@
 #include "flow_measures.h"
 #include "nxr/pipelines/form_steps.h"
 #include "chunk_spectra_readers.h"
-#include "nxr/selection/roll_up.h"
-#include "nxr/spectral/line/aperiodic.h"
-#include "nxr/spectral/joint/flow_readout.h"
-#include "nxr/spectral/line/fourier.h"
-#include "nxr/spectral/surface/intrinsic_forms.h"
-#include "nxr/spectral/joint/spectral_flow.h"
+#include "nxr/grids/roll_up.h"
+#include "nxr/signal/aperiodic.h"
+#include "nxr/spectral_geometry/flow_readout.h"
+#include "nxr/signal/fourier.h"
+#include "nxr/spectral_geometry/intrinsic_forms.h"
+#include "nxr/exterior_calculus/product_fields.h"
+#include "nxr/signal/spectral_flow.h"
 #include "nxr/statistics/sign_flip.h"
 
 namespace nxr::pipelines::expression {
@@ -100,14 +101,14 @@ ng::NodeSpec chunk_spectra() {
   n.traits = ng::node_traits(ng::TimeBehaviour::stateful, ng::Precision::float32, ng::OutputPrecision::follows_input,
                              "each block's spectrum kept in time order (a measurement over the chunk partition: one value a member, nothing summed)");
   n.matches = "the flow analysis's served chunk spectra (each chunk's rfft in the field coordinates, stored); no reduction";
-  n.description = "the chunk spectra of a run gathered into one statistic: the cross-spectrum per bin is the sum over its chunks of each spectrum times its conjugate";
+  n.description = "the chunk spectra of a run gathered into the cross-spectrum field kept as its draws (layout factored): the cross-spectrum per bin is the sum over its chunks of each spectrum times its conjugate";
   n.plan = [](const ng::Types& in, const Json&) {
     const auto it = in.find("spectrum");
     if (it == in.end() || !it->second.per_block()) ng::refuse(std::string(kGather) + ": spectrum is a value made once per block (spectral.rfft)");
     for (const char* k : {"overlap_samples", "transform_samples", "frequency_span"})
       if (!it->second.facts.contains(k)) ng::refuse(std::string(kGather) + ": spectrum does not say its " + k + " (made by spectral.rfft with overlap_samples, transform_samples and frequency_span)");
     ng::Planned out;
-    out.out["spectra"] = constant_of("statistic");
+    out.out["spectra"] = constant_of("field");
     return out;
   };
   n.prepare = [](const ng::Types& in, const ng::Arrays& c, const Json&, ng::Shared&) {
@@ -212,7 +213,7 @@ ng::NodeSpec apply_to_spectra() {
     if (!in.count("spectra")) ng::refuse(std::string(kApply) + ": spectra is not given");
     if (!in.count("operator")) ng::refuse(std::string(kApply) + ": operator is not given");
     ng::Planned out;
-    out.out["spectra"] = constant_of("statistic");
+    out.out["spectra"] = constant_of("field");
     return out;
   };
   n.prepare = [](const ng::Types&, const ng::Arrays& c, const Json&, ng::Shared&) {
@@ -719,17 +720,28 @@ ng::NodeSpec spectral_flow() {
         for (Eigen::Index k = 0; k < M; ++k) modes.data[static_cast<std::size_t>(k * cells + cell)] = split.coefficients(k, j);
       }
     };
-    std::vector<Eigen::MatrixXd> bandReadouts;                                                 // Psi diag(h_q): each band's readout
+    // the member's cross-spectrum C = Y Yᴴ is a FIELD ON THE PRODUCT of the sensor surface with itself, held factored (its draws on the field coordinates); it is read through the whole
+    // field's readout Psi and through each band's Psi diag(h_q) (the separable gain L-E15 on the eigenvalue axis) on the diagonal (the power, L-M41) and at the edges (the phase
+    // current, L-D12): nxr::geometry::product::readPairs, every readout applied once, the cheaper order chosen as the flow readout chose it
+    std::vector<Eigen::MatrixXd> wholeReadout{Psi}, bandReadouts;
     for (Eigen::Index q = 0; q < Q; ++q) bandReadouts.push_back(Psi * pr.scale.row(q).transpose().asDiagonal());
-    const std::vector<Eigen::MatrixXd> wholeReadout{Psi};
+    auto asFlow = [&](const nxr::geometry::product::BandPairReads& reads) {
+      nxr::spectral::PairFlow flow;
+      flow.power = reads.power;
+      flow.pairReal = reads.pairReal;
+      flow.pairImaginary = reads.current;
+      flow.vertexCurrent = nxr::geometry::product::vertexPhaseCurrent(reads, cx.edges, sharpWeights);   // two bands: the diagonal's imaginary part is not zero
+      return flow;
+    };
     Json members = Json::array();
     for (Eigen::Index a = 0; a < A; ++a) {
       const Eigen::MatrixXcd Y = weighted_columns(s, pr.frequency.row(a));                    // the member's weighting of the cross-spectrum, factored: C = Y Yᴴ, a SUM over chunks and bins
       members.push_back(Json{{"member", a}, {"columns", Y.cols()}});
       if (Y.cols() == 0) continue;
-      store(wv, we, wm, A, [&](Eigen::Index) { return a; }, nxr::spectral::pairFlow(Y, wholeReadout, 1, cx.edges, &sharpWeights));
+      const nxr::geometry::product::ProductField crossSpectrum = nxr::geometry::product::factoredField(Y, Eigen::MatrixXcd(), Eigen::VectorXd(), {}, 1);
+      store(wv, we, wm, A, [&](Eigen::Index) { return a; }, asFlow(nxr::geometry::product::readPairs(crossSpectrum, wholeReadout, 1, cx.edges, true)));
       if (Q == 0) continue;
-      store(pv, pe, pm, A * pairs, [&](Eigen::Index pq) { return a + A * pq; }, nxr::spectral::pairFlow(Y, bandReadouts, 1, cx.edges, &sharpWeights));
+      store(pv, pe, pm, A * pairs, [&](Eigen::Index pq) { return a + A * pq; }, asFlow(nxr::geometry::product::readPairs(crossSpectrum, bandReadouts, 1, cx.edges, true)));
     }
     Json vertexMeasures = Json::array();
     for (const char* name : kVertexMeasures) vertexMeasures.push_back(Json{{"measure", name}});

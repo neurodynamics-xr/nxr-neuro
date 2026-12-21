@@ -35,7 +35,7 @@ OLD_TO_NEW = {
     ("measure", "query"): ("query", "measurements"),
     ("measure", "export"): ("export", "measurements"),
     ("crossspectrum", "read"): ("read", "crossspectrum"),
-    ("eigen", "solve"): ("run", "eigenmodes"),
+    ("eigen", "solve"): ("run", "eigensolve"),
 }
 
 

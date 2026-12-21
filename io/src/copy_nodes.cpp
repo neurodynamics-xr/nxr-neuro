@@ -1,4 +1,5 @@
 // nxr-io — copy a subject's stored nodes from another package (copy_nodes.h; register D171). Rows and bytes only: nothing is computed, nothing solved.
+#include "nxr/io/coordinate_axes.h"
 #include "nxr/io/copy_nodes.h"
 
 #include <algorithm>
@@ -130,10 +131,13 @@ std::optional<std::string> same_in_target(Plan& p, const std::string& table, con
       refuse(what(table, src) + " is in the target and differs from the source's (" + c + "): delete it there first (`delete subject --node " + table + ":" + text(src, "name") + "`)");
   }
   std::vector<std::string> arrays;
-  if (path) arrays.push_back(*path);
   if (table == "manifold") {
+    // a manifold is the same when its geometry and topology are: the target may hold more in its folder (a grid it stored, its attributes' document)
     if (const auto g = p.s->one("SELECT positions_path FROM geometry WHERE id = ?", {V(opt_text(src, "geometry_id"))}); g && opt_text(*g, "positions_path")) arrays.push_back(text(*g, "positions_path"));
     for (const Row& c : p.s->all("SELECT path FROM topology_cell WHERE topology_id = ?", {text(src, "topology_id")})) arrays.push_back(text(c, "path"));
+    if (arrays.empty() && path) arrays.push_back(*path);
+  } else if (path) {
+    arrays.push_back(*path);
   }
   for (const auto& a : arrays)
     if (digests_under(*p.s, a) != digests_under(*p.t, a))
@@ -459,6 +463,7 @@ Json copy_nodes(const fs::path& source, SubjectWriter& target, const CopyNodesOp
     // THE ROWS LAST, in one transaction (the foreign keys checked at its commit)
     const Json copied = Json{{"from_package", source.filename().string()}, {"from_subject", rec.name}, {"from_content_hash", rec.content_hash}, {"utc", now_utc(false)}, {"by", opt.by}};
     Database& db = *p.t;
+    ensure_coordinate_axes(db);   // a target made before the column has it added first
     db.tx([&] {
       db.execute("PRAGMA defer_foreign_keys = ON");
       for (const auto& table : kOrder) {
@@ -467,6 +472,8 @@ Json copy_nodes(const fs::path& source, SubjectWriter& target, const CopyNodesOp
         for (const auto& [id, tr] : p.rows) {
           if (tr.first != table) continue;
           Row r = target_row(p, table, tr.second, cols, copied);
+          if (table == "coordinate_system" && is_null(r, "axes"))   // a source made before the column: its systems' known axes
+            if (const auto a = known_axes(text(r, "name"))) r["axes"] = V(*a);
           // one primary manifold of a type in a subject: a copy of the source's primary is not the target's when the target has one
           if (table == "manifold" && r.count("is_primary") && !is_null(r, "is_primary") && integer(r, "is_primary") == 1 &&
               db.one("SELECT id FROM manifold WHERE subject_id = ? AND type = ? AND is_primary = 1", {p.t_subject, text(r, "type")}))

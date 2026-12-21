@@ -3,7 +3,7 @@
 #pragma once
 #include <string>
 
-#include "nxr/spectral/line/filters.h"
+#include "nxr/signal/filters.h"
 #include "nxr/io.h"
 #include "nxr/pipelines/definition.h"
 #include "nxr/pipelines/run_shipped.h"

@@ -1,4 +1,4 @@
-// nxr::session — THE GRID OF A MANIFOLD, MADE OR STORED (nxr/grid/grid.h; a made surface from its mesh in memory) from the classes' instance: computed from its metadata (a line's count, spacing and origin;
+// nxr::session — THE GRID OF A MANIFOLD, MADE OR STORED (nxr/grids/grid.h; a made surface from its mesh in memory) from the classes' instance: computed from its metadata (a line's count, spacing and origin;
 // a product's factors) and, for a surface, from its positions and faces (the cheap lambda_max pass and the ladder), cached while the instance is held,
 // the tree of a surface stored once (store_tree) and checked on every load. A field's grid is its manifold's.
 //
@@ -16,11 +16,11 @@
 #include <string>
 #include <vector>
 
-#include "nxr/grid/grid.h"
+#include "nxr/grids/grid.h"
 #include "nxr/io/classes/classes.h"
-#include "nxr/spectral/joint/jointfilterbank.h"
-#include "nxr/spectral/line/timefilterbank.h"
-#include "nxr/spectral/surface/graphfilterbank.h"
+#include "nxr/signal/jointfilterbank.h"
+#include "nxr/signal/timefilterbank.h"
+#include "nxr/signal/graphfilterbank.h"
 
 namespace nxr::session {
 
@@ -30,25 +30,19 @@ struct Through {
   std::vector<std::int64_t> vertex_channel;
 };
 
-/** THE STORED TREE of a surface (the rule: stored order is canonical; the tree is stored ONCE a manifold, when something stored per grid cell first needs
- *  it, or when asked): two selections of the surface, made through `add selection`, element order "stored":
- *    `<surface> grid tree`   a partition: each vertex's finest tree code (h 2^depth + t); its producer `grid_tree` {method, version, depth, slots,
- *                            pieces [[first position, positions] ...], order}: the cells of level l are code >> (depth - l), their positions the runs of
- *                            the order (the cells' starts are that closed form, not stored)
- *    `<surface> grid order`  an indices selection: the vertices in grid order (`order`)
- *  A grid is made from the stored tree when there is one: under the same method version the tree is also recomputed and must equal it (codes and order),
- *  else refused with the reason, so a change of the method never reinterprets a stored cell number silently; under another version the stored tree is used.
- *  store_tree finds it or stores it and returns its id; results stored per grid cell record that id and the grid's mode (Session::cell_record). */
+/** THE GRID BELONGS TO THE MANIFOLD: a surface's (a graph manifold's) tree is stored on the manifold itself (nxr/io/manifold_grid.h: its codes and order in
+ *  the manifold's node, its record {method, version, depth, slots, pieces, occupied, measure[, lambda_max]} in its row), made by the writer when the
+ *  manifold is stored. A grid is read from it when there is one (its codes only; the geometry when a step first needs it); under the same method version a
+ *  test checks that the method remakes it. store_tree adds the grid to a manifold stored before grids were stored with it (io's add_grid) and returns
+ *  the manifold's id (the grid's holder; nothing is added when it has one): what results stored per grid cell record (Session::cell_record). */
 std::string store_tree(const std::shared_ptr<io::classes::Manifold>& surface);
 
 /** THE GRID'S STRUCTURE FROM THE ROWS ALONE (no array read): {kind, levels: [{level, grid_cells, size, scale}], measure, lambda_max, source} in a mode;
- *  a product: {factors: [...]}. A line's from its count, spacing and origin; a surface's from its row (n_vertices, the extent's measure) and its stored
- *  tree's row (depth, the occupied grid cells of each level), then the vertex level (one vertex a grid cell). Scales: a line's level its frequency (Hz),
+ *  a product: {factors: [...]}. A line's from its count, spacing and origin; a surface's from its row (n_vertices, the extent's measure) and its grid's
+ *  record (depth, the occupied grid cells of each level), then the vertex level (one vertex a grid cell). Scales: a line's level its frequency (Hz),
  *  a surface's the top of its Weyl band, min(4 pi grid_cells / measure, lambda_max), lambda_max = 4 pi n / measure. When the rows lack the measure or the
  *  tree (a manifold added before them, a tree not stored yet), it is computed from the arrays and `source` says what was computed. */
 io::Json structure_of(const std::shared_ptr<io::classes::Manifold>& manifold, const grid::GridMode& mode = {});
-std::string tree_name(const std::string& surface);
-std::string order_name(const std::string& surface);
 
 /** A MANIFOLD'S FILTERBANK: one of the three filterbanks (graph, time, joint), its arguments read from the manifold's grid. Nothing is designed here.
  *  A factor's DOMAIN: a line's frequency [0, Nyquist]; a surface's eigenvalue of the pencil (L, star0), [0, 4 pi n / measure] (Weyl); a graph
@@ -82,15 +76,25 @@ struct Filterbank {
   std::int64_t atomOf(const std::vector<int>& filters) const;        // the atom of one filter in each factor
   std::vector<std::int64_t> atomsAt(const std::vector<int>& levels) const;   // the atoms of one grid level in each factor, ascending
 };
-/** the banks on given domains (one factor, or an eigenvalue factor and a line); std::invalid_argument with the reason */
-Filterbank filterbank_on(const std::vector<FilterDomain>& domains, double halfWidth = 1.0 / 3.0);
+/** the banks on given domains (one factor, or an eigenvalue factor and a line); std::invalid_argument with the reason. The Meyer transition half-width (octaves) has no default:
+ *  a (Meyer) bank refuses to be made without one. */
+Filterbank filterbank_on(const std::vector<FilterDomain>& domains, std::optional<double> halfWidth = std::nullopt);
 /** the gains of the filters (atoms) wanted, `members` in the order given (default: every one), on the product of the factors' points: [prod points x members],
  *  the first factor fastest on the points; only those filters are evaluated */
 Eigen::MatrixXd filterbank_gains(const Filterbank& bank, const std::vector<Eigen::VectorXd>& coordinates,
                                  const std::optional<std::vector<std::int64_t>>& members = std::nullopt);
+/** FILTER, ANALYSIS AND SYNTHESIS IN THE SPECTRAL FORM (the default): a field's coefficients on the factors' spectral points (a surface's stored modes at their
+ *  eigenvalues, a line's stored FFT bins at their frequencies; a product's points the first factor fastest), [points x columns], real or complex.
+ *  filterbank_analysis: one block a filter wanted (default: every one), W_m = g_m ⊙ C, the bank's members an axis; one filter is a FILTER.
+ *  filterbank_synthesis: C = Σ_m d_m ⊙ W_m over EVERY filter, d_m = g_m / Σ_m' g_m'² the canonical dual (0 where no filter covers the point): exact where the
+ *  bank covers, so filterbank_synthesis(filterbank_analysis(C)) = C there. The cell forms (the Chebyshev series in the operator, taps in time) are the
+ *  banks' own transforms (gwt, igwt; wt, iwt) on the bank's members. std::invalid_argument on sizes that disagree. */
+std::vector<Eigen::MatrixXcd> filterbank_analysis(const Filterbank& bank, const std::vector<Eigen::VectorXd>& coordinates, const Eigen::MatrixXcd& coefficients,
+                                                  const std::optional<std::vector<std::int64_t>>& members = std::nullopt);
+Eigen::MatrixXcd filterbank_synthesis(const Filterbank& bank, const std::vector<Eigen::VectorXd>& coordinates, const std::vector<Eigen::MatrixXcd>& blocks);
 /** THE FILTERBANK OF A MANIFOLD, made or stored: filterbank_on its grid's structure (structure_of: the rows alone, no array read when they hold the measure and the
  *  stored tree); each factor's domain carries the structure's `source`. */
-Filterbank filterbank_of(const std::shared_ptr<io::classes::Manifold>& manifold, const grid::GridMode& mode = {}, double halfWidth = 1.0 / 3.0);
+Filterbank filterbank_of(const std::shared_ptr<io::classes::Manifold>& manifold, const grid::GridMode& mode = {}, std::optional<double> halfWidth = std::nullopt);
 
 /** the grid of a manifold (made or stored), every mode's levels and its order (cached by id while the instance is held: asking again gives the same grid objects) */
 grid::Grid grid_of(const std::shared_ptr<io::classes::Manifold>& manifold, const std::optional<Through>& through = std::nullopt);

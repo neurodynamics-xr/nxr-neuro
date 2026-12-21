@@ -27,21 +27,22 @@
 #include "nxr/geometry/frames.h"
 #include "nxr/geometry/geodesics.h"
 #include "nxr/geometry/direction_fields.h"
-#include "nxr/geometry/trivial_connection.h"
+#include "nxr/exterior_calculus/trivial_connection.h"
 #include "nxr/geometry/transport.h"
 #include "nxr/geometry/parametrization.h"
-#include "nxr/geometry/factorization.h"
-#include "nxr/geometry/dec.h"
-#include "nxr/geometry/dirac.h"
-#include "nxr/geometry/laplacians.h"
-#include "nxr/geometry/eigen.h"
-#include "nxr/spectral/surface/hodge_decomposition.h"
-#include "nxr/geometry/assembled.h"
-#include "nxr/geometry/fields.h"
-#include "nxr/spectral/surface/surface_calculus.h"
-#include "nxr/spectral/line/fourier.h"
-#include "nxr/geometry/registry/operator_registry.h"
-#include "nxr/geometry/registry/field_registry.h"
+#include "nxr/exterior_calculus/factorization.h"
+#include "nxr/exterior_calculus/dec.h"
+#include "nxr/spectral_geometry/dirac.h"
+#include "nxr/exterior_calculus/laplacians.h"
+#include "nxr/spectral_geometry/eigen.h"
+#include "nxr/exterior_calculus/hodge_split.h"
+#include "nxr/spectral_geometry/intrinsic_forms.h"
+#include "nxr/exterior_calculus/assembled.h"
+#include "nxr/spectral_geometry/fields.h"
+#include "nxr/exterior_calculus/surface_calculus.h"
+#include "nxr/signal/fourier.h"
+#include "nxr/spectral_geometry/registry/operator_registry.h"
+#include "nxr/spectral_geometry/registry/field_registry.h"
 
 #include "values.h"
 
@@ -561,11 +562,11 @@ val eigenJS(
         progress.residualMicro   = &base[2];
     }
 
-    return guarded([&] { return eigenResultToVal(ops::eigen(K, M, k, sigma, normalize, removeDC, cancel, progress)); });
+    return guarded([&] { return eigenResultToVal(ops::eigensolve(K, M, k, sigma, normalize, removeDC, cancel, progress)); });
 }
 
-// operators.eigenOperator: named-operator eigensolve — assembles the operator AND its natural generalized mass C++-side (no JS-side ⊗I₄, one boundary crossing)
-// and eigensolves via the shared geometry::eigenOperator (single source of truth).
+// operators.operatorEigensolve: named-operator eigensolve — assembles the operator AND its natural generalized mass C++-side (no JS-side ⊗I₄, one boundary crossing)
+// and eigensolves via the shared geometry::operatorEigensolve (single source of truth).
 // opts: { operator: 'laplacian'|'cotan'|'graph'|'dirac'|'diracFace'|'hodgeDirac'|'spinExtrinsic'|'spinIntrinsicHY'|'spinIntrinsicYe',
 //         subtype?: 'cotan'|'graph',           // when operator === 'laplacian'
 //         tau?: number,                        // dirac / diracFace blend ∈ [0,1]
@@ -576,8 +577,8 @@ val eigenJS(
 //         multiplets?: boolean (= false),      // Dirac: exact 4-fold ℍ-reconstruction
 //         dense?: boolean (= false) }          // exact small-mesh verification
 // Returns { eigenvectors (vMajor, n·k), eigenvalues, k, nConverged, blockSize }.
-val eigenOperatorJS(val surfaceVal, val opts) {
-    if (isMissing(opts) || opts["operator"].isUndefined()) throw std::runtime_error("[INVALID_INPUT] operators.eigenOperator: expected { operator, k, ... }.");
+val operatorEigensolveJS(val surfaceVal, val opts) {
+    if (isMissing(opts) || opts["operator"].isUndefined()) throw std::runtime_error("[INVALID_INPUT] operators.operatorEigensolve: expected { operator, k, ... }.");
     return guarded([&] {
         const geom::SurfaceArrays surface = valToSurface(surfaceVal);
         ops::EigenOperatorSpec spec;
@@ -587,7 +588,7 @@ val eigenOperatorJS(val surfaceVal, val opts) {
             const std::string sub = opts["subtype"].isUndefined() ? "" : opts["subtype"].as<std::string>();
             if      (sub == "cotan") spec.op = ops::EigenOperator::LaplacianCotan;
             else if (sub == "graph") spec.op = ops::EigenOperator::LaplacianGraph;
-            else invalidInput("operators.eigenOperator laplacian: subtype must be cotan|graph.");
+            else invalidInput("operators.operatorEigensolve laplacian: subtype must be cotan|graph.");
         } else if (op == "cotan") {
             spec.op = ops::EigenOperator::LaplacianCotan;
         } else if (op == "graph") {
@@ -605,7 +606,7 @@ val eigenOperatorJS(val surfaceVal, val opts) {
         } else if (op == "spinIntrinsicYe") {
             spec.op = ops::EigenOperator::SpinIntrinsicYe; blockSize = 4;
         } else {
-            invalidInput("operators.eigenOperator: operator must be laplacian|cotan|graph|dirac|diracFace|hodgeDirac|spinExtrinsic|spinIntrinsicHY|spinIntrinsicYe.");
+            invalidInput("operators.operatorEigensolve: operator must be laplacian|cotan|graph|dirac|diracFace|hodgeDirac|spinExtrinsic|spinIntrinsicHY|spinIntrinsicYe.");
         }
         if (!opts["graphMass"].isUndefined()) spec.graphDegreeMass = opts["graphMass"].as<std::string>() == "degree";
         if (!opts["star1Floor"].isUndefined()) spec.star1Floor = opts["star1Floor"].as<double>();
@@ -613,7 +614,7 @@ val eigenOperatorJS(val surfaceVal, val opts) {
         if (!opts["bothSigns"].isUndefined())  spec.bothSigns  = opts["bothSigns"].as<bool>();
         if (!opts["tau"].isUndefined())  spec.tau  = opts["tau"].as<double>();
         if (!opts["mass"].isUndefined()) spec.mass = ops::parseMassMatrixVariant(opts["mass"].as<std::string>());
-        if (opts["k"].isUndefined()) invalidInput("operators.eigenOperator: k is required.");
+        if (opts["k"].isUndefined()) invalidInput("operators.operatorEigensolve: k is required.");
 
         const int    k          = opts["k"].as<int>();
         const double sigma      = opts["sigma"].isUndefined()      ? ops::kShiftLadder : opts["sigma"].as<double>();
@@ -621,7 +622,7 @@ val eigenOperatorJS(val surfaceVal, val opts) {
         const bool   multiplets = opts["multiplets"].isUndefined() ? false : opts["multiplets"].as<bool>();
         const bool   dense      = opts["dense"].isUndefined()      ? false : opts["dense"].as<bool>();
 
-        EigenResult r = ops::eigenOperator(surface, spec, k, sigma, normalize, multiplets, dense);
+        EigenResult r = ops::operatorEigensolve(surface, spec, k, sigma, normalize, multiplets, dense);
         val out = eigenResultToVal(r);
         out.set("blockSize", blockSize);
         return out;
@@ -1090,8 +1091,8 @@ EMSCRIPTEN_BINDINGS(nxr_compute_wasm) {
     emscripten::function("geometry.assembleManifoldOperators", &assembleManifoldOperatorsJS);
     emscripten::function("geometry.assembleDECOperators", &assembleDECOperatorsJS);
     emscripten::function("geometry.assembleConnectionLaplacian", &assembleConnectionLaplacianJS);
-    emscripten::function("geometry.eigen", &eigenJS);
-    emscripten::function("geometry.eigenOperator", &eigenOperatorJS);
+    emscripten::function("geometry.eigensolve", &eigenJS);
+    emscripten::function("geometry.operatorEigensolve", &operatorEigensolveJS);
     emscripten::function("geometry.normalize", &normalizeJS);
     emscripten::function("geometry.removeDC", &removeDCJS);
     emscripten::function("geometry.poisson", &poissonJS);
@@ -1129,4 +1130,154 @@ EMSCRIPTEN_BINDINGS(nxr_compute_wasm) {
     emscripten::function("geometry.randomDecomposed1Form", &randomDecomposed1FormJS);
 
     emscripten::function("version", &getVersion);
+}
+
+// ── The forms of the intrinsic complex (nxr/spectral_geometry/intrinsic_forms.h): the same functions and names as the Python module (bindings/python/src/operators.cpp).
+// The complex is DATA, as the surface is: `spectral.intrinsicComplex(surface, star1Floor)` makes it once, a plain object with the Python dict's keys (pass it on, do not
+// edit it), and every form rebuilds the library's IntrinsicComplex from it. The modes are `spectral.modesOf(...)`'s object { P [V x K], X2 [F x K], mu [K], kind [K] }.
+// Every matrix crosses ROW-MAJOR as a flat Float64Array (the binding's layout rule); a form's column count is the array's length over the rows the complex implies.
+namespace {
+
+namespace sp = nxr::spectral;
+
+Eigen::MatrixXd rowsIn(const val& arr, Eigen::Index rows, const char* what) {
+    const std::vector<double> v = emscripten::convertJSArrayToNumberVector<double>(arr);
+    if (rows <= 0 || v.size() % static_cast<std::size_t>(rows) != 0)
+        invalidInput(std::string(what) + ": " + std::to_string(v.size()) + " values are not a whole number of rows of " + std::to_string(rows));
+    const Eigen::Index cols = static_cast<Eigen::Index>(v.size()) / rows;
+    return Eigen::Map<const Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>>(v.data(), rows, cols);
+}
+
+val vectorOut(const Eigen::VectorXd& x) { return toJsArrayCopy(x.data(), static_cast<std::size_t>(x.size())); }
+Eigen::VectorXd vectorIn(const val& o, const char* key) {
+    const std::vector<double> v = emscripten::convertJSArrayToNumberVector<double>(o[key]);
+    return Eigen::Map<const Eigen::VectorXd>(v.data(), static_cast<Eigen::Index>(v.size()));
+}
+
+val complexOut(const sp::IntrinsicComplex& c) {
+    val out = val::object();
+    out.set("nV", c.nV); out.set("nE", c.nE); out.set("nF", c.nF);
+    out.set("edges", nxrwasm::int32sOut(c.edges));
+    out.set("length", vectorOut(c.length));
+    out.set("d0", sparseToVal(c.d0)); out.set("d1", sparseToVal(c.d1));
+    out.set("star0", vectorOut(c.star0)); out.set("star1", vectorOut(c.star1)); out.set("star2", vectorOut(c.star2));
+    out.set("angleTail", vectorOut(c.angleTail)); out.set("angleTip", vectorOut(c.angleTip)); out.set("coneAngle", vectorOut(c.coneAngle));
+    out.set("reference", nxrwasm::int32sOut(c.reference));
+    out.set("positions", eigenMatrixToVal(c.positions)); out.set("normals", eigenMatrixToVal(c.normals));
+    std::vector<std::int64_t> start{0};
+    std::vector<double> angle, direction;
+    for (const auto& fan : c.fans) {
+        for (const auto& [a, d] : fan) { angle.push_back(a); direction.insert(direction.end(), {d.x(), d.y(), d.z()}); }
+        start.push_back(static_cast<std::int64_t>(angle.size()));
+    }
+    out.set("fanStart", idsOut(start)); out.set("fanAngle", doublesOut(angle)); out.set("fanDirection", doublesOut(direction));
+    return out;
+}
+
+sp::IntrinsicComplex complexIn(const val& o) {
+    if (isMissing(o) || !o.hasOwnProperty("fanStart") || !o.hasOwnProperty("star1"))
+        invalidInput("expected the intrinsic complex made by spectral.intrinsicComplex(surface, star1Floor)");
+    sp::IntrinsicComplex c;
+    c.nV = o["nV"].as<int>(); c.nE = o["nE"].as<int>(); c.nF = o["nF"].as<int>();
+    c.edges = nxrwasm::int32sIn(o["edges"]);
+    c.length = vectorIn(o, "length");
+    c.d0 = valToSparse(o["d0"], "d0"); c.d1 = valToSparse(o["d1"], "d1");
+    c.star0 = vectorIn(o, "star0"); c.star1 = vectorIn(o, "star1"); c.star2 = vectorIn(o, "star2");
+    c.angleTail = vectorIn(o, "angleTail"); c.angleTip = vectorIn(o, "angleTip"); c.coneAngle = vectorIn(o, "coneAngle");
+    c.reference = nxrwasm::int32sIn(o["reference"]);
+    c.positions = rowsIn(o["positions"], c.nV, "positions"); c.normals = rowsIn(o["normals"], c.nV, "normals");
+    const std::vector<std::int64_t> start = nxrwasm::idsIn(o["fanStart"]);
+    const std::vector<double> angle = nxrwasm::doublesIn(o["fanAngle"]), dir = nxrwasm::doublesIn(o["fanDirection"]);
+    if (static_cast<int>(start.size()) != c.nV + 1 || start.back() != static_cast<std::int64_t>(angle.size()) || dir.size() != 3 * angle.size() ||
+        static_cast<int>(c.edges.size()) != 2 * c.nE || c.star1.size() != c.nE || c.star0.size() != c.nV || c.star2.size() != c.nF)
+        invalidInput("the intrinsic complex's arrays do not match its nV, nE, nF: pass the object made by spectral.intrinsicComplex(surface, star1Floor)");
+    c.fans.assign(static_cast<std::size_t>(c.nV), {});
+    for (int v = 0; v < c.nV; ++v)
+        for (std::int64_t i = start[static_cast<std::size_t>(v)]; i < start[static_cast<std::size_t>(v) + 1]; ++i)
+            c.fans[static_cast<std::size_t>(v)].push_back({angle[static_cast<std::size_t>(i)], Eigen::Vector3d(dir[3 * i], dir[3 * i + 1], dir[3 * i + 2])});
+    return c;
+}
+
+val modesOut(const sp::Modes& m) {
+    val out = val::object();
+    out.set("P", eigenMatrixToVal(m.P)); out.set("X2", eigenMatrixToVal(m.X2)); out.set("mu", vectorOut(m.mu));
+    out.set("kind", toJsArrayCopy(m.kind.data(), m.kind.size()));
+    return out;
+}
+
+sp::Modes modesIn(const val& o, const sp::IntrinsicComplex* c) {
+    if (isMissing(o) || !o.hasOwnProperty("P") || !o.hasOwnProperty("X2") || !o.hasOwnProperty("mu") || !o.hasOwnProperty("kind"))
+        invalidInput("expected the modes made by spectral.modesOf: { P, X2, mu, kind }");
+    sp::Modes m;
+    m.mu = vectorIn(o, "mu");
+    const Eigen::Index K = m.mu.size();
+    const std::vector<double> P = nxrwasm::doublesIn(o["P"]), X2 = nxrwasm::doublesIn(o["X2"]);
+    if (K == 0 || P.size() % static_cast<std::size_t>(K) != 0 || X2.size() % static_cast<std::size_t>(K) != 0) invalidInput("modes: P and X2 hold K columns, K = mu's length");
+    m.P = rowsIn(o["P"], static_cast<Eigen::Index>(P.size()) / K, "modes.P");
+    m.X2 = rowsIn(o["X2"], static_cast<Eigen::Index>(X2.size()) / K, "modes.X2");
+    m.kind = emscripten::convertJSArrayToNumberVector<int>(o["kind"]);
+    if (static_cast<Eigen::Index>(m.kind.size()) != K) invalidInput("modes: kind has K values");
+    if (c && (m.P.rows() != c->nV || m.X2.rows() != c->nF))
+        invalidInput("modes: P has " + std::to_string(m.P.rows()) + " rows and X2 " + std::to_string(m.X2.rows()) + "; the complex has " + std::to_string(c->nV) +
+                     " vertices and " + std::to_string(c->nF) + " faces");
+    return m;
+}
+
+}  // namespace
+
+EMSCRIPTEN_BINDINGS(nxr_compute_wasm_forms) {
+    using emscripten::function;
+    function("spectral.intrinsicComplex", +[](val surface, double star1Floor) { return guarded([&] { return complexOut(sp::intrinsicComplex(valToSurface(surface), star1Floor)); }); });
+    // a Hodge–Dirac solve's eigenvectors [(nV + nE + nF) x K] (row-major, rows vertices | edges | faces), eigenvalues [K] and kinds [K] -> the modes
+    function("spectral.modesOf", +[](val eigenvectors, val eigenvalues, val kind, int nV, int nE, int nF) { return guarded([&] {
+        nxr::geometry::EigenResult r;
+        const std::vector<double> mu = nxrwasm::doublesIn(eigenvalues);
+        const std::vector<int> k = emscripten::convertJSArrayToNumberVector<int>(kind);
+        if (k.size() != mu.size()) invalidInput("modesOf: eigenvalues and kind have the same length");
+        r.eigenvectors = rowsIn(eigenvectors, nV + nE + nF, "eigenvectors");
+        if (r.eigenvectors.cols() != static_cast<Eigen::Index>(mu.size())) invalidInput("modesOf: the eigenvectors have one column an eigenvalue");
+        r.eigenvalues = Eigen::Map<const Eigen::VectorXd>(mu.data(), static_cast<Eigen::Index>(mu.size()));
+        r.kind = Eigen::Map<const Eigen::VectorXi>(k.data(), static_cast<Eigen::Index>(k.size()));
+        r.k = static_cast<int>(mu.size()); r.nConverged = r.k;
+        return modesOut(sp::modesOf(r, nV, nE, nF));
+    }); });
+    // w [nE x m] -> [K x m]
+    function("spectral.projectOneForm", +[](val complex, val modes, val w) { return guarded([&] {
+        const sp::IntrinsicComplex c = complexIn(complex);
+        return eigenMatrixToVal(sp::projectOneForm(c, modesIn(modes, &c), rowsIn(w, c.nE, "w")));
+    }); });
+    // coefficients [K x m] -> [nE x m]
+    function("spectral.synthesizeOneForm", +[](val complex, val modes, val coef) { return guarded([&] {
+        const sp::IntrinsicComplex c = complexIn(complex);
+        const sp::Modes m = modesIn(modes, &c);
+        return eigenMatrixToVal(sp::synthesizeOneForm(c, m, rowsIn(coef, m.mu.size(), "coef")));
+    }); });
+    // coefficients [K x m] -> the gradient potential [V x m]
+    function("spectral.exactPotential", +[](val modes, val coef) { return guarded([&] {
+        const sp::Modes m = modesIn(modes, nullptr);
+        return eigenMatrixToVal(sp::exactPotential(m, rowsIn(coef, m.mu.size(), "coef")));
+    }); });
+    // coefficients [K x m] -> the rotational stream function [V x m]
+    function("spectral.coexactStream", +[](val complex, val modes, val coef) { return guarded([&] {
+        const sp::IntrinsicComplex c = complexIn(complex);
+        const sp::Modes m = modesIn(modes, &c);
+        return eigenMatrixToVal(sp::coexactStream(c, m, rowsIn(coef, m.mu.size(), "coef")));
+    }); });
+    // w [nE x m] -> the star-1 energy gathered at the vertices [V x m]
+    function("spectral.vertexEnergy", +[](val complex, val w) { return guarded([&] {
+        const sp::IntrinsicComplex c = complexIn(complex);
+        return eigenMatrixToVal(sp::vertexEnergy(c, rowsIn(w, c.nE, "w")));
+    }); });
+    // w [nE x m] -> tangent vectors [3 V x m], rows (vertex, x | y | z)
+    function("spectral.sharp", +[](val complex, val w) { return guarded([&] {
+        const sp::IntrinsicComplex c = complexIn(complex);
+        return eigenMatrixToVal(sp::sharp(c, rowsIn(w, c.nE, "w")));
+    }); });
+    // { normal [3V x nF], tangential [3V x nE] } sparse
+    function("spectral.currentDipoles", +[](val complex) { return guarded([&] {
+        const sp::CurrentDipoles d = sp::currentDipoles(complexIn(complex));
+        val out = val::object();
+        out.set("normal", sparseToVal(d.normal)); out.set("tangential", sparseToVal(d.tangential));
+        return out;
+    }); });
 }

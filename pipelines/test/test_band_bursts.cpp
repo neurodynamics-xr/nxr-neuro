@@ -18,8 +18,8 @@
 #include "nxr/io/selection_store.h"
 #include "check.h"
 #include "store_at.h"
-#include "nxr/bst/entities.h"
-#include "nxr/spectral/line/timefilterbank.h"
+#include "nxr/io/entities.h"
+#include "nxr/signal/timefilterbank.h"
 #include "nxr/io.h"
 #include "nxr/io/measures.h"
 #include "nxr/io/task/task.h"
@@ -28,7 +28,7 @@
 #include "nxr/pipelines/runner.h"
 #include "nxr/pipelines/run_shipped.h"
 #include "nxr/statistics/summary.h"
-#include "nxr/spectral/line/filters_fir.h"
+#include "nxr/signal/filters_fir.h"
 #include "make_grids.h"
 
 using namespace nxr::io;
@@ -98,8 +98,8 @@ int main() {
         rec.data = view(xf, {M, T}); rec.array.chunks = Shape{M, width}; rec.array.compress = false; rec.cols.set("unit", "T");
         const std::string rid = sub.field(std::move(rec));
         if (name == "rest_c") {
-          nxr::bst::TimeSpansOptions bo; bo.line_id = tid; bo.of_field_id = rid; bo.description = "bad segments";
-          nxr::bst::time_spans(sub, "time/rest_c_bad_segments", {{bad0, bad1, 0}}, {"BAD"}, bo);
+          nxr::io::TimeSpansOptions bo; bo.line_id = tid; bo.of_field_id = rid; bo.description = "bad segments";
+          nxr::io::time_spans(sub, "time/rest_c_bad_segments", {{bad0, bad1, 0}}, {"BAD"}, bo);
         }
       }
     });
@@ -141,7 +141,7 @@ int main() {
   CHECK(amp_mv.rows == M && amp_mv.members == TT && peak_mv.members == TT);
   const std::vector<double>& arr = amp_mv.values;
   {
-    const auto gain = [&](double f) { return nxr::spectral::timefilterbank::morletBand(f, 8.0, 16.0); };
+    const auto gain = [&](double f) { return nxr::spectral::shapes::morletBand(f, 8.0, 16.0); };
     const auto h = nxr::spectral::gainTaps(gain, sfreq, false), q = nxr::spectral::gainTaps(gain, sfreq, true);
     const auto re = nxr::spectral::convolveRows(xf.data(), M, T, h, 0, T, false), im = nxr::spectral::convolveRows(xf.data(), M, T, q, 0, T, true);
     double worst = 0, scale = 0;
@@ -200,7 +200,7 @@ int main() {
   std::vector<double> dur_all;
   {
     const std::int64_t TW = W;
-    const auto gain = [&](double f) { return nxr::spectral::timefilterbank::morletBand(f, 8.0, 16.0); };
+    const auto gain = [&](double f) { return nxr::spectral::shapes::morletBand(f, 8.0, 16.0); };
     const auto h = nxr::spectral::gainTaps(gain, sfreq, false), q = nxr::spectral::gainTaps(gain, sfreq, true);
     const auto re = nxr::spectral::convolveRows(xf.data(), M, T, h, 0, T, false), im = nxr::spectral::convolveRows(xf.data(), M, T, q, 0, T, true);
     auto env = [&](int c, std::int64_t k) { const double a = re[static_cast<std::size_t>(c * T + k)], b = im[static_cast<std::size_t>(c * T + k)]; return static_cast<double>(static_cast<float>(std::sqrt(a * a + b * b))); };
@@ -327,7 +327,7 @@ int main() {
         "outputs:\n  med: {kind: measurement, over: grid, of: recording}\n";
     const g::Definition dm = g::parse(parse_yaml(yaml, "test.yaml"), "test.yaml", yaml);
     const auto rm = g::run(ds, sub, dm, Json::object(), all);
-    const auto gain = [&](double f) { return nxr::spectral::timefilterbank::morletBand(f, 8.0, 16.0); };
+    const auto gain = [&](double f) { return nxr::spectral::shapes::morletBand(f, 8.0, 16.0); };
     const auto h = nxr::spectral::gainTaps(gain, sfreq, false), q = nxr::spectral::gainTaps(gain, sfreq, true);
     const auto re = nxr::spectral::convolveRows(xf.data(), M, T, h, 0, T, false), im = nxr::spectral::convolveRows(xf.data(), M, T, q, 0, T, true);
     auto env = [&](int c, std::int64_t k) { const double a = re[static_cast<std::size_t>(c * T + k)], b = im[static_cast<std::size_t>(c * T + k)]; return static_cast<double>(static_cast<float>(std::sqrt(a * a + b * b))); };

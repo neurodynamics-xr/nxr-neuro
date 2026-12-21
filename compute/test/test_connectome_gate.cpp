@@ -4,7 +4,7 @@
 #include <iostream>
 
 #include "connectome_helpers.h"
-#include "nxr/geometry/connectome.h"
+#include "nxr/anatomy/connectome.h"
 #include "nxr/geometry/surface_maps.h"
 
 using namespace nxr::geometry;

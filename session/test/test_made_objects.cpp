@@ -53,7 +53,7 @@ int main() {
   std::vector<float> V32(V.begin(), V.end());
   const auto nv = static_cast<std::int64_t>(V.size() / 3), nf = static_cast<std::int64_t>(F.size() / 3);
   const float* buffer = V32.data();
-  auto sphere = cl::Manifold::surface(cl::memory_source(std::move(V32), {nv, 3}), cl::memory_source(std::move(F), {nf, 3}), "sphere");
+  auto sphere = cl::Manifold::surface(cl::memory_source(std::move(V32), {nv, 3}), cl::memory_source(std::move(F), {nf, 3}), "sphere", nullptr, Json(), Json{{"name", "scs"}, {"unit", "m"}});
   CHECK(sphere->kind() == std::optional<std::string>("surface") && sphere->cells(0) == nv && sphere->cells(2) == nf);
   CHECK(std::abs(sphere->property("measure").get<double>() - 4 * M_PI) < 0.1);   // a subdivided icosahedron's area, a little under the sphere's
   const auto positions = sphere->array("positions");
@@ -64,16 +64,16 @@ int main() {
     std::memcpy(row, bytes.data(), sizeof row);
     CHECK(bytes.size() == 12 && row[0] == buffer[3] && row[2] == buffer[5]);
   }
-  {   // its coordinate system: none by default; given, it is the property a stored one reads; a malformed one refused
-    CHECK(sphere->property("coordinate_system").is_null());
+  {   // its coordinate system: none unless given (a made object states none of its own, and a store refuses one that states none); given, it is the property a stored one reads; a malformed one refused
+    CHECK(sphere->property("coordinate_system") == (Json{{"name", "scs"}, {"unit", "m"}, {"axes", "ALS"}}));   // the known axes of a known frame are filled
     std::vector<double> W;
     std::vector<std::int32_t> G;
     icosphere(3, W, G);   // F was moved into the sphere
     const Json frame{{"name", "scs"}, {"unit", "mm"}};
     auto framed = cl::Manifold::surface(cl::memory_source(W, {nv, 3}), cl::memory_source(G, {nf, 3}), "framed", nullptr, Json(), frame);
-    CHECK(framed->property("coordinate_system") == frame);
+    CHECK(framed->property("coordinate_system") == (Json{{"name", "scs"}, {"unit", "mm"}, {"axes", "ALS"}}));
     auto sensors = cl::Manifold::points(cl::memory_source(std::vector<double>(W.begin(), W.begin() + 9), {3, 3}), "sensors", framed->property("coordinate_system"));
-    CHECK(sensors->property("coordinate_system") == frame);   // inherited from the manifold it is made over
+    CHECK(sensors->property("coordinate_system") == framed->property("coordinate_system"));   // inherited from the manifold it is made over
     for (const Json& bad : {Json{{"unit", "mm"}}, Json{{"name", "scs"}, {"unit", "s"}}, Json("scs")}) {
       bool refused_frame = false;
       try { cl::Manifold::surface(cl::memory_source(W, {nv, 3}), cl::memory_source(G, {nf, 3}), "bad", nullptr, Json(), bad); } catch (const nxr::io::Error&) { refused_frame = true; }
@@ -94,9 +94,9 @@ int main() {
   // 2. their grid's structure and filterbank from the properties; the line and a product of made lines read nothing from any store
   const std::uint64_t opened = nxr::io::arrays_opened();
   const Json line_structure = ss::structure_of(line);
-  const ss::Filterbank line_bank = ss::filterbank_of(line);
+  const ss::Filterbank line_bank = ss::filterbank_of(line, {}, 1.0 / 3.0);
   const Json sphere_structure = ss::structure_of(sphere);   // its tree from the mesh in memory
-  const ss::Filterbank joint = ss::filterbank_of(sphere_time);
+  const ss::Filterbank joint = ss::filterbank_of(sphere_time, {}, 1.0 / 3.0);
   CHECK(nxr::io::arrays_opened() == opened);
   CHECK(line_structure["source"] == "rows" && line_bank.time && line_bank.size() == static_cast<std::int64_t>(line_structure["levels"].size()));
   CHECK(joint.joint && joint.size() == joint.graph->size() * joint.time->size());
@@ -137,13 +137,49 @@ int main() {
   CHECK(product_back->made_by() && product_back->made_by()->of[0] == sphere_back && product_back->made_by()->of[1] == line_back);
   CHECK(sphere_back->array("positions")->shape() == (std::vector<std::int64_t>{nv, 3}));   // (io's add surface stores positions as float64, as before)
 
+  {   // 3b. THE OPEN SUBJECT as the session holds it (by name or id: the same instance, its objects the session's); a made surface stored with `add surface`'s
+      // options (primary, its two hemispheres, its registration sphere, its parcellations) and a made field with its description, all through `store`
+    const auto held = session.subject("S1");
+    CHECK(held && session.subject(held->id()) == held && !session.subject("nobody"));
+    CHECK(held->manifold(sphere->id()) == sphere);   // the instance the store adopted: one object a thing
+    std::vector<double> W;
+    std::vector<std::int32_t> G;
+    icosphere(2, W, G);   // two hemispheres: the icosphere and its copy moved along x, the copy's faces on its own vertices
+    const auto half = static_cast<std::int32_t>(W.size() / 3);
+    for (std::size_t k = 0, end = W.size(); k < end; k += 3) W.insert(W.end(), {W[k] + 3.0, W[k + 1], W[k + 2]});
+    for (std::size_t k = 0, end = G.size(); k < end; ++k) G.push_back(G[k] + half);
+    const std::vector<double> S = W;
+    const std::vector<std::int32_t> H = G;
+    const auto n = static_cast<std::int64_t>(W.size() / 3), m = static_cast<std::int64_t>(G.size() / 3);
+    auto cortex = cl::Manifold::surface(cl::memory_source(W, {n, 3}), cl::memory_source(G, {m, 3}), "cortex", nullptr, Json(), Json{{"name", "scs"}, {"unit", "mm"}});
+    auto registration = cl::Manifold::surface(cl::memory_source(S, {n, 3}), cl::memory_source(H, {m, 3}), "cortex sphere");
+    std::vector<std::int64_t> codes(static_cast<std::size_t>(n));
+    for (std::int64_t k = 0; k < n; ++k) codes[static_cast<std::size_t>(k)] = k < n / 2 ? 1 : 2;
+    const Json atlases = Json::array({Json{{"family", "Structures"}, {"levels", {"unassigned", "L", "R"}}, {"colours", {{0, 0, 0}, {200, 0, 0}, {0, 0, 200}}}}});
+    session.put_made(cortex);
+    session.put_made(registration);
+    session.put_array("cortex codes", codes);
+    bool refused_sphere = !session.run("store", {{"id", cortex->id()}, {"sphere", line->id()}}).applied();   // not a surface of its vertices: nothing written
+    CHECK(refused_sphere && !cortex->stored());
+    const auto done = session.run("store", {{"id", cortex->id()}, {"primary", true}, {"left_vertices", n / 2}, {"sphere", registration->id()},
+                                            {"atlas_codes", "cortex codes"}, {"atlases", atlases}});
+    CHECK(done.applied() && cortex->stored() && held->manifold("cortex") == cortex);
+    if (!done.applied()) std::printf("  %s\n", done.result.c_str());
+    auto thickness = cl::Field::made(cortex, cl::memory_source(std::vector<float>(static_cast<std::size_t>(n), 2.5f), {n}), "thickness", "scalar", "mm");
+    session.put_made(thickness);
+    CHECK(session.run("store", {{"id", thickness->id()}, {"description", "a constant"}}).applied() && thickness->stored());
+    auto fresh = cl::Dataset::open(ds)->subject("S1");
+    CHECK(fresh->manifold("cortex")->property("is_primary") == 1 && fresh->manifold("cortex_sphere") && fresh->manifold("cortex_1") && fresh->manifold("cortex_2"));
+    CHECK(fresh->field(thickness->id())->property("description") == "a constant");
+  }
+
   // 4. the stored equivalents: the same structure and the same filterbank gains
   CHECK(ss::structure_of(line_back)["levels"] == line_structure["levels"]);
   CHECK(ss::structure_of(sphere_back)["levels"] == sphere_structure["levels"]);
   const Eigen::VectorXd lambda = Eigen::VectorXd::LinSpaced(50, 0, 2 * joint.domains[0].top), f = Eigen::VectorXd::LinSpaced(40, 0, 125);
-  const ss::Filterbank joint_back = ss::filterbank_of(product_back);
+  const ss::Filterbank joint_back = ss::filterbank_of(product_back, {}, 1.0 / 3.0);
   CHECK(max_difference(ss::filterbank_gains(joint, {lambda, f}), ss::filterbank_gains(joint_back, {lambda, f})) == 0);
-  CHECK(max_difference(ss::filterbank_gains(line_bank, {f}), ss::filterbank_gains(ss::filterbank_of(line_back), {f})) == 0);
+  CHECK(max_difference(ss::filterbank_gains(line_bank, {f}), ss::filterbank_gains(ss::filterbank_of(line_back, {}, 1.0 / 3.0), {f})) == 0);
   // gains for chosen filters: the corresponding columns of every filter's
   const Eigen::MatrixXd all = ss::filterbank_gains(joint, {lambda, f}), some = ss::filterbank_gains(joint, {lambda, f}, std::vector<std::int64_t>{7, 2});
   CHECK(some.cols() == 2 && max_difference(some.col(0), all.col(7)) == 0 && max_difference(some.col(1), all.col(2)) == 0);

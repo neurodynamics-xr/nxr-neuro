@@ -1,28 +1,21 @@
-# nxr_compute: the core grouping (types, errors, cancellation, progress, parallel, general algebra, quantities with units).
+# nxr_compute: the core (types, errors, cancellation, progress, parallel, quantities with units, the operations library's declarations). The nxr_core library (nxr_core.cmake) is built first.
 # Its headers are compute/include/nxr/core/, its sources compute/src/core/: the sources, their per-file flags and the tests. Included by compute/CMakeLists.txt.
 # Paths are relative to compute/.
 
 include(${CMAKE_CURRENT_LIST_DIR}/nxr_core.cmake)
-target_link_libraries(nxr_compute PUBLIC nxr_core)
+include(${CMAKE_CURRENT_LIST_DIR}/nxr_operations.cmake)
+target_link_libraries(nxr_compute PUBLIC nxr_core nxr_operations)
 
 target_sources(nxr_compute PRIVATE
   src/core/quantity.cpp
 )
 
 if(NOT EMSCRIPTEN AND NXR_COMPUTE_BUILD_TESTS)
-  add_executable(test_scaling test/test_scaling.cpp)
-  target_link_libraries(test_scaling PRIVATE nxr_compute)
-  add_test(NAME test_scaling COMMAND test_scaling)
-  add_executable(test_cancellation test/test_cancellation.cpp)
-  target_link_libraries(test_cancellation PRIVATE nxr_compute)
-  add_test(NAME test_cancellation COMMAND test_cancellation)
-  add_executable(test_progress test/test_progress.cpp)
-  target_link_libraries(test_progress PRIVATE nxr_compute)
-  add_test(NAME test_progress COMMAND test_progress)
   add_executable(test_parallel_allocation test/test_parallel_allocation.cpp)
   target_link_libraries(test_parallel_allocation PRIVATE nxr_compute)
   add_test(NAME test_parallel_allocation COMMAND test_parallel_allocation)
-  add_executable(test_quantity test/test_quantity.cpp)
-  target_link_libraries(test_quantity PRIVATE nxr_compute)
-  add_test(NAME test_quantity COMMAND test_quantity)
+  add_executable(test_operation_library test/test_operation_library.cpp)
+  target_link_libraries(test_operation_library PRIVATE nxr_compute)
+  target_compile_definitions(test_operation_library PRIVATE NXR_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
+  add_test(NAME test_operation_library COMMAND test_operation_library)
 endif()

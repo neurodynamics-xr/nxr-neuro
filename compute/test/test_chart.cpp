@@ -13,23 +13,23 @@
 #include "mesh_helpers.h"
 #include "nxr/geometry/curvature.h"
 #include "nxr/geometry/parametrization.h"
-#include "nxr/geometry/factorization.h"
-#include "nxr/spectral/surface/hodge_decomposition.h"
-#include "nxr/geometry/assembled.h"
-#include "nxr/spectral/surface/surface_calculus.h"
+#include "nxr/exterior_calculus/factorization.h"
+#include "nxr/exterior_calculus/hodge_split.h"
+#include "nxr/exterior_calculus/assembled.h"
+#include "nxr/exterior_calculus/surface_calculus.h"
 #include "nxr/geometry/charts.h"
 #include "nxr/geometry/intrinsic_surface.h"
 #include "nxr/geometry/mesh.h"
 #include "nxr/geometry/frames.h"
 #include "nxr/geometry/geodesics.h"
 #include "nxr/geometry/direction_fields.h"
-#include "nxr/geometry/trivial_connection.h"
+#include "nxr/exterior_calculus/trivial_connection.h"
 #include "nxr/geometry/transport.h"
-#include "nxr/geometry/dec.h"
-#include "nxr/geometry/dirac.h"
-#include "nxr/geometry/laplacians.h"
-#include "nxr/geometry/eigen.h"
-#include "nxr/geometry/fields.h"
+#include "nxr/exterior_calculus/dec.h"
+#include "nxr/spectral_geometry/dirac.h"
+#include "nxr/exterior_calculus/laplacians.h"
+#include "nxr/spectral_geometry/eigen.h"
+#include "nxr/spectral_geometry/fields.h"
 
 #include "geometrycentral/surface/heat_method_distance.h"
 #include "geometrycentral/surface/manifold_surface_mesh.h"
@@ -115,7 +115,7 @@ int main() {
         gcs::VectorHeatMethodSolver vh(surf.geometry());
         const gcs::VertexData<double> dg = hm.computeDistance(surf.mesh().vertex(static_cast<size_t>(seed)));
         const VectorXd dk = nxr::geometry::heatDistance(kit, seed);
-        double eD = 0, eX = 0, eL = 0, eB = 0;
+        double eD = 0, eRadius = 0, eX = 0, eL = 0, eB = 0;
         for (int i = 0; i < n; ++i) eD = std::max(eD, std::abs(dg[static_cast<size_t>(i)] - dk[i]));
         const auto xg = vh.transportTangentVector(surf.mesh().vertex(static_cast<size_t>(seed)), geometrycentral::Vector2{std::cos(0.7), std::sin(0.7)});
         const VectorXd xk = nxr::geometry::transported(kit, seed, 0.7);
@@ -123,7 +123,7 @@ int main() {
         for (int i = 0; i < n; ++i) {
             eX = std::max({eX, std::abs(xg[static_cast<size_t>(i)].x - xk[2 * i]), std::abs(xg[static_cast<size_t>(i)].y - xk[2 * i + 1])});
             if (i != seed) eL = std::max(eL, std::abs(wrap(std::atan2(lg[static_cast<size_t>(i)].y, lg[static_cast<size_t>(i)].x) - lm.theta[i])));
-            eD = std::max(eD, std::abs(lm.r[i] - dk[i]));
+            eRadius = std::max(eRadius, std::abs(lm.r[i] - dk[i]));
         }
         // the basis is geometry-central's vertexTangentBasis (nothing is mollified on a regular icosphere: epsilon = 0), orthonormal, right-handed
         gcs::ManifoldSurfaceMesh& im = surf.inputMesh();
@@ -138,7 +138,10 @@ int main() {
         }
         (void)im;
         std::cout << "  kit vs geometry-central: distance " << sci(eD) << ", transport " << sci(eX) << ", log map " << sci(eL) << ", basis vs vertexTangentBasis " << sci(eB) << "\n";
-        EXPECT(eD < 1e-12, "the kit's heat distance is HeatMethodDistanceSolver's on the IntrinsicSurface");
+        // the kit's heat distance is nxr::geometry::heat_distance (L-ME13) on the same operator mesh: geometry-central's solver is its reference (they differ
+        // only in the Poisson step's regularisation, 1e-8 I against 1e-6 I: 6e-5 on this sphere)
+        EXPECT(eD < 2e-4, "the kit's heat distance agrees with HeatMethodDistanceSolver's on the IntrinsicSurface");
+        EXPECT(eRadius < 1e-12, "the log map's r is the kit's heat distance");
         EXPECT(eX < 1e-12, "the kit's transport is VectorHeatMethodSolver::transportTangentVector's");
         EXPECT(eL < 1e-12, "the kit's log map is VectorHeatMethodSolver::computeLogMap's angle, with the heat distance as r");
         EXPECT(eB < 1e-12, "the kit's basis is geometry-central's vertexTangentBasis (e1 at the gauge's angle 0), orthonormal and right-handed");

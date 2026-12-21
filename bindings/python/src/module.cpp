@@ -15,6 +15,7 @@ namespace nxrpy {
 void bind_compute(nb::module_& m);
 void bind_geometry(nb::module_& m);
 void bind_operators(nb::module_& m);
+void bind_operations(nb::module_& m);
 void bind_levels(nb::module_& m);
 void bind_selection(nb::module_& m);
 void bind_access(nb::module_& m);
@@ -24,7 +25,6 @@ void bind_commands(nb::module_& m);
 void bind_classes(nb::module_& m);
 void bind_grid(nb::module_& m);
 void bind_session(nb::module_& m);
-void bind_linear_operator(nb::module_& m);
 }  // namespace nxrpy
 
 namespace {
@@ -57,6 +57,7 @@ NB_MODULE(_core, m) {
   nxrpy::bind_compute(m);
   nxrpy::bind_geometry(m);
   nxrpy::bind_operators(m);
+  nxrpy::bind_operations(m);
   nxrpy::bind_levels(m);
   nxrpy::bind_selection(m);
   nxrpy::bind_access(m);
@@ -66,5 +67,4 @@ NB_MODULE(_core, m) {
   nxrpy::bind_classes(m);
   nxrpy::bind_grid(m);
   nxrpy::bind_session(m);   // after the classes: it adds Manifold.grid()
-  nxrpy::bind_linear_operator(m);   // after the classes: it adds Operator.linear()
 }

@@ -13,11 +13,13 @@
 //   template is used is fixed by the reference, so no setting chooses data. A package with the right name and version but another hash is skipped and reported.
 //   A SUBJECT names no template (format 56): the dataset's own template subject holds the cohort (each subject's registration onto it, the carried results, the
 //   averages and statistics) and refers to its subjects. Released templates and registrations serve building and comparing templates only.
-//   A REGISTRATION between two templates is a package of kind `registration`, released and versioned the same way.
+//   A REGISTRATION between two templates is a package of kind `registration`, released and versioned the same way. So is a MODEL, a package of kind `model` that holds a learned or
+//   designed computation (docs/vocabulary.md): released, found by name, version and hash, frozen, and opened where it stands (Dataset::open of its folder; the session's `open_subject` with a `release`).
 //   The datastore and its `catalog.json` are RETIRED: nothing here reads or writes them (the old calls stay for reading a dataset before it is split).
 #pragma once
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -27,6 +29,9 @@
 namespace nxr::io {
 
 constexpr const char* kTemplatePathEnv = "NXR_TEMPLATE_PATH";
+// The reserved name of the stated origin (complete_origins' roots) of a MODEL's operators of a declared form: they live in the package's object store, with no row of their
+// own to carry an origin record, so the package states one origin for them all (its record's `description.origin_of_objects`); a model is not released without it.
+constexpr const char* kObjectsOrigin = "objects";
 
 struct TemplateRef {
   std::string name, version;
@@ -77,10 +82,53 @@ struct ReleaseReport {
   std::string content_hash;
   Json left_out = Json::array();                      // the redistributable edition: what it does not keep, "<table> <path>"
 };
-// Release a template (or a registration) package: a frozen copy in `into`. The working package is not changed.
+// THE MANIFEST of a template: every form it holds (its subject's complete nodes), each with what it derives from, by NAME (a manifold's `derived_from` and
+// `component_of`, a field's or selection's `on`, an operator's `from` and `to`, a field's or operator's `derived_from`) and a digest of its bytes (the SHA-256 of
+// its keys' stored digests: rows only, no array is read). Written into the release (`release.manifest`) and beside the released package
+// (`<name>@<version>.manifest.json`), so a dataset that holds a copy can be compared with the standard by reading rows.
+Json template_manifest(const std::filesystem::path& package);
+// COMPLETE A TEMPLATE'S ORIGIN RECORDS before its release: every item without one takes the origin `roots` states for it (by the item's name), else inherits
+// its sources' terms (the schema's source columns, as `template_manifest` reads them: licences and attributions joined, redistributable only when every source
+// is), repeated until nothing more is settled. An item with no source that has an origin is `unresolved`: then nothing is written (refused, naming them),
+// unless `dry_run`, which only reports. A stated origin that names no item without one is refused.
+struct OriginCompletion {
+  Json set = Json::array();          // [{item, from}]: "stated", or the items it inherited from
+  Json unresolved = Json::array();   // [{item, sources_without_origin}]
+  bool written = false;
+};
+OriginCompletion complete_origins(const std::filesystem::path& package, const std::map<std::string, OriginRecord>& roots, bool dry_run);
+// WHICH BLOCK OF A MODEL'S VERTICES IS WHICH MESH. A model package holds one manifold of the vertices of several template meshes, one block after another; nothing in the
+// manifold's own row says which rows are which mesh, so the package states it, in its record's `description.vertex_blocks.<manifold name>`: rows {mesh, first, count}, the
+// mesh a surface of the package named by `mesh`, in the order of the vertices, together every vertex of the manifold once, each count the mesh's own number of vertices
+// (#414). Refused, nothing written, when the manifold or a mesh is not in the package or the blocks do not fit; a block list stated before is replaced.
+struct VertexBlock {
+  std::string mesh;                // the name of a surface of the package
+  std::int64_t first = 0, count = 0;   // its rows of the manifold: first .. first + count - 1
+};
+void record_vertex_blocks(const std::filesystem::path& package, const std::string& manifold, const std::vector<VertexBlock>& blocks);
+// The blocks a package states for a manifold (in order); none when it states none.
+std::vector<VertexBlock> vertex_blocks_of(const PackageRecord& record, const std::string& manifold);
+// Release a template (or a registration) package: a frozen copy in `into`, with its manifest. The working package is not changed.
 ReleaseReport release_package(const std::filesystem::path& package, const ReleaseOptions& opt);
 // The redistributable edition of a released full edition, in `into` (the same name and version).
 ReleaseReport release_redistributable(const std::filesystem::path& full_edition, const std::filesystem::path& into, const std::string& released_by);
+
+// THE RELEASE a reference names: with its content hash, `resolve_template`; without one, the one release of that name, version and edition on the search path
+// (two with different hashes: refused, naming both; none: refused, naming where it looked).
+ResolvedTemplate find_release(const TemplateRef& ref, const TemplateSearch& search);
+
+// FETCH a released template into a catalogue dataset as its template: the release copied in whole (`<subject>.nxr.zarr`), its record naming what it is a copy of
+// (`copy_of`: name, edition, version, content hash; no longer frozen: the dataset may ADD forms the release lacks), registered. Refused when the dataset already
+// has a template, unless `replace`: then the template it has (registered or not) is moved aside as `<package>.replaced` (kept) and its entry marked replaced; the
+// members are untouched (a package holds no link to its template, format 56). Nothing is built: a template is the release, or nothing.
+Json fetch_template(const std::filesystem::path& dataset_folder, const TemplateRef& ref, const TemplateSearch& search, const std::string& registered_by,
+                    bool replace = false);
+
+// A DATASET'S TEMPLATE COMPARED WITH A RELEASE, by their manifests (rows only, no array read): forms `same` (name and bytes), `differ` (same name, other
+// bytes), `missing` (the release's, not in the dataset's), `extra` (the dataset's own additions), whether the template records it is a copy of this
+// release (`copy_of_matches`), and each member subject's rows that are anchored on the template (`members`: [{subject, rows}]), which a migration must
+// re-point. Writes nothing. What `migrate template --dry-run` reports and the template check reads.
+Json compare_template(const std::filesystem::path& dataset_folder, const ResolvedTemplate& release);
 
 // The id of a manifold of a released template, by name.
 std::string template_manifold_id(const ResolvedTemplate& tmpl, const std::string& manifold_name);

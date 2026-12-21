@@ -7,12 +7,12 @@
 //   THE SPAN of a run  which samples a run loads: `chunks` "k", "a-b" (inclusive) or "all" (the whole recording, as a loop over its chunks), or an
 //                                    explicit [start, stop) in seconds (both given). Neither: an Error — the span is always stated by the caller. NOT the FFT window:
 //                                    a computation's own windows (a Welch segment's length, taper, overlap) are its choice and are carried across chunk edges.
-//   THE HALO (the Studio's `haloOf`, `HALO`)  samples of CONTEXT a computation needs on each side of its span so its edges are computed with the samples beyond
+//   THE OVERLAP (the Studio's `overlapOf`, `OVERLAP`)  samples of CONTEXT a computation needs on each side of its span so its edges are computed with the samples beyond
 //                                    them (a wavelet's or a filter's margin), never with a reflection: read from the neighbouring chunks, clipped where the recording
-//                                    ends (what to do at a recording's end is the computation's). Its size is the computation's (`with_halo`); a Welch spectrum needs none.
+//                                    ends (what to do at a recording's end is the computation's). Its size is the computation's (`with_overlap`); a Welch spectrum needs none.
 //   ChunkSource                      a recording read one WHOLE chunk at a time (the Studio's residency: never a part), only the rows (channels) asked for, as float64
 //                                    [rows x n] row-major, with the chunk's good-sample mask when bad spans are given; `reads` counts what was read.
-//   chunk_loop                       THE JOB (the Studio's `chunkLoop`): walks the chunks of the span and its halo in order, each read once, chunk k + 1 read WHILE
+//   chunk_loop                       THE JOB (the Studio's `chunkLoop`): walks the chunks of the span and its overlap in order, each read once, chunk k + 1 read WHILE
 //                                    chunk k is folded (read-ahead), each handed to `visit` cut to what was asked; progress after each chunk; cancellable (a cancelled job
 //                                    throws `code::cancelled`, so nothing of it is stored); one job at a time (a QUEUE: a lock file, so two jobs never share the disk).
 //                                    Never a whole-recording buffer: the memory held is two chunks (the one folded, the one read ahead).
@@ -23,7 +23,7 @@
 //                                    An SSP or ICA projector is idempotent (P P = P), so samples that already carry one come out the same up to rounding: no guard is kept.
 //   defaults                         the process's progress, cancel and queue (`set_chunk_loop_defaults`), set once by the command line; pipelines pass nothing.
 //
-// COMPUTE NEVER SEES THIS: a pipeline declares the recording, its rows and its span and passes `visit`; the maths (nxr_compute, nxr_instrument) receives a matrix and
+// COMPUTE NEVER SEES THIS: a pipeline declares the recording, its rows and its span and passes `visit`; the maths (nxr_compute, nxr_meeg) receives a matrix and
 // does not know how big it is or where it came from. No pipeline opens a recording's array or loops over its samples itself (ARCHITECTURE.md, the layout rule;
 // enforced by the test `layering_recordings_read_by_chunk_service`).
 #pragma once
@@ -63,16 +63,16 @@ struct SpanRequest {
 struct Span {
   std::int64_t s0 = 0, s1 = 0;      // samples [s0, s1): the span proper
   std::string what;                 // "chunk 0" · "chunks 2-5" · "all 7 chunks" · "[2, 25) s": for the producer record
-  std::int64_t before = 0, after = 0;   // the halo read on each side (clipped at the recording's ends): samples [s0 - before, s1 + after) are read
-  std::int64_t first_chunk = 0, last_chunk = -1;   // the chunks read (the span with its halo): every one of them is read when a result is stored
+  std::int64_t before = 0, after = 0;   // the overlap read on each side (clipped at the recording's ends): samples [s0 - before, s1 + after) are read
+  std::int64_t first_chunk = 0, last_chunk = -1;   // the chunks read (the span with its overlap): every one of them is read when a result is stored
   int level = 0;                    // the tile level the span was snapped to (2^level samples)
   std::optional<std::pair<double, double>> asked;   // the [start, stop) seconds asked, when the span was given in seconds (the snapped extent is s0, s1)
 };
 /** the span of a run (the rule above); an invalid request is an Error (invalid_argument) naming the valid forms */
 Span resolve_span(const SpanRequest& r, std::int64_t n_samples, double sfreq, double t0, std::int64_t width);
-/** the span with a halo of `before` and `after` samples, clipped at the recording's ends (`span.before`/`after` say how much was there) */
-Span with_halo(const Span& span, std::int64_t before, std::int64_t after, std::int64_t n_samples, std::int64_t width);
-/** the span as a producer record states it: samples, seconds, the chunks read, the halo, the tile level and the seconds asked */
+/** the span with an overlap of `before` and `after` samples, clipped at the recording's ends (`span.before`/`after` say how much was there) */
+Span with_overlap(const Span& span, std::int64_t before, std::int64_t after, std::int64_t n_samples, std::int64_t width);
+/** the span as a producer record states it: samples, seconds, the chunks read, the overlap, the tile level and the seconds asked */
 Json span_record(const Span& span, double sfreq, double t0);
 
 /** one chunk's part of a span, as handed to `visit` */
@@ -131,7 +131,7 @@ class ChunkSource {
    *  the recording's clock (a sample at t0 + i / sfreq is bad when a <= t < b, nxr.pipelines.parameters.bad_mask). */
   ChunkSource(const Store& store, std::string array, std::int64_t width, double sfreq, double t0, std::vector<std::int32_t> rows = {},
               std::optional<std::vector<std::pair<double, double>>> bad = std::nullopt, std::shared_ptr<const LinkedBlocks> linked = nullptr, Reading reading = Reading::samples);
-  /** false for a shape-only source: its chunks carry no data (`Chunk::data`, `HaloedChunk::data` empty) */
+  /** false for a shape-only source: its chunks carry no data (`Chunk::data`, `OverlappedChunk::data` empty) */
   bool reads_samples() const { return reading_ == Reading::samples; }
   std::int64_t width() const { return width_; }
   std::int64_t n_channels() const { return n_channels_; }
@@ -185,22 +185,22 @@ const ChunkLoopOptions& chunk_loop_defaults();
 
 struct ChunkRun {
   std::vector<std::int64_t> visited;          // the chunks, in order, each once
-  std::int64_t samples = 0, bad_samples = 0;  // samples handed over (span and halo); of them, bad
+  std::int64_t samples = 0, bad_samples = 0;  // samples handed over (span and overlap); of them, bad
 };
-/** THE JOB: walk the chunks of the span with its halo in order; `visit` each once, cut to [s0 - before, s1 + after); `opt` (null: the process's defaults) */
+/** THE JOB: walk the chunks of the span with its overlap in order; `visit` each once, cut to [s0 - before, s1 + after); `opt` (null: the process's defaults) */
 ChunkRun chunk_loop(const ChunkSource& src, const Span& span, const std::function<void(const Chunk&)>& visit, const ChunkLoopOptions* opt = nullptr);
 
-/** one chunk of a span WITH ITS HALO, as `haloed_loop` hands it over: the chunk's own samples [first, first + n) (the span's part of chunk k) and `left` /
+/** one chunk of a span WITH ITS OVERLAP, as `overlapped_loop` hands it over: the chunk's own samples [first, first + n) (the span's part of chunk k) and `left` /
  *  `right` samples of context before and after them, read from the neighbouring chunks (fewer only where the recording ends: what to do there is the
  *  computation's, as the Studio's convolveRows reflects) */
-struct HaloedChunk {
+struct OverlappedChunk {
   std::int64_t k = 0, first = 0, n = 0, left = 0, right = 0;
   std::vector<double> data;                   // [rows x (left + n + right)] row-major
   std::vector<std::uint8_t> good;             // [left + n + right]; empty when no bad spans were given
 };
-/** THE JOB WITH A HALO (the Studio's `#haloed`: a window read with H samples of context on each side from the neighbouring chunks, "read apart, kept
- *  nowhere"; nxr's runner, chunk k read as [s0 − H, s1 + H)): each chunk of the span handed to `visit` once, in order, with `halo` samples on each side.
- *  Every chunk is still read once (`chunk_loop` underneath: read-ahead, progress, cancel, the queue); the memory held is one chunk and its two halos. */
-ChunkRun haloed_loop(const ChunkSource& src, const Span& span, std::int64_t halo, const std::function<void(const HaloedChunk&)>& visit, const ChunkLoopOptions* opt = nullptr);
+/** THE JOB WITH An OVERLAP (the Studio's `#overlapped`: a window read with H samples of context on each side from the neighbouring chunks, "read apart, kept
+ *  nowhere"; nxr's runner, chunk k read as [s0 − H, s1 + H)): each chunk of the span handed to `visit` once, in order, with `overlap` samples on each side.
+ *  Every chunk is still read once (`chunk_loop` underneath: read-ahead, progress, cancel, the queue); the memory held is one chunk and its two overlaps. */
+ChunkRun overlapped_loop(const ChunkSource& src, const Span& span, std::int64_t overlap, const std::function<void(const OverlappedChunk&)>& visit, const ChunkLoopOptions* opt = nullptr);
 
 }  // namespace nxr::io

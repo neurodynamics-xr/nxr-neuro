@@ -1,4 +1,4 @@
-"""The wavelets of a field on a graph (`nxr/spectral/surface/graphfilterbank.h`, `nxr/spectral/surface/graphwavelet.h`): the graph bank for inspection, and `gwt` / `igwt`.
+"""The wavelets of a field on a graph (`nxr/signal/graphfilterbank.h`, `nxr/spectral_geometry/graphwavelet.h`): the graph bank for inspection, and `gwt` / `igwt`.
 
 A graph bank is a dict of the library's design fields: `family` ("mexhat", "heat", "itersine", "logitersine" designed on a spectral range; "meyer" on `edges`; "weyl" on
 `area` and `levels`; "rank" on `levels`) and `lmax`, `lmin`, `num_filters`, `voices`, `lp_factor`, `fine_limit` ("basis" or "usable"), `scale_limits`, `half_width`. A bank
@@ -40,13 +40,13 @@ def graphBank(
     edges: Sequence[float] | None = None,
     area: float | None = None,
     levels: int | None = None,
-    half_width: float = 1 / 3,
+    half_width: float | None = None,
 ) -> GraphBank:
     """A graph filterbank, for inspection (`nxr::spectral::graphfilterbank::make`): its members, and its gains and frame bounds at `eigenvalues` when given.
 
     The range is `lmin` and `lmax`, or `lmax` (lmin = lmax / lp_factor), or the eigenvalues themselves. `num_filters` 0 derives the wavelet count from `voices` per octave.
     `fine_limit`: "basis" (the finest scale tiles the whole spectrum) or "usable" (every member responds fully). "meyer" takes ascending `edges` in lambda, "weyl"
-    the surface's `area` and `levels` (one octave a level), "rank" `levels`.
+    the surface's `area` and `levels` (one octave a level), "rank" `levels`; these three state `half_width` (octaves; no default).
     """
     bank = dict(family=family, lmax=lmax, lmin=lmin, num_filters=num_filters, voices=voices, lp_factor=lp_factor, fine_limit=fine_limit, scale_limits=scale_limits,
                 edges=edges, area=area, levels=levels, half_width=half_width)

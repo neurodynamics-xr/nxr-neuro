@@ -16,22 +16,22 @@
 
 #include "nxr/geometry/curvature.h"
 #include "nxr/geometry/transport.h"
-#include "nxr/spectral/surface/surface_calculus.h"
+#include "nxr/exterior_calculus/surface_calculus.h"
 #include "nxr/geometry/intrinsic_surface.h"
 #include "nxr/geometry/mesh.h"
 #include "nxr/geometry/frames.h"
 #include "nxr/geometry/geodesics.h"
 #include "nxr/geometry/direction_fields.h"
-#include "nxr/geometry/trivial_connection.h"
+#include "nxr/exterior_calculus/trivial_connection.h"
 #include "nxr/geometry/parametrization.h"
-#include "nxr/geometry/factorization.h"
-#include "nxr/geometry/dec.h"
-#include "nxr/geometry/dirac.h"
-#include "nxr/geometry/laplacians.h"
-#include "nxr/geometry/eigen.h"
-#include "nxr/spectral/surface/hodge_decomposition.h"
-#include "nxr/geometry/assembled.h"
-#include "nxr/geometry/fields.h"
+#include "nxr/exterior_calculus/factorization.h"
+#include "nxr/exterior_calculus/dec.h"
+#include "nxr/spectral_geometry/dirac.h"
+#include "nxr/exterior_calculus/laplacians.h"
+#include "nxr/spectral_geometry/eigen.h"
+#include "nxr/exterior_calculus/hodge_split.h"
+#include "nxr/exterior_calculus/assembled.h"
+#include "nxr/spectral_geometry/fields.h"
 
 #include <array>
 #include <atomic>
@@ -175,7 +175,7 @@ void test_SolveCancelledBeforeFactorization() {
     bool threw = false;
     nxr::core::ErrorCode code = nxr::core::ErrorCode::InternalError;
     try {
-        nxr::geometry::eigen(ops.cotanLaplacian, ops.mass, 6, -1e-8, /*normalize=*/false, /*removeDC=*/false, tok);
+        nxr::geometry::eigensolve(ops.cotanLaplacian, ops.mass, 6, -1e-8, /*normalize=*/false, /*removeDC=*/false, tok);
     } catch (const nxr::core::Error& e) {
         threw = true;
         code = e.code();
@@ -208,7 +208,7 @@ void test_SolveCancelledMidIteration() {
     bool threw = false;
     nxr::core::ErrorCode code = nxr::core::ErrorCode::InternalError;
     try {
-        nxr::geometry::eigen(ops.cotanLaplacian, ops.mass, 20, -1e-8, /*normalize=*/false, /*removeDC=*/false, tok);
+        nxr::geometry::eigensolve(ops.cotanLaplacian, ops.mass, 20, -1e-8, /*normalize=*/false, /*removeDC=*/false, tok);
     } catch (const nxr::core::Error& e) {
         threw = true;
         code = e.code();
@@ -232,7 +232,7 @@ void test_SolveSucceedsWithIdleToken() {
 
     bool ok = false;
     try {
-        auto result = nxr::geometry::eigen(ops.cotanLaplacian, ops.mass, 6, -1e-8, /*normalize=*/false, /*removeDC=*/false, tok);
+        auto result = nxr::geometry::eigensolve(ops.cotanLaplacian, ops.mass, 6, -1e-8, /*normalize=*/false, /*removeDC=*/false, tok);
         ok = (result.k > 0);
     } catch (const nxr::core::Error&) {
         ok = false;

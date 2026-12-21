@@ -1,4 +1,4 @@
-"""The levels of one manifold (`nxr/grid/levels.h`; spec docs/specs/2026-11-26-levels-of-one-manifold.md).
+"""The levels of one manifold (`nxr/grids/levels.h`; spec docs/specs/2026-11-26-levels-of-one-manifold.md).
 
 A level is a level of a stored grid, never a manifold of its own: it is computed from the fine complex (the operator mesh's DEC, `operators.assembleDECOperators`,
 and the vertices' areas) and the grid's codes (`subjectTree`, or a stored grid's), and it is navigable as a cell complex: `Level.neighbours`, `twin`, `next`, `parent`,

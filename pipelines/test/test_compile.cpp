@@ -1,5 +1,5 @@
 // `compile` (nxr/pipelines/face.h): a definition expanded and type-checked without running it, on a small synthetic dataset made in a temp directory.
-//   1. a shipped definition (psd) compiled against the subject's records: the compiled graph is the graph the runner checks (the same types, the same halo), the bound and
+//   1. a shipped definition (psd) compiled against the subject's records: the compiled graph is the graph the runner checks (the same types, the same overlap), the bound and
 //      streamed inputs are named, and nothing is written (the subject's database is byte for byte unchanged);
 //   2. a type error is refused before any data with the checker's message;
 //   3. an external sink declared by its signature is checked with the rest: a complex field into a real-only sink is refused, the same field through the magnitude form is
@@ -141,7 +141,7 @@ int main() {
     CHECK(plans.size() == 1 && plans[0].checked);
     if (!plans.empty() && plans[0].checked) {
       const ng::Checked& k = *plans[0].checked;
-      CHECK(c["halo"] == k.halo && c["align"] == k.align);
+      CHECK(c["overlap"] == k.overlap && c["align"] == k.align);
       for (const auto& [name, t] : k.values) CHECK(c["values"][name] == ng::to_json(t));   // every value's type, as the runner checks it
     }
   }
@@ -156,6 +156,19 @@ int main() {
   for (const auto& e : c["edges"]) recording_to_x = recording_to_x || (e["from"].value("input", "") == "recording" && e["to"]["port"] == "x" && e["to"]["node"] == pr);
   CHECK(recording_to_x);                                                               // the recording as recorded goes into the projection, and only there
   CHECK(c["outputs"][0]["name"] == "psd");
+  {   // the PSD is typed (#344): a statistic of Welch on the recording's channels x a frequency line, in the recording's unit squared per Hz, of the recording
+    const Json& psd = c["values"]["psd"];
+    CHECK(psd["class"] == "statistic" && psd["typed"] == true);
+    const std::string text = psd.value("text", std::string());
+    CHECK(text.find("welch") != std::string::npos && text.find("frequency") != std::string::npos && text.find("of recording") != std::string::npos);
+    std::printf("  the psd's type: %s\n", text.c_str());
+  }
+  {   // the projector is typed (#432): an operator from the recording's channels to the same channels, real to real
+    int typed = 0;
+    for (const auto& [name, v] : c["values"].items())
+      if (v.value("class", std::string()) == "operator") { CHECK(v["typed"] == true); typed += v["typed"] == true; std::printf("  the projector's type: %s\n", v.value("text", std::string()).c_str()); }
+    CHECK(typed == 1);
+  }
   CHECK(r["plans"][0]["streams"].size() == 1 && r["plans"][0]["streams"][0]["input"] == "recording");
   bool bad_bound = false;
   for (const auto& b : r["plans"][0]["bind"]) bad_bound = bad_bound || (b["input"] == "bad" && b["name"] == "rest_bad_segments");
@@ -204,7 +217,7 @@ outputs:
     CHECK(g["nodes"].size() == 3 && g["nodes"][2]["node"] == "scope.trace" && g["nodes"][2]["parameters"]["colour"] == "red");
     CHECK(g["values"]["a"]["value"] == "real" && g["values"]["a"]["quantity"] == "amplitude" && g["values"]["z"]["value"] == "complex");
     CHECK(g["edges"][2]["from"]["node"] == 1 && g["edges"][2]["to"]["node"] == 2);
-    CHECK(g["halo"].is_number());
+    CHECK(g["overlap"].is_number());
   }
   face::CompileRequest undeclared = sink;
   undeclared.signatures = Json();
@@ -224,7 +237,7 @@ outputs:
   if (const std::string w = refusal([&] { g2 = face::compile(given).result; }); !w.empty()) { std::printf("  refused: %s\n", w.c_str()); CHECK(false); }
   if (!g2.is_null()) {
     CHECK_EQ(g2["types"].get<std::string>(), std::string("given"));
-    CHECK(g2["plans"][0]["graph"]["halo"].is_null() && g2["plans"][0]["graph"]["values"]["a"]["value"] == "real");
+    CHECK(g2["plans"][0]["graph"]["overlap"].is_null() && g2["plans"][0]["graph"]["values"]["a"]["value"] == "real");
     CHECK(g2["plans"][0]["graph"]["values"]["z"]["resolution"]["band"] == Json::array({8.0, 12.0}));
   }
   face::CompileRequest none = given;
@@ -326,8 +339,10 @@ outputs:
       CHECK(d.outputs.empty());
       nxr::io::DatasetWriter ds = nxr::io::open_writer(folder);
       nxr::io::SubjectWriter sub = nxr::io::SubjectWriter::open(ds, "S1");
-      const std::string w = refusal([&] { expression::run(ds, sub, d, Json{{"map", "pet_suvr"}, {"surface", "cortex"}}, expression::RunOptions{}, true); });
-      if (!has(w, "stores nothing")) { std::printf("  run refusal: %s\n", w.c_str()); CHECK(false); }
+      std::vector<Json> planned;   // a dry run REPORTS its refusal (`refused`) rather than throwing it
+      const std::string w = refusal([&] { planned = expression::run(ds, sub, d, Json{{"map", "pet_suvr"}, {"surface", "cortex"}}, expression::RunOptions{}, true); });
+      const std::string reported = !planned.empty() && planned[0].contains("refused") ? planned[0]["refused"].get<std::string>() : std::string();
+      if (!has(w + reported, "stores nothing")) { std::printf("  run refusal: %s%s\n", w.c_str(), reported.c_str()); CHECK(false); }
     }
     // without a sink, a definition with no output is still refused
     write(root / "no_output.yaml", std::string(kSinkOnlyDefinition).substr(0, std::string(kSinkOnlyDefinition).find("steps:")) + "steps:\n  before: []\n");

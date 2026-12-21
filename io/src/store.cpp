@@ -1,6 +1,7 @@
 #include "nxr/io/store.h"
 
 #include <algorithm>
+#include <atomic>
 #include <fstream>
 
 #include "nxr/io/database.h"
@@ -80,6 +81,12 @@ class FileWriter : public StoreWriter {
 
 }  // namespace
 
+namespace {
+std::atomic<std::uint64_t> files_read_{0};
+}  // namespace
+
+std::uint64_t files_read() { return files_read_.load(); }
+
 FolderStore::FolderStore(fs::path root) : root_(std::move(root)) {}
 
 fs::path FolderStore::path_of(const std::string& key) const {
@@ -91,6 +98,7 @@ std::optional<Bytes> FolderStore::get(const std::string& key) const {
   const fs::path p = path_of(key);
   if (!fs::is_regular_file(p)) return std::nullopt;
   std::ifstream f(p, std::ios::binary | std::ios::ate);
+  files_read_.fetch_add(1);
   if (!f) throw ZarrIOError("[nxr/io] cannot read " + p.string());
   const auto n = static_cast<std::size_t>(f.tellg());
   Bytes b(n);
@@ -104,6 +112,7 @@ std::optional<Bytes> FolderStore::get_range(const std::string& key, std::uint64_
   const fs::path p = path_of(key);
   if (!fs::is_regular_file(p)) return std::nullopt;
   std::ifstream f(p, std::ios::binary | std::ios::ate);
+  files_read_.fetch_add(1);
   if (!f) throw ZarrIOError("[nxr/io] cannot read " + p.string());
   const auto total = static_cast<std::uint64_t>(f.tellg());
   if (offset + length > total) throw ZarrFormatError("[nxr/io] a chunk reaches past the end of its file");

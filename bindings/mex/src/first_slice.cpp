@@ -13,29 +13,29 @@
 #include "first_slice_internal.h"
 #include "nxr/geometry/frames.h"
 #include "nxr/geometry/transport.h"
-#include "nxr/spectral/surface/surface_calculus.h"
+#include "nxr/exterior_calculus/surface_calculus.h"
 #include "nxr/geometry/intrinsic_surface.h"
 #include "nxr/geometry/surface_arrays.h"
 #include "nxr/geometry/mesh.h"
 #include "nxr/geometry/curvature.h"
 #include "nxr/geometry/geodesics.h"
 #include "nxr/geometry/direction_fields.h"
-#include "nxr/geometry/trivial_connection.h"
+#include "nxr/exterior_calculus/trivial_connection.h"
 #include "nxr/geometry/parametrization.h"
-#include "nxr/geometry/factorization.h"
-#include "nxr/geometry/dec.h"
-#include "nxr/geometry/dirac.h"
-#include "nxr/geometry/laplacians.h"
-#include "nxr/geometry/eigen.h"
-#include "nxr/spectral/surface/hodge_decomposition.h"
-#include "nxr/geometry/assembled.h"
-#include "nxr/geometry/fields.h"
-#include "nxr/spectral/line/filters.h"
+#include "nxr/exterior_calculus/factorization.h"
+#include "nxr/exterior_calculus/dec.h"
+#include "nxr/spectral_geometry/dirac.h"
+#include "nxr/exterior_calculus/laplacians.h"
+#include "nxr/spectral_geometry/eigen.h"
+#include "nxr/exterior_calculus/hodge_split.h"
+#include "nxr/exterior_calculus/assembled.h"
+#include "nxr/spectral_geometry/fields.h"
+#include "nxr/signal/filters.h"
 #ifdef NXR_MEX_WITH_IO
 #include "nxr/io/errors.h"
 #endif
-#include "nxr/statistics/pca.h"
-#include "nxr/spectral/line/spectral.h"
+#include "nxr/linear_algebra/pca.h"
+#include "nxr/signal/spectral.h"
 
 namespace nxr::mex {
 #ifdef NXR_MEX_WITH_IO
@@ -173,7 +173,7 @@ void welchCross(int, mxArray** plhs, int nrhs, const mxArray** prhs) {
 void filterApply(const std::string& kind, int, mxArray** plhs, int nrhs, const mxArray** prhs) {
   need(nrhs, 14, "compute.spectral.*");
   const Matrix x = get_matrix(prhs[1], "x");
-  nxr::spectral::filters::FilterOptions o = nxr::spectral::filters::brainstormFilterOptions(get_scalar(prhs[2], "sfreq"));
+  nxr::spectral::filters::FilterOptions o = nxr::spectral::filters::brainstormFilterOptions(get_scalar(prhs[2], "sfreq"));  // time-domain: kept: the MATLAB binding of the Brainstorm-parity filters (the same as spectral.filter)
   const double lower = get_scalar(prhs[3], "lower"), upper = get_scalar(prhs[4], "upper");
   const Eigen::VectorXd freqs = get_vector(prhs[5], "frequencies");
   if (!is_unset(prhs[6])) o.method = parse_method(get_string(prhs[6], "method"));
@@ -190,11 +190,11 @@ void filterApply(const std::string& kind, int, mxArray** plhs, int nrhs, const m
   if (!is_unset(prhs[13])) o.notchBandwidth = get_scalar(prhs[13], "notch_bandwidth");
   o.bandstopOrder = static_cast<int>(get_scalar(prhs[14], "bandstop_order"));
   Eigen::MatrixXd y;
-  if (kind == "lowpass") y = nxr::spectral::filters::lowpass(x.m, upper, o);
-  else if (kind == "highpass") y = nxr::spectral::filters::highpass(x.m, lower, o);
-  else if (kind == "bandpass") y = nxr::spectral::filters::bandpass(x.m, lower, upper, o);
-  else if (kind == "bandstop") y = nxr::spectral::filters::bandstop(x.m, lower, upper, o);
-  else if (kind == "notch") y = nxr::spectral::filters::notch(x.m, std::vector<double>(freqs.data(), freqs.data() + freqs.size()), o);
+  if (kind == "lowpass") y = nxr::spectral::filters::lowpass(x.m, upper, o);  // time-domain: kept: MATLAB binding, Brainstorm-parity filter
+  else if (kind == "highpass") y = nxr::spectral::filters::highpass(x.m, lower, o);  // time-domain: kept: MATLAB binding, Brainstorm-parity filter
+  else if (kind == "bandpass") y = nxr::spectral::filters::bandpass(x.m, lower, upper, o);  // time-domain: kept: MATLAB binding, Brainstorm-parity filter
+  else if (kind == "bandstop") y = nxr::spectral::filters::bandstop(x.m, lower, upper, o);  // time-domain: kept: MATLAB binding, Brainstorm-parity filter
+  else if (kind == "notch") y = nxr::spectral::filters::notch(x.m, std::vector<double>(freqs.data(), freqs.data() + freqs.size()), o);  // time-domain: kept: MATLAB binding, Brainstorm-parity filter
   else throw std::invalid_argument("filter kind '" + kind + "' is not one of lowpass, highpass, bandpass, bandstop, notch");
   plhs[0] = give(y, x.single);
 }
@@ -232,9 +232,9 @@ void pcaReconstruct(int, mxArray** plhs, int nrhs, const mxArray** prhs) {
   plhs[0] = give(nxr::statistics::reconstruct(scores.m, comps.m, mean, scale, static_cast<int>(k)), scores.single);
 }
 
-// [eigenvalues, eigenvectors, n_converged] = compute.geometry.eigen(vertices, faces, k, sigma, normalize, remove_dc, intrinsic_delaunay); faces 1-based
+// [eigenvalues, eigenvectors, n_converged] = compute.geometry.eigensolve(vertices, faces, k, sigma, normalize, remove_dc, intrinsic_delaunay); faces 1-based
 void manifoldEigenmodes(int, mxArray** plhs, int nrhs, const mxArray** prhs) {
-  need(nrhs, 7, "compute.geometry.eigen");
+  need(nrhs, 7, "compute.geometry.eigensolve");
   const Matrix v = get_matrix(prhs[1], "vertices");
   const Matrix f = get_matrix(prhs[2], "faces");
   if (v.m.cols() != 3 || f.m.cols() != 3) throw std::invalid_argument("vertices and faces are [n, 3]");
@@ -255,7 +255,7 @@ void manifoldEigenmodes(int, mxArray** plhs, int nrhs, const mxArray** prhs) {
   const bool normalize = get_bool(prhs[5], "normalize"), removeDc = get_bool(prhs[6], "remove_dc"), delaunay = get_bool(prhs[7], "intrinsic_delaunay");
   const nxr::geometry::SurfaceArrays surface = nxr::geometry::surfaceArrays(xyz.data(), nV, tri.data(), nF, nxr::geometry::intrinsicOptions(delaunay));
   auto ops = nxr::geometry::assembleManifoldOperators(surface);
-  auto r = nxr::geometry::eigen(ops.cotanLaplacian, ops.mass, k, hasSigma ? sigma : nxr::geometry::kShiftLadder, normalize, removeDc);
+  auto r = nxr::geometry::eigensolve(ops.cotanLaplacian, ops.mass, k, hasSigma ? sigma : nxr::geometry::kShiftLadder, normalize, removeDc);
   plhs[0] = give_vector(r.eigenvalues, false, false);
   plhs[1] = give(r.eigenvectors, false);
   plhs[2] = give_scalar(static_cast<double>(r.nConverged));
@@ -265,7 +265,7 @@ void manifoldEigenmodes(int, mxArray** plhs, int nrhs, const mxArray** prhs) {
 // an old string is REFUSED with the new name, never answered as an alias.
 const char* const kRetiredCommands[][2] = {
     // the library grouped by mathematics (2026-12-11): the commands under their grouping's name
-    {"compute.operators.eigen", "compute.geometry.eigen"},
+    {"compute.operators.eigen", "compute.geometry.eigensolve"},
     {"compute.select.crossings", "compute.selection.crossings"},
     {"compute.select.detectBursts", "compute.selection.detectBursts"},
     {"compute.select.keepSpans", "compute.selection.keepSpans"},
@@ -292,7 +292,7 @@ const char* const kRetiredCommands[][2] = {
     {"operators.assembleDECOperators", "geometry.assembleDECOperators"},
     {"operators.assembleManifoldOperators", "geometry.assembleManifoldOperators"},
     {"operators.assembleTrivialConnectionLaplacian", "geometry.assembleTrivialConnectionLaplacian"},
-    {"operators.eigen", "geometry.eigen"},
+    {"operators.eigen", "geometry.eigensolve"},
     {"operators.fieldById", "geometry.fieldById"},
     {"operators.frameTransport", "geometry.frameTransport"},
     {"operators.gradient", "geometry.gradient"},
@@ -315,11 +315,14 @@ const char* const kRetiredCommands[][2] = {
     {"compute.welch.cross_spectrum", "compute.spectral.xpsd"},
     {"compute.pca.pca", "compute.statistics.pca"},
     {"compute.pca.reconstruct", "compute.statistics.reconstruct"},
-    {"compute.manifold.eigenmodes", "compute.geometry.eigen"},
+    {"compute.manifold.eigenmodes", "compute.geometry.eigensolve"},
+    // an eigensolve is called an eigensolve (2026-12-15)
+    {"compute.geometry.eigen", "compute.geometry.eigensolve"},
+    {"geometry.eigen", "geometry.eigensolve"},
     // the commands of the former surface class, now the library's functions by toolbox name (array-based: the surface is the data of `geometry.surfaceArrays`)
     {"assembleManifoldOperators", "geometry.assembleManifoldOperators"},
-    {"solve", "geometry.eigen"},
-    {"precompute", "geometry.eigen"},
+    {"solve", "geometry.eigensolve"},
+    {"precompute", "geometry.eigensolve"},
     {"normalize", "geometry.normalize"},
     {"removeDC", "geometry.removeDC"},
     {"fixDelaunay", "geometry.fixDelaunay"},
@@ -392,7 +395,7 @@ bool dispatchOps(const std::string& cmd, int nlhs, mxArray** plhs, int nrhs, con
   else if (cmd.rfind("compute.spectral.", 0) == 0) filterApply(cmd.substr(std::string("compute.spectral.").size()), nlhs, plhs, nrhs, prhs);
   else if (cmd == "compute.statistics.pca") pcaFit(nlhs, plhs, nrhs, prhs);
   else if (cmd == "compute.statistics.reconstruct") pcaReconstruct(nlhs, plhs, nrhs, prhs);
-  else if (cmd == "compute.geometry.eigen") manifoldEigenmodes(nlhs, plhs, nrhs, prhs);
+  else if (cmd == "compute.geometry.eigensolve") manifoldEigenmodes(nlhs, plhs, nrhs, prhs);
   else return false;
   return true;
 }

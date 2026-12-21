@@ -83,6 +83,11 @@ class Catalogue {
   std::unique_ptr<Database> db_;
 };
 
+// REMOVE a member: its package folder and its catalogue rows (the entry, its copy of the subject row, the ids it owns) together, under the dataset's writer lock; the dataset's index
+// (a cache) is dropped to be made again. Refused: a name the catalogue does not list (`not_found`), the dataset's template (the cohort's results are held there). The package is
+// removed only when it is inside the dataset's own folder; one listed from elsewhere is only unlisted, never touched. Returns the entry as it was.
+CatalogueEntry remove_member(const std::filesystem::path& folder, const std::string& name_or_id);
+
 // CREATE a dataset folder's catalogue (the folder is made when absent; one that holds a catalogue is refused: `already_exists`).
 Catalogue create_catalogue(const std::filesystem::path& folder, const CreateCatalogueOptions& opt);
 

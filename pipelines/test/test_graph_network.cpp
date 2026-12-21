@@ -15,7 +15,7 @@
 #include "brain_helpers.h"
 #include "check.h"
 #include "make_grids.h"
-#include "nxr/bst/frequency.h"
+#include "nxr/io/frequency.h"
 #include "nxr/io/array_reader.h"
 #include "nxr/io/fibers.h"
 #include "nxr/io/spatial_bands.h"
@@ -48,7 +48,7 @@ int main() {
   DatasetWriter ds = create_dataset(root, "demo");
   {
     SubjectWriter def = SubjectWriter::create(ds, "default_template", [] { SubjectOptions o; o.kind = "template"; return o; }());
-    def.compose([&] { nxr::bst::ensure_frequency(def); ensure_eigenvalue(def); });
+    def.compose([&] { nxr::io::ensure_frequency(def); ensure_eigenvalue(def); });
   }
   {
     SubjectWriter sub = SubjectWriter::create(ds, "S1");
@@ -139,8 +139,8 @@ int main() {
   const std::string first = vectors->id;
   CHECK(!refusal([&] { nxrtest::run_definition(ds, sub, "connectome_flow", Json{{"spectra", "none_stored"}, {"package", "none"}, {"channel_map", "none"}, {"atoms", "none"}, {"kernel", "none"}, {"tiles", "cortex tiles"}, {"network", "net"}, {"time_grid", "none"}, {"time_atoms", "none"}}); }).empty());
   CHECK(ts.find({.cls = tk::Cls::operator_, .name = "hodgeDirac__net_eigenvectors"})->id == first);
-  const auto again = nxrtest::run_definition(ds, sub, "eigenmodes", Json{{"graph", "net"}});
+  const auto again = nxrtest::run_definition(ds, sub, "eigensolve", Json{{"graph", "net"}});
   CHECK(again.size() == 1 && again[0].value("hit", false));                         // eigenmodes --graph run again: a cache hit
-  CHECK(!refusal([&] { nxrtest::run_definition(ds, sub, "eigenmodes", Json{{"graph", "net"}, {"surface", "cortex"}}); }).empty());   // one of surface or graph
+  CHECK(!refusal([&] { nxrtest::run_definition(ds, sub, "eigensolve", Json{{"graph", "net"}, {"surface", "cortex"}}); }).empty());   // one of surface or graph
   return nxrtest::finish("test_graph_network");
 }

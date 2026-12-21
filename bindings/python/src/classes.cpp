@@ -4,6 +4,7 @@
 #include <nanobind/nanobind.h>
 #include <nanobind/ndarray.h>
 #include <nanobind/stl/filesystem.h>
+#include <nanobind/stl/map.h>
 #include <nanobind/stl/optional.h>
 #include <nanobind/stl/shared_ptr.h>
 #include <nanobind/stl/string.h>
@@ -13,8 +14,21 @@
 #include <string>
 
 #include "nxr/io/classes/classes.h"
+#include "nxr/io/classes/object_file.h"
+#include "nxr/io/identity.h"
 #include "nxr/session/objects.h"
 #include "nxr/pipelines/face.h"
+
+namespace {
+// Operator.apply is deprecated (2026-12-16): a computation is the core's operator, checked on attributes, described and run by an engine; warned once per process
+void warn_apply() {
+  static bool warned = false;
+  if (warned) return;
+  warned = true;
+  PyErr_WarnEx(PyExc_DeprecationWarning, "Operator.apply is deprecated: it computes on the CPU outside the description. A computation is the core's operator, checked "
+               "on attributes (check_fits), described (describe) and run by an engine.", 1);
+}
+}  // namespace
 
 namespace nb = nanobind;
 using namespace nb::literals;
@@ -221,9 +235,37 @@ void bind_classes(nb::module_& m) {
   generated<cl::Dataset>(dataset, cl::Class::dataset);
   dataset.def_prop_ro("folder", [](const cl::Dataset& d) { return d.folder(); })
       .def("subjects", &cl::Dataset::subjects, "the subjects (the template too), by name")
+      .def("absent_subjects", &cl::Dataset::absent_subjects, "the names of the catalogued subjects whose package is not on disk (`subjects()` lists the present ones)")
       .def("subject", &cl::Dataset::subject, nb::arg("name_or_id"), "one subject by name or id: the same instance every time");
   m.def("open_dataset", [](const std::filesystem::path& folder) { return cl::Dataset::open(folder); }, nb::arg("folder"),
         "Open a dataset read only (no lock, nothing written): a `Dataset` instance.");
+
+  // OBJECT FILES (nxr/io/classes/object_file.h): thin faces over io
+  const auto json_of = [](nb::handle value) {
+    return value.is_none() ? nxr::io::Json::object() : nxr::io::Json::parse(nb::cast<std::string>(nb::module_::import_("json").attr("dumps")(value)));
+  };
+  m.def("save_object", [json_of](const cl::Node& object, const std::filesystem::path& path, bool embed, nb::handle labels, bool replace) {
+          return py(cl::save_object(object, path, cl::SaveOptions{embed, json_of(labels), replace}));
+        }, "object"_a, "path"_a, "embed"_a = true, "labels"_a = nb::none(), "replace"_a = false,
+        "Save a manifold, field, selection or operator to an object file (a Zarr group: its rows in zarr.json, its arrays beside them); what it relates to "
+        "embedded unless `embed` is False. Returns the file's attributes.");
+  m.def("open_object", [](const std::filesystem::path& path) { return cl::open_object(path); }, "path"_a,
+        "Open an object file alone: the object made from its rows, its arrays read from the file when first read.");
+  nb::class_<cl::ObjectFolder>(m, "ObjectFolder", "A folder of object files and its index (each file's attributes, no array read).")
+      .def_prop_ro("folder", [](const cl::ObjectFolder& f) { return f.folder(); })
+      .def("rows", [](const cl::ObjectFolder& f) { nb::list out; for (const auto& r : f.rows()) out.append(py(r)); return out; }, "the index's rows")
+      .def("list", [json_of](const cl::ObjectFolder& f, const std::string& cls, nb::handle labels) {
+             nb::list out;
+             for (const auto& r : f.list(cls, json_of(labels))) out.append(py(r));
+             return out;
+           }, "cls"_a = "", "labels"_a = nb::none(), "rows of a class (empty: any) carrying every one of the grouping labels")
+      .def("find", [](const cl::ObjectFolder& f, const std::string& key) -> nb::object {
+             const auto row = f.find(key);
+             return row ? py(*row) : nb::none();
+           }, "key"_a, "the index row of an object by id, else by content hash, else by name; None when the folder holds none")
+      .def("open_object", &cl::ObjectFolder::open_object, "key"_a, "an object of the folder by id, content hash or name (what it names found in the folder)");
+  m.def("open_object_folder", [](const std::filesystem::path& folder) { return cl::ObjectFolder::open(folder); }, "folder"_a,
+        "Open a folder of object files: its index.");
 
   auto subject = nb::class_<cl::Subject, cl::Instance>(m, "Subject", "A subject: identity and the unit of storage. Its stored things by name or id, one instance each.");
   generated<cl::Subject>(subject, cl::Class::subject);
@@ -236,7 +278,7 @@ void bind_classes(nb::module_& m) {
       .def("selections", &cl::Subject::selections)
       .def("operators", &cl::Subject::operators)
       .def("measurements", &cl::Subject::measurements, "selection"_a, "measure"_a, "field"_a = nullptr, "rows_on"_a = nullptr,
-           "The stored measurements of `measure` of a selection's members (of `field`, else of no field; on `rows_on`'s rows when one measure is stored on several manifolds' rows): one instance per key.");
+           "The stored measurements of `measure` of a selection's parts, a FIELD on them (of `field`, else of no field; on `rows_on`'s rows when one measure is stored on several manifolds' rows): one instance per key.");
 
   // a made manifold's frame from Python: None, a dict {name, unit, ...}, or a Manifold whose coordinate system it inherits (refused when that one has none)
   using Json = nxr::io::Json;
@@ -254,33 +296,56 @@ void bind_classes(nb::module_& m) {
   auto manifold = nb::class_<cl::Manifold, cl::Node>(m, "Manifold", "A manifold: its properties, its relations, how it was made (`made_by`).");
   generated<cl::Manifold>(manifold, cl::Class::manifold);
   manifold.def_prop_ro("made_by", &made_by<cl::Manifold>, "{operation: 'product', of: [factors]} for a manifold made by a product, else None")
-      .def("cells", &cl::Manifold::cells, nb::arg("rank"), "the count of its cells of a rank as stored (None: not recorded)")
+      .def("cells", nb::overload_cast<int>(&cl::Manifold::cells, nb::const_), nb::arg("rank"), "the count of its cells of a rank as stored (None: not recorded)")
       .def_static("line", &cl::Manifold::line, "count"_a, "spacing"_a, "unit"_a = "", "origin"_a = 0.0, "name"_a = "line", "dimension"_a = "time",
                   "A MADE line (runtime, no row, a new id): `count` points `spacing` apart from `origin`, in `unit`, along `dimension`.")
-      .def_static("surface", [](const AnyArray& positions, const AnyArray& faces, const std::string& name, std::optional<nb::dict> tree, nb::handle coordinate_system) {
+      .def_static("surface", [](const AnyArray& positions, const AnyArray& faces, const std::string& name, std::optional<nb::dict> tree, nb::handle coordinate_system, const std::string& id) {
              const Json frame = frame_of(coordinate_system);
-             if (!tree) return cl::Manifold::surface(source_of(positions), source_of(faces), name, nullptr, Json(), frame);
+             if (!tree) return cl::Manifold::surface(source_of(positions), source_of(faces), name, nullptr, Json(), frame, id);
              // the record crosses as JSON text (the face converts, no maths)
              const auto record = nxr::io::Json::parse(nb::cast<std::string>(nb::module_::import_("json").attr("dumps")((*tree)["record"])));
-             return cl::Manifold::surface(source_of(positions), source_of(faces), name, source_of(nb::cast<AnyArray>((*tree)["codes"])), record, frame);
+             return cl::Manifold::surface(source_of(positions), source_of(faces), name, source_of(nb::cast<AnyArray>((*tree)["codes"])), record, frame, id);
            },
-                  "positions"_a, "faces"_a, "name"_a = "surface", "tree"_a = nb::none(), "coordinate_system"_a = nb::none(),
+                  "positions"_a, "faces"_a, "name"_a = "surface", "tree"_a = nb::none(), "coordinate_system"_a = nb::none(), "id"_a = "",
                   "A MADE surface from its mesh: positions [n x 3] (float32 or float64) and faces [m x 3] (int32 or int64), held without a copy; its area and bounding box "
+                  "computed now; `id` its id (a derived one, `made_id`; empty: a new id). "
                   "computed now. `tree` (optional) its grid tree as `SurfaceGrid.tree()` gives it, {codes [n] int32 or int64, record {method, version, depth, slots}}: "
                   "the grid is then read from it, not made again. `coordinate_system` (optional) the frame its positions are in: a dict {name, unit ('m', 'mm' or none), ...}, "
                   "or a Manifold whose frame it inherits (the manifold it is made over); none by default.")
       .def_static("points", [](const AnyArray& positions, const std::string& name, nb::handle coordinate_system) {
              return cl::Manifold::points(source_of(positions), name, frame_of(coordinate_system));
            }, "positions"_a, "name"_a = "points", "coordinate_system"_a = nb::none(),
-                  "MADE points from their positions [n x 3] (or [n], one coordinate each), float32 or float64, held without a copy; `coordinate_system` as a surface's.")
+                  "MADE points from their positions [n x 3] (or [n], one coordinate each), float32 or float64, held without a copy; `coordinate_system` as a surface's: {name, unit, axes}, the axes (three letters of R L A P S I, the positive directions of x, y and z) kept when given, else filled for a known frame name (scs is ALS).")
+      .def_static("volume", [](const std::vector<std::int64_t>& shape, nb::handle voxel_to_mm, const std::vector<std::string>& axes, const std::string& name,
+                               nb::handle coordinate_system) {
+             std::vector<double> m;
+             if (!voxel_to_mm.is_none()) {
+               nb::object flat = nb::module_::import_("numpy").attr("asarray")(voxel_to_mm, "dtype"_a = "float64").attr("ravel")();
+               for (const auto v : flat) m.push_back(nb::cast<double>(v));
+             }
+             return cl::Manifold::volume(shape, m, axes, name, frame_of(coordinate_system));
+           }, "shape"_a, "voxel_to_mm"_a = nb::none(), "axes"_a = std::vector<std::string>{"i", "j", "k"}, "name"_a = "volume", "coordinate_system"_a = nb::none(),
+                  "A MADE VOLUME: a lattice of voxels (i, j, k), the last axis fastest, with its voxel-to-mm transform (4 x 4, world_mm = M [i, j, k, 1]; none: the "
+                  "identity) and its axes' names; a field on it is [i j k] or [i j k x channels] (Field.made). Its properties are a stored volume's.")
+      .def("factor_manifolds", &cl::Manifold::factor_manifolds,
+           "A VOLUME'S FACTORS: the three lines whose product is its lattice (its axes in order), made from its attributes alone (no array is read), each named for its axis, "
+           "with the volume's id and the axis as its id (the same volume, the same lines). `factors` lists their ids. Refused for a manifold that is no volume.")
       .def("eigenmodes", &cl::Manifold::eigenmodes, "The stored Hodge-Dirac eigenmodes of this surface, one object (rows only; never solved here).");
 
   auto field = nb::class_<cl::Field, cl::Node>(m, "Field", "A field: its properties and relations (the manifold it lies on, its lineage).");
   generated<cl::Field>(field, cl::Class::field);
-  field.def_static("made", [](const std::shared_ptr<cl::Manifold>& on, nb::handle values, const std::string& name, const std::string& value_type, const std::string& unit) {
-                     return cl::Field::made(on, on_a_device(values) ? device_source_of(values) : source_of(nb::cast<AnyArray>(values)), name, value_type, unit);
-                   }, "manifold"_a, "values"_a, "name"_a = "field", "value_type"_a = "scalar", "unit"_a = "",
-                   "A MADE field on any manifold from its values [n] or [n x components ...] (n its points; a product's, the first factor fastest), held without a copy in "
+  field.def_static("labelling", [](const std::shared_ptr<cl::Manifold>& on, const AnyArray& codes, std::vector<std::string> names, int rank, const std::string& name, std::vector<int> bidegree) {
+                     return cl::Field::labelling(on, source_of(codes), std::move(names), rank, name, "", std::move(bidegree));
+                   }, "manifold"_a, "codes"_a, "names"_a = std::vector<std::string>{}, "rank"_a = 0, "name"_a = "labelling", "bidegree"_a = std::vector<int>{},
+                   "A MADE labelling: a code a cell [n] (int32 or int64, -1 none) and the codes' names; an integer field into its lookup table (`parts`). `bidegree` (a "
+                   "product only): the codes are one each of the product's cells of that bidegree, one rank a factor (a volume x a line's [3, 1]: rank 4, above 3 named only so).")
+      .def_prop_ro("parts", &cl::Field::parts, "a labelling's parts: its lookup table, a points manifold whose point k is code k (what its parts' measurements lie on)")
+      .def_static("made", [](const std::shared_ptr<cl::Manifold>& on, nb::handle values, const std::string& name, const std::string& value_type, const std::string& unit, int rank, std::vector<int> bidegree,
+                             const std::string& id) {
+                     return cl::Field::made(on, on_a_device(values) ? device_source_of(values) : source_of(nb::cast<AnyArray>(values)), name, value_type, unit, id, rank, std::move(bidegree));
+                   }, "manifold"_a, "values"_a, "name"_a = "field", "value_type"_a = "scalar", "unit"_a = "", "rank"_a = 0, "bidegree"_a = std::vector<int>{}, "id"_a = "",
+                   "A MADE field (`id` its id: a derived one, `made_id`; empty: a new id) on any manifold from its values [n] or [n x components ...] (n its points, or the cells of `rank` (0 to 3), or of `bidegree` (a "
+                   "product only: one rank a factor, a volume x a line's [3, 1], above rank 3); a product's, the first factor fastest), held without a copy in "
                    "their own dtype. Values on a device (a torch tensor on cuda or mps) stay there: THE GPU SOURCE, read to RAM by region only when asked; "
                    "`values_on(device)` gives the same tensor back, and a store copies it down once.")
       .def("values_on", [](nb::handle self, const std::string& device) -> nb::object {
@@ -299,12 +364,10 @@ void bind_classes(nb::module_& m) {
   auto selection = nb::class_<cl::Selection, cl::Node>(m, "StoredSelection", "A stored selection (the class; `Selection` in this module is the selection VALUE): its properties, its relations, how it was made (`made_by`).");
   generated<cl::Selection>(selection, cl::Class::selection);
   selection.def_prop_ro("made_by", &made_by<cl::Selection>, "{operation: 'product', of: [factors], levels: [...]} for a selection made by a product, else None")
-      .def_static("cells", [](const std::shared_ptr<cl::Manifold>& on, const AnyArray& cells, int rank, const std::string& name) { return cl::Selection::cells(on, source_of(cells), rank, name); },
-                  "manifold"_a, "cells"_a, "rank"_a = 0, "name"_a = "selection", "A MADE selection of cells [k] (int32 or int64) of a rank of a manifold.")
-      .def_static("labelling", [](const std::shared_ptr<cl::Manifold>& on, const AnyArray& codes, std::vector<std::string> names, int rank, const std::string& name) {
-                    return cl::Selection::labelling(on, source_of(codes), std::move(names), rank, name);
-                  }, "manifold"_a, "codes"_a, "names"_a = std::vector<std::string>{}, "rank"_a = 0, "name"_a = "labelling",
-                  "A MADE labelling: a code a cell [n] (int32 or int64, -1 none) and the codes' names.")
+      .def_static("cells", [](const std::shared_ptr<cl::Manifold>& on, const AnyArray& cells, int rank, const std::string& name, std::vector<int> bidegree) {
+                    return cl::Selection::cells(on, source_of(cells), rank, name, "", std::move(bidegree));
+                  }, "manifold"_a, "cells"_a, "rank"_a = 0, "name"_a = "selection", "bidegree"_a = std::vector<int>{},
+                  "A MADE selection of cells [k] (int32 or int64) of a rank of a manifold; `bidegree` (a product only): cells of that bidegree, one rank a factor (a volume x a line's [3, 1]).")
       .def_static("spans", [](const std::shared_ptr<cl::Manifold>& on, const AnyArray& spans, std::vector<std::string> names, const std::string& name) {
                     return cl::Selection::spans(on, source_of(spans), std::move(names), name);
                   }, "line"_a, "spans"_a, "names"_a = std::vector<std::string>{}, "name"_a = "spans",
@@ -328,32 +391,46 @@ void bind_classes(nb::module_& m) {
                     return cl::Operator::csr(from, to, source_of(data), source_of(indices), source_of(indptr), name, "0", "0", to_value_type);
                   }, "source"_a, "target"_a, "data"_a, "indices"_a, "indptr"_a, "name"_a = "operator", "to_value_type"_a = "scalar",
                   "A MADE sparse operator from scipy.sparse.csr_matrix's arrays (rows the target's cells).")
-      .def("apply", [](const cl::Operator& o, const cl::Field& f, const std::string& name) { return nxr::session::apply(o, f, name); }, "field"_a, "name"_a = "",
-           "The operator applied to a field on its source: a made field on its target.")
-      .def("__matmul__", [](const cl::Operator& o, const cl::Field& f) { return nxr::session::apply(o, f); });
+      .def_static("function", [](const std::string& form, const std::shared_ptr<cl::Manifold>& from, const std::shared_ptr<cl::Manifold>& to, nb::handle params,
+                                 const nb::dict& arrays, const std::string& name, const std::string& id) {
+                    std::map<std::string, std::shared_ptr<const cl::ArraySource>> sources;
+                    for (auto [role, values] : arrays) sources[nb::cast<std::string>(role)] = source_of(nb::cast<AnyArray>(values));
+                    const auto p = params.is_none() ? nxr::io::Json::object() : nxr::io::Json::parse(nb::cast<std::string>(nb::module_::import_("json").attr("dumps")(params)));
+                    return cl::Operator::function(form, from, to, p, std::move(sources), name, "0", "0", id);
+                  }, "form"_a, "source"_a, "target"_a, "params"_a = nb::none(), "arrays"_a = nb::dict(), "name"_a = "", "id"_a = "",
+                  "AN OPERATOR OF A DECLARED FORM (convolution, dense, add, multiply, maximum, neighbour_sum, sample_at_points, channel_map, reduce, ...): its numbers `params` and its "
+                  "arrays by role, held without a copy; its library id and linearity are its declaration's (`library`, `linear`). ValueError: a form no operation "
+                  "declares, a manifold whose kind does not fit.")
+      .def("apply", [](const cl::Operator& o, const cl::Field& f, const std::string& name) { warn_apply(); return nxr::session::apply(o, f, name); }, "field"_a, "name"_a = "",
+           "DEPRECATED: the operator applied to a field on the CPU, outside the description. Describe it (operations.describe) and run it on an engine.")
+      .def("__matmul__", [](const cl::Operator& o, const cl::Field& f) { warn_apply(); return nxr::session::apply(o, f); });
 
-  auto measurements = nb::class_<cl::Measurements, cl::Node>(m, "Measurements", "Measurements: a measure of a selection's members (arrays `members`, `values`), made or stored.");
-  generated<cl::Measurements>(measurements, cl::Class::measurement);
-  measurements.def_static("made", [](const std::shared_ptr<cl::Selection>& of, const std::string& measure, const AnyArray& members, const AnyArray& values, const std::string& unit,
-                                     const std::shared_ptr<cl::Field>& field, const std::string& merge, const std::string& form, const std::string& description,
-                                     nb::handle producer, const std::shared_ptr<cl::Manifold>& rows_on, const std::string& by, const std::optional<std::string>& program,
-                                     bool replace, std::int64_t piece_bytes) {
-                            cl::MeasurementsStoring w;
-                            w.form = form; w.description = description; w.by = by; w.rows_on = rows_on; w.replace = replace; w.piece_bytes = piece_bytes;
-                            w.program = program ? *program : nxr::pipelines::face::stamp();   // made through this face: its program, as its commands record
-                            if (!producer.is_none()) {
-                              const nb::object plain = nb::module_::import_("nxr_neuro._commands").attr("_plain");
-                              w.producer = nxr::io::Json::parse(nb::cast<std::string>(nb::module_::import_("json").attr("dumps")(producer, "default"_a = plain)));
-                            }
-                            return cl::Measurements::made(of, measure, source_of(members), source_of(values), unit, field, merge, std::move(w));
-                          }, "selection"_a, "measure"_a, "members"_a, "values"_a, "unit"_a = "", "field"_a = nullptr, "merge"_a = "", "form"_a = "", "description"_a = "",
-                          "producer"_a = nb::none(), "rows_on"_a = nullptr, "by"_a = "", "program"_a = nb::none(), "replace"_a = false, "piece_bytes"_a = 0,
-                          "MADE measurements: `members` [k] and one row of `values` a member; `merge` (sum, max, min, mean, none), `form` and `description` declare a "
-                          "measure the registry does not know. How the store writes them, as `add measurements` does: `producer` (a dict, the maker's record), `rows_on` "
-                          "(the manifold an array's rows lie on), `by` (the author), `program` (default: this face's), `replace`, `piece_bytes` (above it, written in "
-                          "pieces along the members; 0: whole).")
-      .def_prop_ro("members", [](nb::handle self) { return numpy_of(nb::cast<const cl::Measurements&>(self).array("members"), self); }, "the members measured")
-      .def_prop_ro("values", [](nb::handle self) { return numpy_of(nb::cast<const cl::Measurements&>(self).array("values"), self); }, "one row of values a member");
+  using Over = nxr::session::ApplyOverTime;
+  auto chunk_of = [](const Over::Chunk& c) {
+    nb::dict d;
+    d["index"] = c.index; d["first_sample"] = c.first_sample; d["samples"] = c.samples; d["output"] = c.output; d["norm"] = c.norm;
+    return d;
+  };
+  nb::class_<Over>(m, "ApplyOverTime",
+                   "An operator applied to a time-resolved field chunk by chunk (with an inverse kernel: source mapping), compiled from the objects' attributes: refused at "
+                   "construction when they do not meet; the selection of channels composed into the operator once; each chunk one product. Nothing is stored.")
+      .def(nb::init<std::shared_ptr<cl::Operator>, std::shared_ptr<cl::Field>, std::shared_ptr<cl::Selection>, std::int64_t, std::int64_t>(), "operator"_a, "field"_a, "channels"_a,
+           "samples_a_chunk"_a = 1024, "budget_bytes"_a = std::int64_t(1) << 30)
+      .def_prop_ro("plan", [](const Over& o) { return py(o.plan()); }, "the compiled graph: its nodes with what each makes, the composition's record, the memory plan")
+      .def_prop_ro("chunks", &Over::chunks)
+      .def_prop_ro("samples_a_chunk", &Over::samples_a_chunk)
+      .def_prop_ro("chunks_a_batch", &Over::chunks_a_batch)
+      .def("chunk_at", &Over::chunk_at, "sample"_a, "the chunk holding a sample of the time line")
+      .def("batch", [chunk_of](const Over& o, std::int64_t first, std::int64_t count) {
+             std::vector<Over::Chunk> chunks;
+             { nb::gil_scoped_release free; chunks = o.batch(first, count); }
+             nb::list out;
+             for (const auto& c : chunks) out.append(chunk_of(c));
+             return out;
+           }, "first"_a, "count"_a = 1, "the chunks [first, first + count) (at most chunks_a_batch): one read, one product; each {index, first_sample, samples, output, norm}")
+      .def("walk", [chunk_of](const Over& o, std::int64_t first, std::int64_t stop, nb::callable each) {
+             o.walk(first, stop, [&](const Over::Chunk& c) { each(chunk_of(c)); });
+           }, "first"_a, "stop"_a, "each"_a, "every chunk of [first, stop) in batches; `each(chunk)` gets each");
 
   nb::class_<cl::Eigenmodes>(m, "Eigenmodes", "The stored Hodge-Dirac eigenmodes of a surface (Manifold.eigenmodes()): one object over the solve's stored nodes.")
       .def_prop_ro("stem", &cl::Eigenmodes::stem)
@@ -367,9 +444,9 @@ void bind_classes(nb::module_& m) {
       .def("properties", [](const cl::Eigenmodes& e) { return py(e.properties()); }, "stem, modes, the triangulation's counts, the solve's parameters and options (rows only)")
       .def_prop_ro("largest_eigenvalue", &cl::Eigenmodes::largest_eigenvalue, "the largest eigenvalue mu^2 (two values read)")
       .def("synthesis", &cl::Eigenmodes::synthesis, "kinds"_a = "exact_and_constant", "normalisation"_a = "unit_mass",
-           "the synthesis (coefficients -> the surface) as an operator; its linear() is the mode form")
+           "the synthesis (coefficients -> the surface) as an operator")
       .def("analysis", &cl::Eigenmodes::analysis, "kinds"_a = "exact_and_constant", "normalisation"_a = "unit_mass",
-           "the analysis (the surface -> coefficients) as an operator; its linear() is the mode form")
+           "the analysis (the surface -> coefficients) as an operator")
       .def("__repr__", [](const cl::Eigenmodes& e) { return "<nxr_neuro eigenmodes " + e.stem() + ">"; });
 
   m.def("product", [](const std::shared_ptr<cl::Manifold>& a, const std::shared_ptr<cl::Manifold>& b) { return cl::product(std::vector{a, b}); }, nb::arg("a"), nb::arg("b"),
@@ -377,6 +454,12 @@ void bind_classes(nb::module_& m) {
   m.def("product", [](const std::shared_ptr<cl::Selection>& a, const std::shared_ptr<cl::Selection>& b) { return cl::product(std::vector{a, b}); }, nb::arg("a"),
         nb::arg("b"), "The stored selection made by the product a × b.");
   m.def("factor", [](const std::shared_ptr<cl::Manifold>& p) { return cl::factor(p); }, nb::arg("made"), "The factors of a manifold made by a product.");
+  m.def("derivation_id", [](const std::string& operation, const std::map<std::string, std::vector<std::string>>& inputs, const std::string& parameters, const std::string& version) {
+          return nxr::io::derivation_id(operation, inputs, nxr::io::Json::parse(parameters), version);
+        }, "operation"_a, "inputs"_a, "parameters"_a, "version"_a,
+        "The id of a derivation (identity by derivation): `operation` applied to `inputs` (slot: [object ids]) with `parameters` (JSON text) by `version`; the same recipe "
+        "gives the same id on every host.");
+  m.def("made_id", &nxr::io::made_id, "derivation"_a, "output"_a, "The id of the object a derivation makes at its output slot `output`.");
   m.def("factor", [](const std::shared_ptr<cl::Selection>& p) { return cl::factor(p); }, nb::arg("made"), "The factors of a selection made by a product.");
   (void)instance;
   (void)node;

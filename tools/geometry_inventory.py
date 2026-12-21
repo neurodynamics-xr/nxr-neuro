@@ -111,7 +111,7 @@ def kind(path):
     if path.startswith("bindings/"): return "binding (" + path.split("/")[1] + ")"
     if path.startswith("cli/"): return "command line"
     if path.startswith("io/"): return "io"
-    if path.startswith("instrument/"): return "instrument"
+    if path.startswith("meeg/"): return "meeg"
     return "other"
 
 
@@ -154,7 +154,7 @@ def goldens(repo, hits):
 def stored(repo):
     rows = collections.defaultdict(set)
     for p in tracked(repo):
-        if not p.startswith(("pipelines/src", "pipelines/include", "io/src", "io/schema", "cli/", "bindings/cli")): continue
+        if not p.startswith(("pipelines/src", "pipelines/include", "io/src", "io/schema", "cli/")): continue
         src = open(os.path.join(repo, p), encoding="utf-8", errors="replace").read()
         lits = " ".join(re.findall(r'"(?:[^"\\\n]|\\.)*"', src))
         for rx, what in STORED:

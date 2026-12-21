@@ -1,6 +1,6 @@
 // The flow through the fibre network (pipelines/src/connectome_flow_steps.cpp) through the graph's dispatch point, on hand-made arrays (never a dataset): four tiles on two pieces,
 // one vertex each; the kernel the identity on twelve channels (three components a tile); the spectra served through a random complete serving operator; tile 1 follows tile 0
-// by a planted lag. Checked: the pairs (counts, medians, across), the network as a graph (its edges, its metric: tile areas and conductance) and its Hodge-Dirac modes (geometry.graph_hodge_dirac:
+// by a planted lag. Checked: the pairs (counts, medians, across), the network as a graph (its edges, its metric: tile areas and conductance) and its Hodge-Dirac modes (geometry.graph_hodge_dirac_eigensolve:
 // the constants out, orthonormal under the stars), the tile operator (the served coordinates back to the tiles), the
 // whole run's tile cross-spectrum (the planted lag back, the reference's sign), the time cells on a stored grid (their tiles roll up to the whole run's sums) and the reference's
 // sign-flip test and control on them rolled up to the atom's own window (the lagged pair consistent),
@@ -14,12 +14,13 @@
 #include <Eigen/Dense>
 
 #include "check.h"
+#include "portable_normal.h"
 #include "nxr/expression/dispatch.h"
 #include "nxr/expression/node.h"
-#include "nxr/spectral/joint/tile_network.h"
+#include "nxr/spectral_geometry/tile_network.h"
 #include "nxr/pipelines/connectome_flow_steps.h"
 #include "nxr/pipelines/sensor_flow_steps.h"
-#include "nxr/spectral/line/fourier.h"
+#include "nxr/signal/fourier.h"
 
 namespace ng = nxr::expression;
 using ng::Json;
@@ -44,7 +45,7 @@ double at(const ng::Array& a, std::int64_t r, std::int64_t c) { return a.at(stat
 int main() {
   nxr::pipelines::expression::register_sensor_flow_nodes();
   nxr::pipelines::expression::register_connectome_flow_nodes();
-  for (const char* name : {"statistics.network_sign_flip", "statistics.run_replication", "geometry.fiber_lengths", "geometry.tile_pairs", "geometry.graph_hodge_dirac", "spectral.tile_operator", "spectral.tile_flow", "spectral.tile_time_cells", "spectral.network_flow"})
+  for (const char* name : {"statistics.network_sign_flip", "statistics.run_replication", "geometry.fiber_lengths", "geometry.tile_pairs", "geometry.graph_hodge_dirac_eigensolve", "spectral.tile_operator", "spectral.tile_flow", "spectral.tile_time_cells", "spectral.network_flow"})
     CHECK(ng::registry().at(name).traits.declared());
 
   // ── the surface (four vertices, two triangles), its grid (two pieces, depth 1: codes 2 piece + tile), the fibres ──
@@ -81,7 +82,7 @@ int main() {
   CHECK(std::abs(areas - 0.5 * 0.1 * 0.01 - 0.5 * 0.1 * 0.01) < 1e-12);                     // the two triangles' areas, shared out to the tiles
   ng::Array stored = g;                                                                         // as the runner hands a stored graph back
   stored.meta = Json{{"type", "graph"}, {"name", "net"}, {"edges", g.meta["describe"]["edges"]}, {"components", 2}, {"producer", g.meta["describe"]["producer"]}};
-  const auto modes = run_array("geometry.graph_hodge_dirac", {{"graph", stored}, {"area", net.at("area")}, {"conductance", conductance}}, Json{{"null_tolerance", 1e-10}});
+  const auto modes = run_array("geometry.graph_hodge_dirac_eigensolve", {{"graph", stored}, {"area", net.at("area")}, {"conductance", conductance}}, Json{{"null_tolerance", 1e-10}});
   const ng::Array& Phi = modes.at("eigenvectors");
   CHECK(Phi.rows == 6 && Phi.cols == 2 && modes.at("modes").rows == 2);                       // V - components = 2 exact modes, no cycle (a forest)
   {
@@ -93,23 +94,22 @@ int main() {
     CHECK((m.transpose() * stars.asDiagonal() * m - Eigen::MatrixXd::Identity(2, 2)).norm() < 1e-9);   // orthonormal under the stars
   }
   ng::Array zeroArea = net.at("area"); zeroArea.data[0] = 0;
-  CHECK(refused([&] { run_array("geometry.graph_hodge_dirac", {{"graph", stored}, {"area", zeroArea}, {"conductance", conductance}}, Json{{"null_tolerance", 1e-10}}); }));   // a weight that is not positive
+  CHECK(refused([&] { run_array("geometry.graph_hodge_dirac_eigensolve", {{"graph", stored}, {"area", zeroArea}, {"conductance", conductance}}, Json{{"null_tolerance", 1e-10}}); }));   // a weight that is not positive
 
   // ── the recording: twelve channels (tile t component c = channel 3 t + c), tile 1's x follows tile 0's x by tau; served through a random complete operator ──
   const int C = 12;
   const double fs = 200, tau = 0.012;
   const std::int64_t N = 4096, overlap = 1024, own = 2048;
   const double f = fs * 205.0 / static_cast<double>(N);
-  std::mt19937 rng(5);
-  std::normal_distribution<double> normal(0, 1);
+  nxr_test::PortableNormal normal(5);   // the same numbers on every platform (std::normal_distribution is implementation-defined)
   Eigen::MatrixXd x(C, N);
   for (std::int64_t t = 0; t < N; ++t) {
     const double s = static_cast<double>(t) / fs;
-    for (int r = 0; r < C; ++r) x(r, t) = 0.05 * normal(rng);
+    for (int r = 0; r < C; ++r) x(r, t) = 0.05 * normal();
     x(0, t) += std::cos(2 * M_PI * f * s); x(3, t) += std::cos(2 * M_PI * f * (s - tau));
   }
   Eigen::MatrixXd serving(C, C);
-  for (int i = 0; i < C * C; ++i) serving(i / C, i % C) = normal(rng);
+  for (int i = 0; i < C * C; ++i) serving(i / C, i % C) = normal();
   const Eigen::MatrixXcd Y = serving.cast<std::complex<double>>() * nxr::spectral::rfft(x, 1);   // [K x bins]
   const std::int64_t B = Y.cols();
   ng::Array spectra;
@@ -140,6 +140,13 @@ int main() {
   }
   ng::Array wrongKernel = Kr; wrongKernel.meta["channels"] = std::vector<std::int32_t>(12, 99);
   CHECK(refused([&] { run_array("spectral.tile_operator", {{"kernel", wrongKernel}, {"tiles", grid}, {"serving", S}}, tp); }));
+  {   // the kernel and the tiles are related by their surface's id: the same vertex count on another surface is refused
+    ng::Array onCortex = grid; onCortex.meta["manifold_id"] = "cortex";
+    ng::Array same = Kr; same.meta["to_manifold_id"] = "cortex";
+    CHECK(!run_array("spectral.tile_operator", {{"kernel", same}, {"tiles", onCortex}, {"serving", S}}, tp).at("operator").data.empty());
+    ng::Array elsewhere = Kr; elsewhere.meta["to_manifold_id"] = "cortex_glued";
+    CHECK(refused([&] { run_array("spectral.tile_operator", {{"kernel", elsewhere}, {"tiles", onCortex}, {"serving", S}}, tp); }));
+  }
 
   ng::Array atoms;
   const double fwhm = 2.0 * std::sqrt(2.0 * std::log(2.0)) / 12.0;                           // standard deviation centre / 12
@@ -150,6 +157,23 @@ int main() {
   const ng::Array& F = flow.at("pair_flow");
   const ng::Array& Fp = flow.at("tile_power");
   CHECK(F.rows == 6 && F.cols == 2 && Fp.rows == 4 && Fp.cols == 1);
+  {   // PARITY WITH THE FLOW READOUT BEFORE ITS CROSS-SPECTRUM WAS A FIELD ON THE PRODUCT (pairFlow read it): every value of both outputs on this synthetic subject, to 1e-10 relative to the largest
+    // (taken again from this readout when the planted noise became portable: std::normal_distribution draws other numbers on another library)
+    const double beforeF[] = {12224647.118706757, 11477422.671041282, -24326.97989249674, -5962.9105623197811, 18635.981535541021, 24315.942486928132, -21497.118275645644, 12516.222262462135, 29757.840340537834, 5028.0222792191316, 40.936749512720155, 133.21246332091687};
+    const double beforeP[] = {16803945.827858098, 16739347.66226631, 3425.1725964996317, 3662.8587529599645};
+    double worstF = 0, worstP = 0;
+    for (std::size_t k = 0; k < 12; ++k) worstF = std::max(worstF, std::abs(F.data[k] - beforeF[k]));
+    for (std::size_t k = 0; k < 4; ++k) worstP = std::max(worstP, std::abs(Fp.data[k] - beforeP[k]));
+    const bool same = F.data.size() == 12 && Fp.data.size() == 4 && worstF < 1e-10 * beforeF[0] && worstP < 1e-10 * beforeP[0];
+    if (!same) {
+      std::printf("  pair_flow");
+      for (const double v : F.data) std::printf(" %.17g", v);
+      std::printf("\n  tile_power");
+      for (const double v : Fp.data) std::printf(" %.17g", v);
+      std::printf("\n");
+    }
+    CHECK(same);
+  }
   const std::int64_t q01 = nxr::spectral::pairIndex(0, 1, 4);
   const double lag = -std::atan2(at(F, q01, 1), at(F, q01, 0)) / (2 * M_PI * f);
   std::printf("  planted lag %.4f s, read %.4f s\n", tau, lag);

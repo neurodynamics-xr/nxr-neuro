@@ -16,7 +16,7 @@
 #include "check.h"
 #include "hemispheres.h"
 #include "mesh_helpers.h"
-#include "nxr/spectral/surface/forms.h"
+#include "nxr/exterior_calculus/forms.h"
 #include "nxr/io.h"
 #include "nxr/pipelines/eigen.h"
 #include "nxr/pipelines/meeg_internal.h"
@@ -102,13 +102,13 @@ int main() {
     const SurfaceLevel SL = read_surface_level(s1, S, 3);
     const internal::GluedDomain none = internal::glued_domain(s1, S);
     CHECK(!none.found && has(none.why, "run glue"));
-    SpatialBandOptions o; o.glued = true; o.transform = "chebyshev";
+    SpatialBandOptions o; o.spatial_half_width = 1.0 / 3.0; o.glued = true; o.transform = "chebyshev";
     CHECK(has(what_of([&] { make_spatial_band(ds, s1, S, SL, o); }), "run glue"));
     CHECK(has(what_of([&] { make_spatial_band(S, SL, o); }), "subject"));              // without a subject there is no glued surface
   }
 
   // THE EIGENMODES, computed and stored (the glued surface with them); the plan key names the glued evaluation
-  SpatialBandOptions o; o.glued = true; o.spatial_shape = "mexhat"; o.modes = 500;
+  SpatialBandOptions o; o.spatial_half_width = 1.0 / 3.0; o.glued = true; o.spatial_shape = "mexhat"; o.modes = 500;
   SpatialBandOptions og = o; og.glued = false;
   const SurfaceLevel SL3 = read_surface_level(s1, S, 3);
   CHECK(plan_spatial_band(s1, S, SL3, o).key["glued"] == true && !plan_spatial_band(s1, S, SL3, og).key.contains("glued"));
@@ -167,7 +167,7 @@ int main() {
     const SurfaceLevel L2 = read_surface_level(s2, S2, 3);
     const internal::GluedDomain d = internal::glued_domain(s2, S2);
     CHECK(d.found && d.surface.n_vertices() == S2.n_vertices() && d.support.size() == static_cast<std::size_t>(S2.n_vertices()));
-    SpatialBandOptions o2; o2.glued = true; o2.transform = "exact";
+    SpatialBandOptions o2; o2.spatial_half_width = 1.0 / 3.0; o2.glued = true; o2.transform = "exact";
     const SpatialBand b = make_spatial_band(ds, s2, S2, L2, o2);
     const Eigen::MatrixXd Z = X.topRows(S2.n_vertices());
     CHECK(b.glued_vertices == S2.n_vertices() && b.apply_glued(Z).rows() == S2.n_vertices() && (b.apply_glued(Z) - b.apply(Z)).cwiseAbs().maxCoeff() < 1e-12);

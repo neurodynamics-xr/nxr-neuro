@@ -1,6 +1,7 @@
 # CLAUDE.md
 
-nxr-neuro is a C++ toolkit for measuring the spatiotemporal patterns of cortical activity from MEG/EEG (see `README.md`).
+nxr-neuro is a set of libraries for spatiotemporal dynamics and flow: a general scientific analysis toolbox first, with an attached neuro toolbox
+(neuroimaging, primarily MEG/EEG). What makes it distinct, and what every change preserves, is listed in `README.md` (*What makes it distinct*).
 
 Before changing anything, read:
 
@@ -69,22 +70,19 @@ cheap and suited to a GPU, so the same expression runs on a CPU or a GPU, in nxr
 5. **The vocabulary.** Every name (node, port, parameter, stored kind, document) uses the words of `docs/vocabulary.md` in their one meaning. A new
    concept gets its word there first; a retired word is not used in new work.
 
-## nxr-neuro is the authority; the Studio and nxr are clients
+## nxr-neuro is the authority; earlier code bases are deprecated
 
-- **nxr-neuro is the authority** for the project's methods, its schema and its stored data. The Cortical Flow Studio, nxr (Python) and the bindings
-  are clients.
+- **nxr-neuro is the authority** for its methods, its schema and its stored data. Programs built on it (notebooks, the charts' page, applications)
+  reach it through its bindings only.
+- **Earlier code bases are deprecated** (the Python package nxr, the Cortical Flow Studio, Rheome): they duplicate most of the compute logic and are
+  to be written anew on nxr-neuro's bindings. Nothing new is ported from them or to them; their goldens stay as regression checks until replaced.
 - **Storage.** nxr-neuro owns the schema, migrations, integrity, the one writer, transactions and queries: one schema, one dataset layout (a catalogue
-  plus self-contained subject packages). No client opens the database or the arrays; clients use nxr-neuro's queries (read a subject, list or read a
-  class, query measurements, add, run) and receive the four classes with their metadata. The schema stays private: a client adapts to nxr-neuro,
-  never the reverse, and no second copy of the schema is kept anywhere.
-- **Who computes what.** nxr-neuro builds and solves (eigensolves, factorisations, triangulations); its results are stored and bound as constants.
-  A GPU client (the Studio) may run the streamed dense passes and reductions of the same graphs.
-- **Methods.** nxr is not a reference. A method's reference is the published method or an external implementation (CONTRIBUTING, the method rule);
-  existing nxr, Rheome and Studio goldens are regression checks until replaced.
-- **Porting.** Design in nxr-neuro, under its rules, reusing what it already has. Port from another code base (nxr, the Studio, Rheome) only when the
-  work asks for a port.
-- **The Studio as a reference, for now.** Until the four-class system is consolidated (`docs/vocabulary.md`), consult the Studio's design of the four
-  classes, selections and measurements when designing them here; where it differs from nxr-neuro's rules, nxr-neuro's rules win.
+  plus self-contained subject packages). No program opens the database or the arrays; it uses nxr-neuro's queries (read a subject, list or read a
+  class, query measurements, add, run) and receives the four classes with their metadata. A program adapts to nxr-neuro, never the reverse, and no
+  second copy of the schema is kept anywhere.
+- **Who computes what.** nxr-neuro builds and solves (eigensolves, factorisations, triangulations); its results are stored and bound as constants. Any
+  engine (C++, PyTorch, TSL, WebGPU) runs the descriptions of the same compositions.
+- **Methods.** A method's reference is the published method or an external implementation (CONTRIBUTING, the method rule).
 
 ## Templates and reference maps
 
@@ -106,6 +104,7 @@ cheap and suited to a GPU, so the same expression runs on a CPU or a GPU, in nxr
   the named tests and never reruns a green one; edit, build once, test once; the full build and suite only with `--suite`, at the end of a round.
 - io, orchestration and compute are separate. Only io writes SQL or touches the database; pipelines and the command line use io's task API.
 - Every pipeline is a YAML definition of registered nodes. Never write or extend a hand-wired C++ pipeline.
+- The one way to compute is the session's description: Operators applied to Fields, `check_fits`, `describe`, an engine runs the description (`ARCHITECTURE.md`, "Decided structure (2026-12-16): one way to compute"). The expression checker and executor (`pipelines/expression`) are deprecated for new work.
 - `compute` = a node or an expression on data handed to it; `run` = a pipeline on a subject (find, stream, store). The same verbs in the command line,
   Python and MATLAB. Bindings are faces: no maths, SQL or logic.
 - Reductions are measurements over partitions. Recordings are streamed one chunk at a time; the time range is always the caller's.

@@ -50,4 +50,17 @@ Json migrate_frame(SubjectWriter& sub, const FrameTurn& turn, const std::functio
 Json migrate_frame_at(const std::optional<std::string>& package, const std::optional<std::string>& dataset, const std::optional<std::string>& subject,
                       const FrameTurn& turn, const std::function<void(const Json&)>& say = {});
 
+// `nxr-neuro migrate transitions`: a subject's TRANSITIONS made what the importers write now (coordinate_axes.h): numbers in the target system's unit over
+// indices counted from 0. Brainstorm's T1 frames written before (`scs_mm = R @ (voxel * voxsize) + T`: voxels counted from 1, millimetres into the metre SCS)
+// gain the missing voxel and the target's unit; a transition whose producer states an `output_unit` other than its target's is scaled to it. The arrays are
+// rewritten in place, the producer records the repair; a transition already right is left (idempotent). The column `axes` is added on the way.
+struct TransitionRepair {
+  std::string by;           // who repaired it (recorded)
+  bool dry_run = false;     // list what would change, change nothing
+};
+// -> {transitions: [{name, from_unit, to_unit, voxel_from_one}], dry_run}
+Json migrate_transitions(SubjectWriter& sub, const TransitionRepair& repair, const std::function<void(const Json&)>& say = {});
+Json migrate_transitions_at(const std::optional<std::string>& package, const std::optional<std::string>& dataset, const std::optional<std::string>& subject,
+                            const TransitionRepair& repair, const std::function<void(const Json&)>& say = {});
+
 }  // namespace nxr::io

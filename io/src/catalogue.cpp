@@ -232,7 +232,7 @@ std::optional<std::string> examine(const fs::path& path, Candidate& c) {
   try {
     SubjectPackage p = SubjectPackage::open(path);
     c.rec = p.record();
-    if (c.rec.kind != "subject" && c.rec.kind != "template")
+    if (c.rec.kind != "subject" && c.rec.kind != "template" && c.rec.kind != "model")
       return path.string() + ": a package of kind '" + c.rec.kind + "' is not a member of a dataset";
     for (const char* t : kStatusTables) {
       if (!has_table(p.db(), t)) continue;
@@ -368,6 +368,7 @@ std::vector<RegisterResult> register_packages(const fs::path& folder_in, const s
             if (const auto still = vocabulary_disagreement(it->second, v)) throw value_error(c.path.string() + ": renumbered, its '" + v.name + "' vocabulary still differs: " + *still);
       }
       std::string outcome;
+      if (c.rec.kind == "model") allow_subject_kind(db, "model");   // the catalogue's own subject table takes the kind in place, as a package's does (additive, user_version unchanged)
       db.tx([&] {
         const std::string rel = stored_path(folder, c.path);
         const auto existing = db.one(std::string(kEntrySelect) + "WHERE s.id = ?", {c.rec.subject_id});
@@ -440,6 +441,31 @@ std::vector<RegisterResult> register_packages(const fs::path& folder_in, const s
     }
   }
   return results;
+}
+
+CatalogueEntry remove_member(const fs::path& folder, const std::string& name_or_id) {
+  Catalogue cat = Catalogue::open(folder);
+  const auto found = cat.find(name_or_id);
+  if (!found) throw Error(code::not_found, folder.string() + ": the catalogue lists no subject '" + name_or_id + "'");
+  const CatalogueEntry entry = *found;
+  if (entry.kind == "template") throw Error(code::invalid_argument, entry.name + " is the dataset's template: the cohort's registrations and results are held there, so it is not deleted as a subject");
+  const fs::path package = cat.package_path(entry);
+  WriterLock lock = acquire_writer_lock(cat.folder());
+  {
+    Database db = Database::open(cat.folder() / kCatalogueFile);
+    db.tx([&] {
+      if (db.one("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = 'row_owner'")) db.execute("DELETE FROM row_owner WHERE subject_id = ?", {entry.subject_id});   // made when a registration first needs it
+      db.execute("DELETE FROM subject_entry WHERE subject_id = ?", {entry.subject_id});
+      db.execute("DELETE FROM subject WHERE id = ?", {entry.subject_id});
+      db.execute("DELETE FROM sync_job");
+    });
+  }
+  std::error_code ec;
+  fs::remove(cat.folder() / kIndexFile, ec);   // a cache of the members' rows: made again when asked for
+  const fs::path inside = absolute_of(cat.folder());
+  const fs::path where = absolute_of(package);
+  if (where.parent_path() == inside && fs::is_directory(where, ec)) remove_folder(where);
+  return entry;
 }
 
 std::vector<fs::path> scan_packages(const fs::path& folder) {

@@ -1,4 +1,5 @@
 #include "nxr/session/replica.h"
+#include "makes.h"
 
 #include <algorithm>
 #include <cstring>
@@ -105,12 +106,19 @@ class RemoteSource final : public cl::ArraySource {
       : held_(std::move(held)), key_(std::move(key)), dtype_(std::move(dtype)), shape_(std::move(shape)) {}
   std::vector<std::int64_t> shape() const override { return shape_; }
   std::string dtype() const override { return dtype_; }
+  std::string device() const override {   // where this copy holds it: a device when its values were put in a buffer there (Replica::hold), else the host
+    const auto it = held_->find(key_);
+    return it == held_->end() ? std::string() : it->second->device();
+  }
   std::vector<std::uint8_t> read(const std::vector<std::int64_t>& start, const std::vector<std::int64_t>& stop) const override {
     const auto it = held_->find(key_);
     if (it == held_->end()) throw nxr::io::Error(nxr::io::code::not_found, key_ + " is not on this copy: it reads no dataset; read it through its sequencer (read, read_cells)");
     return it->second->read(start, stop);
   }
-  bool in_memory() const override { return held_->count(key_) > 0; }
+  bool in_memory() const override {   // in RAM: read whole into this copy (a device holds it in a buffer: read back by region, not in RAM)
+    const auto it = held_->find(key_);
+    return it != held_->end() && it->second->in_memory();
+  }
 
  private:
   std::shared_ptr<std::map<std::string, std::shared_ptr<const cl::ArraySource>>> held_;
@@ -308,8 +316,6 @@ void Replica::describe(Link& link, const std::shared_ptr<cl::Instance>& o, Json&
   try {
     if (const auto m = std::dynamic_pointer_cast<cl::Manifold>(o)) {
       if (const auto by = m->made_by()) for (const auto& f : by->of) describe(link, f, objects);
-      if (m->holder() && m->kind() != std::optional<std::string>("line"))   // a surface's stored grid tree, which its grid reads
-        try { describe(link, m->holder()->selection(tree_name(m->name())), objects); } catch (const std::exception&) {}
     } else if (const auto sl = std::dynamic_pointer_cast<cl::Selection>(o)) {
       if (const auto by = sl->made_by()) for (const auto& f : by->of) describe(link, f, objects);
     }
@@ -338,11 +344,31 @@ Message Replica::answer_read(const Json& s) {
   std::vector<std::int64_t> start = s.value("start", std::vector<std::int64_t>()), stop = s.value("stop", std::vector<std::int64_t>());
   if (start.empty()) start.assign(shape.size(), 0);
   if (stop.empty()) stop = shape;
+  std::optional<std::int64_t> chunk;
+  bool resident = false;
+  std::vector<std::uint8_t> bytes;
+  if (s.contains("chunk")) {   // a time chunk by the array's own chunking: served from the resident chunks, else read and kept
+    chunk = s.at("chunk").get<std::int64_t>();
+    const Json c = session_.chunk(object, name, chunk);
+    start = c.at("start").get<std::vector<std::int64_t>>(); stop = c.at("stop").get<std::vector<std::int64_t>>();
+    const std::string key = object + "/" + name + "/" + std::to_string(*chunk);
+    const auto it = std::find_if(resident_.begin(), resident_.end(), [&](const auto& r) { return r.first == key; });
+    if ((resident = it != resident_.end())) {
+      auto kept = std::move(*it);
+      resident_.erase(it);
+      resident_.push_back(std::move(kept));
+    } else {
+      resident_.emplace_back(key, src->read(start, stop));
+    }
+    bytes = resident_.back().second;
+    while (resident_.size() > resident_limit_) resident_.pop_front();   // after the copy: a limit of 0 keeps none
+  }
   if (start.size() != shape.size() || stop.size() != shape.size()) throw std::invalid_argument("start and stop have one entry an axis");
   for (std::size_t k = 0; k < shape.size(); ++k) shape[k] = stop[k] - start[k];
   Message r = message("array");
   r.structured.update(Json{{"object", object}, {"name", name}, {"dtype", src->dtype()}, {"shape", shape}, {"start", start}, {"stop", stop}});
-  r.buffers.push_back(src->read(start, stop));
+  if (chunk) { r.structured["chunk"] = *chunk; r.structured["resident"] = resident; }
+  r.buffers.push_back(chunk ? std::move(bytes) : src->read(start, stop));
   return r;
 }
 
@@ -402,7 +428,7 @@ void Replica::sequencer_receive(Link& link, const Message& m) {
     proposal_ = id;
     const Operation done = session_.apply(op);
     proposal_.clear();
-    if (done.sequence == 0) {   // not numbered (a camera is local to each copy): refused to its sender only
+    if (done.sequence == 0) {   // not numbered: refused to its sender only
       Message r = message("refused");
       r.structured["reply_to"] = id;
       r.structured["reason"] = done.result;
@@ -531,6 +557,19 @@ void Replica::read(const std::string& object, const std::string& name, std::vect
   send(*links_.front(), std::move(m));
 }
 
+void Replica::read_chunk(const std::string& field, const std::string& name, std::int64_t index, std::function<void(const Message&)> done) {
+  if (role_ != Role::follower || !connected()) throw std::invalid_argument("a follower connected to its sequencer reads through it");
+  Message m = message("read");
+  m.structured.update(Json{{"object", field}, {"name", name}, {"chunk", index}});
+  reads_[m.structured["id"].get<std::string>()] = std::move(done);
+  send(*links_.front(), std::move(m));
+}
+
+void Replica::set_resident_chunks(std::size_t chunks) {
+  resident_limit_ = chunks;
+  while (resident_.size() > resident_limit_) resident_.pop_front();
+}
+
 void Replica::read_cells(const std::string& field, int space_level, int time_level, const std::vector<std::pair<std::int64_t, std::int64_t>>& cells,
                          std::function<void(const Message&)> done, const std::string& name) {
   if (role_ != Role::follower || !connected()) throw std::invalid_argument("a follower connected to its sequencer reads through it");
@@ -625,7 +664,12 @@ void Replica::take(const Json& s) {
 }
 
 bool Replica::fetched(const Operation& op) {
-  if (remote_.empty() || !op.applied() || op.name == "store") return true;   // a store grids nothing (its made objects arrive whole)
+  if (remote_.empty() || !op.applied() || op.name == "store" || op.name == "release") return true;   // a store grids nothing (its made objects arrive whole); a release reads nothing
+  // a display operation reads no grid and no array: what it shows comes into play by its rows; its arrays are read by whoever draws it (read, hold)
+  static const std::set<std::string> display{"add_display_layer", "remove_display_layer", "update_display_layer", "set_visible", "move_display_layer",
+                                             "set_look", "set_slot", "set_active_display_layer"};
+  if (display.count(op.name)) return true;
+  if (!makes::roles(op.name, op.arguments).empty()) return true;   // an operation that makes operators: its made objects arrive whole (Replica::build_made), nothing is read here
   std::vector<std::shared_ptr<cl::Node>> need;
   auto add = [&](const std::shared_ptr<cl::Node>& n) {
     if (n && n->stored() && n->holder() && n->holder()->remote()) need.push_back(n);
@@ -639,7 +683,6 @@ bool Replica::fetched(const Operation& op) {
       add(m);
       try {
         if (const auto by = m->made_by()) for (const auto& f : by->of) add(f);
-        if (m->holder() && m->kind() != std::optional<std::string>("line")) add(m->holder()->selection(tree_name(m->name())));
       } catch (const std::exception&) {}
     } else if (const auto f = std::dynamic_pointer_cast<cl::Field>(o); f && op.name == "set_navigation_preset") {
       add(f);   // the field the preset follows
@@ -664,6 +707,29 @@ bool Replica::fetched(const Operation& op) {
       send(*links_.front(), std::move(r));
     }
   return here;
+}
+
+void Replica::hold(const std::string& object, const std::string& name, std::shared_ptr<const cl::ArraySource> source) {
+  if (!source) throw std::invalid_argument("hold: no source");
+  const auto node = std::dynamic_pointer_cast<cl::Node>(session_.object(object));
+  if (!node || !node->stored() || !node->holder() || !node->holder()->remote())
+    throw std::invalid_argument("hold: " + object + " is not a stored object described to this copy (a made object is put with its source: Session::put_made)");
+  const auto described = node->array(name);   // its dtype and shape as described: the source must be that array, nothing read to learn it
+  if (source->dtype() != described->dtype() || source->shape() != described->shape())
+    throw std::invalid_argument("hold: " + node->name() + "/" + name + " is " + described->dtype() + " " + Json(described->shape()).dump() + ", the source " +
+                                source->dtype() + " " + Json(source->shape()).dump());
+  if (const auto d = source->device(); !d.empty()) {   // within the device's budget, as a made object's
+    const auto budget = session_.device_budgets_.find(d);
+    const Json plan = session_.device_plan();
+    const std::int64_t resident = plan.contains(d) ? plan[d]["resident"].get<std::int64_t>() : 0;
+    const auto key = object + "/" + name;
+    const std::int64_t before = fetched_->count(key) && fetched_->at(key)->device() == d ? fetched_->at(key)->bytes() : 0;
+    if (budget != session_.device_budgets_.end() && resident - before + source->bytes() > budget->second)
+      throw std::invalid_argument("hold: " + node->name() + "/" + name + " takes " + std::to_string(source->bytes()) + " bytes on " + d + ", which holds " +
+                                  std::to_string(resident - before) + " of its budget of " + std::to_string(budget->second) + ": over budget");
+  }
+  (*fetched_)[object + "/" + name] = std::move(source);
+  session_.held_[object] = node;
 }
 
 void Replica::build_made(const Operation& op) {

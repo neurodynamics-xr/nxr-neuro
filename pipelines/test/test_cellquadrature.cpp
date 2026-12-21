@@ -4,6 +4,7 @@
 // Checks: the ingredients equal the dense T = B C B^T's squared norms (the trace formula) to round-off, for the fixed kernel and for the free one with area weights; the tile pairs and the bursts likewise (a burst's
 // quantity is on the SUM of its tiles' cross-spectra, not the sum of the cells' ingredients); travelling tiles read a high quadrature fraction and standing tiles ~0; a tile without a cross-spectrum reads NaN; the
 // fraction is derived at read; a rerun is a hit; the refusals (a grid that holds no cross-spectrum, bursts that are not events, a bad weight).
+#include <algorithm>
 #include <unistd.h>
 
 #include <cmath>
@@ -15,12 +16,12 @@
 
 #include "brain_helpers.h"
 #include "check.h"
-#include "nxr/bst/entities.h"
+#include "nxr/io/entities.h"
 #include "nxr/io.h"
 #include "nxr/io/array_reader.h"
 #include "nxr/io/task/task.h"
 #include "nxr/io/measures.h"
-#include "nxr/grid/dyadic.h"
+#include "nxr/grids/dyadic.h"
 #include "nxr/pipelines/meeg.h"
 #include "nxr/pipelines/spatial_band.h"
 #include "make_grids.h"
@@ -82,7 +83,7 @@ int main() {
       m.populate = [&](nxr::io::Store&, const std::string&) { sub.write_array("sensor/sensors", view(pos, {M, 3}), {}, std::nullopt, "manifold", cid); };
       sub.manifold(std::move(m));
       std::vector<std::int64_t> zeros(static_cast<std::size_t>(M), 0);
-      nxr::bst::label_set(sub, "sensor/sensors_labels", {{"type", zeros, {"MEG MAG"}, {}}, {"quality", zeros, {"good"}, {}}}, cid, "the montage families", std::nullopt,
+      nxr::io::label_set(sub, "sensor/sensors_labels", {{"type", zeros, {"MEG MAG"}, {}}, {"quality", zeros, {"good"}, {}}}, cid, "the montage families", std::nullopt,
                           [](const std::string& fam) { return std::make_pair(fam, std::string("app")); });
       ManifoldSpec tm;
       tm.name = "rest_time"; tm.path = "time/rest_time"; tm.type = "line"; tm.n_vertices = T;
@@ -97,11 +98,11 @@ int main() {
       rec.name = "rest"; rec.path = tk::Subject::of(sub).node_path(prod, "rest"); rec.kind = "recording"; rec.manifold_id = prod;
       rec.data = view(xf, {M, T}); rec.array.chunks = Shape{M, 4096}; rec.array.compress = false; rec.cols.set("unit", "A");
       rid = sub.field(std::move(rec));
-      nxr::bst::TimeSpansOptions bo; bo.line_id = tid; bo.of_field_id = rid; bo.description = "bad segments";
-      nxr::bst::time_spans(sub, "time/rest_bad_segments", {{bad0, bad1, 0}}, {"BAD"}, bo);
+      nxr::io::TimeSpansOptions bo; bo.line_id = tid; bo.of_field_id = rid; bo.description = "bad segments";
+      nxr::io::time_spans(sub, "time/rest_bad_segments", {{bad0, bad1, 0}}, {"BAD"}, bo);
       // the bursts: tiles 6-13 (travelling), 18-25 (standing), 12-17 (dropped tiles in it)
-      nxr::bst::TimeSpansOptions bb; bb.line_id = tid; bb.of_field_id = rid; bb.description = "test bursts";
-      nxr::bst::time_spans(sub, "time/test_bursts", {{6 * tile_s, 14 * tile_s, 0}, {18 * tile_s, 26 * tile_s, 0}, {12 * tile_s, 18 * tile_s, 0}}, {"burst"}, bb);
+      nxr::io::TimeSpansOptions bb; bb.line_id = tid; bb.of_field_id = rid; bb.description = "test bursts";
+      nxr::io::time_spans(sub, "time/test_bursts", {{6 * tile_s, 14 * tile_s, 0}, {18 * tile_s, 26 * tile_s, 0}, {12 * tile_s, 18 * tile_s, 0}}, {"burst"}, bb);
       std::vector<std::int32_t> chans(static_cast<std::size_t>(M));
       for (int i = 0; i < M; ++i) chans[static_cast<std::size_t>(i)] = i;
       SelectionSpec ss; ss.name = "kern_channels"; ss.path = ss.name; ss.type = "indices"; ss.manifold_id = cid; ss.data = view(chans, {M}); ss.picked = true;
@@ -133,7 +134,7 @@ int main() {
   const SurfaceInput S = read_surface(sub, std::string("cortex"), true);
   const int spaceLevel = 4;
   const SurfaceLevel SL = read_surface_level(sub, S, spaceLevel);
-  SpatialBandOptions sbo; sbo.transform = "exact";
+  SpatialBandOptions sbo; sbo.spatial_half_width = 1.0 / 3.0; sbo.transform = "exact";
   const SpatialBand sband = make_spatial_band(S, SL, sbo);
   const std::int64_t tiles = SL.nodes;
   std::vector<std::int32_t> chans(static_cast<std::size_t>(M));

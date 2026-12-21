@@ -9,6 +9,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <fstream>
 #include <functional>
 #include <map>
 #include <optional>
@@ -21,6 +22,7 @@
 #include "nxr/io/migrate_frame.h"
 #include "nxr/io/task/commands.h"
 #include "nxr/io/task/handle.h"
+#include "nxr/io/templates.h"
 #include "nxr/io/yaml.h"
 #include "nxr/pipelines/face.h"
 
@@ -134,6 +136,29 @@ class CommandOptions {
   std::optional<std::vector<std::string>> maybe_commas(const std::string& k) {
     if (!has(k)) return std::nullopt;
     return commas(k);
+  }
+  /** whole numbers: a list, or the comma-separated text (`--shape 24,24,24`) */
+  std::vector<std::int64_t> integers(const std::string& k) {
+    std::vector<std::int64_t> out;
+    for (const auto& t : commas(k)) out.push_back(whole(k, t));
+    return out;
+  }
+  /** a transform given as an array (in memory, or the path of a .npy file), or as numbers (a list, or the comma-separated text), put in `numbers` */
+  std::optional<task::ArrayInput> numbers_or_array(const std::string& k, std::vector<double>& numbers) {
+    used_.insert(k);
+    if (arrays_.count(k)) return array(k);
+    if (!has(k)) return std::nullopt;
+    const bool file = j_[k].is_string() && j_[k].get<std::string>().size() > 4 && j_[k].get<std::string>().compare(j_[k].get<std::string>().size() - 4, 4, ".npy") == 0;
+    if (file) return array(k);
+    for (const auto& t : commas(k)) {
+      try {
+        std::size_t used = 0;
+        const double x = std::stod(t, &used);
+        if (used == t.size()) { numbers.push_back(x); continue; }
+      } catch (const std::exception&) {}
+      throw task::Refused(prog_ + ": " + k + " holds numbers (got '" + t + "')");
+    }
+    return std::nullopt;
   }
   /** a JSON value as given (an object or a list) */
   Json value(const std::string& k) {
@@ -370,6 +395,13 @@ inline task::CommandResult command(const std::string& verb, const std::string& n
     q.rows_on = o.maybe("rows_on");
     q.created_by = created_by;
     call([&] { return task::delete_subject(q); });
+  } else if (c == "delete object") {
+    task::DeleteObjectRequest q;
+    q.dataset = o.str("dataset");
+    q.subject = o.str("subject");
+    q.object = o.str("object");
+    q.created_by = created_by;
+    call([&] { return task::delete_object(q, progress); });
   } else if (c == "add surface") {
     task::AddSurfaceRequest q;
     q.dataset = o.str("dataset");
@@ -383,6 +415,9 @@ inline task::CommandResult command(const std::string& verb, const std::string& n
     q.no_primary = o.flag("no_primary");
     q.coordinate_system = o.maybe("coordinate_system");
     if (const auto v = o.number("left_vertices")) q.left_vertices = static_cast<std::int64_t>(*v);
+    q.sphere = o.array("sphere");
+    q.atlas_codes = o.array("atlas_codes");
+    q.atlases = o.maybe("atlases");
     q.by = o.maybe("by");
     q.created_by = created_by;
     call([&] { return task::add_surface(q, progress); });
@@ -525,6 +560,20 @@ inline task::CommandResult command(const std::string& verb, const std::string& n
     q.by = o.maybe("by");
     q.created_by = created_by;
     call([&] { return task::add_fibres(q, progress); });
+  } else if (c == "add volume") {
+    task::AddVolumeRequest q;
+    q.dataset = o.str("dataset");
+    q.subject = o.str("subject");
+    q.name = o.str("name");
+    q.shape = o.integers("shape");
+    if (const auto m = o.numbers_or_array("voxel_to_mm", q.voxel_to_mm_values)) q.voxel_to_mm = *m;
+    q.axes = o.commas("axes");
+    q.coordinate_system = o.maybe("coordinate_system");
+    q.description = o.maybe("description");
+    q.replace = o.flag("replace");
+    q.by = o.maybe("by");
+    q.created_by = created_by;
+    call([&] { return task::add_volume(q, progress); });
   } else if (c == "add line") {
     task::AddLineRequest q;
     q.dataset = o.str("dataset");
@@ -625,6 +674,24 @@ inline task::CommandResult command(const std::string& verb, const std::string& n
   } else if (c == "release template") {
     task::ReleaseTemplateRequest q{o.str("package"), o.str("name"), o.str("template_version"), o.str("released_by"), o.str("into")};
     call([&] { return task::release_template(q); });
+  } else if (c == "complete origins") {   // as the command line's: `roots` is the file of the stated origins {item name: {source, licence, attribution, redistributable}}
+    const std::string package = o.str("package");
+    const auto roots_file = o.maybe("roots");
+    const bool dry_run = o.flag("dry_run");
+    call([&] {
+      std::map<std::string, io::OriginRecord> roots;
+      if (roots_file) {
+        std::ifstream in(*roots_file);
+        if (!in) throw io::Error(io::code::not_found, *roots_file + ": cannot read the stated origins");
+        const Json stated = Json::parse(in);   // kept: a range over a temporary's items() would dangle
+        for (const auto& [name, rec] : stated.items())
+          roots[name] = io::OriginRecord{rec.at("source").get<std::string>(), rec.at("licence").get<std::string>(), rec.at("attribution").get<std::string>(), rec.at("redistributable").get<bool>()};
+      }
+      const io::OriginCompletion done = io::complete_origins(package, roots, dry_run);
+      task::CommandResult out;
+      out.result = Json{{"set", done.set}, {"unresolved", done.unresolved}, {"written", done.written}};
+      return out;
+    });
   } else if (c == "release redistributable") {
     task::ReleaseRedistributableRequest q{o.str("package"), o.str("into"), o.str("released_by")};
     call([&] { return task::release_redistributable(q); });
@@ -856,6 +923,12 @@ inline task::CommandResult command(const std::string& verb, const std::string& n
     t.by = created_by;
     const auto package = o.maybe("package"), dataset = o.maybe("dataset"), subject = o.maybe("subject");
     call([&] { task::CommandResult x; x.result = nxr::io::migrate_frame_at(package, dataset, subject, t); return x; });
+  } else if (c == "migrate transitions") {
+    nxr::io::TransitionRepair t;
+    t.dry_run = o.flag("dry_run");
+    t.by = created_by;
+    const auto package = o.maybe("package"), dataset = o.maybe("dataset"), subject = o.maybe("subject");
+    call([&] { task::CommandResult x; x.result = nxr::io::migrate_transitions_at(package, dataset, subject, t); return x; });
   } else if (c == "copy nodes") {
     task::CopyNodesRequest q;
     q.dataset = o.str("dataset");

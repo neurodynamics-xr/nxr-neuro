@@ -1,8 +1,9 @@
+#include <algorithm>
 // nxr::kernels: parity with Rheome's +filters (space-time kernels, sphere_kernel, steer, spin, scatter), jointfilterbank.speedkernel / band and filters.psitime
 // (goldens/gen_kernels_golden.m, on a synthetic sphere spectrum and icosphere), plus the kernels' own identities. Synthetic data only.
-#include "nxr/spectral/joint/kernels.h"
-#include "nxr/spectral/surface/graphtransforms.h"
-#include "nxr/spectral/joint/jointfilterbank.h"
+#include "nxr/signal/kernels.h"
+#include "nxr/signal/graphtransforms.h"
+#include "nxr/signal/jointfilterbank.h"
 #include "golden_io.h"
 #include "mesh_helpers.h"
 using namespace nxr::spectral;
@@ -46,11 +47,6 @@ int main() {
     const MatrixXcd sch = schrodinger(lam, t, 1.5);
     eqc("schrodinger", sch, g.cmat("schRe", "schIm"));
     EXPECT((sch.cwiseAbs().array() - 1).abs().maxCoeff() < 1e-14, "schrodinger is unitary: |G| = 1 for every mode and lag");
-    // the Chebyshev-angle variants reproduce the earlier definitions' numbers exactly
-    eq("wave, Variant::Chebyshev (= the old wave)", wave(lam, t, 1.7, Variant::Chebyshev, 0), g.mat("wave_cheb"));
-    eq("wave, Variant::Chebyshev, lmax 50", wave(lam, t, 1.7, Variant::Chebyshev, 50), g.mat("wave_cheb_lmax"));
-    eq("dampedwave, Variant::Chebyshev", dampedwave(lam, t, 1.7, 0.2, Variant::Chebyshev, 0), g.mat("dampedwave_cheb"));
-    eq("kleingordon, Variant::Chebyshev", kleingordon(lam, t, 1.2, 0.3, Variant::Chebyshev, 0), g.mat("kleingordon_cheb"));
     Eigen::VectorXd t3(3); t3 << 0.05, 0.2, 0.5;
     eq("heat", heat(lam, t3, 0), g.mat("heat"));
     eq("heat (lmax 30)", heat(lam, t3, 30), g.mat("heat_lmax"));
@@ -123,8 +119,6 @@ int main() {
         MatrixXd ex(13, 200); for (int i = 0; i < 13; ++i) for (int j = 0; j < 200; ++j) ex(i, j) = std::cos(c * std::sqrt(l(i) * (l(i) + 1)) / R * tt(j));
         const double e = (wave(lm2, tt, c) - ex).cwiseAbs().maxCoeff();
         EXPECT(e < 1e-12, "continuum wave == the exact sphere solution cos(t c sqrt(l(l+1))/R): " + sci(e));
-        const double eChe = (wave(lm2, tt, c, Variant::Chebyshev, 0) - ex).cwiseAbs().maxCoeff();
-        EXPECT(eChe > 0.5, "  ... and the Chebyshev variant is not that dispersion (max deviation " + sci(eChe) + ")");
         // Klein-Gordon: m only through omega^2; the DC mode rings at m; m = 0 is the wave; diffusion / schrodinger are not normalised by lambda_max
         VectorXd lk(3); lk << 0, 4, 100; VectorXd tk = VectorXd::LinSpaced(21, 0, 2);
         const MatrixXd KG = kleingordon(lk, tk, 2.0, 7.0);

@@ -1044,7 +1044,7 @@ void write_spans(SubjectWriter& sub, const std::string& selection_id, const std:
   Database& db = sub.db();
   const auto row = db.one("SELECT params_json, manifold_id, name FROM selection WHERE id = ?", {V(selection_id)});
   if (!row) throw Error(code::no_such_row, "selection " + selection_id + " has no row");
-  const std::string path = nxr::io::node_path(db, text(*row, "manifold_id"), nxr::io::sanitize_node_name(text(*row, "name")) + "_spans");
+  const std::string path = nxr::io::node_path(db, text(*row, "manifold_id"), nxr::io::safe_name(text(*row, "name")) + "_spans");
   db.execute("DELETE FROM selection_span WHERE selection_id = ?", {V(selection_id)});
   Json p = row && !is_null(*row, "params_json") ? Json::parse(text(*row, "params_json"), nullptr, false) : Json::object();
   if (!p.is_object()) p = Json::object();

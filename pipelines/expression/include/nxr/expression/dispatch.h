@@ -1,3 +1,6 @@
+// DEPRECATED (2026-12-16): the expression checker and executor are no longer the route for computation. Computation is the session's
+// (session/): its operations on the four classes, checked from the objects' attributes, their arrays held where they live (the GPU source).
+// Kept until the session's operations replace what calls it; nothing new is built on it.
 // nxr-expression — THE DISPATCH POINT: the one place an expression node's computation is called. The executor never calls a node's functions itself; it describes the
 // call (`NodeCall`: the phase, the node's prepared state, its inputs) and hands it to `dispatch`, which checks the node's declared traits and runs the phase on the
 // context's backend. Today the only backend is the CPU; a GPU backend is added in `dispatch.cpp` without touching a node or the executor.
@@ -21,7 +24,8 @@ enum class NodePhase {
   finish,        // an accumulate node: the state as arrays
   run,           // an array node: arrays in, arrays out
   frame_place,   // a retiming node: where a block's columns fall as frames
-  record         // what preparation resolved
+  record,        // what preparation resolved
+  made_at_prepare  // a loop node's outputs that are constants of its inputs (a fused operator), made once by its preparation
 };
 
 struct DispatchContext {
@@ -45,7 +49,7 @@ struct NodeCall {
   // results
   std::any made;                              // prepare, start: the prepared value or the state
   Blocks made_blocks;                         // chunk, step
-  Arrays made_arrays;                         // finish, run
+  Arrays made_arrays;                         // finish, run, made_at_prepare
   std::any made_state;                        // step: the state moved out
   FramePlace made_frames;                     // frame_place
   Json made_json;                             // record
@@ -55,6 +59,7 @@ struct NodeCall {
   static NodeCall chunk(const std::any& prepared, const Blocks& in, std::int64_t keep, const Place& place);
   static NodeCall step(const std::any& prepared, std::any state, const Blocks& in, std::int64_t keep, const Place& place);
   static NodeCall finish(const std::any& prepared, std::any state);
+  static NodeCall made_at_prepare(const std::any& prepared);
   static NodeCall run(const std::any& prepared, const Arrays& in);
   static NodeCall frame_place(const std::any& prepared, const Place& samples);
   static NodeCall record(const std::any& prepared);

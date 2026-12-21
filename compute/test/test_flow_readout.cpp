@@ -8,6 +8,7 @@
 //     the cells anchored at the line's sample 0 with their sample counts; both orders of the products agree; a chunk cut in two adds back to the uncut chunk;
 //   takeWholeCells: a chunk streamed in three parts gives the uncut chunk's whole cells, in order; the part cells at the line's ends are never returned;
 //   OneFormRemainderSplit: an exact 1-form d0 phi gives back phi and no stream; a coexact 1-form gives back its stream and no potential.
+#include <algorithm>
 #include <cmath>
 #include <complex>
 #include <cstdio>
@@ -18,12 +19,12 @@
 
 #include "mesh_helpers.h"
 #include "nxr/geometry/surface_arrays.h"
-#include "nxr/geometry/dirac.h"
-#include "nxr/geometry/eigen.h"
-#include "nxr/spectral/joint/flow_readout.h"
-#include "nxr/spectral/surface/intrinsic_forms.h"
-#include "nxr/spectral/joint/source_flow.h"
-#include "nxr/spectral/joint/spectral_flow.h"
+#include "nxr/spectral_geometry/dirac.h"
+#include "nxr/spectral_geometry/eigen.h"
+#include "nxr/spectral_geometry/flow_readout.h"
+#include "nxr/spectral_geometry/intrinsic_forms.h"
+#include "nxr/spectral_geometry/source_flow.h"
+#include "nxr/signal/spectral_flow.h"
 
 static int failures = 0;
 #define EXPECT(cond, msg) do { if (cond) std::cout << "  [PASS] " << msg << "\n"; else { std::cout << "  [FAIL] " << msg << "\n"; ++failures; } } while (0)
@@ -46,7 +47,7 @@ int main() {
   const ns::IntrinsicComplex complex = ns::intrinsicComplex(surface);
   const auto hodgeDirac = nxr::geometry::hodgedirac::assemble(surface);
   nxr::geometry::HodgeSolveOptions solveOptions; solveOptions.limit = 60;
-  const ns::Modes modes = ns::modesOf(nxr::geometry::hodgeDiracModes(hodgeDirac, 120, false, solveOptions), hodgeDirac.nV, hodgeDirac.nE, hodgeDirac.nF);
+  const ns::Modes modes = ns::modesOf(nxr::geometry::hodgeDiracEigensolve(hodgeDirac, 120, false, solveOptions), hodgeDirac.nV, hodgeDirac.nE, hodgeDirac.nF);
   const Eigen::SparseMatrix<double> sharpWeights = ns::sharpOperator(complex);
 
   // ── flowSplit ──
@@ -352,6 +353,19 @@ int main() {
     Eigen::VectorXd streamWant = ns::vertexDensity(complex, twoFormPotential);
     streamWant = streamWant.array() - streamWant.dot(complex.star0) / complex.star0.sum();
     EXPECT(relative(coexactParts.stream, streamWant) < 1e-6 && coexactParts.potential.cwiseAbs().maxCoeff() < 1e-6 * coexact.cwiseAbs().maxCoeff(), "a coexact 1-form: its stream back, no potential");
+    // every column at once (one solve of each system with a matrix of right-hand sides) equals the split a column at a time
+    Eigen::MatrixXd both(complex.nE, 2);
+    both << complex.d0 * potential, coexact;
+    Eigen::MatrixXd potentials, streams;
+    splitter.split(both, potentials, streams);
+    EXPECT(relative(potentials.col(0), exactParts.potential) < 1e-12 && relative(streams.col(1), coexactParts.stream) < 1e-12 && relative(potentials.col(1) + Eigen::VectorXd::Ones(vertexCount), coexactParts.potential + Eigen::VectorXd::Ones(vertexCount)) < 1e-12,
+           "the batched split equals the split a column at a time");
+    // the face-to-vertex operator: kept in the complex or built for the call, the same; each row's weights are 1 / the area round the vertex
+    ns::IntrinsicComplex withOperator = complex;
+    ns::attachFaceToVertex(withOperator);
+    EXPECT(relative(ns::vertexDensity(withOperator, twoFormPotential), ns::vertexDensity(complex, twoFormPotential)) < 1e-15, "vertexDensity through the kept operator");
+    const Eigen::VectorXd ones = ns::vertexDensity(complex, complex.star2.cwiseInverse());   // the faces' areas averaged by area: 1 at every vertex in a face
+    EXPECT((ones.array() - 1.0).abs().maxCoeff() < 1e-12, "the face-to-vertex weights sum to 1 over the areas round a vertex");
   }
 
   std::cout << (failures ? "FAILED " : "OK ") << failures << "\n";

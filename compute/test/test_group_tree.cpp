@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-#include "nxr/grid/dyadic.h"
+#include "nxr/grids/dyadic.h"
 
 static int fails = 0;
 #define EXPECT(c, m) do { if (!(c)) { ++fails; std::cout << "  [FAIL] " << m << "\n"; } } while (0)

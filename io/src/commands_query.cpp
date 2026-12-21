@@ -2,6 +2,7 @@
 // class, filtered, paged and with only the columns asked for) and the count of each class a dataset holds (`show dataset`). The descriptions are nxr-neuro's typed model, named, nested and
 // versioned (`nxr-neuro-subject@1`): a node is named, never numbered; what it refers to is named by its name (a node of another subject as SUBJECT:NAME); no key is a column of the schema
 // (`*_id`, `*_json`). The SQL stays inside this file (io): the filters are named options, never SQL from the caller.
+#include "nxr/io/coordinate_axes.h"
 #include "nxr/io/task/commands.h"
 #include "nxr/io/task/handle.h"
 #include "commands_open.h"
@@ -265,7 +266,10 @@ Json describe_operator(const Ctx& c, const Row& o) {
   // a TRANSITION operator's two ends are coordinate systems (`SPACE:NAME`); a manifold map's `coordinate_system` is null
   auto end = [&](const char* manifold, const char* selection, const char* system) {
     return Json{{"manifold", c.ref("manifold", o, manifold)}, {"selection", c.ref("selection", o, selection)},
-                {"coordinate_system", is_null(o, system) ? Json() : Json(coordinate_system_key(c.db, text(o, system)))}};
+                {"coordinate_system", is_null(o, system) ? Json() : Json(coordinate_system_key(c.db, text(o, system)))},
+                // a transition's end: the system's unit (its numbers are in the target's) and its axes' directions (a frame of the head)
+                {"unit", is_null(o, system) ? Json() : [&] { const auto u = c.db.one("SELECT unit FROM coordinate_system WHERE id = ?", {V(text(o, system))}); return Json(u ? opt_text(*u, "unit").value_or("") : std::string()); }()},
+                {"axes", is_null(o, system) ? Json() : Json(coordinate_axes(c.db, text(o, system)).value_or(""))}};
   };
   return Json{{"id", Jt(o, "id")}, {"name", Jt(o, "name")}, {"kind", Jt(o, "kind")}, {"type", c.typed("operator", o)}, {"label", Jt(o, "label")}, {"acquisition", acquisition_of(c, o)},
               {"description", Jt(o, "description")}, {"from", end("from_manifold_id", "from_selection_id", "from_coordinate_system_id")},
@@ -310,8 +314,9 @@ Json describe_dictionary(const Ctx& c, const Row& d) {
 }
 Json describe_space(const Ctx& c, const Row& s) {
   Json systems = Json::array();
-  for (const Row& cs : c.db.all("SELECT name, unit, is_reference, transition, description FROM coordinate_system WHERE space_id = ? ORDER BY is_reference DESC, name", {V(text(s, "id"))}))
-    systems.push_back(Json{{"name", Jt(cs, "name")}, {"unit", Jt(cs, "unit")}, {"reference", flag(cs, "is_reference")}, {"transition", Jt(cs, "transition")}, {"description", Jt(cs, "description")}});
+  for (const Row& cs : c.db.all("SELECT id, name, unit, is_reference, transition, description FROM coordinate_system WHERE space_id = ? ORDER BY is_reference DESC, name", {V(text(s, "id"))}))
+    systems.push_back(Json{{"name", Jt(cs, "name")}, {"unit", Jt(cs, "unit")}, {"axes", coordinate_axes(c.db, text(cs, "id")).value_or("")}, {"reference", flag(cs, "is_reference")},
+                           {"transition", Jt(cs, "transition")}, {"description", Jt(cs, "description")}});
   return Json{{"id", Jt(s, "id")}, {"name", Jt(s, "name")}, {"geometry", Jt(s, "geometry")}, {"rank", Jt(s, "rank")}, {"parameters", Jj(s, "parameters_json")}, {"description", Jt(s, "description")},
               {"coordinate_systems", systems}};
 }

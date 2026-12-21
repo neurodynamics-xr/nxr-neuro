@@ -1,8 +1,8 @@
-"""The operators of a surface (`nxr/geometry/dec.h`, `dirac.h`, `eigen.h`; `nxr::geometry`).
+"""The operators of a surface (`nxr/exterior_calculus/dec.h`, `dirac.h`, `eigen.h`; `nxr::geometry`).
 
 The surface is the dict made by `geometry.surfaceArrays` (the operator mesh: the intrinsic Delaunay triangulation by default). Sparse matrices come back as
 `scipy.sparse` CSC matrices; their edges and faces are the operator mesh's (`geometry.complex`), vertices the input's. `hodgedirac.assemble` and
-`hodgeDiracModes`: the Hodge–Dirac pencil and its modes; `eigen`: the Laplace–Beltrami eigenmodes straight from (vertices, faces).
+`hodgeDiracEigensolve`: the Hodge–Dirac pencil and its modes; `eigensolve`: the Laplace–Beltrami eigenmodes straight from (vertices, faces).
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ class Eigenmodes(NamedTuple):
     n_converged: int
 
 
-def eigen(vertices, faces, k: int, sigma: float | None = None, normalize: bool = False, remove_dc: bool = False,
+def eigensolve(vertices, faces, k: int, sigma: float | None = None, normalize: bool = False, remove_dc: bool = False,
                intrinsic_delaunay: bool = True) -> Eigenmodes:
     """The k smallest eigenpairs of K phi = lambda M phi on a mesh (the cotangent Laplacian K and the mixed-Voronoi mass M of the operator mesh).
 
@@ -49,7 +49,7 @@ def eigen(vertices, faces, k: int, sigma: float | None = None, normalize: bool =
     Eigenmodes
         (eigenvalues, eigenvectors, n_converged).
     """
-    return Eigenmodes(*_core.geometry_eigen(vertices, faces, int(k), None if sigma is None else float(sigma), bool(normalize), bool(remove_dc),
+    return Eigenmodes(*_core.geometry_eigensolve(vertices, faces, int(k), None if sigma is None else float(sigma), bool(normalize), bool(remove_dc),
                                                  bool(intrinsic_delaunay)))
 
 
@@ -94,7 +94,7 @@ def _solve_options(options: dict) -> dict:
     return options
 
 
-def hodgeDiracModes(pencil: dict, count: int, both_signs: bool = False, **options) -> dict:
+def hodgeDiracEigensolve(pencil: dict, count: int, both_signs: bool = False, **options) -> dict:
     """The Hodge–Dirac modes of a pencil made by `hodgedirac.assemble`, by the exact/coexact split (the reference method).
 
     exact modes (psi, d psi / mu, 0) / sqrt 2 from the Neumann ladder d0' *1 d0 (mass *0); coexact modes (0, delta chi / mu, chi) / sqrt 2 from the
@@ -119,20 +119,20 @@ def hodgeDiracModes(pencil: dict, count: int, both_signs: bool = False, **option
         ``eigenvalues`` mu [k] ascending, ``eigenvectors`` [nV + nE + nF, k] (rows: 0-forms, 1-forms, 2-forms), ``kind`` [k] (0 exact, 2 coexact),
         ``k``, ``nConverged``.
     """
-    return _core.geometry_hodgeDiracModes(pencil, int(count), bool(both_signs), _solve_options(options))
+    return _core.geometry_hodgeDiracEigensolve(pencil, int(count), bool(both_signs), _solve_options(options))
 
 
-def hodgeLadders(L0, M0, S2, M2, count: int, **options) -> dict:
+def hodgeDiracLaddersEigensolve(L0, M0, S2, M2, count: int, **options) -> dict:
     """The two Hodge ladders separately: the k smallest eigenpairs of (L0, M0) (exact) and (S2, M2) (coexact), the null cut, the single lambda cut and
     the merge by mu.
 
     Returns ``exact`` and ``coexact`` (each ``eigenvalues`` lambda, ``eigenvectors``: psi [nV, k0], chi [nF, k2]), ``top`` (the lambda cut), and the kept
     modes merged by mu: ``mu``, ``kind`` (0 exact, 2 coexact), ``col`` (the column in its ladder), ``nExact``, ``nCoexact``. Options as
-    `hodgeDiracModes`. No topology check: the matrices carry none (`hodgeDiracModes` checks the pencil).
+    `hodgeDiracEigensolve`. No topology check: the matrices carry none (`hodgeDiracEigensolve` checks the pencil).
     """
     import scipy.sparse as sp
     m = [sp.csc_matrix(a, dtype=np.float64) for a in (L0, M0, S2, M2)]
-    return _core.geometry_hodgeLadders(*m, int(count), _solve_options(options))
+    return _core.geometry_hodgeDiracLaddersEigensolve(*m, int(count), _solve_options(options))
 
 
 def poisson(K, M, density_vertices, density_values) -> np.ndarray:

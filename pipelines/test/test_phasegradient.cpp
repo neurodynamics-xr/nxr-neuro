@@ -19,11 +19,11 @@
 #include "nxr/io/measurement_query.h"
 #include "nxr/io/task/task.h"
 #include "nxr/io/testing/probe.h"
-#include "nxr/bst/entities.h"
-#include "nxr/spectral/surface/hodge_synthesis_weights.h"
+#include "nxr/io/entities.h"
+#include "nxr/spectral_geometry/hodge_synthesis_weights.h"
 #include "nxr/io/measures.h"
-#include "nxr/grid/dyadic.h"
-#include "nxr/spectral/surface/phase_gradient.h"
+#include "nxr/grids/dyadic.h"
+#include "nxr/grids/phase_gradient.h"
 #include "nxr/pipelines/frames.h"
 #include "nxr/pipelines/input.h"
 #include "nxr/pipelines/meeg.h"
@@ -86,7 +86,7 @@ int main() {
       mm.populate = [&](nxr::io::Store&, const std::string&) { sub.write_array("sensor/sensors", view(pos, {M, 3}), {}, std::nullopt, "manifold", cid); };
       sub.manifold(std::move(mm));
       std::vector<std::int64_t> zeros(static_cast<size_t>(M), 0);
-      nxr::bst::label_set(sub, "sensor/sensors_labels", {{"type", zeros, {"MEG MAG"}, {}}, {"quality", zeros, {"good"}, {}}}, cid, "the montage families", std::nullopt,
+      nxr::io::label_set(sub, "sensor/sensors_labels", {{"type", zeros, {"MEG MAG"}, {}}, {"quality", zeros, {"good"}, {}}}, cid, "the montage families", std::nullopt,
                           [](const std::string& fam) { return std::make_pair(fam, std::string("app")); });
       ManifoldSpec tm;
       tm.name = "rest_time"; tm.path = "time/rest_time"; tm.type = "line"; tm.n_vertices = T;

@@ -8,7 +8,8 @@ accepted. `docs/reference.md` describes every verb and method, `docs/specs/` the
 
 1. **Each method has a named reference, and the default reproduces it.** The references are the published methods and established external
    implementations (Brainstorm, MNE-Python, scipy). The project's earlier implementations (nxr in Python, Rheome in MATLAB, the Cortical Flow Studio in
-   TypeScript) are not references: their existing goldens stay as regression checks until replaced, and no new method takes one of them as its reference. `docs/reference.md` says which one each method follows. The choice of the default reference is the maintainers';
+   TypeScript) are deprecated and are not references: their existing goldens stay as regression checks until replaced, and no new method takes one of
+   them as its reference or is ported to them. `docs/reference.md` says which one each method follows. The choice of the default reference is the maintainers';
    record it with its date in the method's section of `docs/reference.md`.
 2. **Alternatives are named options, never defaults.**
    - An option has the same name in the library's options struct and on the command line.
@@ -32,20 +33,22 @@ accepted. `docs/reference.md` describes every verb and method, `docs/specs/` the
      resolution and are free options, and segments are carried across chunk edges.
    - A pipeline reads a recording chunk by chunk, and its result must not depend on the chunk size (test it).
    - State the memory held in the options struct's comment.
-7. **State what the instrument cannot resolve.**
+7. **State what limits the measurement.**
    - A method's limits go into `producer_json.warnings` and the method's section of `docs/reference.md` (e.g. optical flow: kinematic, aperture-limited, per frame).
    - Do not claim what the measurement cannot show.
 
 ## Where a compute function goes, and what it is called (the mathematics, then the methods)
 
-- A compute function lives in the grouping of the MATHEMATICS it is (ARCHITECTURE.md, "The toolboxes"): `core`, `operators`, `geometry`, `statistics`,
-  `selection`, `spectral` (`line`, `surface`, `joint`), `grid`, `optimisation`, `instrument`. Its header is `compute/include/nxr/<grouping>/<header>.h`
-  (`compute/include/nxr/spectral/<line|surface|joint>/<header>.h` for spectral), its source `compute/src/<grouping>/`, namespace `nxr::<grouping>`, flat in it
-  (`nxr::spectral::rfft`; spectral's sub-folders are folders, not namespaces). A type whose name two headers of one grouping share goes in a sub-namespace
-  named after its header. No header at the top of `compute/include/nxr/`; there is no umbrella header.
-- A method-specific piece of maths is written generally, in the grouping of its mathematics (a variational solve or a fit in `optimisation`, a detection in
-  `selection`); a METHOD is a family of definitions over the mathematics (`pipelines/definitions/<family>/`: `flow`, `opticalflow`, `bursts`,
-  `sourceimaging`), never a compute folder. "Graph" names a graph manifold only; a computation is an expression, written as a definition.
+- A compute function lives in the TOOLBOX of the operations it realises (its home toolbox in `compute/include/nxr/core/operation.h`; ARCHITECTURE.md,
+  "The toolboxes"), in the library's order: `core`; layer 0 `linear_algebra`, `statistics`, `signal`, `optimisation`; layer 1 `geometry`,
+  `exterior_calculus`, `spectral_geometry`, `grids`; layer 2 `anatomy`, `meeg`. Its header is `compute/include/nxr/<toolbox>/<header>.h`, its source
+  `compute/src/<toolbox>/`, flat. A file realising operations of several toolboxes goes to the lowest; it includes only its own toolbox, those before it in
+  its layer and the layers below (`cmake/check_toolboxes.cmake`). Namespaces keep the earlier grouping names (`nxr::spectral`, `nxr::geometry`,
+  `nxr::selection`, `nxr::grid`, ...), flat (`nxr::spectral::rfft`); a type whose name two headers of one namespace share goes in a sub-namespace named
+  after its header. No header at the top of `compute/include/nxr/`; there is no umbrella header.
+- A method-specific piece of maths is written generally, in the toolbox of its mathematics (a fit in `optimisation`, a detection in
+  `grids`); a METHOD is a family of definitions over the mathematics (`pipelines/definitions/<family>/`: `flow`, `opticalflow`, `bursts`,
+  `meeg`), never a compute folder. "Graph" names a graph manifold only; a computation is an expression, written as a definition.
 - Includes between groupings follow the table in ARCHITECTURE.md. The test `layering_toolboxes_follow_the_dag` fails on a new include against the table.
   The few that predate it are counted in `cmake/toolboxes_allow.txt`; a count may only fall.
 - A grouping's sources, per-file flags and tests are in `compute/cmake/<grouping>.cmake`.
@@ -61,9 +64,10 @@ accepted. `docs/reference.md` describes every verb and method, `docs/specs/` the
 Every pipeline is a YAML definition of registered nodes (`ARCHITECTURE.md`, "Decided structure"). Do not write a new hand-wired `<x>_compute` C++
 pipeline, and do not extend an existing one: it is being converted into a definition.
 
-0. **First, the expression:** write the pipeline as its expression (nodes, typed ports, the inputs it is handed, the outputs it gives back) and place every
+0. **First, the one way to compute:** a new computation is Operators applied to Fields, checked by `check_fits` and run from `describe`'s description by an engine (`ARCHITECTURE.md`, "Decided structure (2026-12-16): one way to compute"); the expression checker and executor (`pipelines/expression`) are deprecated for new work. A pipeline definition (YAML) remains how a pipeline is written down today.
+0. **Then, the expression:** write the pipeline as its expression (nodes, typed ports, the inputs it is handed, the outputs it gives back) and place every
    piece in its part (loading · preparation · expression · readback). If any piece does not fit, stop and ask the maintainers.
-1. **The maths** goes in `compute/` (or `instrument/`) as pure functions (matrices in, matrices out), with a unit test in `compute/test/test_<topic>.cpp`.
+1. **The maths** goes in `compute/` (or `meeg/`) as pure functions (matrices in, matrices out), with a unit test in `compute/test/test_<topic>.cpp`.
 2. **The node:** register each function as a node with its typed ports, its parameters (one comment each: meaning, default, unit) and its traits
    (time behaviour, precision). It takes arrays and parameters only: no database, no file, no lookup of its own inputs (those are bound by the runner).
    A constant it needs beyond its inputs (a surface, a stored statistic, a manifold's type) is asked of `Bound` (`pipelines/include/nxr/pipelines/bound.h`), which the
@@ -80,6 +84,10 @@ pipeline, and do not extend an existing one: it is being converted into a defini
    **A node or pipeline is not done until `docs/reference.md` lists it.**
 8. Larger designs first get a spec in `docs/specs/YYYY-MM-DD-<topic>.md`. A read-only comparison against the references goes in
    `docs/audits/YYYY-MM-DD-<topic>.md`.
+
+## Time-domain filters: the filterbank is the default
+
+Every operation on a recording in time (a band, a high-pass, a notch, an analytic signal, a rate change) has a spectral form: gains on the recording's stored spectrum, read through the shared filterbank analysis (the stored `rfft` with the gain nodes, `domain: frequency`, `spectral.filter_gain`, `analytic_stored`). The time-domain form (FIR or IIR on samples, convolution by taps, a Hilbert transform of samples, resampling of samples) is kept for parity with published methods, but it lives in one home, `compute/{include/nxr,src}/signal/filters*`, and anywhere else is used only by name with a stated reason: the line ends with a comment `time-domain: <reason>`, and a reason that starts with `debt:` marks a use that has a spectral form to move to. `cmake/check_time_filters.cmake` (the test `layering_time_filters_by_name_only`) fails on any other call.
 
 ## Quantities, never level indices (inside the paramount architecture)
 
@@ -137,7 +145,7 @@ Every ctest test has exactly one kind, listed in `tests/kinds.tsv` (`name<TAB>ki
 
 | kind | what it is for |
 |---|---|
-| `unit` | one function or class on data made in the test (`compute/`, `instrument/`, `io/`, `io/formats/`, the expression checker in `pipelines/expression/`) |
+| `unit` | one function or class on data made in the test (`compute/`, `meeg/`, `io/`, `io/formats/`, the expression checker in `pipelines/expression/`, deprecated) |
 | `golden` | a result against a stored reference: tests that read `*/test/golden`, and the `*golden*` and `*parity*` tests |
 | `integration` | a pipeline or the command run end to end (`pipelines/` definition and runner tests, `cli_*`) |
 | `guard` | a rule of the repository checked on its sources (`layering_*`, `test_names_across_layers`, the `check_*.cmake` scripts) |
@@ -211,7 +219,7 @@ the work was done, whatever the change.
     changed. Branches merged into `develop` open no pull request and wait on no CI.
   - **A milestone pull request's first run (Linux and macOS)** runs the scoped selection of the whole pull request, slow tests left out. A changed test source (`*/test/<name>.cpp`) selects only that test; a changed library source selects that
     library's tests (every kind) plus the **integration** tests of the libraries that depend on it (not their unit or golden tests); the guards
-    (`^layering_`, kind `guard`) always run. Libraries (labels): `compute`, `instrument`, `io_formats`, `io`, `pipelines_expression`, `pipelines`, `cli`.
+    (`^layering_`, kind `guard`) always run. Libraries (labels): `compute`, `meeg`, `io_formats`, `io`, `pipelines_expression`, `pipelines`, `cli`.
     A shared build file (top-level `CMakeLists.txt`, `.gitmodules`, `cmake/`) selects everything; a change to `tools/` or to the workflows selects the guards only (except
     `tools/gen_record_rows.py`, which runs the io tests). Only the selected tests' executables are built (plus `nxr-neuro` for tests that call it); `all` is built only for a scope of all.
     Documentation-only pull requests run nothing.

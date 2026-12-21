@@ -5,7 +5,7 @@
 #include <string>
 
 #include "nxr/expression/types.h"
-#include "nxr/spectral/surface/intrinsic_forms.h"
+#include "nxr/spectral_geometry/intrinsic_forms.h"
 
 namespace nxr::pipelines::expression {
 

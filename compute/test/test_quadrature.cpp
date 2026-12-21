@@ -1,19 +1,20 @@
 // nxr::quadrature: (1) parity with nxr.spectral.lagged on small synthetic inputs (golden/quadrature_golden.txt, generator beside it); (2) zero-delay mixing adds no quadrature;
 // (3) waves on an icosphere: impropriety, the phase-gradient direction and alignment, the standing surrogate; (4) a two-source quarter-cycle lag: the pair and who leads, the rotary
 // spectrum, the time lag; (5) refusals.
-#include "nxr/core/algebra.h"
-#include "nxr/selection/congruence_norms.h"
+#include "nxr/linear_algebra/algebra.h"
+#include "nxr/grids/congruence_norms.h"
 #include "nxr/geometry/mesh.h"
-#include "nxr/spectral/line/complex_signal.h"
-#include "nxr/spectral/line/crossspectral.h"
-#include "nxr/spectral/line/crossspectral_decomposition.h"
-#include "nxr/spectral/surface/phase_gradient.h"
+#include "nxr/signal/complex_signal.h"
+#include "nxr/signal/crossspectral.h"
+#include "nxr/linear_algebra/crossspectral_decomposition.h"
+#include "nxr/grids/phase_gradient.h"
 #include "nxr/statistics/circular.h"
-#include "nxr/selection/congruence_norms.h"
-#include "nxr/spectral/line/spectral.h"
-#include "nxr/spectral/surface/hodge_synthesis_weights.h"
+#include "nxr/grids/congruence_norms.h"
+#include "nxr/signal/spectral.h"
+#include "nxr/spectral_geometry/hodge_synthesis_weights.h"
 #include "golden_io.h"
 #include "mesh_helpers.h"
+#include <algorithm>
 #include <random>
 using namespace nxr::core;
 using namespace nxr::spectral;

@@ -112,6 +112,18 @@ class Replica {
   void read_cells(const std::string& field, int space_level, int time_level, const std::vector<std::pair<std::int64_t, std::int64_t>>& cells,
                   std::function<void(const Message&)> done, const std::string& name = "values");
 
+  /** a follower: CHUNK `index` of a time-resolved field's array along its time axis, by the array's own chunking (Session::chunk), read through its
+   *  sequencer; the sequencer keeps the last chunks read RESIDENT (`set_resident_chunks`) and serves one asked again from memory. The reply (kind array)
+   *  carries the chunk's start and stop, `chunk` its index and `resident` whether it was served from memory */
+  void read_chunk(const std::string& field, const std::string& name, std::int64_t index, std::function<void(const Message&)> done);
+  /** a sequencer: the chunks it keeps resident (default 4; 0: none, every chunk read from the store) */
+  void set_resident_chunks(std::size_t chunks);
+  std::size_t resident_chunks() const { return resident_limit_; }
+  /** a follower: THIS COPY HOLDS a stored object's array in `source` (the GPU source: a device buffer an executor filled with the values it read through
+   *  `read`). Its dtype and shape must be the ones described (they are attributes: nothing is read to check them). From then on the object's array reads
+   *  through it (by region, through the executor's read back), its `device` is the source's, and the session's device memory plan counts its bytes under
+   *  the object's id, within the device's budget. Nothing is fetched for it. */
+  void hold(const std::string& object, const std::string& name, std::shared_ptr<const io::classes::ArraySource> source);
   Role role() const { return role_; }
   bool connected() const;
   /** empty while this copy agrees with its sequencer; else what differed (an operation's result, or the state after catching up) */
@@ -173,6 +185,8 @@ class Replica {
   std::shared_ptr<std::map<std::string, std::shared_ptr<const io::classes::ArraySource>>> fetched_;   // "<object>/<array>" -> its bytes, read whole
   std::string diverged_;
   std::vector<Json> refusals_;
+  std::deque<std::pair<std::string, std::vector<std::uint8_t>>> resident_;   // a sequencer's chunks read, "<object>/<name>/<index>", the last at the back
+  std::size_t resident_limit_ = 4;
 };
 
 }  // namespace nxr::session

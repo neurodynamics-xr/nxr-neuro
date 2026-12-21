@@ -7,9 +7,9 @@
 //
 // THE GRAPH (written first, docs/specs/2026-11-17-eigenmodes-as-definition.md; the Studio's chain: glue.ts glueMesh -> intrinsicDelaunay.ts -> hodgeDirac.ts dec(m) -> the two ladders):
 //   surface ──[intrinsic Delaunay: mollify, flip]──> the intrinsic triangulation (cells 0, 1, 2) with d0, d1, the stars (analytic), the lengths and signposts      (`run intrinsic`)
-//   surface + triangulation ──[split solve: LB ladder (exact modes) + 2-form ladder (coexact modes), one lambda cut, the constants out]──> mu, the kinds, each mode's mixed form   (`run eigenmodes`)
+//   surface + triangulation ──[split solve: LB ladder (exact modes) + 2-form ladder (coexact modes), one lambda cut, the constants out]──> mu, the kinds, each mode's mixed form   (`run eigensolve`)
 // The steps read no file and no row: the surfaces are read by the runner (Bound) and handed over; everything they make is DESCRIBED (meta.describe) and stored by io from the definitions' declared
-// outputs (intrinsic.yaml, eigenmodes.yaml). The eigensolve checks that the triangulation it is handed is the one the construction makes from the surface with the triangulation's recorded options.
+// outputs (intrinsic.yaml, eigensolve.yaml). The eigensolve checks that the triangulation it is handed is the one the construction makes from the surface with the triangulation's recorded options.
 //
 // The method rule: the default is the REFERENCE method of nxr and Rheome (see eigen.h: SolveMethod); the other methods are named options, every option is in the run's provenance and cache key.
 // What it cannot resolve: the modes are the discrete operator's on the intrinsic triangulation (mollified, flipped to Delaunay): a mode above the mesh's resolution is not a property of the cortex;
@@ -23,23 +23,23 @@
 #include <tuple>
 
 #include "nxr/geometry/curvature.h"
-#include "nxr/geometry/factorization.h"
+#include "nxr/exterior_calculus/factorization.h"
 #include "nxr/geometry/intrinsic_surface.h"
 #include "nxr/geometry/mesh.h"
 #include "nxr/geometry/frames.h"
 #include "nxr/geometry/geodesics.h"
 #include "nxr/geometry/direction_fields.h"
-#include "nxr/geometry/trivial_connection.h"
+#include "nxr/exterior_calculus/trivial_connection.h"
 #include "nxr/geometry/transport.h"
 #include "nxr/geometry/parametrization.h"
-#include "nxr/geometry/dec.h"
-#include "nxr/geometry/dirac.h"
-#include "nxr/geometry/laplacians.h"
-#include "nxr/geometry/eigen.h"
-#include "nxr/spectral/surface/hodge_decomposition.h"
-#include "nxr/geometry/assembled.h"
-#include "nxr/geometry/fields.h"
-#include "nxr/spectral/surface/surface_calculus.h"
+#include "nxr/exterior_calculus/dec.h"
+#include "nxr/spectral_geometry/dirac.h"
+#include "nxr/exterior_calculus/laplacians.h"
+#include "nxr/spectral_geometry/eigen.h"
+#include "nxr/exterior_calculus/hodge_split.h"
+#include "nxr/exterior_calculus/assembled.h"
+#include "nxr/spectral_geometry/fields.h"
+#include "nxr/exterior_calculus/surface_calculus.h"
 #include "nxr/geometry/surface_maps.h"
 #include "nxr/pipelines/cache.h"
 #include "nxr/pipelines/eigen.h"
@@ -52,6 +52,32 @@ namespace {
 namespace hs = nxr::geometry;
 
 void need(bool ok, const std::string& msg) { if (!ok) refuse(msg); }
+
+// A SURFACE INPUT'S ATTRIBUTES as its row records them (the Manifold class's: io's manifold facts, no array read). Unrecorded: null.
+const Json& facts_of(const Value& v) {
+  static const Json none = Json::object();
+  const std::string id = v.manifolds.empty() ? std::string() : v.manifolds[0];
+  return v.manifold_facts.contains(id) ? v.manifold_facts[id] : none;
+}
+// refused at plan when the row says the surface is not one piece (the run checks the faces again, as a guard)
+void need_one_piece(const Value& surface, const std::string& what) {
+  const Json& f = facts_of(surface);
+  const Json pieces = f.value("n_components", Json());
+  if (pieces.is_number_integer() && pieces.get<std::int64_t>() != 1)
+    refuse(f.value("name", std::string("the surface")) + " is " + std::to_string(pieces.get<std::int64_t>()) + " pieces: " + what +
+           " is made on a surface of one piece (a cortex's two hemispheres are glued first by `run glue`, and the glued surface named)");
+}
+// what a planned output IS, for the plan's report: class-specific attributes (cells by io's keys, cells.h; a value type; a new manifold's kind and counts)
+Value planned(const char* cls, const std::vector<std::string>& manifolds, Json attributes) {
+  Value v;
+  v.cls = cls;
+  v.manifolds = manifolds;
+  if (attributes.contains("value_type")) v.value_type = attributes["value_type"].get<std::string>();
+  v.facts["attributes"] = std::move(attributes);
+  return v;
+}
+// a count a manifold's row records, or null
+Json count_of(const Value& v, const char* key) { const Json& f = facts_of(v); return f.contains(key) ? f[key] : Json(); }
 
 std::string stem_of(const std::string& surface, bool primary) { return primary ? "hodgeDirac" : "hodgeDirac__" + surface; }
 
@@ -140,16 +166,23 @@ StepSpec intrinsic_step() {
   s.plan = [](const Values& ins, const Json& p, const PlanContext&) {
     need(ins.count("surface") != 0 && ins.at("surface").row, "geometry.intrinsic: the input `surface` is missing");
     need(p.value("mollify", 1e-6) >= 0 && p.value("flip_eps", 1e-6) >= 0, "geometry.intrinsic: mollify and flip_eps are >= 0");
-    const std::string sid = ins.at("surface").manifolds.empty() ? std::string() : ins.at("surface").manifolds[0];
+    const Value& S = ins.at("surface");
+    need_one_piece(S, "the intrinsic triangulation");
+    const std::string sid = S.manifolds.empty() ? std::string() : S.manifolds[0];
+    const std::vector<std::string> on{sid}, between{sid, sid};
+    // a NEW manifold: the surface's positions, its own cells; flips keep the counts of edges and faces
     Values out;
-    for (const char* o : kIntrinsicOutputs) {
-      const std::string port = o;
-      Value v;
-      v.cls = port == "triangulation" ? "manifold" : (port == "d0" || port == "d1" || port.rfind("star", 0) == 0) ? "operator" : "field";
-      v.manifolds = v.cls == "operator" ? std::vector<std::string>{sid, sid} : std::vector<std::string>{sid};
-      if (port == "reference") v.value_type = "integer";
-      out[port] = std::move(v);
-    }
+    out["triangulation"] = planned("manifold", on, Json{{"kind", "complex"}, {"n_vertices", count_of(S, "n")}, {"n_edges", count_of(S, "n_edges")}, {"n_faces", count_of(S, "n_faces")}});
+    auto op = [&](const char* from, const char* to) { return planned("operator", between, Json{{"from_cells", from}, {"to_cells", to}, {"value_type", "scalar"}}); };
+    out["d0"] = op("0", "1");
+    out["d1"] = op("1", "2");
+    out["star0"] = op("0", "0*");
+    out["star1"] = op("1", "1*");
+    out["star2"] = op("2", "2*");
+    auto field = [&](const char* cell, const char* type) { return planned("field", on, Json{{"cells", cell}, {"value_type", type}}); };
+    for (const char* o : {"length", "angle_tail", "angle_tip"}) out[o] = field("1", "scalar");
+    out["angle_sum"] = field("0", "scalar");
+    out["reference"] = field("0", "integer");
     return out;
   };
   s.prepare = [](const Values& ins, const Json& p, ExecContext&) {
@@ -170,7 +203,7 @@ StepSpec intrinsic_step() {
     const std::int64_t nE = t.n_edges(), nF = t.n_faces();
     const std::string iname = S.name + "_intrinsic";
     const Json rec = triangulation_record(t);
-    const Json producer = Json{{"intrinsic_of", S.name}, {"mesh", mesh_key(S.faces)}, {"delaunay", rec}};
+    const Json producer = Json{{"intrinsic_of", S.name}, {"intrinsic", true}, {"mesh", mesh_key(S.faces)}, {"delaunay", rec}};
     Arrays out;
     // THE TRIANGULATION: the surface's positions (shared: no vertices of its own), its own edges and faces (two edges may join one pair of vertices: read the incidence from face_edges, d0, d1)
     {
@@ -236,40 +269,48 @@ std::pair<double, double> triangulation_options(const nxr::io::Row& row) {
 
 StepSpec hodge_dirac_step() {
   StepSpec s;
-  s.name = "geometry.hodge_dirac";
+  s.name = "geometry.hodge_dirac_eigensolve";
   s.kind = "setup";
   s.inputs = {"surface", "intrinsic"};
   for (const char* o : kOutputs) s.outputs.push_back(o);
   s.parameters = Json{{"modes", 3000}, {"shift", "absolute"}, {"sigma", nullptr}, {"slice", 0}, {"normalize", false}, {"star1_floor", nullptr}, {"dense_limit", 0}, {"precision", "float32"}};
   s.matches = "nxr.eigen.hodge_dirac.solve_hodge and nxr.pipelines.hodge.solved_package; Rheome rheome.eigen.hodge_dirac; the Studio's hodgeDirac.ts (the mixed forms, rows 0-forms · 1-forms · 2-forms)";
   s.description =
-      "The Hodge-Dirac eigenmodes of a surface on its intrinsic triangulation (made first by `geometry.intrinsic`): the Laplace-Beltrami ladder (exact modes) and the 2-form ladder (coexact modes), cut at one lambda, "
+      "The Hodge-Dirac eigensolve of a surface on its intrinsic triangulation (made first by `geometry.intrinsic`): the Laplace-Beltrami ladder (exact modes) and the 2-form ladder (coexact modes), cut at one lambda, "
       "the constants out. Makes the eigenvalue line (mu, ascending), the eigenvalues, the kinds labelling (exact, coexact) and ONE eigenvectors operator from the line to the triangulation's cells "
       "0, 1 and 2: each mode's mixed form (the vertex potential, the 1-form part, the 2-form part), rows stacked rank by rank.";
   s.traits = node_traits(TimeBehaviour::pointwise, Precision::float64, OutputPrecision::float64, "runs once on the surface: positions as the Studio receives them (float32 widened), double");
 
   s.plan = [](const Values& ins, const Json& p, const PlanContext&) {
     need(ins.count("surface") != 0 && ins.at("surface").row, "hodge_dirac: the input `surface` is missing");
-    need(ins.count("intrinsic") != 0 && ins.at("intrinsic").row, "hodge_dirac: the input `intrinsic` (the surface's intrinsic triangulation) is missing");
+    need(ins.count("intrinsic") != 0 && (ins.at("intrinsic").row || ins.at("intrinsic").facts.value("planned", false)), "hodge_dirac: the input `intrinsic` (the surface's intrinsic triangulation) is missing");
     need(p.value("modes", 3000) >= 2, "hodge_dirac: modes must be at least 2");
     method_of(p);                                                     // the options refused here, before anything is read
     const std::string precision = p.value("precision", std::string("float32"));
     need(precision == "float32" || precision == "float64", "hodge_dirac: precision is float32 or float64, not " + precision);
-    triangulation_options(*ins.at("intrinsic").row);
-    const auto& row = *ins.at("surface").row;
+    const Value& S = ins.at("surface");
+    const Value& T = ins.at("intrinsic");
+    const auto& row = *S.row;
     const std::string name = nxr::io::text(row, "name"), stem = stem_of(name, nxr::io::integer(row, "is_primary") != 0);
-    const std::string sid = ins.at("surface").manifolds.empty() ? std::string() : ins.at("surface").manifolds[0];
-    const std::string tid = ins.at("intrinsic").manifolds.empty() ? std::string() : ins.at("intrinsic").manifolds[0];
-    Values out;
-    for (const char* o : kOutputs) {
-      Value v;
-      const std::string port = o;
-      v.cls = port == "modes" ? "manifold" : port == "kinds" ? "selection" : port == "eigenvectors" ? "operator" : "field";
-      if (v.cls == "operator") v.manifolds = {sid, tid};                  // the places themselves are declared (from, to)
-      else v.manifolds = {sid};
-      v.facts["names"] = Json{{"stem", stem}, {"solved", name}};
-      out[port] = std::move(v);
+    need_one_piece(S, "the Hodge-Dirac solve");
+    // the triangulation is THE SURFACE'S: its producer names the surface (`intrinsic_of`), and it has the surface's vertices. A triangulation a dry run plans first is the surface's by construction.
+    if (T.row) {
+      triangulation_options(*T.row);
+      const Json pj = Json::parse(nxr::io::opt_text(*T.row, "producer_json").value_or("{}"), nullptr, false);
+      const std::string of = pj.is_object() ? pj.value("intrinsic_of", std::string()) : std::string(), tname = nxr::io::text(*T.row, "name");
+      need(of == name, tname + " is the intrinsic triangulation of " + (of.empty() ? std::string("no recorded surface") : of) + ", not of " + name + " (`run intrinsic --surface " + name + "`)");
+      const Json nS = count_of(S, "n"), nT = count_of(T, "n");
+      need(!nS.is_number_integer() || !nT.is_number_integer() || nS == nT, tname + " has " + nT.dump() + " vertices, " + name + " " + nS.dump() + ": not its intrinsic triangulation");
     }
+    const std::string sid = S.manifolds.empty() ? std::string() : S.manifolds[0];
+    const std::string tid = T.manifolds.empty() ? std::string() : T.manifolds[0];
+    Values out;
+    // the eigenvalue line: a NEW manifold of points (one a mode); the eigenvectors: each mode's mixed form on the triangulation's cells 0, 1 and 2, stacked rank by rank
+    out["modes"] = planned("manifold", {sid}, Json{{"kind", "points"}, {"modes_asked", p.value("modes", 3000)}});
+    out["eigenvalues"] = planned("field", {sid}, Json{{"cells", "0"}, {"value_type", "scalar"}});
+    out["kinds"] = planned("selection", {sid}, Json{{"cells", "0"}});
+    out["eigenvectors"] = planned("operator", {sid, tid}, Json{{"from_cells", "0"}, {"to_cells", "0+1+2"}, {"value_type", "scalar"}});   // the places themselves are declared (from, to)
+    for (auto& [port, v] : out) v.facts["names"] = Json{{"stem", stem}, {"solved", name}};
     return out;
   };
 
@@ -323,7 +364,12 @@ StepSpec hodge_dirac_step() {
                       {"requested", st.modes}, {"exact", h.n_exact}, {"coexact", h.n_coexact}, {"seconds", std::round(h.seconds * 10) / 10},
                       {"options", method}, {"lambda_top", h.top}, {"star1_clamped", h.star1_clamped}, {"intrinsic", st.intrinsic},
                       {"tolerance", so.slice == 0 && so.shift == hs::HodgeShift::Absolute ? Json(so.tol) : Json()}};
-    const Json prov = Json{{"mesh", solved_mesh}, {"gluing", glue_record}, {"solve", solve}, {"mixing_max", 0.0}};
+    Json prov = Json{{"mesh", solved_mesh}, {"gluing", glue_record}, {"solve", solve}, {"mixing_max", 0.0}};
+    // the solved spectrum's ends, in lambda = mu^2 (what a manifold's `basis` and a gain's coverage check read from the rows, never from the eigenvalue line's positions) (#402)
+    if (!h.mu.empty()) {
+      const auto ends = std::minmax_element(h.mu.begin(), h.mu.end());
+      prov["eigenvalue_range"] = Json{{"smallest", *ends.first * *ends.first}, {"largest", *ends.second * *ends.second}};
+    }
 
     Arrays out;
     // THE EIGENVALUE LINE (points; coordinate mu = sqrt(lambda), ascending) and what lies on it
@@ -389,14 +435,15 @@ StepSpec surface_glue_step() {
     need(ins.count("surface") != 0 && ins.at("surface").row, "geometry.glue: the input `surface` is missing");
     need(ins.count("hemispheres") != 0 && ins.at("hemispheres").row, "geometry.glue: the input `hemispheres` (the original's hemisphere labelling) is missing");
     need(p.value("left", std::string()) != p.value("right", std::string()) && !p.value("left", std::string()).empty(), "geometry.glue: left and right name two entries of the hemisphere labelling");
-    const std::string sid = ins.at("surface").manifolds.empty() ? std::string() : ins.at("surface").manifolds[0];
+    const Value& S = ins.at("surface");
+    const Json pieces = count_of(S, "n_components");
+    need(!pieces.is_number_integer() || pieces.get<std::int64_t>() == 2,
+         facts_of(S).value("name", std::string("the surface")) + " is " + (pieces.is_number_integer() ? std::to_string(pieces.get<std::int64_t>()) : std::string("?")) +
+             " piece" + (pieces == 1 ? "" : "s") + ": the glue joins a cortex of two hemispheres (two pieces) into one");
+    const std::string sid = S.manifolds.empty() ? std::string() : S.manifolds[0];
     Values out;
-    for (const char* port : {"glued", "labels"}) {
-      Value v;
-      v.cls = std::string(port) == "glued" ? "manifold" : "selection";
-      v.manifolds = {sid};
-      out[port] = std::move(v);
-    }
+    out["glued"] = planned("manifold", {sid}, Json{{"kind", "surface"}, {"n_components", 1}, {"closed", true}});   // a NEW manifold; its counts are the cut's and the bridge's, known when made
+    out["labels"] = planned("selection", {sid}, Json{{"cells", "0"}});
     return out;
   };
   s.prepare = [](const Values& ins, const Json& p, ExecContext&) {

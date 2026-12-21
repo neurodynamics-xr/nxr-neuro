@@ -21,13 +21,13 @@
 #include "store_at.h"
 #include "mesh_helpers.h"
 #include "brain_helpers.h"
-#include "nxr/bst/entities.h"
+#include "nxr/io/entities.h"
 #include "nxr/io.h"
 #include "nxr/io/task/task.h"
 #include "nxr/io/yaml.h"
-#include "nxr/spectral/surface/graphfilterbank.h"
+#include "nxr/signal/graphfilterbank.h"
 #include "nxr/statistics/histogram.h"
-#include "nxr/spectral/line/filters_fir.h"
+#include "nxr/signal/filters_fir.h"
 #include "nxr/pipelines/eigen.h"
 #include "run_definition.h"
 #include "nxr/pipelines/runner.h"
@@ -119,8 +119,8 @@ int main() {
         const std::string rid = sub.field(std::move(rec));
         if (first_rid.empty()) first_rid = rid;
       }
-      nxr::bst::TimeSpansOptions wo; wo.line_id = tid; wo.of_field_id = first_rid; wo.description = "the bursts";
-      nxr::bst::time_spans(sub, "time/window", {{w0, w1, 0}}, {"burst"}, wo);
+      nxr::io::TimeSpansOptions wo; wo.line_id = tid; wo.of_field_id = first_rid; wo.description = "the bursts";
+      nxr::io::time_spans(sub, "time/window", {{w0, w1, 0}}, {"burst"}, wo);
       std::vector<std::int32_t> chans(static_cast<std::size_t>(M));
       for (int i = 0; i < M; ++i) chans[static_cast<std::size_t>(i)] = i;
       SelectionSpec ss; ss.name = "kern_channels"; ss.path = ss.name; ss.type = "indices"; ss.manifold_id = cid; ss.data = view(chans, {M}); ss.picked = true;
@@ -155,7 +155,7 @@ int main() {
 
   // ── THE DIRECT COMPUTATION of the relative power outside the window at the reference level ──
   const SurfaceInput S = read_surface(sub, std::string("cortex"), true);
-  SpatialBandOptions sbo; sbo.transform = "exact"; sbo.spatial_shape = "mexhat"; sbo.glued = true;
+  SpatialBandOptions sbo; sbo.spatial_half_width = 1.0 / 3.0; sbo.transform = "exact"; sbo.spatial_shape = "mexhat"; sbo.glued = true;
   const SpatialBand band = make_spatial_band(ds, sub, S, read_surface_level(sub, S, refl), sbo);
   const std::int64_t Vg = band.glued_vertices;
   const std::int64_t count = static_cast<std::int64_t>(std::floor(static_cast<double>(T - 1) * fps / sfreq)) + 1;
@@ -182,7 +182,7 @@ int main() {
   for (std::int64_t v = 0; v < Vg; ++v) for (std::size_t k = 0; k < range; ++k) { const double r = static_cast<double>(rel[static_cast<std::size_t>(v) * outside.size() + k]); if (r > mx) mx = r; }
 
   const nxr::statistics::histogram::LogBins lb = nxr::statistics::histogram::logBinsFor(mx, 4096);
-  // the stored range is fixed from the run's first 3000 good frames; the frames read in blocks (with the band's full halo) are the whole-record direct value's to the float32 storage:
+  // the stored range is fixed from the run's first 3000 good frames; the frames read in blocks (with the band's full overlap) are the whole-record direct value's to the float32 storage:
   // the direct histogram is binned over the STORED range, and the two ranges are compared
   const nxr::statistics::histogram::LogBins lbs{Hs.options["lo"].get<double>(), Hs.options["hi"].get<double>(), 4096};
   const nxr::statistics::histogram::Counts dc = histogramTiles(rel.data(), static_cast<std::size_t>(Vg), outside.size(), outside.size(), 1, lbs);

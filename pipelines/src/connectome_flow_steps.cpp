@@ -6,13 +6,14 @@
 // THE GRAPH (tile_network). before: fibres --[geometry.fiber_ends, geometry.nearest_vertex, geometry.end_gate]--> each fibre's end vertices (REUSED); fibres --[geometry.fiber_lengths]--> lengths;
 //         end vertices + lengths + the grid's tiles at the level a stated scale sets + the surface --[geometry.tile_pairs]--> tiles, pairs (count, median length, distance, across) and
 //         the network as a GRAPH manifold (the tiles its vertices at their centroids, the joined pairs its rank-1 cells) with its metric (tile area, edge conductance) as fields.
-// THE GRAPH (eigenmodes --graph). graph + area + conductance --[geometry.graph_hodge_dirac]--> the graph's Hodge-Dirac modes in the surfaces' four-class form (exact and cycle modes).
+// THE GRAPH (eigenmodes --graph). graph + area + conductance --[geometry.graph_hodge_dirac_eigensolve]--> the graph's Hodge-Dirac modes in the surfaces' four-class form (exact and cycle modes).
 // THE GRAPH (connectome_flow). before: the sensor serving operator (spectral.mode_analysis, REUSED) + kernel + tiles --[spectral.tile_operator]--> ONE operator [3T x K];
 //         stored chunk spectra + operator + atoms --[spectral.tile_flow]--> per atom the whole run's tile cross-spectrum (pair sums, tile power);
 //         --[spectral.tile_time_cells]--> the same per time cell of each atom --[statistics.sign_flip_consistency, REUSED]--> per pair R1 and its p;
 //         graph + its conductance + its STORED Hodge-Dirac modes + the mean edge flow --[spectral.network_flow]--> per atom divergence, graph potential, the flow's coefficient on every
 //         mode, the gradient and cycle parts' sums (no Laplacian is solved here: the modes are the stored solve's).
 // Every node is a function of arrays: no file, no subject, no loop over a recording.
+#include "nxr/exterior_calculus/product_fields.h"
 #include "nxr/pipelines/connectome_flow_steps.h"
 
 #include <algorithm>
@@ -30,14 +31,14 @@
 #include "chunk_spectra_readers.h"
 #include "nxr/expression/node.h"
 #include "flow_measures.h"
-#include "nxr/spectral/joint/tile_network.h"
+#include "nxr/spectral_geometry/tile_network.h"
 #include "nxr/core/quantity.h"
-#include "nxr/grid/dyadic.h"
-#include "nxr/grid/addresses.h"
-#include "nxr/spectral/joint/spectral_flow.h"
-#include "nxr/spectral/joint/flow_readout.h"
-#include "nxr/spectral/joint/source_flow.h"
-#include "nxr/spectral/joint/tile_flow.h"
+#include "nxr/grids/dyadic.h"
+#include "nxr/grids/addresses.h"
+#include "nxr/signal/spectral_flow.h"
+#include "nxr/spectral_geometry/flow_readout.h"
+#include "nxr/spectral_geometry/source_flow.h"
+#include "nxr/spectral_geometry/tile_flow.h"
 #include "nxr/statistics/network_flip.h"
 
 namespace nxr::pipelines::expression {
@@ -398,7 +399,7 @@ PairsRead pairs_read(const ng::Array& pairs, double minStreamlines, const char* 
   return r;
 }
 
-// ── geometry.graph_hodge_dirac ──────────────────────────────────────────────────────────────────────────────
+// ── geometry.graph_hodge_dirac_eigensolve ──────────────────────────────────────────────────────────────────────────────
 // a graph handed by the runner (its vertices [V x 3], its edges in meta) and a field on its cells, checked against it
 std::vector<std::int32_t> graph_edges(const ng::Array& g, const char* who) {
   if (g.meta.value("type", std::string()) != "graph" || !g.meta.contains("edges")) ng::refuse(std::string(who) + ": the network is not a graph manifold (`nxr-neuro run tile_network` stores it)");
@@ -409,7 +410,7 @@ Eigen::VectorXd cell_values(const ng::Array& f, std::int64_t n, const char* port
   const std::vector<double> v = f.values();
   return Eigen::Map<const Eigen::VectorXd>(v.data(), n);
 }
-const char* const kGraphModes = "geometry.graph_hodge_dirac";
+const char* const kGraphModes = "geometry.graph_hodge_dirac_eigensolve";
 ng::NodeSpec graph_hodge_dirac() {
   ng::NodeSpec n;
   n.name = kGraphModes;
@@ -423,8 +424,9 @@ ng::NodeSpec graph_hodge_dirac() {
                {"eigenvectors", "ONE operator from the line to the graph's cells 0+1: each mode's mixed form [(V + E) x K], orthonormal under the stars", false}};
   n.parameters = {{"null_tolerance", Json(), "an eigenvalue at most this fraction of the largest is a constant (one per connected component), left out (no default)", "-", {}, false}};
   n.traits = ng::node_traits(ng::TimeBehaviour::pointwise, ng::Precision::float64, ng::OutputPrecision::float64, "once: one dense generalized symmetric eigensolve of V x V and a rank-revealing QR of E x V");
-  n.matches = "the surfaces' Hodge-Dirac solve (geometry.hodge_dirac: the mixed forms, rows by rank, orthonormal under the stars) on a 1-complex; nxr flownet's connectome eigenmodes are the unit-weight node part; compute nxr::spectral::graphHodgeDirac";
-  n.description = "the Hodge-Dirac modes of a graph under its node and edge weights: the exact (gradient) modes and the harmonic (cycle) modes, stored as the surfaces' solve is";
+  n.matches = "the surfaces' Hodge-Dirac solve (geometry.hodge_dirac_eigensolve: the mixed forms, rows by rank, orthonormal under the stars) on a 1-complex; nxr flownet's connectome eigenmodes are the unit-weight node part; compute nxr::spectral::graphHodgeDirac";
+  n.description = "the Hodge-Dirac modes of a graph under its node and edge weights: the exact (gradient) modes and the harmonic (cycle) modes, stored as the surfaces' solve is; "
+                  "the graph Laplacian's modes are read from them (each exact mode's vertex rows times sqrt 2, eigenvalue mu^2, with the constant left out of the solve), not solved again";
   n.plan = [](const ng::Types& in, const Json& p) {
     for (const char* k : {"graph", "area", "conductance"}) if (!in.count(k)) ng::refuse(std::string(kGraphModes) + ": " + k + " is not given");
     number_param(p, "null_tolerance", kGraphModes);
@@ -506,6 +508,9 @@ ng::NodeSpec tile_operator() {
     const Tiles t = tiles_of(handed(c, "tiles", kOperator), p, kOperator);
     const std::string name = kernel.meta.value("name", std::string());
     if (kernel.meta.value("to_value_type", std::string("vector3")) == "scalar" || kernel.rows % 3 != 0) ng::refuse(std::string(kOperator) + ": " + name + " is not a free-orientation kernel (x y z rows per vertex)");
+    // the kernel and the tiles are related by their surface's id (never by vertex counts); the count after it is an assertion
+    if (const std::string on = handed(c, "tiles", kOperator).meta.value("manifold_id", std::string()); !on.empty() && kernel.meta.value("to_manifold_id", std::string()) != on)
+      ng::refuse(std::string(kOperator) + ": " + name + " is on surface '" + kernel.meta.value("to_manifold_id", std::string()) + "', the tiles on '" + on + "'");
     if (kernel.rows / 3 != static_cast<std::int64_t>(t.codes.size())) ng::refuse(std::string(kOperator) + ": " + name + " has " + std::to_string(kernel.rows / 3) + " vertices, the tiles' surface " + std::to_string(t.codes.size()));
     const std::vector<std::int32_t> kernelChannels = kernel.meta.value("channels", std::vector<std::int32_t>()), servingChannels = serving.meta.value("channels", std::vector<std::int32_t>());
     if (static_cast<std::int64_t>(kernelChannels.size()) != kernel.cols || static_cast<std::int64_t>(servingChannels.size()) != serving.cols) ng::refuse(std::string(kOperator) + ": an operator's columns are not its channels");
@@ -585,9 +590,11 @@ ng::NodeSpec tile_flow() {
     out.rows = A; out.cols = 2 * P + T;
     for (std::int64_t a = 0; a < A; ++a) {
       // the atom's weighting of the cross-spectrum, factored (C = Y Yᴴ, a SUM over chunks and the atom's bins), read through the tiles: Σ conj(z_i) z_j = conj(S_ij)
-      const nxr::spectral::PairFlow flow = nxr::spectral::pairFlow(spectra_readers::weighted_columns(s, atoms.gains.row(a), 0.0), tileReadout, 3, tilePairs, nullptr);
+      // the atom's cross-spectrum is a field on the product of the cortex's cells with itself held as its draws; the tiles' reads of it (a tile's three components summed) are the product's operators
+      const nxr::geometry::product::BandPairReads flow = nxr::geometry::product::readPairs(
+          nxr::geometry::product::factoredField(spectra_readers::weighted_columns(s, atoms.gains.row(a), 0.0), Eigen::MatrixXcd(), Eigen::VectorXd(), {}, 1), tileReadout, 3, tilePairs, false);
       for (std::int64_t q = 0; q < P; ++q) out.data.push_back(flow.pairReal(q, 0));
-      for (std::int64_t q = 0; q < P; ++q) out.data.push_back(-flow.pairImaginary(q, 0));          // S_ij = Σ z_i conj(z_j)
+      for (std::int64_t q = 0; q < P; ++q) out.data.push_back(-flow.current(q, 0));          // S_ij = Σ z_i conj(z_j)
       for (std::int64_t i = 0; i < T; ++i) out.data.push_back(flow.power(i, 0));
     }
     Json centres = Json::array();
@@ -817,7 +824,7 @@ ng::NodeSpec run_replication() {
 }
 
 // ── spectral.network_flow ──────────────────────────────────────────────────────────────────────────────────────
-// the graph's STORED Hodge-Dirac modes (geometry.graph_hodge_dirac, read back as a plain operator [(V + E) x K] and its eigenvalues [K]) as compute's GraphModes
+// the graph's STORED Hodge-Dirac modes (geometry.graph_hodge_dirac_eigensolve, read back as a plain operator [(V + E) x K] and its eigenvalues [K]) as compute's GraphModes
 nxr::spectral::GraphModes stored_graph_modes(const ng::Array& vectors, const ng::Array& eigenvalues, std::int64_t V, std::int64_t E, const char* who) {
   const std::int64_t K = vectors.cols;
   if (vectors.rows != V + E) ng::refuse(std::string(who) + ": the modes are not the graph's ([(V + E) x K] with V " + std::to_string(V) + " and E " + std::to_string(E) + "; they have " + std::to_string(vectors.rows) + " rows): solved on another graph");
@@ -843,7 +850,7 @@ ng::NodeSpec network_flow() {
   n.inputs = {{"pairs", "the tile pairs (geometry.tile_pairs): the codes the flow is on", false},
               {"network", "the network: a graph manifold (geometry.tile_pairs' graph): its edges are the joined pairs", false},
               {"conductance", "the graph's edge weights (star1), the field its modes were solved with", false},
-              {"modes", "the graph's STORED Hodge-Dirac modes: the eigenvectors operator (`nxr-neuro run eigenmodes --graph`)", false},
+              {"modes", "the graph's STORED Hodge-Dirac modes: the eigenvectors operator (`nxr-neuro run eigensolve --graph`)", false},
               {"eigenvalues", "their eigenvalues (lambda; 0 on a cycle mode)", false},
               {"flow", "the edge flow per atom: statistics.network_sign_flip's consistency (its first measure mean_edge_flow: the mean over the cells, the reference's), a measurement over the atoms", false}};
   n.outputs = {{"network_tiles", "a MEASUREMENT over the atoms: per tile its divergence and graph potential", false},

@@ -31,20 +31,20 @@
 #include "nxr/geometry/frames.h"
 #include "nxr/geometry/geodesics.h"
 #include "nxr/geometry/direction_fields.h"
-#include "nxr/geometry/trivial_connection.h"
+#include "nxr/exterior_calculus/trivial_connection.h"
 #include "nxr/geometry/transport.h"
 #include "nxr/geometry/parametrization.h"
-#include "nxr/geometry/factorization.h"
-#include "nxr/geometry/dec.h"
-#include "nxr/geometry/dirac.h"
-#include "nxr/geometry/laplacians.h"
-#include "nxr/geometry/eigen.h"
-#include "nxr/spectral/surface/hodge_decomposition.h"
-#include "nxr/geometry/assembled.h"
-#include "nxr/geometry/fields.h"
-#include "nxr/spectral/surface/surface_calculus.h"
-#include "nxr/geometry/registry/field_registry.h"
-#include "nxr/geometry/registry/operator_registry.h"
+#include "nxr/exterior_calculus/factorization.h"
+#include "nxr/exterior_calculus/dec.h"
+#include "nxr/spectral_geometry/dirac.h"
+#include "nxr/exterior_calculus/laplacians.h"
+#include "nxr/spectral_geometry/eigen.h"
+#include "nxr/exterior_calculus/hodge_split.h"
+#include "nxr/exterior_calculus/assembled.h"
+#include "nxr/spectral_geometry/fields.h"
+#include "nxr/exterior_calculus/surface_calculus.h"
+#include "nxr/spectral_geometry/registry/field_registry.h"
+#include "nxr/spectral_geometry/registry/operator_registry.h"
 #include "first_slice.h"
 #include "marshal.h"
 #include "mex.h"
@@ -261,7 +261,7 @@ void cmdAssembleManifoldOperators(int /*nlhs*/, mxArray** plhs, int nrhs, const 
 // ── operators.eigen(K, M, k[, sigma[, normalize[, removeDC]]]) → struct ─
 
 void cmdEigen(int /*nlhs*/, mxArray** plhs, int nrhs, const mxArray** prhs) {
-    argCount("geometry.eigen", nrhs, 3, 6, "K, M, k[, sigma[, normalize[, removeDC]]]  (sigma = [] for the shift ladder)");
+    argCount("geometry.eigensolve", nrhs, 3, 6, "K, M, k[, sigma[, normalize[, removeDC]]]  (sigma = [] for the shift ladder)");
     auto K = mxToEigenSparse(prhs[1]);
     auto M = mxToEigenSparse(prhs[2]);
     int k = getIntArg(prhs[3]);
@@ -270,7 +270,7 @@ void cmdEigen(int /*nlhs*/, mxArray** plhs, int nrhs, const mxArray** prhs) {
     bool removeDC  = (nrhs >= 7) ? flagArg(prhs[6]) : false;
 
     // Ctrl-C polling lives entirely in the token; nxr-compute doesn't know about MATLAB.
-    auto result = ops::eigen(K, M, k, sigma, normalize, removeDC, makeCtrlCToken());
+    auto result = ops::eigensolve(K, M, k, sigma, normalize, removeDC, makeCtrlCToken());
     plhs[0] = eigenResultToStruct(result);
 }
 
@@ -806,7 +806,7 @@ void mexFunction(int nlhs, mxArray** plhs, int nrhs, const mxArray** prhs) {
 
         if      (cmd == "geometry.surfaceArrays")                      cmdSurfaceArrays(nlhs, plhs, nrhs, prhs);
         else if (cmd == "geometry.assembleManifoldOperators")         cmdAssembleManifoldOperators(nlhs, plhs, nrhs, prhs);
-        else if (cmd == "geometry.eigen")                             cmdEigen(nlhs, plhs, nrhs, prhs);
+        else if (cmd == "geometry.eigensolve")                             cmdEigen(nlhs, plhs, nrhs, prhs);
         else if (cmd == "geometry.normalize")                         cmdNormalize(nlhs, plhs, nrhs, prhs);
         else if (cmd == "geometry.fixDelaunay")                        cmdFixDelaunay(nlhs, plhs, nrhs, prhs);
         else if (cmd == "geometry.removeDC")                          cmdRemoveDC(nlhs, plhs, nrhs, prhs);

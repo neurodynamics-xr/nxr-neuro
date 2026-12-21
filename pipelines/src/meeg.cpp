@@ -16,20 +16,20 @@
 #include <memory>
 #include <set>
 
-#include "nxr/bst/frequency.h"
+#include "nxr/io/frequency.h"
 #include "nxr/geometry/intrinsic_surface.h"
-#include "nxr/spectral/surface/graphfilterbank.h"
-#include "nxr/spectral/surface/intrinsic_forms.h"
+#include "nxr/signal/graphfilterbank.h"
+#include "nxr/spectral_geometry/intrinsic_forms.h"
 #include <sstream>
-#include "nxr/spectral/surface/hodge_synthesis_weights.h"
-#include "nxr/optimisation/opticalflow.h"
-#include "nxr/grid/dyadic.h"
-#include "nxr/spectral/line/fourier.h"
-#include "nxr/spectral/line/timefilterbank.h"
-#include "nxr/spectral/line/crossspectral_decomposition.h"
+#include "nxr/spectral_geometry/hodge_synthesis_weights.h"
+#include "nxr/spectral_geometry/opticalflow.h"
+#include "nxr/grids/dyadic.h"
+#include "nxr/signal/fourier.h"
+#include "nxr/signal/timefilterbank.h"
+#include "nxr/linear_algebra/crossspectral_decomposition.h"
 #include "nxr/pipelines/spectral_record.h"
-#include "nxr/core/congruence.h"
-#include "nxr/spectral/line/wavelet.h"
+#include "nxr/linear_algebra/congruence.h"
+#include "nxr/signal/wavelet.h"
 #include "nxr/bst/inverse.h"
 #include "nxr/bst/session.h"
 #include "nxr/pipelines/input.h"
@@ -39,9 +39,9 @@
 #include "nxr/io/constant_q.h"
 #include "nxr/io/selection_measurement.h"
 #include "nxr/io/statistic.h"
-#include "nxr/core/congruence.h"
-#include "nxr/spectral/line/polarisation.h"
-#include "nxr/spectral/surface/phase_gradient.h"
+#include "nxr/linear_algebra/congruence.h"
+#include "nxr/signal/polarisation.h"
+#include "nxr/grids/phase_gradient.h"
 
 #ifndef NXR_COMPUTE_VERSION
 #define NXR_COMPUTE_VERSION "unknown"
@@ -253,50 +253,6 @@ std::string acquisition_label(SubjectWriter& sub, const std::optional<std::strin
   return nxr::io::acquisition_label_of(sub.db(), *id);
 }
 
-// THE CHUNK SERVICE's side of a pipeline (nxr/io/chunk_loop.h): a pipeline DECLARES what it reads (the recording, its rows, its span) and folds each chunk
-// handed to it; it never opens a recording's array or loops over its samples.
-nxr::io::Span span_of(const RecordingInput& rec, const std::optional<std::string>& chunks, const std::optional<double>& start, const std::optional<double>& stop, int level = 0) {
-  return nxr::pipelines::span_of(rec.field, rec.n_samples, rec.sfreq, rec.t0, chunks, start, stop, level);   // the one door (reading.h)
-}
-// THE WELCH SEGMENT (the time-tile amendment of docs/specs/2026-11-13-cycle-pattern.md, §3). Under the default set `tiles` a segment is a TILE: 2^k samples of
-// the recording's line, k = `level`, or log2 of `samples` (a power of two), or round(log2(seconds · fs)) (seconds snap to the nearest level, as constantq's
-// anchorsFor rounds; default 4 s: level 12 at 1200 Hz), and the hop must be a tile too (overlap 0, ½, ¾, ...); the span then snaps to level k, so segments
-// start on the line's grid. Every other set keeps its reference's rule (brainstorm: round(seconds · fs) from the span's start; nxr-chain: even). Returns the
-// level the span snaps to (0 for the other sets: no snap).
-int welch_segment(const std::string& who, const std::string& set, const std::optional<std::int64_t>& samples, const std::optional<double>& seconds, const std::optional<int>& level,
-                  double sfreq, nxr::spectral::welch::WelchOptions& wo) {
-  namespace cq = nxr::io::constantq;
-  if (set != "tiles") {
-    if (level) invalid(who + ": --segment-level applies to --set tiles (the " + set + " set states its segment in seconds or samples)");
-    if (samples) wo.segmentSamples = static_cast<std::size_t>(*samples);
-    else if (seconds) wo.segmentSamples = nxr::spectral::welch::segmentSamplesFor(*seconds, sfreq, set == "nxr-chain");
-    return 0;
-  }
-  if (level && samples) invalid(who + ": --segment-level and --segment-samples are alternatives");
-  int k = 0;
-  if (level) k = *level;
-  else if (samples) {
-    k = cq::levelOfWidth(*samples);
-    if (k < 0) invalid(who + ": under --set tiles a segment is a tile of 2^k samples (got " + std::to_string(*samples) + "): give --segment-level k, or --set brainstorm|scipy|nxr-chain");
-  } else {
-    if (seconds && !(*seconds > 0)) invalid(who + ": --segment-seconds is a positive duration");
-    k = cq::levelOf(seconds.value_or(4.0), sfreq);
-  }
-  if (k < 1 || k > 24) invalid(who + ": a segment's tile level is 1 to 24 (got " + std::to_string(k) + ")");
-  const std::int64_t n = std::int64_t(1) << k, hop = n - static_cast<std::int64_t>(std::floor(static_cast<double>(n) * wo.overlap));
-  if (cq::levelOfWidth(hop) < 0)
-    invalid(who + ": under --set tiles the hop must be a tile too (" + std::to_string(hop) + " samples at overlap " + std::to_string(wo.overlap) + "): overlap 0, 0.5, 0.75, 0.875, ...");
-  wo.segmentSamples = static_cast<std::size_t>(n);
-  return k;
-}
-nxr::io::ChunkSource source_of(SubjectWriter& sub, const RecordingInput& rec, std::vector<std::int32_t> rows, const std::optional<std::vector<std::pair<double, double>>>& bad) {
-  return nxr::pipelines::source_of(sub, rec.field, rec.sfreq, rec.t0, std::move(rows), bad);
-}
-// a chunk handed over, as the matrix the computation takes [rows x n]
-Eigen::MatrixXd matrix_of(const nxr::io::Chunk& c, std::int64_t rows) {
-  return Eigen::Map<const Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>>(c.data.data(), rows, c.n);
-}
-
 }  // namespace
 
 // ── the noise covariance ─────────────────────────────────────────────────────────────────────────────────────────
@@ -318,31 +274,6 @@ const char* scaling_name(nxr::spectral::welch::Scaling s) {
   return s == Scaling::Density ? "density" : s == Scaling::Spectrum ? "spectrum" : "chain";
 }
 
-// The bad spans [start, stop) in seconds of the recording's `<name>_bad_segments` Selection (none: no such Selection)
-std::optional<std::vector<std::pair<double, double>>> bad_spans(SubjectWriter& sub, const RecordingInput& rec) {
-  const auto sel = nxr::io::selection::named_row(sub.db(), sub.id(), rec.name + "_bad_segments", "spans");
-  if (!sel) return std::nullopt;
-  return nxr::io::selection::span_bounds(sub.db(), sub.store(), text(*sel, "id"));
-}
-
-
-// what the recording's provenance says about projectors (nxr 1.13 / D168): the entries as recorded, and which are in the samples
-Json projector_record(const Row& field) {
-  Json out = Json{{"projectors", Json::array()}, {"applied_in_samples", Json::array()}, {"not_applied", Json::array()}, {"ctf_compensation", Json()}};
-  const Json pj = Json::parse(opt_text(field, "producer_json").value_or("{}"), nullptr, false);
-  if (!pj.is_object()) return out;
-  if (pj.contains("projectors") && pj["projectors"].is_array()) {
-    out["projectors"] = pj["projectors"];
-    for (const Json& p : pj["projectors"]) {
-      const int status = p.value("status", 0);
-      const std::string who = p.value("operator", std::string());
-      (status == 1 || status == 2 ? out["applied_in_samples"] : out["not_applied"]).push_back(who);
-    }
-  }
-  if (pj.contains("ctf_compensation")) out["ctf_compensation"] = pj["ctf_compensation"];
-  return out;
-}
-
 }  // namespace
 
 namespace {
@@ -352,7 +283,7 @@ std::int64_t welch_hop(const nxr::spectral::welch::WelchOptions& wo) {
   const std::int64_t n = static_cast<std::int64_t>(wo.segmentSamples);
   return n - static_cast<std::int64_t>(std::floor(static_cast<double>(n) * wo.overlap));
 }
-std::string statistic_path(const RecordingInput& rec, const std::string& name) { return nxr::io::text(rec.field, "path") + "_statistics/" + nxr::io::safe_name(name); }
+std::string statistic_path(const RecordingInput& rec, const std::string& name) { return nxr::io::node_folder_name(nxr::io::text(rec.field, "path") + "_statistics") + "/" + nxr::io::safe_name(name); }
 std::string segments_path(SubjectWriter& sub, const RecordingInput& rec, const std::string& stem) { return nxr::io::node_path(sub.db(), rec.time_id, stem + "_segments"); }
 std::string welch_segments(SubjectWriter& sub, const RecordingInput& rec, const std::string& stem, const std::string& acq, std::int64_t s0, std::int64_t s1,
                            const nxr::spectral::welch::WelchOptions& wo, std::int64_t segments, std::int64_t skipped) {
@@ -419,7 +350,7 @@ std::optional<CrossSpectrumNode> band_slice(SubjectWriter& sub, const std::strin
     if (!axes.is_array() || axes.empty() || axes[0].value("name", std::string()) != "band" || !axes[0].contains("values")) continue;
     const Json& bands = axes[0]["values"];
     for (std::size_t b = 0; b < bands.size(); ++b) {
-      if (nxr::bst::band_field_name(text(r, "name"), bands[b].value("name", std::string())) + suffix != name) continue;
+      if (nxr::io::band_field_name(text(r, "name"), bands[b].value("name", std::string())) + suffix != name) continue;
       const auto sel = sub.db().read("selection", axes[channel_axis].value("selection_id", std::string()));
       if (!sel || is_null(*sel, "array_path")) invalid(name + ": its channels (the channel axis's Selection) are not stored");
       CrossSpectrumNode n{r, read_all<std::int32_t>(sub.store(), text(*sel, "array_path")), text(*sel, "manifold_id"), text(r, "path"),
@@ -450,7 +381,7 @@ std::optional<CrossSpectrumNode> find_cross_spectrum(SubjectWriter& sub, const s
     if (axes.is_array() && !axes.empty() && axes[0].value("name", std::string()) == "band" && axes[0].contains("values")) {   // the definitions' form: band x channel x channel under ONE name
       const Json& bands = axes[0]["values"];
       if (bands.size() != 1) invalid(name + ": it holds " + std::to_string(bands.size()) + " bands; read one by its band's name (`" + name + "_<band>`), or compute the one band wanted");
-      if (auto n = band_slice(sub, nxr::bst::band_field_name(name, bands[0].value("name", std::string())), "welch", "cross_spectr", "", 1)) return n;   // a statistic of one band IS that band's cross-spectrum
+      if (auto n = band_slice(sub, nxr::io::band_field_name(name, bands[0].value("name", std::string())), "welch", "cross_spectr", "", 1)) return n;   // a statistic of one band IS that band's cross-spectrum
     }
     const auto sel = sub.db().read("selection", axes[0].value("selection_id", std::string()));
     if (!sel || is_null(*sel, "array_path")) invalid(name + ": its channels (the channel axis's Selection) are not stored");
@@ -528,7 +459,7 @@ std::optional<nxr::io::StoredStatistic> bins_slice(SubjectWriter& sub, const std
     if (!axes.is_array() || axes.size() != 3 || axes[0].value("name", std::string()) != "frequency" || !axes[0].contains("bands")) continue;
     const std::string stem = sn.substr(0, sn.size() - 5);
     for (const auto& band : axes[0]["bands"]) {
-      if (nxr::bst::band_field_name(stem, band.value("name", std::string()) + "_bins") != name) continue;
+      if (nxr::io::band_field_name(stem, band.value("name", std::string()) + "_bins") != name) continue;
       nxr::io::StoredStatistic st = nxr::io::read_statistic(sub, sn);
       const std::int64_t F = st.shape[0], M = st.shape[1], first = band["first"].get<std::int64_t>(), n = band["count"].get<std::int64_t>();
       std::vector<double> v(static_cast<std::size_t>(M * M * n * 2));
@@ -779,7 +710,7 @@ StoredEigensolve stored_eigensolve(SubjectWriter& sub, const std::string& stem) 
   StoredEigensolve e;
   e.stem = stem;
   const auto opr = find_operator(sub.db(), sub.id(), "eigenvectors", stem + "_eigenvectors");
-  if (!opr) missing(sub.name() + ": no stored Hodge-Dirac eigensolve '" + stem + "' (nxr-neuro run eigenmodes)");
+  if (!opr) missing(sub.name() + ": no stored Hodge-Dirac eigensolve '" + stem + "' (nxr-neuro run eigensolve)");
   if (opt_text(*opr, "to_cell").value_or("0") != "0+1+2")
     invalid(stem + "_eigenvectors maps to cell '" + opt_text(*opr, "to_cell").value_or("0") + "': a solve stored in the earlier form (three operators _eigenvectors, _forms1, _forms2); convert it in place with `nxr-neuro migrate eigensolve`");
   const auto line = sub.db().read("manifold", text(*opr, "from_manifold_id"));
@@ -792,7 +723,9 @@ StoredEigensolve stored_eigensolve(SubjectWriter& sub, const std::string& stem) 
   if (!kinds) missing(sub.name() + ": the stored eigensolve '" + stem + "' has no kinds labelling (" + stem + "_kinds)");
   e.eigenvectors = *opr; e.line = *line; e.triangulation = *tri; e.surface = *surf;
   e.V = integer(*tri, "n_vertices"); e.E = integer(*tri, "n_edges"); e.F = integer(*tri, "n_faces");
-  e.mu = read_all<double>(sub.store(), text(*line, "path"));
+  // the line's values are where its geometry says (`positions_path`: the line's own path as the eigensolve writes it, `<path>/coordinates` as `add line` does)
+  const auto line_geometry = manifold_with_geometry(sub.db(), text(*line, "id"));
+  e.mu = read_all<double>(sub.store(), line_geometry && opt_text(*line_geometry, "positions_path") ? text(*line_geometry, "positions_path") : text(*line, "path"));
   e.K = static_cast<std::int64_t>(e.mu.size());
   if (integer(*opr, "n_rows") != e.V + e.E + e.F || integer(*opr, "n_cols") != e.K)
     invalid(stem + "_eigenvectors is [" + std::to_string(integer(*opr, "n_rows")) + " x " + std::to_string(integer(*opr, "n_cols")) + "], not [V + E + F = " + std::to_string(e.V + e.E + e.F) + " x " + std::to_string(e.K) + "] of its triangulation and line");
@@ -823,7 +756,7 @@ std::vector<float> stored_eigensolve_rows(SubjectWriter& sub, const StoredEigens
 // by the reference solve's face-to-vertex operator (compute's streamFunctionAtVertices: each vertex the mean over its faces of the dual 0-form *2 chi/sqrt2). The operator's vertex rows of a coexact
 // mode are its 0-form part, 0. The triangulation's faces and *2 are those of the intrinsic triangulation the construction makes from the solved surface with the solve's options (checked against the
 // stored faces). The face rows are read 64 modes at a time (a shard's width): memory [V x K] double out, [F x 64] read. Read in double: precision follows the store (a float64 solve stays exact).
-std::vector<double> stored_vertex_potentials(SubjectWriter& sub, const StoredEigensolve& e, const SurfaceInput& solved, std::int64_t K, nxr::geometry::IntrinsicSurface* triangulation) {
+std::vector<double> stored_vertex_potentials(SubjectWriter& sub, const StoredEigensolve& e, const SurfaceInput& solved, std::int64_t K, nxr::geometry::IntrinsicSurface* triangulation, bool with_coexact) {
   if (K < 0 || K > e.K) K = e.K;
   if (solved.n_vertices() != e.V) invalid(e.stem + ": its triangulation has " + std::to_string(e.V) + " vertices, " + solved.name + " " + std::to_string(solved.n_vertices()));
   const std::string path = text(e.eigenvectors, "path");
@@ -834,7 +767,7 @@ std::vector<double> stored_vertex_potentials(SubjectWriter& sub, const StoredEig
   }
   std::vector<std::int64_t> coexact;
   for (std::int64_t k = 0; k < K; ++k) if (e.kind[static_cast<std::size_t>(k)] == 2) coexact.push_back(k);
-  if (coexact.empty()) return out;
+  if (coexact.empty() || !with_coexact) return out;   // without the coexact modes: their columns stay the 0-form rows (0)
   std::unique_ptr<nxr::geometry::IntrinsicSurface> own;
   if (!triangulation) {
     nxr::geometry::IntrinsicOptions io;
@@ -903,7 +836,7 @@ HodgePackage resolve_hodge_package(SubjectWriter& sub, const Row& smf, const std
 
 // The basis of the first pk.K modes: the VERTEX POTENTIALS (stored_vertex_potentials: an exact mode's 0-form rows, a coexact mode's stream function derived from its 2-form rows), the vertex mass of
 // the glued mesh as the solve took it; one intrinsic construction for both.
-nxr::spectral::Basis load_hodge_basis(SubjectWriter& sub, const HodgePackage& pk) {
+nxr::spectral::Basis load_hodge_basis(SubjectWriter& sub, const HodgePackage& pk, bool coexact = true) {
   const std::int64_t Vg = pk.Vg, K = pk.K, kept = pk.kept;
   const SurfaceInput& glued = pk.glued;
   const std::vector<std::int32_t>& support = pk.support;
@@ -912,7 +845,7 @@ nxr::spectral::Basis load_hodge_basis(SubjectWriter& sub, const HodgePackage& pk
   nxr::geometry::IntrinsicOptions io;                                     // the solve's construction (its provenance's mollify and flip_eps): the mollified input's mixed-Voronoi mass, its faces and *2
   io.mollify = pk.stored.mollify; io.flipEps = pk.stored.flip_eps;
   nxr::geometry::IntrinsicSurface isurf(glued.vertices.data(), static_cast<int>(Vg), glued.faces.data(), static_cast<int>(glued.n_faces()), io);
-  const std::vector<double> ev = stored_vertex_potentials(sub, pk.stored, glued, K, &isurf);
+  const std::vector<double> ev = stored_vertex_potentials(sub, pk.stored, glued, K, &isurf, coexact);
   nxr::spectral::Basis basis;
   basis.P.resize(K, Vg);
   for (std::int64_t v = 0; v < Vg; ++v) for (std::int64_t k = 0; k < K; ++k) basis.P(k, v) = ev[static_cast<std::size_t>(v * K + k)];
@@ -931,7 +864,7 @@ nxr::spectral::Basis load_hodge_basis(SubjectWriter& sub, const HodgePackage& pk
 
 // A HODGE-DIRAC EIGENSOLVE as a node reads it (the runner hands it over: a node reads no store): the basis of its first `modes` modes (all: null), the input surface's
 // positions (the kernel's sources) and the solve's identity
-HodgePackageData hodge_package_data(SubjectWriter& sub, const std::string& eigenvectors_name, const std::optional<std::int64_t>& modes) {
+HodgePackageData hodge_package_data(SubjectWriter& sub, const std::string& eigenvectors_name, const std::optional<std::int64_t>& modes, bool coexact) {
   const std::string suffix = "_eigenvectors";
   if (eigenvectors_name.size() <= suffix.size() || eigenvectors_name.compare(eigenvectors_name.size() - suffix.size(), suffix.size(), suffix) != 0)
     invalid(eigenvectors_name + ": not a Hodge-Dirac eigensolve's eigenvectors (<stem>_eigenvectors)");
@@ -943,9 +876,10 @@ HodgePackageData hodge_package_data(SubjectWriter& sub, const std::string& eigen
   if (!smf) missing(stem + ": its input surface '" + input + "' is not stored");
   const HodgePackage pk = resolve_hodge_package(sub, *smf, stem, modes, "hodge eigensolve");
   HodgePackageData d;
-  d.basis = load_hodge_basis(sub, pk);
+  d.basis = load_hodge_basis(sub, pk, coexact);
   d.input_positions = pk.in.vertices;
   d.input_surface_id = pk.in.id;
+  d.surface_id = text(e.surface, "id");
   d.stem = stem;
   d.axis_id = pk.axis_id;
   d.id = text(pk.opr, "id");
@@ -1010,7 +944,7 @@ GluedDomain glued_domain(SubjectWriter& sub, const SurfaceInput& S) {
     for (std::int64_t i = 0; i < S.n_vertices(); ++i) d.support[static_cast<std::size_t>(i)] = static_cast<std::int32_t>(i);
     return d;
   }
-  d.why = S.name + " is a cortex of several pieces and no glued surface is stored: run `nxr-neuro run glue --surface " + S.name + "` (it glues the hemispheres by anatomy and stores the glued surface), then `run eigenmodes` on it";
+  d.why = S.name + " is a cortex of several pieces and no glued surface is stored: run `nxr-neuro run glue --surface " + S.name + "` (it glues the hemispheres by anatomy and stores the glued surface), then `run eigensolve` on it";
   return d;
 }
 

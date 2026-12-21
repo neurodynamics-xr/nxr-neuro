@@ -4,7 +4,7 @@
 #include <cmath>
 #include <iostream>
 
-#include "nxr/grid/scale_selection.h"
+#include "nxr/grids/scale_selection.h"
 
 static int failures = 0;
 #define EXPECT(cond, msg) do { if (cond) std::cout << "  [PASS] " << msg << "\n"; else { std::cout << "  [FAIL] " << msg << "\n"; ++failures; } } while (0)

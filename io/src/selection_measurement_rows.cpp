@@ -93,7 +93,8 @@ std::int64_t write_measurements(Database& db, const Json& rows, const std::optio
     const std::string m = r.value("measure", std::string());
     if (measure_is_derived(m)) {
       std::string from;
-      for (const auto& x : (*measure_spec(m))["derived_from"]) from += (from.empty() ? "" : " and ") + x.get<std::string>();
+      const Json spec = *measure_spec(m);   // named: a range-for over a member of the temporary would read it after its end
+      for (const auto& x : spec["derived_from"]) from += (from.empty() ? "" : " and ") + x.get<std::string>();
       throw Error(code::invalid_argument, "measurements: '" + m + "' is DERIVED — it is computed at read from " + from + ", never stored");
     }
   }

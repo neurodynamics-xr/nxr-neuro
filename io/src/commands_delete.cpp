@@ -5,10 +5,13 @@
 // (another node made from it, lying on it, or reading it) is never removed with it: the delete is refused, naming those nodes. The operator a deleted field was made by goes too, when nothing
 // else uses it.
 #include <algorithm>
+#include <filesystem>
+#include <functional>
 #include <set>
 
 #include "commands_open.h"
 #include "nxr/io/errors.h"
+#include "nxr/io/object_store.h"
 #include "nxr/io/task/dataset.h"
 #include "nxr/io/task/handle.h"
 #include "nxr/io/database.h"
@@ -221,5 +224,142 @@ CommandResult delete_node(DatasetWriter& ds, const std::string& subject, const s
   // the operator a field was made by (an inverse kernel, a forward model) is never removed with it: it is a stored node of its own, deleted only when named
   return r;
 }
+
+// ── `delete object` ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+namespace {
+
+// an object's name in this subject, else its id: how the refusal names it
+std::string label_of(const ObjectStore& store, const std::string& subject_id, const std::string& id) {
+  for (const auto& r : store.database().all("SELECT name FROM ref WHERE object_id = ? AND subject_id = ? ORDER BY name LIMIT 1", {Value(id), Value(subject_id)})) return text(r, "name");
+  const auto kept = store.object(id);
+  return (kept ? kept->cls + " " : std::string("object ")) + id;
+}
+
+// the objects of the store that go with `target`: those made ONLY from it (every input of their derivation inside the set) and its placement (the torsor field on it that
+// gives its points their positions), each only when nothing outside the set uses it; refused naming whatever else uses any of them. Postorder: users before what they use.
+std::vector<std::string> plan_removal(const ObjectStore& store, const std::string& subject_id, const std::string& target) {
+  std::set<std::string> going{target};
+  const auto owned_by_going = [&](const std::string& user, const std::string& used) {
+    const auto kept = store.object(user);
+    if (!kept) return false;
+    if (kept->cls == "field" && kept->type.is_object() && kept->type.value("value_structure", std::string()) == "torsor" && !kept->factors.empty()) {   // a placement: only of what it places
+      bool places_only_this = true;
+      for (const auto& f : kept->factors) places_only_this = places_only_this && going.count(f.value("manifold_id", std::string())) > 0;
+      if (places_only_this) return true;
+    }
+    if (!kept->derivation_id) return false;
+    const auto inputs = store.database().all("SELECT input_id FROM input WHERE object_id = ?", {Value(user)});   // made only from objects that are going
+    bool only = !inputs.empty();
+    for (const auto& in : inputs) only = only && going.count(text(in, "input_id")) > 0;
+    (void)used;
+    return only;
+  };
+  for (bool grew = true; grew;) {   // until nothing more is made only from what goes
+    grew = false;
+    for (const auto& used : std::vector<std::string>(going.begin(), going.end()))
+      for (const auto& user : store.users_of(used))
+        if (!going.count(user) && owned_by_going(user, used)) { going.insert(user); grew = true; }
+  }
+  std::vector<std::string> blockers;
+  for (const auto& used : going)
+    for (const auto& user : store.users_of(used))
+      if (!going.count(user)) blockers.push_back(label_of(store, subject_id, user) + " (uses " + label_of(store, subject_id, used) + ")");
+  if (!blockers.empty()) {
+    std::sort(blockers.begin(), blockers.end());
+    blockers.erase(std::unique(blockers.begin(), blockers.end()), blockers.end());
+    throw Error(code::invalid_argument, label_of(store, subject_id, target) + " is used by " + list_of(blockers) + ": delete those first (nothing was deleted)");
+  }
+  // users before what they use: an object leaves the list once nothing still in it uses it
+  std::vector<std::string> order, left(going.begin(), going.end());
+  while (!left.empty()) {
+    bool any = false;
+    for (auto it = left.begin(); it != left.end();) {
+      bool used = false;
+      for (const auto& user : store.users_of(*it)) used = used || std::find(left.begin(), left.end(), user) != left.end();
+      if (used) { ++it; continue; }
+      order.push_back(*it);
+      it = left.erase(it);
+      any = true;
+    }
+    if (!any) throw Error(code::invalid_argument, "objects that use one another cannot be deleted in an order (" + list_of(left) + ")");
+  }
+  return order;
+}
+
+}  // namespace
+
+CommandResult delete_object(const DeleteObjectRequest& rq, const Progress& progress) {
+  if (rq.object.empty()) throw Refused("delete object: name the object to delete (its name or its id)");
+  Lease lease = open_writing(rq.dataset, rq.subject, progress);
+  DatasetWriter& ds = *lease;
+  // 1. a row of the subject's own tables (by id or name, whatever its class): `delete subject --node CLASS:NAME`'s work, which also takes the object store's names for it away
+  std::string node;
+  std::string subject_id;
+  {
+    OpenSubjectOptions oo;
+    oo.created_by = rq.created_by;
+    SubjectWriter sub = SubjectWriter::open(ds, rq.subject, oo);
+    subject_id = sub.id();
+    std::vector<std::string> hits;
+    for (const auto& cls : kClasses) {
+      if (cls == "dictionary") continue;
+      if (const auto r = sub.db().one("SELECT name FROM " + cls + " WHERE id = ? AND subject_id = ?", {V(rq.object), V(sub.id())})) hits.push_back(cls + ":" + text(*r, "name"));
+      else if (const auto n = sub.by_name(cls, rq.object)) hits.push_back(cls + ":" + text(*n, "name"));
+    }
+    if (hits.size() > 1) {
+      std::string forms;
+      for (const auto& h : hits) forms += (forms.empty() ? "" : ", ") + h;
+      throw Error(code::ambiguous, rq.object + ": subject " + rq.subject + " holds several objects with this name; name the class (delete subject --node CLASS:NAME): " + forms);
+    }
+    if (hits.size() == 1) node = hits[0];
+  }
+  if (!node.empty()) {
+    CommandResult r = delete_node(ds, rq.subject, node, rq.created_by);
+    r.result["object"] = rq.object;
+    return r;
+  }
+  // 2. an object the store alone holds (a pipeline's outputs): by name in the subject's scope, else by id; its users refused, what is made only from it taken with it
+  const fs::path file = ds.root() / "store.sqlite";
+  if (!fs::exists(file)) throw Error(code::no_such_row, rq.object + ": subject " + rq.subject + " holds no object by that name or id");
+  ObjectStore store = ObjectStore::open(file);
+  std::optional<std::string> id = store.resolve(RefScope{subject_id, ""}, rq.object);
+  if (!id) {
+    const auto row = store.database().one("SELECT o.id AS id FROM object o JOIN ref r ON r.object_id = o.id WHERE o.id = ? AND r.subject_id = ? LIMIT 1", {Value(rq.object), Value(subject_id)});
+    if (row) id = text(*row, "id");
+  }
+  if (!id) {
+    store.close();
+    throw Error(code::no_such_row, rq.object + ": subject " + rq.subject + " holds no object by that name or id");
+  }
+  Json removed = Json::array(), arrays = Json::array();
+  std::vector<std::string> paths, gone;
+  std::string cls;
+  try {
+    const std::vector<std::string> order = plan_removal(store, subject_id, *id);
+    cls = store.object(*id)->cls;
+    for (const auto& x : order) {
+      removed.push_back(label_of(store, subject_id, x));   // named before its names go with it
+      for (auto& p : store.remove(x)) paths.push_back(std::move(p));
+      gone.push_back(x);
+    }
+  } catch (...) {
+    store.close();
+    throw;
+  }
+  store.close();
+  // the arrays' files go with the rows: each object's own folder of the subject's tree (`objects/<id>/...`), found by the paths its rows named
+  SubjectWriter sub = SubjectWriter::open(ds, rq.subject, OpenSubjectOptions{});
+  PrefixStore tree(ds.node_store(), store_path_of(sub.db(), sub.id()));
+  for (const auto& p : paths)
+    if (remove_store_node(tree, p)) arrays.push_back(p);
+  for (const auto& id_gone : gone) {   // an object's own folder, emptied of its arrays
+    try { remove_store_node(tree, "objects/" + id_gone); } catch (const std::invalid_argument&) {}
+  }
+  CommandResult r;
+  r.result = Json{{"removed", rq.object}, {"class", cls}, {"by", "object"}, {"objects_removed", removed}, {"arrays_removed", arrays}};
+  return r;
+}
+
 
 }  // namespace nxr::io::task

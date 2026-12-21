@@ -16,9 +16,9 @@
 
 #include "nxr/geometry/charts.h"
 #include "nxr/geometry/intrinsic_surface.h"
-#include "nxr/selection/track_crossings.h"
+#include "nxr/geometry/track_crossings.h"
 #include "nxr/geometry/frames.h"
-#include "nxr/grid/dyadic.h"
+#include "nxr/grids/dyadic.h"
 
 static int fails = 0;
 #define EXPECT(c, m) do { if (!(c)) { ++fails; std::cout << "  [FAIL] " << m << "\n"; } } while (0)

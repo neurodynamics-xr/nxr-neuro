@@ -30,10 +30,6 @@ w('dampedwave', rheome.filters.dampedwave(lam, t, 1.7, 0.2));
 w('kleingordon', rheome.filters.kleingordon(lam, t, 1.2, 0.3));
 S = rheome.filters.schrodinger(lam, t, 1.5);  w('schRe', real(S));  w('schIm', imag(S));
 % the Chebyshev-angle ('discrete') variants: the numbers the earlier definitions gave, kept
-w('wave_cheb', rheome.filters.wave(lam, t, 1.7, 'Variant', 'discrete'));
-w('wave_cheb_lmax', rheome.filters.wave(lam, t, 1.7, 'Variant', 'discrete', 'LambdaMax', 50));
-w('dampedwave_cheb', rheome.filters.dampedwave(lam, t, 1.7, 0.2, 'Variant', 'discrete'));
-w('kleingordon_cheb', rheome.filters.kleingordon(lam, t, 1.2, 0.3, 'Variant', 'discrete'));
 w('heat', rheome.filters.heat(lam, [0.05 0.2 0.5], []));
 w('heat_lmax', rheome.filters.heat(lam, [0.05 0.2 0.5], 30));
 w('mexhat', rheome.filters.mexhat(lam, [0.05 0.2 0.5]));

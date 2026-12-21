@@ -7,7 +7,7 @@ target_link_options(nxr_io_wasm_smoke PRIVATE -sNODERAWFS=1 -sALLOW_MEMORY_GROWT
 # THE MODULE (js/index.mjs loads it): Embind, an ES module factory. Node first: NODERAWFS gives it the real disk (the browser's file connection comes later).
 # The commands of the command line's table as functions (src/binding.cpp: arrays, options and results converted, no logic; bindings/common/commands.h calls the library's
 # function of each command, as the Python face does), and the geometry compute on a mesh in memory (bindings/wasm). The command line itself is not compiled in.
-if(NOT TARGET nxr_pipelines)   # an io-only configure (the smoke test above): the module needs compute, instrument and the pipelines (-DNXR_NEURO_BUILD_PIPELINES=ON); its commands call them
+if(NOT TARGET nxr_pipelines)   # an io-only configure (the smoke test above): the module needs compute, meeg and the pipelines (-DNXR_NEURO_BUILD_PIPELINES=ON); its commands call them
   message(STATUS "nxr-io WebAssembly: the module is skipped (the pipelines are not built); the smoke test only")
   return()
 endif()
@@ -16,7 +16,7 @@ add_executable(nxr_io_wasm src/binding.cpp src/core.cpp)
 target_compile_definitions(nxr_io_wasm PRIVATE NXR_NEURO_VERSION="${PROJECT_VERSION}")
 target_include_directories(nxr_io_wasm PRIVATE ${PROJECT_SOURCE_DIR}/bindings/common)
 set_target_properties(nxr_io_wasm PROPERTIES OUTPUT_NAME nxr_io SUFFIX ".mjs")
-if(TARGET nxr_pipelines)   # compute, instrument and the pipelines: `run`, `compile`, the reads that compute (read crossspectrum, query measurements)
+if(TARGET nxr_pipelines)   # compute, meeg and the pipelines: `run`, `compile`, the reads that compute (read crossspectrum, query measurements)
   target_link_libraries(nxr_io_wasm PRIVATE nxr_pipelines nxr_session)
   # the GEOMETRY COMPUTE on a mesh in memory (the toolbox functions `<toolbox>.<function>` on the surface as data: operators, eigenmodes, frames, geodesics, ...) - the compute binding's Embind, in the same module
   target_sources(nxr_io_wasm PRIVATE ${PROJECT_SOURCE_DIR}/bindings/wasm/src/nxr_compute_wasm.cpp ${PROJECT_SOURCE_DIR}/bindings/wasm/src/selection.cpp ${PROJECT_SOURCE_DIR}/bindings/wasm/src/levels.cpp)
@@ -50,5 +50,5 @@ target_link_options(nxr_session_web PRIVATE -lembind -sMODULARIZE=1 -sEXPORT_ES6
   -sWASMFS -sJSPI --js-library=${CMAKE_CURRENT_SOURCE_DIR}/js/granted.lib.js
   "-sEXPORTED_RUNTIME_METHODS=['HEAPU8','UTF8ToString','getExceptionMessage']" ${_nxr_web_flags})
 add_custom_command(TARGET nxr_session_web POST_BUILD
-  COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/js/web.mjs ${CMAKE_CURRENT_SOURCE_DIR}/js/web.d.ts ${CMAKE_CURRENT_SOURCE_DIR}/js/core.mjs ${CMAKE_CURRENT_SOURCE_DIR}/js/core.d.ts
+  COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/js/web.mjs ${CMAKE_CURRENT_SOURCE_DIR}/js/http.mjs ${CMAKE_CURRENT_SOURCE_DIR}/js/web.d.ts ${CMAKE_CURRENT_SOURCE_DIR}/js/core.mjs ${CMAKE_CURRENT_SOURCE_DIR}/js/core.d.ts
     ${CMAKE_CURRENT_SOURCE_DIR}/js/errors.mjs ${CMAKE_CURRENT_SOURCE_DIR}/js/errors.d.ts ${CMAKE_CURRENT_SOURCE_DIR}/js/session_types.d.ts $<TARGET_FILE_DIR:nxr_session_web>)

@@ -1,7 +1,7 @@
 # User's guide
 
 nxr-neuro measures the **spatiotemporal patterns of cortical activity** (travelling, rotating and standing patterns) from MEG and EEG, in physical units, at declared
-scales, and it says what the instrument cannot resolve. Two things make that hard to do reliably: the instrument (sensors and source estimation) can manufacture apparent
+scales, and it says what limits the measurement. Two things make that hard to do reliably: the measurement (sensors and source estimation) can manufacture apparent
 patterns, and results are hard to compare because scales and units are rarely stated. So nxr-neuro keeps every measurement together with the data it was made from, the exact
 options that produced it and the time range it covered, and it refuses to guess the choices that belong to you (which recording, which span, which band).
 
@@ -21,7 +21,7 @@ Take a release tarball for your platform, check it, and put the command on your 
     nxr-neuro --version
 
 Python needs the wheel (`pip install nxr_neuro-<version>-...whl`, NumPy only); MATLAB needs the MEX built from the sources (R2021a or newer; see the
-[README](../README.md#python-a-first-slice-the-wheel) and `bindings/mex/matlab/README.md`). To build the command from source, follow the README's Build section.
+[README](../README.md#python-the-wheel) and `bindings/mex/matlab/README.md`). To build the command from source, follow the README's Build section.
 
 ## 2. The dataset
 
@@ -31,6 +31,7 @@ A **dataset** is a folder, named by its path (`--dataset study`). It is a catalo
       catalogue.sqlite          which subjects are registered, their participant variables, a content hash of each package
       sub-01.nxr.zarr/          one subject: a self-contained folder you can copy, archive or share on its own
         subject.sqlite            the subject's rows: recordings, surfaces, operators, selections, statistics, measurements, provenance
+        store.sqlite              the subject's objects (manifolds, fields, selections, operators) as rows: what each object is and how it was made
         ...                       the arrays (Zarr v3 shards) and small files the rows point at
 
 A package is complete by itself: opening it needs no catalogue and no other subject. What it holds, by kind:
@@ -43,6 +44,8 @@ A package is complete by itself: opening it needs no catalogue and no other subj
 | selection | a labelled part of a manifold: spans of time, tiles of the cortex, events | a recording's bursts, a time grid |
 | statistic | a summary computed from a partition: a spectrum, a covariance | `task-rest_psd_welch` |
 | measurement | a value per member of a selection, with the ingredients to combine members | a burst's amplitude and duration |
+
+In the object store a statistic and a measurement are being turned into fields (a measurement is read as a field on the parts of its selection); the commands that add and read them still work, and the tables stay until that step is done.
 
 Every stored result records its **provenance** (the pipeline, its version and every option, the inputs by name and id, the time range actually used) and a **cache key**. A second
 run with the same pipeline, options, inputs and range finds the stored result and computes nothing.
@@ -109,11 +112,38 @@ r.cache, r.stored                         # "computed" or "hit"; what was stored
 psd = r.read()                            # psd.values [channels, frequencies], psd.meta
 psd = nn.read("study", "sub-01", "task-rest_psd_welch")
 
-# pure functions on arrays, no dataset
-res = nn.compute.spectral.psd(x, sfreq=250.0)          # x: [channels, samples]; res.frequencies, res.psd
-y = nn.compute.spectral.bandpass(x, 8, 12, sfreq=250.0)
 rec = nn.io.open_edf("rest.edf"); block = rec.read(start=0, stop=10_000)
 ```
+
+Beyond the pipelines, every computation is a composition of operators applied to fields, the same one in every face and engine. The gradient of a field
+on a cortical surface:
+
+```python
+import numpy as np
+import nxr_neuro as nn
+
+# the objects: built from their rows, no array read to learn what they are
+cortex = nn.open_dataset("study").subject("sub-01").manifold("cortex")
+cortex.kind, cortex.n_vertices                                  # "surface", its count of vertices
+
+# a session; geometry and sparse operators are made in it on the CPU (procured before anything is compiled)
+session = nn.Session()
+session.open_subject("study", "sub-01")
+made = session.exterior_calculus(cortex, mesh="embedded")["arguments"]["made"]
+d0 = session.object(made["d0"])                                 # the exterior derivative: values on vertices -> values on edges
+mesh = d0.from_manifold                                         # the cortex's own vertices, edges and faces
+
+# a field made at runtime (not stored): one value a vertex
+f = nn.Field.made(mesh, np.asarray(mesh.array("positions"))[:, 0], name="f")
+
+# a composition: Operators applied to Fields by id; `held` names the results kept
+composition = {"fields": [f], "steps": [{"operator": d0, "inputs": {"x": f.id}, "output": "gradient"}], "held": ["gradient"]}
+nn.operations.check_fits(composition)                           # checked on attributes, nothing read: the gradient lies on the edges
+description, arrays = nn.operations.describe(composition)       # the document every engine runs (C++, PyTorch, TSL, WGSL)
+gradient = nn.operations.execute(composition)["gradient"]       # run by the C++ engine: a Field, one value an edge (tip minus tail)
+```
+
+The bare functions on arrays (`nn.compute.*`) and `Operator @ Field` compute outside the description and are deprecated.
 
 ## 6. MATLAB
 

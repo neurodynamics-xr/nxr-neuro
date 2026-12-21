@@ -14,6 +14,7 @@
 #include "nxr/io/surface.h"
 
 namespace nxr::bst {
+using nxr::io::Rgb;
 
 namespace fs = std::filesystem;
 namespace code = nxr::io::code;
@@ -177,14 +178,20 @@ Json frame_key(const std::map<std::string, std::vector<double>>& scs) {
   return Json{{"r", scs.at("R")}, {"t", scs.at("T")}};
 }
 
-// `scs_mm = R @ (voxel * voxsize) + T` as ONE 3x4 matrix over voxel INDEX, row after row
-std::vector<double> affine(const std::map<std::string, std::vector<double>>& tf, const std::array<double, 3>& voxsize) {
+// Brainstorm's `frame_mm = R @ (voxel * voxsize) + T` counts voxels from 1 (cs_convert: the first voxel's centre is (1, 1, 1)); the stored array counts them from 0.
+// As ONE 3x4 matrix over the stored INDEX i (voxel = i + 1), row after row, in the target system's unit (`per_mm`: 1e-3 into SCS, metres; 1 into NCS, mm):
+//   frame = per_mm * (R @ ((i + 1) * voxsize) + T)
+std::vector<double> affine(const std::map<std::string, std::vector<double>>& tf, const std::array<double, 3>& voxsize, double per_mm) {
   const auto& R = tf.at("R");
   const auto& T = tf.at("T");
   std::vector<double> m(12);
   for (int r = 0; r < 3; ++r) {
-    for (int c = 0; c < 3; ++c) m[r * 4 + c] = R[r * 3 + c] * voxsize[c];
-    m[r * 4 + 3] = T[r];
+    double one_voxel = 0;
+    for (int c = 0; c < 3; ++c) {
+      m[r * 4 + c] = per_mm * R[r * 3 + c] * voxsize[c];
+      one_voxel += R[r * 3 + c] * voxsize[c];
+    }
+    m[r * 4 + 3] = per_mm * (T[r] + one_voxel);
   }
   return m;
 }
@@ -210,8 +217,8 @@ std::string mri_name(const fs::path& file, const std::string& comment) {
   stem = std::regex_replace(stem, std::regex("^subjectimage_"), "");
   stem = std::regex_replace(stem, std::regex("_?volatlas$"), "");
   stem = std::regex_replace(stem, std::regex("^MRI_"), "");
-  if (std::regex_match(stem, std::regex("\\d{6}_\\d{4}(_\\d+)?")) && !trim(comment).empty()) return nxr::io::sanitize_node_name(comment);
-  return !stem.empty() ? nxr::io::sanitize_node_name(stem) : "MRI";
+  if (std::regex_match(stem, std::regex("\\d{6}_\\d{4}(_\\d+)?")) && !trim(comment).empty()) return nxr::io::safe_name(comment);
+  return !stem.empty() ? nxr::io::safe_name(stem) : "MRI";
 }
 
 // Brainstorm's SCS.NAS / LPA / RPA / Origin are MRI coordinates in millimetres (voxel x voxsize already), as SCS.R / T take them:
@@ -324,29 +331,8 @@ std::string write_mri(SubjectWriter& sub, const Mri& img) {
   if (img.kind == "anatomical") {
     const std::string vol = node + "_volume";
     const std::string vname = vol.substr(vol.rfind('/') + 1);
-    nxr::io::ManifoldSpec ms;
-    ms.name = vname;
-    ms.path = vol;
-    ms.type = "volume";
-    ms.n_vertices = total;
-    ms.topology = {"lattice", 3, 1, std::nullopt, {}};
-    const auto lc = nxr::io::lattice_counts({img.shape[0], img.shape[1], img.shape[2]});
-    if (lc.n_edges) ms.cols.set("n_edges", *lc.n_edges); else ms.cols.null("n_edges");
-    if (lc.n_faces) ms.cols.set("n_faces", *lc.n_faces); else ms.cols.null("n_faces");
-    if (lc.n_volumes) ms.cols.set("n_volumes", *lc.n_volumes); else ms.cols.null("n_volumes");
-    nxr::io::GeometrySpec g;
-    g.form = "closed_form";
-    g.cs_key = "voxel:" + vname;
-    const char* ax = "ijk";
-    for (int d = 0; d < 3; ++d) {
-      nxr::io::DimensionSpec ds;
-      ds.name = std::string(1, ax[d]);
-      ds.n_vertices = img.shape[d];
-      ds.spacing = img.voxsize[d];
-      ds.unit = "mm";
-      g.dimensions.push_back(ds);
-    }
-    ms.geometry = g;
+    nxr::io::ManifoldSpec ms = nxr::io::lattice_volume_spec(vname, vol, {img.shape[0], img.shape[1], img.shape[2]}, {"i", "j", "k"},
+                                                            {img.voxsize[0], img.voxsize[1], img.voxsize[2]}, "voxel:" + vname);
     ms.cols.set("source", img.source);
     ms.cols.json("producer_json", Json{{"scs", frame_key(img.scs)}, {"convention", "scs_mm = R @ (voxel * voxsize) + T"}, {"axes", axes}});
     const std::string vid = sub.manifold(std::move(ms));
@@ -368,7 +354,8 @@ std::string write_mri(SubjectWriter& sub, const Mri& img) {
     for (const Frame& fr : {Frame{"scs", &img.scs, {"NAS", "LPA", "RPA", "Origin"}}, Frame{"ncs", &img.ncs, {"AC", "PC", "IH"}}}) {
       if (fr.tf->empty() || !fr.tf->count("R") || !fr.tf->count("T")) continue;
       const std::string frame = fr.key, up = frame == "scs" ? "SCS" : "NCS";
-      const std::vector<double> mat = affine(*fr.tf, img.voxsize);
+      const double per_mm = frame == "scs" ? 1e-3 : 1.0;   // the target system's unit: scs metres, ncs millimetres
+      const std::vector<double> mat = affine(*fr.tf, img.voxsize, per_mm);
       nxr::io::OperatorSpec op;
       op.name = img.name + "_" + frame;
       op.path = op.name;
@@ -379,8 +366,10 @@ std::string write_mri(SubjectWriter& sub, const Mri& img) {
       op.n_rows = 3;
       op.n_cols = 4;
       op.data = view(mat, {3, 4});
-      op.cols.set("description", "voxel index \xe2\x86\x92 " + up + " millimetres (3x4 affine)");
-      Json prod = Json{{"convention", frame + "_mm = R @ (voxel * voxsize) + T"}};
+      op.cols.set("description", "voxel index (from 0) \xe2\x86\x92 " + up + (frame == "scs" ? " metres" : " millimetres") + " (3x4 affine)");
+      Json prod = Json{{"convention", frame + (frame == "scs" ? "_m = (R @ ((index + 1) * voxsize) + T) / 1000" : "_mm = R @ ((index + 1) * voxsize) + T") +
+                                          ", index from 0 (Brainstorm's voxel = index + 1)"},
+                       {"output_unit", frame == "scs" ? "m" : "mm"}};
       if (frame == "scs") prod["axes"] = axes;
       for (const char* k : fr.extra) {
         std::string lower = k;

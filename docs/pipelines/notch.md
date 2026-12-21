@@ -19,7 +19,7 @@ nxr-neuro run notch --dataset <folder> --subject sub-01 --recording rest --all -
 |---|---|---|
 | `recording` | field recording, each true, where {"name": "$recording"} | yes |
 | `mean` | measurement mean, of recording, where {"name": "$mean_over"}, required false, when {"domain": "time"} (the record's channel means: `nxr-neuro run measure --set channel_span_mean --all` first) | no |
-| `spectra` | statistic any, where {"name": "{recording}_rfft"}, made_by {"pipeline": "rfft", "with": {"recording": "$recording", "overlap_samples": "$overlap_samples", "transform_samples": "$transform_samples"}, "span": "recording"}, read shape, when [{"domain": "frequency"}, {"gain_from": "stored_fft"}] (the recording's stored chunk FFT (`nxr-neuro run rfft`; made first when missing): its frequency line only) | yes |
+| `spectra` | field any, where {"name": "{recording}_rfft"}, made_by {"pipeline": "rfft", "with": {"recording": "$recording", "overlap_samples": "$overlap_samples", "transform_samples": "$transform_samples"}, "span": "recording"}, read shape, when [{"domain": "frequency"}, {"gain_from": "stored_fft"}] (the recording's stored chunk FFT (`nxr-neuro run rfft`; made first when missing): its frequency line only) | yes |
 | `rate` | field recording, where {"name": "{recording}"}, read shape, when [{"domain": "frequency"}, {"gain_from": "frequency_line"}] (gain_from frequency_line: the recording's sampling rate only (its shape: no sample and no FFT is read)) | yes |
 
 ## Parameters
@@ -68,7 +68,7 @@ Each is an option `--<name> VALUE` (dashes for underscores; the value is read as
 ## Notes from the definition
 
 ```text
-A ZERO-PHASE NOTCH FILTER (LINE NOISE AND ITS HARMONICS; IIR BY DEFAULT) OF A RECORDING: BY DEFAULT IN THE FREQUENCY DOMAIN, ITS GAIN STORED ON THE STORED CHUNK FFT'S BINS AND APPLIED ON READ (`domain: frequency`); OR WRITTEN AS A NEW RECORDING (`domain: time`): each block filtered with the halo the design needs (look-behind, look-ahead), the record's ends padded as
+A ZERO-PHASE NOTCH FILTER (LINE NOISE AND ITS HARMONICS; IIR BY DEFAULT) OF A RECORDING: BY DEFAULT IN THE FREQUENCY DOMAIN, ITS GAIN STORED ON THE STORED CHUNK FFT'S BINS AND APPLIED ON READ (`domain: frequency`); OR WRITTEN AS A NEW RECORDING (`domain: time`): each block filtered with the overlap the design needs (look-behind, look-ahead), the record's ends padded as
 the option set says (Brainstorm's process_bandpass / process_notch: kaiserord + fir1, or a filtfilt IIR). The whole recording is filtered (--all): a filter makes a recording.
 A FIR filter that removes the record's mean reads the channel means (`nxr-neuro run measure --set channel_span_mean --all` first), or remove_mean false. The new recording carries over the
 source's channel flags, events, bad segments and projectors.

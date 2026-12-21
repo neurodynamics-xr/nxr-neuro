@@ -19,10 +19,10 @@ endif()
 message(STATUS "nxr_pipelines: nxr_compute ${NXR_COMPUTE_VERSION}")
 
 # nxr-neuro's own pipeline definitions, compiled in as {name, family, text} (definition.cpp `load` finds them by name): the definitions of the mathematics
-# (definitions/*.yaml, family "") and THE METHODS, one folder a family (definitions/<family>/*.yaml: flow, opticalflow, bursts, sourceimaging); pending/ is not shipped.
+# (definitions/*.yaml, family "") and THE METHODS, one folder a family (definitions/<family>/*.yaml: flow, opticalflow, bursts, meeg); pending/ is not shipped.
 # No CONFIGURE_DEPENDS: its glob check runs on every build and, in a dry run (`ninja -n`, tools/tests.py), always ends in "Re-running CMake", hiding
 # what is out of date. The folders themselves are configure dependencies instead: adding or removing a definition changes their modification time.
-set(NXR_METHOD_FAMILIES flow opticalflow bursts sourceimaging)
+set(NXR_METHOD_FAMILIES flow opticalflow bursts meeg anatomy)
 set(_defs "")
 foreach(_family "" ${NXR_METHOD_FAMILIES})
   if(_family STREQUAL "")
@@ -75,6 +75,7 @@ add_library(nxr_pipelines
   src/bispectrum_steps.cpp
   src/connectome_flow_steps.cpp
   src/source_flow_steps.cpp
+  src/operator_steps.cpp
   src/spectral_steps.cpp
   src/verb_steps.cpp
   src/steps_measure.cpp
@@ -105,6 +106,10 @@ add_library(nxr_pipelines
   src/eigen.cpp
   src/eigen_migrate.cpp
   src/eigen_steps.cpp
+  src/lattice_steps.cpp
+  src/stored_steps.cpp
+  src/product_steps.cpp
+  src/surface_fit_steps.cpp
   src/frames.cpp
   src/registration.cpp
   src/dataset.cpp
@@ -121,7 +126,7 @@ add_library(nxr_pipelines
   src/selection_bridge.cpp
 )
 target_include_directories(nxr_pipelines PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
-target_link_libraries(nxr_pipelines PUBLIC nxr_io nxr_compute nxr_instrument nxr_expression)
+target_link_libraries(nxr_pipelines PUBLIC nxr_io nxr_io_classes nxr_compute nxr_meeg nxr_expression)   # nxr_io_classes: an output written to an object file (save_object)
 target_compile_definitions(nxr_pipelines PUBLIC NXR_COMPUTE_VERSION="${NXR_COMPUTE_VERSION}" NXR_NEURO_VERSION="${PROJECT_VERSION}")
 if(MSVC)
   target_compile_options(nxr_pipelines PRIVATE /W4)
@@ -173,7 +178,7 @@ if(NXR_NEURO_BUILD_TESTS)
   add_test(NAME test_lcmv_pipeline COMMAND test_lcmv_pipeline)
   add_executable(test_psd_pipeline test/test_psd_pipeline.cpp)
   target_link_libraries(test_psd_pipeline PRIVATE nxr_pipelines)
-  target_include_directories(test_psd_pipeline PRIVATE ${CMAKE_SOURCE_DIR}/io/test ${CMAKE_SOURCE_DIR}/instrument/test)
+  target_include_directories(test_psd_pipeline PRIVATE ${CMAKE_SOURCE_DIR}/io/test ${CMAKE_SOURCE_DIR}/meeg/test)
   if(NXR_NEURO_BUILD_CLI)
     add_dependencies(test_psd_pipeline nxr-neuro)
     target_compile_definitions(test_psd_pipeline PRIVATE NXR_TEST_CLI="$<TARGET_FILE:nxr-neuro>")
@@ -189,7 +194,7 @@ if(NXR_NEURO_BUILD_TESTS)
   add_test(NAME test_fingerprint_features_pipeline COMMAND test_fingerprint_features_pipeline)
   add_executable(test_face test/test_face.cpp)   # what the Python and MATLAB faces call (face.h): run, list, read, on a synthetic dataset; the same result as the command line's
   target_link_libraries(test_face PRIVATE nxr_pipelines matio)   # matio: writes the synthetic Brainstorm protocol of the import face's check (io/test/bst_protocol.h)
-  target_include_directories(test_face PRIVATE ${CMAKE_SOURCE_DIR}/io/test ${CMAKE_SOURCE_DIR}/instrument/test)
+  target_include_directories(test_face PRIVATE ${CMAKE_SOURCE_DIR}/io/test ${CMAKE_SOURCE_DIR}/meeg/test)
   if(NXR_NEURO_BUILD_CLI)
     add_dependencies(test_face nxr-neuro)
     target_compile_definitions(test_face PRIVATE NXR_TEST_CLI="$<TARGET_FILE:nxr-neuro>")
@@ -258,43 +263,43 @@ if(NXR_NEURO_BUILD_TESTS)
   add_test(NAME test_pieces_deletes_jobs COMMAND test_pieces_deletes_jobs)
   add_executable(test_inverse_projectors test/test_inverse_projectors.cpp)
   target_link_libraries(test_inverse_projectors PRIVATE nxr_pipelines)
-  target_include_directories(test_inverse_projectors PRIVATE ${CMAKE_SOURCE_DIR}/instrument/test)
-  target_compile_definitions(test_inverse_projectors PRIVATE NXR_TEST_GOLDEN_DIR="${CMAKE_SOURCE_DIR}/instrument/test/golden")
+  target_include_directories(test_inverse_projectors PRIVATE ${CMAKE_SOURCE_DIR}/meeg/test)
+  target_compile_definitions(test_inverse_projectors PRIVATE NXR_TEST_GOLDEN_DIR="${CMAKE_SOURCE_DIR}/meeg/test/golden")
   add_test(NAME test_inverse_projectors COMMAND test_inverse_projectors)
   add_executable(test_psd_golden test/test_psd_golden.cpp)
   target_link_libraries(test_psd_golden PRIVATE nxr_pipelines)
-  target_include_directories(test_psd_golden PRIVATE ${CMAKE_SOURCE_DIR}/io/test ${CMAKE_SOURCE_DIR}/instrument/test ${CMAKE_SOURCE_DIR}/compute/test)
+  target_include_directories(test_psd_golden PRIVATE ${CMAKE_SOURCE_DIR}/io/test ${CMAKE_SOURCE_DIR}/meeg/test ${CMAKE_SOURCE_DIR}/compute/test)
   target_compile_definitions(test_psd_golden PRIVATE NXR_TEST_GOLDEN_DIR="${CMAKE_SOURCE_DIR}/compute/test/golden")
   add_test(NAME test_psd_golden COMMAND test_psd_golden)
   add_executable(test_source_psd test/test_source_psd.cpp)
   target_link_libraries(test_source_psd PRIVATE nxr_pipelines)
-  target_include_directories(test_source_psd PRIVATE ${CMAKE_SOURCE_DIR}/io/test ${CMAKE_SOURCE_DIR}/instrument/test ${CMAKE_SOURCE_DIR}/compute/test)
-  target_compile_definitions(test_source_psd PRIVATE NXR_TEST_GOLDEN_DIR="${CMAKE_SOURCE_DIR}/instrument/test/golden")
+  target_include_directories(test_source_psd PRIVATE ${CMAKE_SOURCE_DIR}/io/test ${CMAKE_SOURCE_DIR}/meeg/test ${CMAKE_SOURCE_DIR}/compute/test)
+  target_compile_definitions(test_source_psd PRIVATE NXR_TEST_GOLDEN_DIR="${CMAKE_SOURCE_DIR}/meeg/test/golden")
   add_test(NAME test_source_psd COMMAND test_source_psd)
-  add_executable(test_welch_halo test/test_welch_halo.cpp)   # Welch through the executor: an accumulating node with a right halo; whole = chunks, bitwise
-  target_link_libraries(test_welch_halo PRIVATE nxr_pipelines)
-  add_test(NAME test_welch_halo COMMAND test_welch_halo)
+  add_executable(test_welch_overlap test/test_welch_overlap.cpp)   # Welch through the executor: an accumulating node with a right overlap; whole = chunks, bitwise
+  target_link_libraries(test_welch_overlap PRIVATE nxr_pipelines)
+  add_test(NAME test_welch_overlap COMMAND test_welch_overlap)
   add_executable(test_package_pipelines test/test_package_pipelines.cpp)
   target_link_libraries(test_package_pipelines PRIVATE nxr_pipelines)
-  target_include_directories(test_package_pipelines PRIVATE ${CMAKE_SOURCE_DIR}/io/test ${CMAKE_SOURCE_DIR}/instrument/test ${CMAKE_SOURCE_DIR}/compute/test)
+  target_include_directories(test_package_pipelines PRIVATE ${CMAKE_SOURCE_DIR}/io/test ${CMAKE_SOURCE_DIR}/meeg/test ${CMAKE_SOURCE_DIR}/compute/test)
   add_test(NAME test_package_pipelines COMMAND test_package_pipelines)
   add_executable(test_import_in_place test/test_import_in_place.cpp)
   target_link_libraries(test_import_in_place PRIVATE nxr_pipelines)
-  target_include_directories(test_import_in_place PRIVATE ${CMAKE_SOURCE_DIR}/io/test ${CMAKE_SOURCE_DIR}/instrument/test)
+  target_include_directories(test_import_in_place PRIVATE ${CMAKE_SOURCE_DIR}/io/test ${CMAKE_SOURCE_DIR}/meeg/test)
   target_compile_definitions(test_import_in_place PRIVATE NXR_FORMATS_DATA_DIR="${CMAKE_SOURCE_DIR}/io/formats/test/data")
   add_test(NAME test_import_in_place COMMAND test_import_in_place)
   add_executable(test_quadrature_pipeline test/test_quadrature_pipeline.cpp)
   target_link_libraries(test_quadrature_pipeline PRIVATE nxr_pipelines)
-  target_include_directories(test_quadrature_pipeline PRIVATE ${CMAKE_SOURCE_DIR}/io/test ${CMAKE_SOURCE_DIR}/instrument/test ${CMAKE_SOURCE_DIR}/compute/test)
+  target_include_directories(test_quadrature_pipeline PRIVATE ${CMAKE_SOURCE_DIR}/io/test ${CMAKE_SOURCE_DIR}/meeg/test ${CMAKE_SOURCE_DIR}/compute/test)
   add_test(NAME test_quadrature_pipeline COMMAND test_quadrature_pipeline)
   add_executable(test_hodge_power test/test_hodge_power.cpp)
   target_link_libraries(test_hodge_power PRIVATE nxr_pipelines)
-  target_include_directories(test_hodge_power PRIVATE ${CMAKE_SOURCE_DIR}/io/test ${CMAKE_SOURCE_DIR}/instrument/test ${CMAKE_SOURCE_DIR}/compute/test)
+  target_include_directories(test_hodge_power PRIVATE ${CMAKE_SOURCE_DIR}/io/test ${CMAKE_SOURCE_DIR}/meeg/test ${CMAKE_SOURCE_DIR}/compute/test)
   add_test(NAME test_hodge_power COMMAND test_hodge_power)
 
   add_executable(test_speedspectrum_pipeline test/test_speedspectrum_pipeline.cpp)
   target_link_libraries(test_speedspectrum_pipeline PRIVATE nxr_pipelines)
-  target_include_directories(test_speedspectrum_pipeline PRIVATE ${CMAKE_SOURCE_DIR}/io/test ${CMAKE_SOURCE_DIR}/instrument/test ${CMAKE_SOURCE_DIR}/compute/test)
+  target_include_directories(test_speedspectrum_pipeline PRIVATE ${CMAKE_SOURCE_DIR}/io/test ${CMAKE_SOURCE_DIR}/meeg/test ${CMAKE_SOURCE_DIR}/compute/test)
   add_test(NAME test_speedspectrum_pipeline COMMAND test_speedspectrum_pipeline)
 
   add_executable(test_frames_pipeline test/test_frames_pipeline.cpp)
@@ -353,6 +358,14 @@ if(NXR_NEURO_BUILD_TESTS)
   target_link_libraries(test_component_surface PRIVATE nxr_pipelines)
   target_include_directories(test_component_surface PRIVATE ${CMAKE_SOURCE_DIR}/io/test ${CMAKE_SOURCE_DIR}/compute/test)
   add_test(NAME test_component_surface COMMAND test_component_surface)
+  add_executable(test_plan_attributes test/test_plan_attributes.cpp)
+  target_link_libraries(test_plan_attributes PRIVATE nxr_pipelines)
+  target_include_directories(test_plan_attributes PRIVATE ${CMAKE_SOURCE_DIR}/io/test ${CMAKE_SOURCE_DIR}/compute/test)
+  add_test(NAME test_plan_attributes COMMAND test_plan_attributes)
+  add_executable(test_operators_compose test/test_operators_compose.cpp)   # operators.compose from attributes, its realisation, and run forward_modes (G Phi) on a sphere
+  target_link_libraries(test_operators_compose PRIVATE nxr_pipelines)
+  target_include_directories(test_operators_compose PRIVATE ${CMAKE_SOURCE_DIR}/io/test ${CMAKE_SOURCE_DIR}/compute/test)
+  add_test(NAME test_operators_compose COMMAND test_operators_compose)
 
   add_executable(test_apply_kernel_form test/test_apply_kernel_form.cpp)
   target_link_libraries(test_apply_kernel_form PRIVATE nxr_pipelines)
@@ -475,10 +488,6 @@ if(NXR_NEURO_BUILD_TESTS)
   target_link_libraries(test_analytic_frames_step PRIVATE nxr_pipelines)
   target_include_directories(test_analytic_frames_step PRIVATE ${CMAKE_SOURCE_DIR}/io/test ${CMAKE_SOURCE_DIR}/compute/test)
   add_test(NAME test_analytic_frames_step COMMAND test_analytic_frames_step)
-  add_executable(test_member_analytic test/test_member_analytic.cpp)
-  target_link_libraries(test_member_analytic PRIVATE nxr_pipelines)
-  target_include_directories(test_member_analytic PRIVATE ${CMAKE_SOURCE_DIR}/io/test ${CMAKE_SOURCE_DIR}/compute/test)
-  add_test(NAME test_member_analytic COMMAND test_member_analytic)
   add_executable(test_member_analytic_stored test/test_member_analytic_stored.cpp)
   target_link_libraries(test_member_analytic_stored PRIVATE nxr_pipelines)
   target_include_directories(test_member_analytic_stored PRIVATE ${CMAKE_SOURCE_DIR}/io/test ${CMAKE_SOURCE_DIR}/compute/test)
@@ -503,6 +512,10 @@ add_executable(test_sensor_bispectrum test/test_sensor_bispectrum.cpp)   # the b
   target_link_libraries(test_sensor_bispectrum PRIVATE nxr_pipelines)
   target_include_directories(test_sensor_bispectrum PRIVATE ${CMAKE_SOURCE_DIR}/io/test ${CMAKE_SOURCE_DIR}/compute/test)
   add_test(NAME test_sensor_bispectrum COMMAND test_sensor_bispectrum)
+add_executable(test_source_pair_operators test/test_source_pair_operators.cpp)   # the kernel composed onto the modes through the runner; synthetic
+  target_link_libraries(test_source_pair_operators PRIVATE nxr_pipelines)
+  target_include_directories(test_source_pair_operators PRIVATE ${CMAKE_SOURCE_DIR}/io/test ${CMAKE_SOURCE_DIR}/compute/test)
+  add_test(NAME test_source_pair_operators COMMAND test_source_pair_operators)
 add_executable(test_source_flow_nodes test/test_source_flow_nodes.cpp)   # the source-flow nodes: the MNE kernel projected onto the cortex's eigenmodes, options A and B, per hemisphere and glued; synthetic
   target_link_libraries(test_source_flow_nodes PRIVATE nxr_pipelines)
   target_include_directories(test_source_flow_nodes PRIVATE ${CMAKE_SOURCE_DIR}/io/test ${CMAKE_SOURCE_DIR}/compute/test)
@@ -511,6 +524,10 @@ add_executable(test_source_flow_nodes test/test_source_flow_nodes.cpp)   # the s
   target_link_libraries(test_source_flow_store PRIVATE nxr_pipelines)
   target_include_directories(test_source_flow_store PRIVATE ${CMAKE_SOURCE_DIR}/io/test ${CMAKE_SOURCE_DIR}/compute/test)
   add_test(NAME test_source_flow_store COMMAND test_source_flow_store)
+add_executable(test_chunk_spectra_region test/test_chunk_spectra_region.cpp)   # a region (the run's chunks, the bins of a frequency span) of a stored chunk spectrum, a factored field's draws; synthetic
+  target_link_libraries(test_chunk_spectra_region PRIVATE nxr_pipelines)
+  target_include_directories(test_chunk_spectra_region PRIVATE ${CMAKE_SOURCE_DIR}/io/test ${CMAKE_SOURCE_DIR}/compute/test)
+  add_test(NAME test_chunk_spectra_region COMMAND test_chunk_spectra_region)
 add_executable(test_rfft_store test/test_rfft_store.cpp)   # run rfft stores each chunk's FFT with its overlap on the channels, equal to numpy's; a rerun is a cache hit; synthetic
   target_link_libraries(test_rfft_store PRIVATE nxr_pipelines)
   target_include_directories(test_rfft_store PRIVATE ${CMAKE_SOURCE_DIR}/io/test ${CMAKE_SOURCE_DIR}/compute/test)
@@ -551,7 +568,7 @@ add_executable(test_filter_gain_line test/test_filter_gain_line.cpp)   # a filte
   add_test(NAME test_gabor_bursts COMMAND test_gabor_bursts)
   add_executable(test_filter_pipeline test/test_filter_pipeline.cpp)
   target_link_libraries(test_filter_pipeline PRIVATE nxr_pipelines)
-  target_include_directories(test_filter_pipeline PRIVATE ${CMAKE_SOURCE_DIR}/io/test ${CMAKE_SOURCE_DIR}/instrument/test)
+  target_include_directories(test_filter_pipeline PRIVATE ${CMAKE_SOURCE_DIR}/io/test ${CMAKE_SOURCE_DIR}/meeg/test)
   if(NXR_NEURO_BUILD_CLI)
     add_dependencies(test_filter_pipeline nxr-neuro)
     target_compile_definitions(test_filter_pipeline PRIVATE NXR_TEST_CLI="$<TARGET_FILE:nxr-neuro>")
@@ -571,7 +588,7 @@ add_executable(test_filter_gain_line test/test_filter_gain_line.cpp)   # a filte
   add_test(NAME test_copy_nodes COMMAND test_copy_nodes)
   add_executable(test_headmodel test/test_headmodel.cpp)
   target_link_libraries(test_headmodel PRIVATE nxr_pipelines)
-  target_include_directories(test_headmodel PRIVATE ${CMAKE_SOURCE_DIR}/io/test ${CMAKE_SOURCE_DIR}/instrument/test)
+  target_include_directories(test_headmodel PRIVATE ${CMAKE_SOURCE_DIR}/io/test ${CMAKE_SOURCE_DIR}/meeg/test)
   if(NXR_NEURO_BUILD_CLI)
     add_dependencies(test_headmodel nxr-neuro)
     target_compile_definitions(test_headmodel PRIVATE NXR_TEST_CLI="$<TARGET_FILE:nxr-neuro>")

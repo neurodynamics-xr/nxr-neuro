@@ -4,7 +4,7 @@
 //   equals se(θ) with n = independentEstimates (B·T), not with 2BT; the coherence's debiasing; holonomy 0 for lags that come from one phase map
 //   (vortices included), ±δ on the two faces of a perturbed edge; pairs at a distance (straight and along the edges); a circular shift keeps each
 //   channel's spectrum and destroys the lag between channels; refusals.
-#include "nxr/spectral/line/wavelet.h"
+#include "nxr/signal/wavelet.h"
 #include <Eigen/Dense>
 #include <cmath>
 #include <iostream>
@@ -12,11 +12,11 @@
 #include <set>
 
 #include "mesh_helpers.h"
-#include "nxr/spectral/line/fourier.h"
+#include "nxr/signal/fourier.h"
 #include "nxr/statistics/lag.h"
-#include "nxr/selection/distance_pairs.h"
+#include "nxr/grids/distance_pairs.h"
 #include "measurement_helpers.h"
-#include "nxr/spectral/line/timefilterbank.h"
+#include "nxr/signal/timefilterbank.h"
 
 using C = std::complex<double>;
 namespace tb = nxr::spectral::timefilterbank;
@@ -43,6 +43,7 @@ int main() {
     const Eigen::Index n = 800, pad = 600;                        // 4 s, and margins the band's response fits in
     tb::Design meyer(tb::Family::Meyer, 2.0, tb::Sides::Analytic);
     meyer.bands = {{8.0, 12.0}};
+    meyer.halfWidth = 1.0 / 3.0;
     const auto bank = tb::timeBank(meyer, tb::gridLength(n + 2 * pad, tb::Padding::FastLen), fs);
     const double nEst = tb::independentEstimates(bank, 0, n), B = tb::equivalentBandwidth(bank, 0);
     std::vector<double> lags;

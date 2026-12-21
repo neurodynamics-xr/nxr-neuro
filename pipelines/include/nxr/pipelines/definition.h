@@ -93,7 +93,7 @@ bool streams_recording(const Definition& d);
 Definition load(const std::string& name_or_path);
 /** the names of nxr-neuro's own definitions */
 std::vector<std::string> available();
-/** THE METHODS: nxr-neuro's own definitions that compose the mathematics into a method, by family (`flow`, `opticalflow`, `bursts`, `sourceimaging`;
+/** THE METHODS: nxr-neuro's own definitions that compose the mathematics into a method, by family (`flow`, `opticalflow`, `bursts`, `meeg`;
  *  pipelines/definitions/<family>/). A definition of the mathematics alone (a transform, a maker, a reduction) is in no family. The sleep detectors and
  *  slow oscillations are presets of `bursts`, not a family of their own. */
 std::map<std::string, std::vector<std::string>> methods();

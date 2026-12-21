@@ -1,5 +1,5 @@
 // nxr::signal against numpy.fft (goldens from golden/gen_fft_golden.py: random inputs, numpy's outputs) and its own round trips.
-#include "nxr/spectral/line/fourier.h"
+#include "nxr/signal/fourier.h"
 #include "mesh_helpers.h"
 #include <fstream>
 #include <sstream>

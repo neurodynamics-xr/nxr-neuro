@@ -3,14 +3,14 @@
 //   normaliser, an unknown name); units;
 //   WHITE NOISE three ways: Welch density (scipy scaling), Welch spectrum (÷ the window's ENBW per bin) and the analytic signal's band power (÷ its noise
 //   bandwidth) all read as the same density, σ² / (fs / 2).
-#include "nxr/spectral/line/wavelet.h"
+#include "nxr/signal/wavelet.h"
 #include <cmath>
 #include <iostream>
 #include <random>
 
-#include "nxr/spectral/line/spectral_scaling.h"
-#include "nxr/spectral/line/timefilterbank.h"
-#include "nxr/spectral/line/spectral.h"
+#include "nxr/signal/spectral_scaling.h"
+#include "nxr/signal/timefilterbank.h"
+#include "nxr/signal/spectral.h"
 
 static int failures = 0;
 #define EXPECT(cond, msg) do { if (cond) std::cout << "  [PASS] " << msg << "\n"; else { std::cout << "  [FAIL] " << msg << "\n"; ++failures; } } while (0)
@@ -55,7 +55,7 @@ int main() {
     enbw = nxr::spectral::welch::enbwPerBin(ws);
   }
   Scaling ws; ws.stored = Stored::Spectrum; ws.binEnbwHz = enbw;
-  nxr::spectral::timefilterbank::Design dsg(nxr::spectral::timefilterbank::Family::Meyer, 2.0, nxr::spectral::timefilterbank::Sides::Analytic); dsg.bands = {{20.0, 30.0}};
+  nxr::spectral::timefilterbank::Design dsg(nxr::spectral::timefilterbank::Family::Meyer, 2.0, nxr::spectral::timefilterbank::Sides::Analytic); dsg.bands = {{20.0, 30.0}}; dsg.halfWidth = 1.0 / 3.0;
   const nxr::spectral::timefilterbank::TimeFilterbank bank = nxr::spectral::timefilterbank::timeBank(dsg, static_cast<std::size_t>(n), fs);
   const Eigen::MatrixXcd z = nxr::spectral::wt(bank, Eigen::MatrixXd(x.transpose()))[0];
   Scaling an; an.stored = Stored::BandPower; an.bandWidthHz = nxr::spectral::timefilterbank::noiseBandwidth(bank, 0);

@@ -9,22 +9,22 @@
 
 #include "nxr/geometry/curvature.h"
 #include "nxr/geometry/parametrization.h"
-#include "nxr/spectral/surface/surface_calculus.h"
+#include "nxr/exterior_calculus/surface_calculus.h"
 #include "nxr/geometry/intrinsic_surface.h"
 #include "nxr/geometry/mesh.h"
 #include "nxr/geometry/frames.h"
 #include "nxr/geometry/geodesics.h"
 #include "nxr/geometry/direction_fields.h"
-#include "nxr/geometry/trivial_connection.h"
+#include "nxr/exterior_calculus/trivial_connection.h"
 #include "nxr/geometry/transport.h"
-#include "nxr/geometry/factorization.h"
-#include "nxr/geometry/dec.h"
-#include "nxr/geometry/dirac.h"
-#include "nxr/geometry/laplacians.h"
-#include "nxr/geometry/eigen.h"
-#include "nxr/spectral/surface/hodge_decomposition.h"
-#include "nxr/geometry/assembled.h"
-#include "nxr/geometry/fields.h"
+#include "nxr/exterior_calculus/factorization.h"
+#include "nxr/exterior_calculus/dec.h"
+#include "nxr/spectral_geometry/dirac.h"
+#include "nxr/exterior_calculus/laplacians.h"
+#include "nxr/spectral_geometry/eigen.h"
+#include "nxr/exterior_calculus/hodge_split.h"
+#include "nxr/exterior_calculus/assembled.h"
+#include "nxr/spectral_geometry/fields.h"
 #include "synthetic_meshes.h"
 #include <cmath>
 #include <cstdio>
@@ -72,12 +72,12 @@ static void runMesh(const std::string& name, const Mesh& mesh, int k, bool cutMu
     // one-shot: what the one-shot command does
     const auto m1 = surfaceOf(mesh.V.data(), mesh.nV(), mesh.F.data(), mesh.nF());
     auto ops1 = nxr::geometry::assembleManifoldOperators(m1);
-    const EigenResult oneShot = eigen(ops1.cotanLaplacian, ops1.mass, k, kShiftLadder, /*normalize=*/true, /*removeDC=*/true);
+    const EigenResult oneShot = eigensolve(ops1.cotanLaplacian, ops1.mass, k, kShiftLadder, /*normalize=*/true, /*removeDC=*/true);
 
     // step by step, on a fresh Manifold: assemble, solve, normalize, removeDC
     const auto m2 = surfaceOf(mesh.V.data(), mesh.nV(), mesh.F.data(), mesh.nF());
     auto ops2 = nxr::geometry::assembleManifoldOperators(m2);
-    EigenResult raw = eigen(ops2.cotanLaplacian, ops2.mass, k);
+    EigenResult raw = eigensolve(ops2.cotanLaplacian, ops2.mass, k);
     raw.eigenvectors = normalize(raw.eigenvectors, ops2.mass);
     const EigenResult stepped = removeDC(raw);
 
@@ -97,14 +97,14 @@ static void runMesh(const std::string& name, const Mesh& mesh, int k, bool cutMu
     CHECK(ds < tol, "eigenSmallest differs from one-shot by %g", ds);
 
     // an explicit shift clear of the null space gives the same eigenpairs as the default
-    const EigenResult shifted = eigen(ops2.cotanLaplacian, ops2.mass, k, -1e-3, true, true);
+    const EigenResult shifted = eigensolve(ops2.cotanLaplacian, ops2.mass, k, -1e-3, true, true);
     const double dsh = maxLambdaDiff(oneShot, shifted), dshv = maxSubspaceDiff(oneShot, shifted, ops1.mass);
     std::printf("  sigma=-1e-3 vs default: max|dlambda| %.2e, subspace %.2e\n", dsh, dshv);
     CHECK(dsh < tol, "sigma=-1e-3 eigenvalues differ from the default by %g", dsh);
     CHECK(cutMultiplet || dshv < 1e-7, "sigma=-1e-3 eigenvectors differ from the default by %g", dshv);
 
     // the normalisation flag does not change the eigenvalues; the vectors agree once M-orthonormalised
-    const EigenResult unnorm = eigen(ops2.cotanLaplacian, ops2.mass, k, kShiftLadder, /*normalize=*/false, /*removeDC=*/true);
+    const EigenResult unnorm = eigensolve(ops2.cotanLaplacian, ops2.mass, k, kShiftLadder, /*normalize=*/false, /*removeDC=*/true);
     const double dn = maxLambdaDiff(oneShot, unnorm);
     std::printf("  normalize false vs true: max|dlambda| %.2e\n", dn);
     CHECK(dn < tol, "normalisation flag changes the eigenvalues by %g", dn);

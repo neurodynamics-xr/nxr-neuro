@@ -8,6 +8,7 @@
 #include "nxr/io/layout.h"
 #include "nxr/io/writer.h"
 #include "nxr/io/value_types.h"
+#include "nxr/io/coordinate_axes.h"
 #include "nxr/io/statistic.h"
 #include "nxr/io/measures.h"
 #include "nxr/io/selection_measurement.h"
@@ -123,6 +124,7 @@ std::string coordinate_system(Database& db, const std::string& subject_id, const
   if (!want) throw value_error("coordinate_system: " + key);
   const auto sp = db.one("SELECT id FROM space WHERE subject_id = ? AND name = ?", {subject_id, sp_spec.space});
   std::string sid;
+  ensure_coordinate_axes(db);   // a database made before the column has it added first
   db.tx([&] {
     if (!sp) {
       sid = uuid7();
@@ -136,7 +138,7 @@ std::string coordinate_system(Database& db, const std::string& subject_id, const
     else { todo.push_back(&sp_spec.systems[0]); todo.push_back(want); }
     for (const Sys* s : todo) {
       if (!db.one("SELECT id FROM coordinate_system WHERE space_id = ? AND name = ?", {sid, s->name})) {
-        db.insert("coordinate_system", {{"id", uuid7()}, {"space_id", sid}, {"name", s->name}, {"unit", vopt(s->unit)}, {"is_reference", V(s->reference ? 1 : 0)},
+        db.insert("coordinate_system", {{"id", uuid7()}, {"space_id", sid}, {"name", s->name}, {"unit", vopt(s->unit)}, {"axes", vopt(known_axes(s->name))}, {"is_reference", V(s->reference ? 1 : 0)},
                                         {"transition", s->reference ? std::string("identity") : s->transition},
                                         {"transition_json", s->params ? Value(jdump(*s->params)) : Value(std::monostate{})}, {"description", vopt(s->description)}});
       }
@@ -162,6 +164,34 @@ FVector lattice_counts(const std::vector<std::int64_t>& ns) {
   if (n >= 2) f.n_faces = faces;
   if (n >= 3) { std::int64_t v = 1; for (auto x : ns) v *= x - 1; f.n_volumes = v; }
   return f;
+}
+
+ManifoldSpec lattice_volume_spec(const std::string& name, const std::string& path, const std::vector<std::int64_t>& shape, const std::vector<std::string>& axes,
+                                 const std::vector<double>& spacing_mm, const std::string& cs_key) {
+  if (shape.size() != 3 || axes.size() != 3 || spacing_mm.size() != 3) throw Error(code::invalid_argument, "a volume has three axes: a shape, names and spacings of three each");
+  ManifoldSpec ms;
+  ms.name = name;
+  ms.path = path;
+  ms.type = "volume";
+  ms.n_vertices = shape[0] * shape[1] * shape[2];
+  ms.topology = {"lattice", 3, 1, std::nullopt, {}};
+  const auto lc = lattice_counts(shape);
+  if (lc.n_edges) ms.cols.set("n_edges", *lc.n_edges); else ms.cols.null("n_edges");
+  if (lc.n_faces) ms.cols.set("n_faces", *lc.n_faces); else ms.cols.null("n_faces");
+  if (lc.n_volumes) ms.cols.set("n_volumes", *lc.n_volumes); else ms.cols.null("n_volumes");
+  GeometrySpec g;
+  g.form = "closed_form";
+  g.cs_key = cs_key;
+  for (std::size_t d = 0; d < 3; ++d) {
+    DimensionSpec ds;
+    ds.name = axes[d];
+    ds.n_vertices = shape[d];
+    ds.spacing = spacing_mm[d];
+    ds.unit = "mm";
+    g.dimensions.push_back(ds);
+  }
+  ms.geometry = g;
+  return ms;
 }
 
 FVector product_counts(const std::vector<Factor>& factors) {
@@ -319,14 +349,29 @@ SubjectWriter SubjectWriter::open(DatasetWriter& ds, const std::string& name, co
   return SubjectWriter(ds, *row, opt.immediate, false, opt.created_by);
 }
 
-Drained SubjectWriter::complete() {
+Drained SubjectWriter::complete(bool until_commit) {
   db_->tx([&] {
     for (const auto& [table, id] : created_) if (in_status_tables(table)) set_status(*db_, table, id, "complete");
   });
   Drained out = drain(*db_, ds_->node_store());
+  // inside a transaction still to commit, where the nodes made put their arrays is remembered too: a commit that fails rolls their rows back, and the
+  // abort that follows removes the arrays no row names any more (issue 477)
+  if (until_commit)
+    for (const auto& [table, id] : created_)
+      if (in_status_tables(table))
+        if (auto at = location_of(*db_, table, id)) made_keys_.push_back(std::move(*at));
+  if (until_commit) for (auto& k : noted_keys_) made_keys_.push_back(std::move(k));
+  noted_keys_.clear();
   created_.clear();
+  if (!until_commit) moved_keys_.clear();   // the composition stands: what it moved aside stays aside (the unit's commit drops the superseded copies)
   if (owns_subject_ && !ds_->is_package()) write_catalog(root_);
   return out;
+}
+
+void SubjectWriter::committed() {
+  moved_keys_.clear();
+  noted_keys_.clear();
+  made_keys_.clear();
 }
 
 void SubjectWriter::abort() {
@@ -340,7 +385,29 @@ void SubjectWriter::abort() {
   }
   drop_unused(dicts, acqs);
   created_.clear();
+  // the arrays a replace moved aside go back where they were, last moved first (the node's rows come back with the transaction's rollback): what was
+  // written at their place by this composition went with the nodes removed above; anything left there is of the failed write only
+  Store& store = ds_->node_store();
+  for (auto& k : noted_keys_) made_keys_.push_back(std::move(k));
+  noted_keys_.clear();
+  // the arrays of the nodes made by a composition completed `until_commit` whose commit failed: their rows went with the rollback, the arrays go here
+  for (auto it = made_keys_.rbegin(); it != made_keys_.rend(); ++it)
+    if (store.exists_prefix(*it)) store.erase_prefix(*it);
+  made_keys_.clear();
+  for (auto it = moved_keys_.rbegin(); it != moved_keys_.rend(); ++it) {
+    if (!store.exists_prefix(it->second)) continue;
+    if (store.exists_prefix(it->first)) store.erase_prefix(it->first);
+    store.rename_prefix(it->second, it->first);
+  }
+  moved_keys_.clear();
+  moved_aside.clear();
+  products_.clear();   // a product made or removed inside the failed composition is looked up again
   if (owns_subject_ && !ds_->is_package()) write_catalog(root_);
+}
+
+void SubjectWriter::move_aside(const std::string& from, const std::string& to) {
+  ds_->node_store().rename_prefix(from, to);
+  moved_keys_.emplace_back(from, to);
 }
 
 void SubjectWriter::compose(const std::function<void()>& body) {
@@ -408,11 +475,18 @@ std::optional<Row> SubjectWriter::by_name(const std::string& table, const std::s
   if (table == "statistic" && !has_table(*db_, table)) return std::nullopt;
   return db_->one("SELECT * FROM " + table + " WHERE subject_id = ? AND name = ?", {id_, name});
 }
-void SubjectWriter::remove(const std::string& table, const std::string& id) { remove_node(*db_, ds_->node_store(), table, id); }
+void SubjectWriter::remove(const std::string& table, const std::string& id) {
+  remove_node(*db_, ds_->node_store(), table, id);
+  // a product made for what lies on it goes with the last of it (remove_node): the products remembered by their factors are looked up again, never handed out stale
+  if (table == "field" || table == "selection" || table == "manifold") products_.clear();
+}
 
 ArrayMeta SubjectWriter::write_array(const std::string& path, const ArrayView& data, const ArrayOptions& opt, const std::optional<ArrayMeta>& meta_in,
                                      const std::string& table, const std::string& id) {
   const ArrayMeta meta = meta_in ? *meta_in : array_meta(data.dtype, data.shape, opt);
+  // an array this unit writes where none was is recorded as it is written, whether a node or only a measurement row's array_path names it: a unit that is
+  // refused removes it (issue 478). One that replaces what was there is the replace's moved-aside arrays' business.
+  if (!immediate_ && !kv_->exists_prefix(path)) noted_keys_.push_back(store_path_of(*db_, id_) + "/" + path);
   ensure_groups(*kv_, path, false);
   const auto text_ = !table.empty() && !id.empty() ? attributes_text(*db_, table, id) : std::nullopt;
   layout_array(*kv_, path, meta, text_);
@@ -428,6 +502,7 @@ std::string SubjectWriter::cs(const std::string& key) { return coordinate_system
 
 std::string SubjectWriter::frame(const FrameSpec& f) {
   std::string cid;
+  ensure_coordinate_axes(*db_);
   db_->tx([&] {
     if (f.space == "head") coordinate_system(*db_, id_, "scs");   // the head space and its reference
     std::string sid;
@@ -444,7 +519,7 @@ std::string SubjectWriter::frame(const FrameSpec& f) {
     }
     const bool reference = !db_->one("SELECT id FROM coordinate_system WHERE space_id = ? AND is_reference = 1", {sid});
     cid = uuid7();
-    db_->insert("coordinate_system", {{"id", cid}, {"space_id", sid}, {"name", f.name}, {"unit", vopt(f.unit)}, {"is_reference", V(reference ? 1 : 0)},
+    db_->insert("coordinate_system", {{"id", cid}, {"space_id", sid}, {"name", f.name}, {"unit", vopt(f.unit)}, {"axes", vopt(known_axes(f.name))}, {"is_reference", V(reference ? 1 : 0)},
                                       {"transition", reference ? std::string("identity") : std::string("operator")}, {"transition_json", std::monostate{}},
                                       {"description", vopt(f.description)}});
   });
@@ -499,6 +574,40 @@ std::string SubjectWriter::geometry(const GeometrySpec& spec) {
     db_->insert("geometry_dimension", r);
   }
   return gid;
+}
+
+GridMaker& grid_maker_slot() {
+  static GridMaker maker;
+  return maker;
+}
+void set_grid_maker(GridMaker maker) { grid_maker_slot() = std::move(maker); }
+const GridMaker& grid_maker() { return grid_maker_slot(); }
+
+std::optional<ManifoldGrid> grid_for(const std::string& kind, const std::vector<double>& positions, const std::vector<std::int32_t>& cells, const std::string& name,
+                                     const std::string& path, Json& producer) {
+  const auto& make = grid_maker();
+  if (!make) return std::nullopt;
+  try {
+    ManifoldGrid g = make(kind, positions, cells, name);
+    producer["grid"] = g.record;
+    producer["grid"]["codes"] = path + "/grid_codes";
+    producer["grid"]["order"] = path + "/grid_order";
+    return g;
+  } catch (const std::exception& e) {
+    producer["grid"] = Json{{"refused", e.what()}};
+    return std::nullopt;
+  }
+}
+
+Json write_grid(SubjectWriter& sub, const std::string& path, const ManifoldGrid& grid) {
+  const auto n = static_cast<std::int64_t>(grid.codes.size());
+  if (n < 1 || static_cast<std::int64_t>(grid.order.size()) != n) throw Error(code::invalid_argument, path + ": a grid's codes and order are one value a vertex each");
+  Json record = grid.record;
+  record["codes"] = path + "/grid_codes";
+  record["order"] = path + "/grid_order";
+  sub.write_array(record["codes"].get<std::string>(), view(grid.codes, {n}));
+  sub.write_array(record["order"].get<std::string>(), view(grid.order, {n}));
+  return record;
 }
 
 Json extent_of(const double* p, std::int64_t n, int dims, const std::int32_t* faces, std::int64_t nF, std::int64_t from) {
@@ -635,6 +744,25 @@ std::string SubjectWriter::field(FieldSpec spec) {
     for (const auto& p : spec.sparse->parts) if (p.first == "data") d = &p.second;
     cols.set("layout", "csc").set("nnz", d->size()).set("data_type", dtype_to_string(d->dtype));
   }
+  if (spec.factored) {
+    if (spec.data || spec.meta || spec.populate || spec.sparse) throw value_error("field '" + spec.name + "': factored, or data / meta / populate / sparse — not both");
+    if (!spec.path) throw value_error("field '" + spec.name + "': a factored field is stored at a path (its parts lie under it)");
+    const ArrayView* draws = nullptr;
+    Json parts = Json::object();
+    for (const auto& [part, arr] : spec.factored->parts) {
+      if (part != "draws" && part != "right_draws" && part != "weights") throw value_error("field '" + spec.name + "': a factored field's parts are draws, right_draws and weights, not '" + part + "'");
+      if (parts.contains(part)) throw value_error("field '" + spec.name + "': part '" + part + "' given twice");
+      parts[part] = *spec.path + "/" + part;
+      if (part == "draws") draws = &arr;
+      if (part == "weights" && arr.dtype != DType::Float64) throw value_error("field '" + spec.name + "': a factored field's weights are float64, one a draw");
+    }
+    if (!draws) throw value_error("field '" + spec.name + "': a factored field needs its draws");
+    Json ordered = Json::object();   // recorded in the layout's order: draws · right_draws · weights
+    for (const char* part : {"draws", "right_draws", "weights"}) if (parts.contains(part)) ordered[part] = parts[part];
+    parts = std::move(ordered);
+    allow_factored_layout(*db_);   // an older database: its layout list and the parts column added in place, once
+    cols.set("layout", "factored").set("data_type", dtype_to_string(draws->dtype)).json("parts_json", parts);
+  }
   const std::string value_type = spec.value_type;
   const int n = n_components_of(value_type);
   if (value_type == "hermitian3") allow_value_type(*db_, value_type);   // an older database: its CHECK relaxed in place, once
@@ -661,6 +789,13 @@ std::string SubjectWriter::field(FieldSpec spec) {
       for (const auto& p : spec.sparse->parts) if (p.first == part) sp.parts.push_back(p);
     const auto pop = spec.path ? Populate([this, spec_path = *spec.path, sp](Store&, const std::string&) { write_sparse(spec_path, sp); }) : Populate();
     return node("field", fid, rows, pop);
+  }
+  if (spec.factored) {
+    // each part an array under the field's path, in the order draws · right_draws · weights (the parts' own dtype and shape: the draws keep the input's precision)
+    SparseArrays fp;
+    for (const char* part : {"draws", "right_draws", "weights"})
+      for (const auto& p : spec.factored->parts) if (p.first == part) fp.parts.push_back(p);
+    return node("field", fid, rows, Populate([this, spec_path = *spec.path, fp](Store&, const std::string&) { write_sparse(spec_path, fp); }));
   }
   return node("field", fid, rows, spec.path ? array_populate("field", fid, meta, spec.data, spec.populate, spec.array.dense) : Populate());
 }
@@ -702,7 +837,7 @@ std::string SubjectWriter::statistic(StatisticSpec spec) {
   std::string path = spec.path.value_or("");
   if (path.empty()) {
     const auto parent = spec.of_field_id ? db_->read("field", *spec.of_field_id) : std::nullopt;
-    path = (parent && !is_null(*parent, "path") ? text(*parent, "path") + "_statistics/" : std::string("statistics/")) + safe_name(spec.name);
+    path = (parent && !is_null(*parent, "path") ? node_folder_name(text(*parent, "path") + "_statistics") + "/" : std::string("statistics/")) + safe_name(spec.name);
   }
   const std::string sid = id_or_new(spec.id);
   Cols cols = acquired(Cols{}, spec.acquisition);
@@ -729,6 +864,12 @@ std::string SubjectWriter::statistic(StatisticSpec spec) {
 std::string SubjectWriter::operator_(OperatorSpec spec) {
   const std::string oid = id_or_new(spec.id);
   Cols cols = acquired(spec.cols, spec.acquisition);
+  // an inverse kernel records the surface its rows lie on: readers relate it to a solve by that id, never by its vertex count
+  if (spec.kind == "inverse kernel" || cols.count("inverts_id")) {
+    const auto to = cols.find("to_manifold_id");
+    if (to == cols.end() || !std::holds_alternative<std::string>(to->second) || std::get<std::string>(to->second).empty())
+      throw Error(code::invalid_argument, "operator " + spec.name + ": an inverse kernel records the surface it lies on (to_manifold_id)");
+  }
   std::optional<ArrayMeta> meta = spec.meta;
   if (spec.data && !meta) meta = array_meta(spec.data->dtype, spec.data->shape, spec.array);
   for (const char* end : {"from_value_type", "to_value_type"})

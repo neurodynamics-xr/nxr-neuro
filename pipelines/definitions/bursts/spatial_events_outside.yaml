@@ -2,7 +2,7 @@
 # named bursts (and outside the bad segments), stored as a STATISTIC beside the recording, so a reader compares a band's patches inside the bursts with the patches the same threshold finds where no burst is on. The chain, the stored baseline and the stored threshold are `run spatial_events`':
 # `frames` without `within`, and `patches` with `outside` the bursts instead of `bursts` (the run leaves them out), `events: false` (outside the bursts the threshold, a percentile of the relative power there, makes patches on about 1 % of the vertices of every frame: they are counted, never stored as events).
 # Both runs store `summary` (`spatial_events.summary.<recording>`: inside; `spatial_events_outside.summary.<recording>`: outside), the same layout: area_bin_0..31, level_<l>, per_frame_0..16, frames, patches. Inside and outside are compared per frame (the frames differ in number).
-# WHAT IT CANNOT SAY: the reference is the band outside the bursts under the same instrument (the inverse's spread, volume conduction); it says what the threshold finds on non-burst frames, not that the patches inside the bursts are anything else than larger or more numerous than that.
+# WHAT IT CANNOT SAY: the reference is the band outside the bursts under the same sensors and inverse (the inverse's spread, volume conduction); it says what the threshold finds on non-burst frames, not that the patches inside the bursts are anything else than larger or more numerous than that.
 #
 #   nxr-neuro run spatial_events_outside --dataset <folder> --subject sub-01 --bursts '<bursts>' --all
 pipeline: spatial_events_outside
@@ -26,7 +26,9 @@ parameters:
   kernel: {default: none, meaning: "the inverse kernel's name, or none: found by `method` (the named kernel must also be of that method: --method)", unit: "-"}
   band: {default: "8-12 Hz", meaning: "the temporal band as a quantity (the frames and the time grid are resolved from it)", unit: Hz, chart: linear}
   shape: {default: morlet, meaning: "the temporal band's shape: morlet | meyer", unit: "-"}
+  half_width: {default: 0.3333333333333333, meaning: "a meyer band's transition half-width (read for shape meyer; the node has no default)", unit: octaves}
   spatial_shape: {default: mexhat, meaning: "the spatial level's gain: mexhat | meyer", unit: "-"}
+  spatial_half_width: {default: 0.3333333333333333, meaning: "a meyer spatial level's transition half-width (read for spatial_shape meyer; the node has no default)", unit: octaves}
   spatial_scales: {default: ["parts 4", "parts 8", "parts 16", "parts 32", "parts 64", "parts 128", "parts 256"], meaning: "the scale space: one hat each, as quantities (parts per hemisphere, a tile diameter in mm, a wavelength in mm or a named scale); must be the baseline's", unit: mm, chart: wavelength}
   reference_scale: {default: "parts 64", meaning: "the scale whose relative power the patches are cut from (one of spatial_scales)", unit: mm, chart: wavelength}
   glued_surface: {default: null, meaning: "the glued cortex made by `run glue`, by name; results are restricted back to the original hemispheres", unit: "-"}
@@ -52,8 +54,8 @@ steps:
   chunks:
     over: recording
     do:
-      - {node: spectral.analytic_frames, in: {x: recording, tiling: grid}, with: {band: $band, shape: $shape, frames_per_cycle: $frames_per_cycle, frames_per_tile: $frames_per_tile, origin: $origin}, out: z_frames}
-      - {node: operators.apply_kernel, in: {x: z_frames, kernel: kernel, tiles: tiles, glued: glued}, with: {spatial_scales: $spatial_scales, transform: $transform, modes: $modes, order: $order, tolerance: $tolerance, spatial_shape: $spatial_shape}, out: j}
+      - {node: spectral.analytic_frames, in: {x: recording, tiling: grid}, with: {band: $band, shape: $shape, half_width: $half_width, frames_per_cycle: $frames_per_cycle, frames_per_tile: $frames_per_tile, origin: $origin}, out: z_frames}
+      - {node: operators.apply_kernel, in: {x: z_frames, kernel: kernel, tiles: tiles, glued: glued}, with: {spatial_scales: $spatial_scales, transform: $transform, modes: $modes, order: $order, tolerance: $tolerance, spatial_shape: $spatial_shape, spatial_half_width: $spatial_half_width}, out: [j, fused_operator]}
       - {node: spectral.field_form, in: {x: j}, with: {form: power}, out: p}
       - {node: selection.relative, in: {x: p, baseline: baseline}, out: r}
       - {node: grid.at_level, in: {x: r}, with: {scale: $reference_scale}, out: r_ref}

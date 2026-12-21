@@ -1,3 +1,6 @@
+// DEPRECATED (2026-12-16): the expression checker and executor are no longer the route for computation. Computation is the session's
+// (session/): its operations on the four classes, checked from the objects' attributes, their arrays held where they live (the GPU source).
+// Kept until the session's operations replace what calls it; nothing new is built on it.
 // nxr-expression — NODE SIGNATURES AND THE ONE SHARED CHECKER (spec docs/specs/2026-11-17-type-system.md, sections 4 to 6; step T2).
 //
 // A node declares a SIGNATURE: its ports' types written with manifold variables, and its MOVE. The checker (`type_use`) solves a use by unification: it binds

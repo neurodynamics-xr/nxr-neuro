@@ -54,22 +54,8 @@ def test_risefall_and_stages():
         sel.risefall(a, fs, 6.0, 14.0, model="posterior")
 
 
-def test_bandEnvelope_of_a_sine_is_flat_inside():
-    fs = 256.0
-    t = np.arange(2048) / fs
-    x = np.sin(2 * np.pi * 10 * t)[None, :]
-    e = sg.bandEnvelope(x, fs, [(8, 12), (20, 30)])
-    assert e.shape == (2, 1, 2048) and e.dtype == np.float64
-    inner = e[0, 0, 256:-256]
-    assert inner.std() / inner.mean() < 0.02 and inner.mean() == pytest.approx(1.0, rel=0.1)
-    assert e[1, 0, 256:-256].max() < 0.05 * inner.mean()
-    z = sg.bandAnalytic(x, fs, np.array([[8.0, 12.0]]), shape="meyer")
-    assert z.shape == (1, 1, 2048) and np.iscomplexobj(z)
-    assert sg.bandEnvelope(x.astype(np.float32), fs, [(8, 12)]).dtype == np.float32
-
-
 def test_timeBank_describes_the_bank():
-    b = sg.timeBank(256.0, 1024, "meyer", sides="analytic", gain=1.0)
+    b = sg.timeBank(256.0, 1024, "meyer", sides="analytic", gain=1.0, half_width=1 / 3)
     assert b.gains.shape == (len(b.centre_frequencies), len(b.frequencies)) and len(b.frequencies) == 513
     assert b.frame_bounds[0] == pytest.approx(b.frame_bounds[1])
     c = sg.timeBank(256.0, 1024, "morlet", sides="two_sided", centres=[6.0, 12.0], cycles=6, gain=2.0)
@@ -79,22 +65,22 @@ def test_timeBank_describes_the_bank():
 def test_wt_iwt_dual_round_trip():
     rng = np.random.default_rng(1)
     x = rng.standard_normal((3, 1024))
-    bank = {"family": "meyer", "sides": "analytic", "gain": 1.0}
+    bank = {"family": "meyer", "sides": "analytic", "gain": 1.0, "half_width": 1 / 3}
     w = sg.wt(x, 256.0, bank)
     assert w.ndim == 3 and w.shape[1:] == (3, 1024) and np.iscomplexobj(w)
     y = sg.iwt(w, 256.0, 1024, bank)
     assert y.shape == x.shape and np.isrealobj(y)
     np.testing.assert_allclose(y, x, atol=1e-9)
-    two = {"family": "meyer", "sides": "two_sided"}
+    two = {"family": "meyer", "sides": "two_sided", "half_width": 1 / 3}
     z = x + 1j * rng.standard_normal(x.shape)
     np.testing.assert_allclose(sg.iwt(sg.wt(z, 256.0, two), 256.0, 1024, two), z, atol=1e-9)
 
 
 def test_graphBank_weyl_has_levels_plus_one_members():
-    b = sg.graphBank("weyl", area=4 * np.pi, levels=4)
+    b = sg.graphBank("weyl", area=4 * np.pi, levels=4, half_width=1 / 3)
     assert len(b.roles) == 5 and b.roles[0] == "scaling" and b.roles[-1] == "top" and b.gains is None and np.isnan(b.frame_bounds[0])
     lam = np.linspace(0.0, 40.0, 200)
-    g = sg.graphBank("weyl", eigenvalues=lam, area=4 * np.pi, levels=4)
+    g = sg.graphBank("weyl", eigenvalues=lam, area=4 * np.pi, levels=4, half_width=1 / 3)
     assert g.gains.shape == (5, 200) and g.frame_bounds[0] == pytest.approx(1.0) and g.frame_bounds[1] == pytest.approx(1.0)
     h = sg.graphBank("itersine", eigenvalues=lam, lmax=40.0, num_filters=4)
     assert h.gains.shape[1] == 200 and np.isfinite(h.centre_wavenumbers).all()
@@ -112,7 +98,7 @@ def test_gwt_igwt_round_trip_on_a_path_graph():
     L = path_laplacian(n)
     lam, phi = np.linalg.eigh(L.toarray())
     F = np.random.default_rng(2).standard_normal((n, 5))
-    bank = {"family": "weyl", "area": 2.0 * n, "levels": 3}
+    bank = {"family": "weyl", "area": 2.0 * n, "levels": 3, "half_width": 1 / 3}
     w = sg.gwt(F, bank, eigenvalues=lam, eigenvectors=phi)
     assert w.shape == (4, n, 5)
     np.testing.assert_allclose(sg.igwt(w, bank, eigenvalues=lam, eigenvectors=phi), F, atol=1e-9)
@@ -127,9 +113,9 @@ def test_jwt_shape_and_modes_round_trip():
     lam = np.linspace(0.0, 4.0, 8)
     C = np.random.default_rng(3).standard_normal((8, n_t))
     g = {"family": "itersine", "lmax": 4.0, "num_filters": 3}
-    t = {"family": "meyer", "sides": "analytic"}
+    t = {"family": "meyer", "sides": "analytic", "half_width": 1 / 3}
     r = sg.jwt(C, fs, g, t, eigenvalues=lam)
-    nb = len(sg.graphBank("itersine", lmax=4.0, num_filters=3).roles) * len(sg.timeBank(fs, n_t, "meyer", sides="analytic", gain=1.0).centre_frequencies)
+    nb = len(sg.graphBank("itersine", lmax=4.0, num_filters=3).roles) * len(sg.timeBank(fs, n_t, "meyer", sides="analytic", gain=1.0, half_width=1 / 3).centre_frequencies)
     assert r.coefficients.shape == (nb, 8, n_t) and r.index.shape == (nb, 3)
     assert r.index[0].tolist() == [0, 0, 0] and r.index[1, 0] == 1 and r.index[1, 1] == 0   # g varies fastest
     np.testing.assert_allclose(sg.ijwt(r.coefficients, fs, n_t, g, t, eigenvalues=lam), C, atol=1e-8)
@@ -153,9 +139,11 @@ def test_names_the_library_refuses_are_value_errors():
         sg.timeBank(256.0, 256, "meyer", sides="analytic")
     x = np.zeros((1, 256))
     with pytest.raises(ValueError, match="oblique"):
-        sg.iwt(sg.wt(x, 256.0, {"family": "meyer"}), 256.0, 256, {"family": "meyer"}, synthesis="oblique")
-    with pytest.raises(ValueError, match="shape"):
-        sg.bandEnvelope(x, 256.0, [(8, 12)], shape="triangle")
+        sg.iwt(sg.wt(x, 256.0, {"family": "meyer", "half_width": 1 / 3}), 256.0, 256, {"family": "meyer", "half_width": 1 / 3}, synthesis="oblique")
+    with pytest.raises(ValueError, match="half-width"):                      # meyer states its transition half-width: no default
+        sg.timeBank(256.0, 256, "meyer", sides="analytic", gain=1.0)
+    with pytest.raises(ValueError, match="half-width"):
+        sg.graphBank("weyl", area=4 * np.pi, levels=4)
     with pytest.raises(ValueError, match="no setting"):
         sg.wt(x, 256.0, {"family": "meyer", "colour": 3})
 

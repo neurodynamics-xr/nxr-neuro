@@ -129,6 +129,18 @@ MeshHealth check_mesh(const std::vector<double>& v, const std::vector<std::int32
 }
 
 namespace {
+// the face-connected pieces of a mesh (a vertex in no face is no piece)
+int face_pieces(const std::vector<std::int32_t>& f, std::int64_t nv) {
+  std::vector<std::int32_t> parent(static_cast<std::size_t>(nv));
+  for (std::int64_t i = 0; i < nv; ++i) parent[static_cast<std::size_t>(i)] = static_cast<std::int32_t>(i);
+  auto find = [&](std::int32_t x) { while (parent[x] != x) x = parent[x] = parent[parent[x]]; return x; };
+  for (std::size_t i = 0; i + 2 < f.size(); i += 3) { parent[find(f[i])] = find(f[i + 1]); parent[find(f[i + 1])] = find(f[i + 2]); }
+  std::vector<bool> used(static_cast<std::size_t>(nv), false), root(static_cast<std::size_t>(nv), false);
+  for (const auto i : f) used[i] = true;
+  int n = 0;
+  for (std::int64_t i = 0; i < nv; ++i) if (used[i] && !root[find(static_cast<std::int32_t>(i))]) { root[find(static_cast<std::int32_t>(i))] = true; ++n; }
+  return n;
+}
 bool has_primary(SubjectWriter& sub) {
   return integer(*sub.db().one("SELECT count(*) AS n FROM manifold WHERE subject_id = ? AND type = 'surface' AND is_primary = 1", {sub.id()}), "n") > 0;
 }
@@ -151,6 +163,27 @@ void require_healthy(const MeshHealth& h, const std::string& surface, bool prima
 }
 }  // namespace
 
+namespace {
+// THE SURFACE'S EDGES [E x 2] (tail, tip): the distinct vertex pairs its faces span, each from its lower vertex to its higher, in lexicographic order (the one rule
+// of the repository's own tables: nxr::geometry's frames, levels, glue). Stored with the faces as the surface's rank-1 cells, as a complex's are, so a step that reads
+// the manifold's named edges reads them (#426); its count is the f-vector's `n_edges`.
+std::vector<std::int32_t> surface_edges(const std::vector<std::int32_t>& faces) {
+  std::vector<std::pair<std::int32_t, std::int32_t>> e;
+  e.reserve(faces.size());
+  for (std::size_t i = 0; i + 2 < faces.size(); i += 3)
+    for (int k = 0; k < 3; ++k) {
+      const std::int32_t a = faces[i + static_cast<std::size_t>(k)], b = faces[i + static_cast<std::size_t>((k + 1) % 3)];
+      e.emplace_back(std::min(a, b), std::max(a, b));
+    }
+  std::sort(e.begin(), e.end());
+  e.erase(std::unique(e.begin(), e.end()), e.end());
+  std::vector<std::int32_t> flat;
+  flat.reserve(2 * e.size());
+  for (const auto& [tail, tip] : e) { flat.push_back(tail); flat.push_back(tip); }
+  return flat;
+}
+}  // namespace
+
 SurfaceInfo add_surface(SubjectWriter& sub, const SurfaceOptions& opt, const std::vector<double>& vertices, const std::vector<std::int32_t>& faces_in) {
   const std::string& name = opt.name;
   const std::string folder = folder_for("surface", name);
@@ -170,7 +203,9 @@ SurfaceInfo add_surface(SubjectWriter& sub, const SurfaceOptions& opt, const std
   m.path = path;
   m.type = "surface";
   m.n_vertices = nv;
-  m.topology = {"simplicial", 2, opt.hemispheres.empty() ? 1 : static_cast<int>(opt.hemispheres.size()), std::string("ccw-outward"), {{2, path + "/faces"}}};
+  // its pieces and whether it is closed, MEASURED here (a plan refuses from them, reading no array): the hemispheres named, else the face-connected pieces counted
+  m.topology = {"simplicial", 2, opt.hemispheres.empty() ? face_pieces(faces, nv) : static_cast<int>(opt.hemispheres.size()), std::string("ccw-outward"), {{1, path + "/edges"}, {2, path + "/faces"}}};
+  m.topology.closed = health.boundary_edges == 0 && health.non_manifold_edges == 0;
   GeometrySpec g;
   g.form = "stored";
   g.cs_key = opt.cs_key;
@@ -180,8 +215,11 @@ SurfaceInfo add_surface(SubjectWriter& sub, const SurfaceOptions& opt, const std
   producer["mesh_health"] = health.as_attrs();
   if (!flipped.empty()) producer["flipped"] = flipped;
   if (opt.producer) for (auto it = opt.producer->begin(); it != opt.producer->end(); ++it) producer[it.key()] = it.value();
+  const std::optional<ManifoldGrid> grid = grid_for("surface", vertices, faces, name, path, producer);   // THE GRID belongs to the manifold: made with it
   const bool primary = opt.primary && folder == folder_for("surface", "cortex") && !has_primary(sub);
-  m.cols.set("n_faces", nf).set("is_primary", primary ? 1 : 0);
+  const std::vector<std::int32_t> edges = surface_edges(faces);
+  const std::int64_t ne = static_cast<std::int64_t>(edges.size() / 2);
+  m.cols.set("n_faces", nf).set("n_edges", ne).set("is_primary", primary ? 1 : 0);   // its f-vector, so an operator on its 1-forms or 2-forms is checked against its counts (#400)
   if (opt.comment) m.cols.set("comment", *opt.comment); else m.cols.null("comment");
   if (opt.source) m.cols.set("source", *opt.source); else m.cols.null("source");
   m.cols.json("producer_json", producer);
@@ -189,7 +227,9 @@ SurfaceInfo add_surface(SubjectWriter& sub, const SurfaceOptions& opt, const std
   m.created_utc = stamp;
   m.populate = [&](Store&, const std::string&) {
     sub.write_array(path + "/vertices", view(vertices, {nv, 3}));
+    sub.write_array(path + "/edges", view(edges, {ne, 2}));
     sub.write_array(path + "/faces", view(faces, {nf, 3}));
+    if (grid) write_grid(sub, path, *grid);
   };
   SurfaceInfo info;
   info.id = sub.manifold(std::move(m));

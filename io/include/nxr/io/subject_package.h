@@ -46,6 +46,7 @@ struct PackageRecord {
   std::string subject_id, name, kind;
   int schema_version = 0;
   int store_format = 0;
+  Json copy_of;                // a DATASET'S TEMPLATE fetched from a released one: {name, edition, version, content_hash} of that release; null otherwise
   Json release;                // a released template or registration: {name, edition, version, released_by, released_utc, program, ...}; null while it is being made. A released package is FROZEN: no writer opens it
   Json description;            // a registration package: {method, warnings} (what it is and what it cannot resolve); null otherwise
   Json template_reference;     // a REGISTRATION package only: {from, to}, the two templates it links; null for a subject and a template (format 56: a subject names no template)

@@ -5,6 +5,7 @@
 #include <set>
 #include <string>
 
+#include "nxr/expression/node.h"
 #include "nxr/pipelines/definition.h"
 #include "nxr/pipelines/registry.h"
 
@@ -36,7 +37,7 @@ int main() {
     params["spectra"] = "rest_helmet_chunk_spectra";
     params["columns"] = "sensor_coordinates";
     const np::Definition d = np::expand(d0, params);
-    const bool reads = d.inputs.contains("spectra") && d.inputs["spectra"].contains("statistic");
+    const bool reads = d.inputs.contains("spectra") && d.inputs["spectra"].contains("field");
     const bool streams = !d.do_.empty();                                     // over the recording (its span) is not streaming it
     bool after_reads = false;
     for (const auto& u : d.after) if (u.step == "spectral.cortical_flow" && u.ins.contains("spectra") && u.ins["spectra"] == "spectra") after_reads = true;
@@ -74,16 +75,37 @@ int main() {
     std::printf("  source_flow --spectra: %s\n", ex.what());
     ++failures;
   }
+  // the member's analytic signal has ONE reader (issue #326): member_activation (the amplitude scale's chain, preset flow_max_amplitude) reads the stored chunk FFT through the node
+  // optical_flow_modes uses; no definition transforms the recording's samples for it, and the sample-transforming node is gone
+  try {
+    namespace np = nxr::pipelines::expression;
+    auto member_nodes = [](const np::Definition& d) {
+      std::set<std::string> got;
+      for (const auto& u : d.do_) if (u.step.rfind("spectral.member_analytic", 0) == 0) got.insert(u.step);
+      return got;
+    };
+    const np::Definition ma = np::load("member_activation"), fm = np::load("optical_flow_modes");
+    const bool fft_input = ma.inputs.contains("spectra") && ma.inputs["spectra"].contains("made_by") && ma.inputs["spectra"]["made_by"].value("pipeline", std::string()) == "rfft" && ma.inputs["spectra"].contains("region");
+    const std::set<std::string> one = {"spectral.member_analytic_stored"};
+    if (!fft_input || member_nodes(ma) != one || member_nodes(fm) != one || nxr::expression::registry().find("spectral.member_analytic")) {
+      std::printf("  member_activation: reads the stored FFT %d, its reader is optical_flow_modes' %d, the sample-transforming node is registered %d\n", fft_input ? 1 : 0,
+                  member_nodes(ma) == member_nodes(fm) ? 1 : 0, nxr::expression::registry().find("spectral.member_analytic") ? 1 : 0);
+      ++failures;
+    }
+  } catch (const std::exception& ex) {
+    std::printf("  member_activation: %s\n", ex.what());
+    ++failures;
+  }
   // THE METHODS: the shipped families are the method folders, and each holds exactly its folder's definitions
   {
     const auto shipped = nxr::pipelines::expression::methods();
-    const std::set<std::string> want = {"bursts", "flow", "opticalflow", "sourceimaging"};
+    const std::set<std::string> want = {"bursts", "flow", "opticalflow", "meeg", "anatomy"};
     std::set<std::string> got;
     for (const auto& [family, names] : shipped) {
       got.insert(family);
       if (std::set<std::string>(names.begin(), names.end()) != families[family]) { std::printf("  the family %s does not ship its folder's definitions\n", family.c_str()); ++failures; }
     }
-    if (got != want) { std::printf("  the method families are not flow, opticalflow, bursts, sourceimaging\n"); ++failures; }
+    if (got != want) { std::printf("  the method families are not flow, opticalflow, bursts, meeg, anatomy\n"); ++failures; }
   }
   std::printf("  %d definitions load, %d do not\n", loaded, failures);
   std::printf("%s test_definitions_load\n", failures ? "FAIL" : "PASS");

@@ -14,7 +14,7 @@
 #include "nxr/io/testing/probe.h"
 #include "nxr/io/templates.h"
 #include "nxr/pipelines/registration.h"
-#include "nxr/geometry/resample.h"
+#include "nxr/anatomy/resample.h"
 
 using namespace nxr::io;
 namespace fs = std::filesystem;

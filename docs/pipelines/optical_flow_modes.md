@@ -20,7 +20,7 @@ nxr-neuro run optical_flow_modes     --dataset <folder> --subject sub-01 --recor
 |---|---|---|
 | `recording` | field recording, each true, where {"name": "$recording"}, read shape | yes |
 | `recording_channels` | manifold any, is recording.manifold.0 (the recording's channels: their stored projectors (the projector step reads them)) | yes |
-| `spectra` | statistic any, where {"name": "{recording}_rfft"}, made_by {"pipeline": "rfft", "with": {"recording": "$recording", "overlap_samples": "$overlap_samples", "transform_samples": "$transform_samples"}, "span": "recording"}, region {"chunks": "run", "frequency_span": "$frequency_span"} (the recording's stored chunk FFT (`nxr-neuro run rfft`; made first when missing)) | yes |
+| `spectra` | field any, where {"name": "{recording}_rfft"}, made_by {"pipeline": "rfft", "with": {"recording": "$recording", "overlap_samples": "$overlap_samples", "transform_samples": "$transform_samples"}, "span": "recording"}, region {"chunks": "run", "frequency_span": "$frequency_span"} (the recording's stored chunk FFT (`nxr-neuro run rfft`; made first when missing)) | yes |
 | `kernel` | operator inverse kernel, from recording.manifold.0, where {"name": "$kernel"} | yes |
 | `grid` | selection any, manifold recording.time, where {"name": "$grid"} (the frame grid of the member's band (`nxr-neuro run select_time_grid --rule frames --band 8-12Hz` first)) | yes |
 | `surface` | manifold surface, is kernel.to | yes |

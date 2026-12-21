@@ -14,12 +14,17 @@ scope: subject
 inputs:
   recording:   {field: recording, each: true, where: {name: $recording}, project: true}
   channels_of: {operator: any, from: recording.manifold.0, where: {name: $channels_of}, required: false}
+  type:        {selection: set, manifold: recording.manifold.0, where: {name: $type_labelling}, required: false, when: "!$channels_of", hint: "the channels' type labelling (the importer's montage family `type`)"}
+  quality:     {selection: set, manifold: recording.manifold.0, where: {name: $quality_labelling}, required: false, when: "!$channels_of", hint: "the channels' good/bad labelling (the montage family `quality`)"}
+  flags:       {selection: set, manifold: recording.manifold.0, where: {name: "{recording}_flags"}, required: false, when: "!$channels_of", hint: "the recording's own channel flags: when stored they are the quality"}
   bad:         {selection: spans, manifold: recording.time, where: {name: "{recording}_bad_segments"}, required: false}
 
 parameters:
   recording: {default: none, meaning: "the recording's name, or none: every recording of the subject, one run each", unit: "-"}
-  channels_of: {default: null, meaning: "an operator (a kernel) whose channels are the ones covered, in order; null: the good channels of channel_types", unit: "-"}
+  channels_of: {default: null, meaning: "an operator (a kernel) whose channels are the ones covered, in order; null: the good channels of channel_types (made by the step meeg.good_channels)", unit: "-"}
   channel_types: {default: [MEG, MEG MAG, MEG GRAD, EEG, SEEG, ECOG], meaning: "the channel types covered when channels_of is null (good channels only)", unit: "-"}
+  type_labelling: {default: type, meaning: "the channels' type labelling by name (the importer's montage family), read when channels_of is null", unit: "-"}
+  quality_labelling: {default: quality, meaning: "the channels' good/bad labelling by name (the importer's montage family), read when channels_of is null", unit: "-"}
   name: {default: "{recording}_crossspectrum", meaning: "the stored statistic's name; beside it <name>_channels, <name>_segments, and with resolve bins <name>_bins", unit: "-"}
   bands: {default: required, meaning: "the bands, the caller's choice (no default): a list of {name, lo, hi}, e.g. --bands '[{\"name\": \"alpha\", \"lo\": 8, \"hi\": 12}]'; a band holds the bins from lo to hi inclusive", unit: "Hz"}
   resolve: {default: band, meaning: "band = each band one member (its bins averaged) | bins = also every bin of each band", unit: "-", choices: [band, bins]}
@@ -39,10 +44,13 @@ presets:
   scipy:      {segment_rule: round, window: hann, periodic: true, detrend: constant, scaling: density}
 
 steps:
+  before:
+    - {node: meeg.good_channels, in: {type: type, quality: quality, flags: flags}, with: {channel_types: $channel_types}, out: picked, when: "!$channels_of"}
   chunks:
     over: recording
     do:
-      - {node: spectral.xpsd, in: {x: recording, channels_of: channels_of, exclude: bad}, with: {bands: $bands, channel_types: $channel_types, resolve: $resolve, segment_seconds: $segment_seconds, segment_samples: $segment_samples, segment_rule: $segment_rule, overlap: $overlap, window: $window, periodic: $periodic, detrend: $detrend, scaling: $scaling, bad_segments: $bad_segments}, out: [channels, spectrum, bins]}
+      - {node: spectral.xpsd, in: {x: recording, channels: picked, exclude: bad}, with: {bands: $bands, resolve: $resolve, segment_seconds: $segment_seconds, segment_samples: $segment_samples, segment_rule: $segment_rule, overlap: $overlap, window: $window, periodic: $periodic, detrend: $detrend, scaling: $scaling, bad_segments: $bad_segments}, out: [channels, spectrum, bins], when: "!$channels_of"}
+      - {node: spectral.xpsd, in: {x: recording, channels_of: channels_of, exclude: bad}, with: {bands: $bands, resolve: $resolve, segment_seconds: $segment_seconds, segment_samples: $segment_samples, segment_rule: $segment_rule, overlap: $overlap, window: $window, periodic: $periodic, detrend: $detrend, scaling: $scaling, bad_segments: $bad_segments}, out: [channels, spectrum, bins], when: $channels_of}
 
 outputs:
   channels:

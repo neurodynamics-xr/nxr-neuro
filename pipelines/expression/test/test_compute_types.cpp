@@ -53,8 +53,10 @@ g::Registry toys() {
   };
   r.add(p);
   g::NodeSpec k; k.name = "operators.apply_kernel"; k.kind = g::Kind::chunk; k.traits = pointwise(); k.linear_map = true;
-  k.inputs = {{"x", ""}, {"kernel", ""}, {"tiles", "", true}, {"pre_operator", "", true}, {"glued", "", true}}; k.outputs = {{"y", ""}};
+  k.inputs = {{"x", ""}, {"kernel", ""}, {"tiles", "", true}, {"pre_operator", "", true}, {"glued", "", true}}; k.outputs = {{"y", ""}, {"operator", ""}};
   k.prepare = [](const g::Types&, const g::Arrays& c, const Json&, g::Shared&) { return std::any(c.at("kernel")); };
+  // the fused operator, the node's second output, made once by the preparation (here the kernel itself: no operator before it)
+  k.made_at_prepare = [](const std::any& prepared) { return g::Arrays{{"operator", std::any_cast<const g::Array&>(prepared)}}; };
   k.chunk = [](const std::any& prepared, const g::Blocks& in, std::int64_t keep, const g::Place&) {
     const g::Array& K = std::any_cast<const g::Array&>(prepared);
     const g::Block& x = in.at("x"); g::Block y = shaped(x, keep, K.rows);

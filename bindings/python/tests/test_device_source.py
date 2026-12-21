@@ -59,3 +59,38 @@ def test_a_field_on_a_device_stays_there_and_is_stored_once(tmp_path):
     assert s.device_plan["mps"]["resident"] == 0 and "device" not in field.array_source("values")
     again = nn.open_dataset(ds).subject("S1").field(field.id)
     assert np.array_equal(again.values, tensor.held)
+
+
+def test_a_volume_field_on_a_device_is_released_through_the_session():
+    """a made VOLUME (Manifold.volume) carries its lattice; a field of channels on its voxels, on a device, is RELEASED by the session: out of the plan,
+    the tensor's last reference dropped, refused while a display layer draws it"""
+    import gc
+    import weakref
+
+    vol = nn.Manifold.volume([4, 3, 2], np.diag([2.0, 2.0, 3.0, 1.0]), name="grid")
+    assert vol.kind == "volume" and vol.shape == [4, 3, 2] and vol.axes == ["i", "j", "k"] and vol.voxel_to_mm[2][2] == 3.0
+    assert nn.Manifold.line(4, 1.0, "s").shape is None
+    tensor = OnDevice(np.zeros((24, 3), np.float32))
+    gone = weakref.ref(tensor)
+    field = nn.Field.made(vol, tensor, name="tissue")
+    assert field.n_components == 3
+    s = nn.Session()
+    s.put_made(vol)
+    s.put_made(field)
+    assert s.device_plan["mps"]["resident"] == 24 * 3 * 4
+    layer = s.do("add_display_layer", shows={"kind": "field", "object": field.id})
+    assert s.release(field)["result"].startswith("refused") and "display layer" in s.release(field)["result"]
+    assert s.do("remove_display_layer", id=layer["arguments"]["id"])["result"] == "applied"
+    assert s.release(field)["result"] == "applied"
+    del tensor, field
+    gc.collect()
+    assert gone() is None                                           # the session and the field hold the tensor no more
+    assert s.release(vol)["result"] == "applied"
+    points = nn.Manifold.points(np.zeros((4, 3), np.float32), name="four points", coordinate_system={"name": "scs", "unit": "m"})
+    x = nn.Field.made(points, np.zeros(4, np.float32), name="x")
+    relu = nn.Operator.function("maximum", points, points, {"c": 0.0})
+    description, _ = nn.operations.describe({"fields": [x], "steps": [{"operator": relu, "inputs": {"x": x.id}, "output": "y"}], "held": ["y"]})
+    assert description["bytes"]["peak"] == 32
+    s.set_device_budget("mps", 16)
+    with pytest.raises(ValueError, match="over budget"):
+        s.admit_run("mps", description)

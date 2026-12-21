@@ -8,7 +8,7 @@
 #include <map>
 
 #include "check.h"
-#include "nxr/bst/entities.h"
+#include "nxr/io/entities.h"
 #include "nxr/io/array_writer.h"
 #include "nxr/io/catalogue.h"
 #include "nxr/io/task/commands.h"
@@ -38,11 +38,11 @@ fs::path legacy_package(const Catalogue& cat, const std::string& name, const std
   for (std::size_t k = 0; k < levels.size(); ++k) { DictionaryEntry e; e.code = static_cast<std::int64_t>(k); e.name = levels[k]; e.ordinal = e.code; es.push_back(e); }
   d.entries = es;
   sub.dictionary(d);
-  nxr::bst::LabellingOptions lo;
+  nxr::io::LabellingOptions lo;
   lo.manifold_id = sub.manifold(m);
   lo.dictionary = "type";
   lo.scope = "app";
-  nxr::bst::labelling(sub, "sensors/channels_type", codes, levels, lo);
+  nxr::io::labelling(sub, "sensors/channels_type", codes, levels, lo);
   sub.complete();
   return at;
 }

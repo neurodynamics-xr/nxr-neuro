@@ -11,22 +11,23 @@
 #include <complex>
 #include <cstdio>
 #include <cstring>
+#include <random>
 
 #include "check.h"
 #include "mesh_helpers.h"
 #include "nxr/geometry/surface_arrays.h"
 #include "nxr/expression/dispatch.h"
 #include "nxr/expression/node.h"
-#include "nxr/geometry/dirac.h"
-#include "nxr/geometry/eigen.h"
+#include "nxr/spectral_geometry/dirac.h"
+#include "nxr/spectral_geometry/eigen.h"
 #include "nxr/pipelines/select_nodes.h"
 #include "nxr/pipelines/sensor_flow_steps.h"
 #include "nxr/pipelines/spectral_steps.h"
 #include "nxr/pipelines/welch_steps.h"
-#include "nxr/spectral/line/fourier.h"
-#include "nxr/spectral/surface/intrinsic_forms.h"
-#include "nxr/spectral/surface/mode_spectrum.h"
-#include "nxr/spectral/joint/spectral_flow.h"
+#include "nxr/signal/fourier.h"
+#include "nxr/spectral_geometry/intrinsic_forms.h"
+#include "nxr/spectral_geometry/mode_spectrum.h"
+#include "nxr/signal/spectral_flow.h"
 
 namespace ng = nxr::expression;
 using ng::Json;
@@ -63,11 +64,14 @@ int main() {
   // ── the sphere, its modes, as a package is handed over ──
   std::vector<double> V; std::vector<int32_t> F;
   icosphere(2, V, F, 1.0);
+  // stretched to an ellipsoid of three different axes: a sphere's eigenvalues are multiple, and a kept count that cuts a multiple eigenvalue leaves which modes
+  // are kept to the solver (other compilers keep others); the ellipsoid's are simple, so the kept modes and every digest below are the same on every platform
+  for (std::size_t i = 0; i < V.size(); i += 3) { V[i + 1] *= 1.13; V[i + 2] *= 1.29; }
   const int nV = static_cast<int>(V.size() / 3), nF = static_cast<int>(F.size() / 3);
   const auto surface = nxr::geometry::surfaceArrays(V.data(), nV, F.data(), nF);
   const auto h = nxr::geometry::hodgedirac::assemble(surface);
   nxr::geometry::HodgeSolveOptions so; so.limit = 40;
-  const auto r = nxr::geometry::hodgeDiracModes(h, 80, false, so);
+  const auto r = nxr::geometry::hodgeDiracEigensolve(h, 80, false, so);
   const nxr::spectral::Modes md = nxr::spectral::modesOf(r, h.nV, h.nE, h.nF);
   const nxr::spectral::IntrinsicComplex cx = nxr::spectral::intrinsicComplex(surface);
   const int K = static_cast<int>(md.mu.size());
@@ -108,9 +112,9 @@ int main() {
   const double fs = 128.0, f0 = 10.0;
   const std::int64_t chunk = 256, overlap = 128, transform = 512, total = 3 * chunk;
   Eigen::MatrixXd x(nV, total);
-  std::srand(3);
+  std::mt19937 noise(3);   // its own output is fixed by the standard: the same numbers on every platform (std::rand is not)
   for (int v = 0; v < nV; ++v)
-    for (std::int64_t t = 0; t < total; ++t) x(v, t) = std::cos(2 * M_PI * f0 * t / fs - 2.0 * V[3 * v + 2]) + 0.01 * (std::rand() / double(RAND_MAX) - 0.5);
+    for (std::int64_t t = 0; t < total; ++t) x(v, t) = std::cos(2 * M_PI * f0 * t / fs - 2.0 * V[3 * v + 2]) + 0.01 * (static_cast<double>(noise()) / 4294967295.0 - 0.5);
   const Json sp = Json{{"overlap_samples", overlap}, {"transform_samples", transform}, {"frequency_span", Json::array({0.0, 40.0})}};
   ng::Types stypes;
   ng::PortType xt; xt.sfreq = fs; xt.axis = ng::Axis::samples; stypes["x"] = xt; stypes["operator"] = pk;
@@ -179,6 +183,30 @@ int main() {
   const ng::Arrays inputs{{"spectra", spectra}, {"package", H}, {"frequency", kernel_set(atoms)}, {"scale", kernel_set(bands)}};
   const ng::Arrays flow = run_array(ng::registry().at("spectral.spectral_flow"), inputs, fp);
   const ng::Array& wm = flow.at("whole_modes"), &we = flow.at("whole_edges"), &pe = flow.at("pair_edges");
+  // PARITY WITH THE FLOW READOUT BEFORE ITS CROSS-SPECTRUM WAS A FIELD ON THE PRODUCT (nxr/spectral_geometry/flow_readout.h's pairFlow read it): the six outputs' digests on this
+  // synthetic subject (the sum, the sum of squares, and the sum weighted by 1 + index mod 7 of every value), equal to 1e-10 relative. The parity with pairFlow was shown when the
+  // readout moved to the product; the digests were taken again from this readout when the planted noise became portable and the sphere an ellipsoid (simple eigenvalues) (std::rand draws other numbers on another C library).
+  // The modes' outputs are each mode's coefficient, and each mode's sign is the solver's
+  // choice and may differ between compilers, so for them only the sum of squares (the same in any orthonormal basis of the kept modes) is compared
+  struct Digest { const char* name; std::int64_t rows, cols; double total, squares, weighted; };
+  const Digest before[] = {
+      {"whole_vertices", 486, 6, 3422568.2780830329, 17949882902934.879, 16365099.918678386},
+      {"whole_edges", 1440, 1, -694032.60906997975, 1404857241765.8562, -3001258.8112598266},
+      {"whole_modes", 120, 1, 1048668.7248800329, 1389382173382.5474, 1961014.8079813023},
+      {"pair_vertices", 1944, 6, 3422568.2780830418, 7246422752168.5957, 16136802.038055638},
+      {"pair_edges", 5760, 1, -694032.60906998219, 1444455190414.469, -3040767.7720026611},
+      {"pair_modes", 480, 1, 1048668.7248800325, 465542650456.87909, 2907498.5053878836}};
+  for (const Digest& d : before) {
+    const ng::Array& a = flow.at(d.name);
+    double total = 0, squares = 0, weighted = 0;
+    for (std::size_t k = 0; k < a.data.size(); ++k) { total += a.data[k]; squares += a.data[k] * a.data[k]; weighted += a.data[k] * static_cast<double>(k % 7 + 1); }
+    const bool of_modes = std::strstr(d.name, "_modes") != nullptr;
+    const bool same = a.rows == d.rows && a.cols == d.cols && std::abs(squares - d.squares) <= 1e-10 * d.squares &&
+                      (of_modes || (std::abs(total - d.total) <= 1e-10 * std::sqrt(d.squares * static_cast<double>(a.data.size())) &&
+                                    std::abs(weighted - d.weighted) <= 1e-10 * std::sqrt(d.squares * static_cast<double>(a.data.size())) * 7));
+    if (!same) std::printf("  %s: %lld x %lld, total %.17g squares %.17g weighted %.17g\n", d.name, static_cast<long long>(a.rows), static_cast<long long>(a.cols), total, squares, weighted);
+    CHECK(same);
+  }
   // the 10 Hz atom (member 1): its flow mostly exact
   double exact = 0, all = 0;
   for (int k = 0; k < K; ++k) { const double c2 = wm.data[static_cast<std::size_t>(k * 3 + 1)] * wm.data[static_cast<std::size_t>(k * 3 + 1)]; all += c2; if (md.kind[static_cast<std::size_t>(k)] == 0) exact += c2; }

@@ -9,12 +9,12 @@
 
 #include "nxr/geometry/intrinsic_surface.h"
 #include "nxr/io/array_reader.h"
-#include "nxr/grid/dyadic.h"
-#include "nxr/spectral/surface/graphwavelet.h"
-#include "nxr/spectral/surface/graphtransforms.h"
+#include "nxr/grids/dyadic.h"
+#include "nxr/spectral_geometry/graphwavelet.h"
+#include "nxr/signal/graphtransforms.h"
 #include "nxr/pipelines/task.h"
-#include "nxr/spectral/surface/riesz.h"
-#include "nxr/spectral/surface/phase_gradient.h"
+#include "nxr/geometry/riesz.h"
+#include "nxr/grids/phase_gradient.h"
 #include "nxr/pipelines/eigen.h"
 #include "nxr/pipelines/meeg_internal.h"
 
@@ -22,6 +22,9 @@ namespace nxr::pipelines {
 
 using namespace nxr::io;
 namespace fb = nxr::spectral::graphfilterbank;
+// The level's own edges (lambda_min, lambda_max, checked against its record) do not depend on a transition half-width: reading the level builds its Weyl frame with this
+// width only to read them. The Meyer band's own half-width is the option `spatial_half_width` (no default).
+constexpr double kEdgeReadingHalfWidthOctaves = 0.25;
 namespace gt = nxr::spectral::graphtransforms;
 namespace lad = nxr::selection;
 
@@ -68,7 +71,7 @@ SurfaceLevel read_surface_level(SubjectWriter& sub, const SurfaceInput& S, int l
   }
   L.piece_area = gp["area_m2"].get<double>() / std::max(1, gp["pieces"].get<int>());
   // the Weyl pairing: member l of the bank whose edges are the ladder's lambda(2^j, mean piece area) IS level l's band; checked against the level's own record
-  L.bank = fb::weyl(L.piece_area, std::max(1, l + 1));
+  L.bank = fb::weyl(L.piece_area, std::max(1, l + 1), kEdgeReadingHalfWidthOctaves);
   const fb::Member& m = L.bank.members[static_cast<std::size_t>(l)];
   auto close = [](double a, double b) { return std::abs(a - b) <= 1e-9 * std::max(std::abs(a), std::abs(b)); };
   const double lmax_l = L.record.value("lambda_max", std::nan("")), lmin_l = L.record.value("lambda_min", std::nan(""));
@@ -103,23 +106,32 @@ void check_shape(const SpatialBandOptions& o) {
   if (o.spatial_shape != "meyer" && o.spatial_shape != "mexhat") invalid("spatial band: spatial_shape " + o.spatial_shape + ": mexhat (the level's Mexican hat) or meyer (the level's Weyl band)");
 }
 bool is_hat(const SpatialBandOptions& o) { return o.spatial_shape == "mexhat"; }
+// the Meyer band's transition half-width (octaves): stated by the caller, never chosen here
+double meyer_half_width(const SpatialBandOptions& o) {
+  if (!o.spatial_half_width) invalid("spatial band: a meyer band states spatial_half_width (octaves, positive): it has no default");
+  if (!(*o.spatial_half_width > 0)) invalid("spatial band: spatial_half_width " + std::to_string(*o.spatial_half_width) + ": a positive number of octaves");
+  return *o.spatial_half_width;
+}
 // the hat's centre: the GEOMETRIC centre of the level's Weyl band [lambda_min, lambda_max] (nxr hat_operator: 4π·2^(l−0.5)/A); level 0's band starts at 0: hi/√2 (as if it began one octave below)
 double hat_centre(const SurfaceLevel& L) {
   const fb::Member& m = L.bank.members[static_cast<std::size_t>(L.l)];
   return m.lo > 0 ? std::sqrt(m.lo * m.hi) : m.hi / std::sqrt(2.0);
 }
-// the level's gain: its Weyl member's (Meyer) or its Mexican hat
-gt::Gain level_gain(const SurfaceLevel& L, const SpatialBandOptions& o) {
-  if (!is_hat(o)) return L.bank.members[static_cast<std::size_t>(L.l)].gain;
-  const double c = hat_centre(L);
-  return [c](double lam) { return fb::mexicanHat(lam, c); };
+// the level's filter, a one-member bank of the gain library's shapes: its Weyl member (a Meyer band) or its Mexican hat
+fb::GraphFilterbank level_bank(const SurfaceLevel& L, const SpatialBandOptions& o) {
+  if (!is_hat(o)) {   // the level's Weyl frame with the stated half-width; its member l is the level's band
+    fb::GraphFilterbank b = fb::weyl(L.piece_area, std::max(1, L.l + 1), meyer_half_width(o));
+    b.members = {b.members[static_cast<std::size_t>(L.l)]};
+    return b;
+  }
+  return fb::shapeBank("mexican_hat", {{{"centre", hat_centre(L)}}});
 }
+gt::Gain level_gain(const SurfaceLevel& L, const SpatialBandOptions& o) { return level_bank(L, o).members[0].gain; }
 // how far the modes must reach: the band's top with its Meyer edge (the gain is 0 above hi * 2^halfWidth), or where the hat is under kHatFloor
 double band_reach(const SurfaceLevel& L, const SpatialBandOptions& o) {
   const fb::Member& m = L.bank.members[static_cast<std::size_t>(L.l)];
-  if (is_hat(o)) return fb::mexicanHatReach(hat_centre(L), kHatFloor);
-  const double h = std::isfinite(L.bank.halfWidth) ? L.bank.halfWidth : 1.0 / 3.0;
-  return m.hi * std::pow(2.0, h);
+  if (is_hat(o)) return nxr::spectral::shapes::mexicanHatReach(hat_centre(L), kHatFloor);
+  return m.hi * std::pow(2.0, meyer_half_width(o));
 }
 // what the stored result records of the shape
 Json shape_info(const SurfaceLevel& L, const SpatialBandOptions& o) {
@@ -144,24 +156,14 @@ SpatialBand build_mesh_band(const SurfaceInput& S, const SurfaceLevel& L, const 
   }
   SpatialBand out;
   out.info = Json{{"level", l}, {"member", l}, {"role", member.role == fb::Role::Scaling ? "scaling" : "wavelet"}, {"lambda_min", member.lo}, {"lambda_max", member.hi},
-                  {"wavelength_m", L.record.value("wavelength_m", std::nan(""))}, {"half_width_octaves", 1.0 / 3.0}, {"weyl_area_m2", L.piece_area}, {"transform", opt.transform}};
+                  {"wavelength_m", L.record.value("wavelength_m", std::nan(""))}, {"half_width_octaves", is_hat(opt) ? Json(nullptr) : Json(*opt.spatial_half_width)}, {"weyl_area_m2", L.piece_area}, {"transform", opt.transform}};
   { const Json si = shape_info(L, opt); for (const auto& [k, v] : si.items()) out.info[k] = v; }
-  const fb::GraphFilterbank bank = L.bank;
+  const fb::GraphFilterbank bank = level_bank(L, opt);      // one member: the level's filter, applied by the bank's transforms (spectral form or the Chebyshev cell form)
   if (opt.transform == "exact") {
     if (nV > 4096) invalid("spatial band: the exact transform is the dense eigen-decomposition: at most 4096 vertices, this surface has " + std::to_string(nV) + "; use chebyshev");
-    Eigen::MatrixXd Ld(Lap), Md = Eigen::MatrixXd::Zero(nV, nV);
-    for (std::int64_t i = 0; i < nV; ++i) Md(i, i) = mass[static_cast<std::size_t>(i)];
-    Eigen::GeneralizedSelfAdjointEigenSolver<Eigen::MatrixXd> es(Ld, Md);
-    auto T = std::make_shared<gt::EigenTransform>();
-    T->phi = es.eigenvectors(); T->lambda = es.eigenvalues().cwiseMax(0.0); T->mass = M;
+    const auto T = std::make_shared<gt::EigenTransform>(gt::denseEigenTransform(Lap, M));
     out.info["modes"] = static_cast<std::int64_t>(T->lambda.size());
-    if (is_hat(opt)) {
-      auto gv0 = std::make_shared<Eigen::VectorXd>(T->lambda.size());
-      for (Eigen::Index k = 0; k < gv0->size(); ++k) (*gv0)(k) = gain(T->lambda(k));
-      out.apply = [T, gv0](const Eigen::MatrixXd& F) { return Eigen::MatrixXd(T->phi * (gv0->asDiagonal() * (T->phi.transpose() * (T->mass * F)))); };
-    } else {
-      out.apply = [bank, l, T](const Eigen::MatrixXd& F) { return nxr::spectral::gwt(bank, l, *T, F); };
-    }
+    out.apply = [bank, T](const Eigen::MatrixXd& F) { return nxr::spectral::gwt(bank, 0, *T, F); };
     if (opt.riesz) {
       const auto G = std::make_shared<nxr::spectral::Gradient>(riesz_gradient(S, {}));
       const auto gR = nxr::spectral::rieszGain(gain);
@@ -185,8 +187,7 @@ SpatialBand build_mesh_band(const SurfaceInput& S, const SurfaceLevel& L, const 
   }
   auto op = std::make_shared<gt::ChebyshevOperator>(Lap, M, lmax, order);
   out.info["order"] = order; out.info["series_error"] = err; out.info["lambda_top"] = lmax;
-  if (is_hat(opt)) out.apply = [gain, op](const Eigen::MatrixXd& F) { return gt::chebyshev(*op, gain, F); };
-  else out.apply = [bank, l, op](const Eigen::MatrixXd& F) { return nxr::spectral::gwt(bank, l, *op, F); };
+  out.apply = [bank, op](const Eigen::MatrixXd& F) { return nxr::spectral::gwt(bank, 0, *op, F); };
   if (opt.riesz) {
     // the series of g/√λ: it must follow ITS gain within the tolerance (a scaling member's gain is not 0 at λ = 0: g/√λ is singular and no series follows it, refused)
     const gt::Gain gR = nxr::spectral::rieszGain(gain);
@@ -243,8 +244,8 @@ SpatialBandPlan plan_spatial_band(SubjectWriter& sub, const SurfaceInput& S, con
   check_shape(opt);
   SpatialBandPlan P;
   P.reach = band_reach(L, opt);
-  // the Meyer keys are unchanged (a stored result stays a hit); the hat's carry the shape and its centre
-  auto keyed = [&](Json k) { if (is_hat(opt)) { k["spatial_shape"] = "mexhat"; k["hat_centre_lambda"] = hat_centre(L); } if (opt.glued) k["glued"] = true; return k; };
+  // the Meyer eigen and exact keys are unchanged (a stored result stays a hit; they do not follow the gain), the Meyer series' carries the half-width; the hat's carry the shape and its centre
+  auto keyed = [&](Json k) { if (is_hat(opt)) { k["spatial_shape"] = "mexhat"; k["hat_centre_lambda"] = hat_centre(L); } else if (k.value("transform", std::string()) == "chebyshev") k["spatial_half_width"] = *opt.spatial_half_width; if (opt.glued) k["glued"] = true; return k; };
   if (t == "chebyshev") { P.transform = t; P.key = keyed(series_key(opt)); return P; }
   if (t == "exact") { P.transform = t; P.key = keyed(Json{{"transform", "exact"}}); return P; }
   // eigenmode first. Why the series is used, when it is, goes into `reason`
@@ -351,7 +352,7 @@ SpatialBand make_spatial_band(DatasetWriter& ds, SubjectWriter& sub, const Surfa
   for (Eigen::Index j = 0; j < k; ++j) (*g)(j) = gain(modes->lambda(j));
   const std::int64_t nV = S.n_vertices(), kept = static_cast<std::int64_t>(modes->support.size()), Vg = modes->phi.rows();
   out.info = Json{{"level", l}, {"member", l}, {"role", member.role == fb::Role::Scaling ? "scaling" : "wavelet"}, {"lambda_min", member.lo}, {"lambda_max", member.hi},
-                  {"wavelength_m", L.record.value("wavelength_m", std::nan(""))}, {"half_width_octaves", 1.0 / 3.0}, {"weyl_area_m2", L.piece_area}, {"transform", "eigen"},
+                  {"wavelength_m", L.record.value("wavelength_m", std::nan(""))}, {"half_width_octaves", is_hat(opt) ? Json(nullptr) : Json(*opt.spatial_half_width)}, {"weyl_area_m2", L.piece_area}, {"transform", "eigen"},
                   {"requested", opt.transform}, {"source", P.source}, {"modes", static_cast<std::int64_t>(k)},
                   {"package", Json{{"name", st.package}, {"glued_surface", st.glued_surface}, {"modes", st.modes_total}, {"exact", st.n_exact}, {"lambda_max", st.lambda_max}, {"lambda_top_band", reach},
                                    {"glued_vertices", Vg}, {"kept_vertices", kept}, {"bridge_vertices", Vg - kept}, {"computed", computed}}},

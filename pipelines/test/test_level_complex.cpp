@@ -12,9 +12,9 @@
 #include "make_grids.h"
 #include "nxr/geometry/surface_arrays.h"
 #include "nxr/io/task/task.h"
-#include "nxr/geometry/dec.h"
-#include "nxr/grid/dyadic.h"
-#include "nxr/grid/levels.h"
+#include "nxr/exterior_calculus/dec.h"
+#include "nxr/grids/dyadic.h"
+#include "nxr/grids/levels.h"
 #include "run_definition.h"
 
 using namespace nxr::io;

@@ -1,12 +1,13 @@
 // nxr::meeg wave: the phase sums from the cross-spectrum equal the same averages taken over an ensemble of complex amplitudes X (C = mean X X^H), and the
 // readouts of known patterns are known: a plane wave z = e^{-i k.x} on a line of points gives grad phi = -k, the velocity along +k at omega/|k|, travelling 1;
 // a standing wave cos(k.x) gives travelling 0; two waves going opposite ways with equal power cancel (travelling 0).
+#include <algorithm>
 #include <cmath>
 #include <complex>
 #include <random>
 
 #include "check.h"
-#include "nxr/spectral/surface/phase_gradient.h"
+#include "nxr/grids/phase_gradient.h"
 
 using namespace nxr::spectral;
 using namespace nxr::core;

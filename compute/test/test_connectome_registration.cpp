@@ -4,9 +4,9 @@
 #include <iostream>
 
 #include "connectome_helpers.h"
-#include "nxr/geometry/connectome.h"
+#include "nxr/anatomy/connectome.h"
 #include "nxr/geometry/surface_maps.h"
-#include "nxr/geometry/resample.h"
+#include "nxr/anatomy/resample.h"
 
 using namespace nxr::geometry;
 using nxr::geometry::registration::Piece;

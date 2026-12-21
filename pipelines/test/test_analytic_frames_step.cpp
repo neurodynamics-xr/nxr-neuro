@@ -1,6 +1,6 @@
 // The frames step through wt (`spectral.analytic_frames`, pipelines/src/registry.cpp) run through the dispatch point on a synthetic recording:
 //   - its frames equal the compute function it wraps, wt(bank, member, window, instants) of the whole record (float32 result);
-//   - the result does not depend on the chunk size: the same frames from chunks of 1024 and 700 own samples, each with the halo the step declares, agree with the whole run to the float32 storage (the halo is the band's impulse response down to 1e-12 of its L1 norm);
+//   - the result does not depend on the chunk size: the same frames from chunks of 1024 and 700 own samples, each with the overlap the step declares, agree with the whole run to the float32 storage (the overlap is the band's impulse response down to 1e-12 of its L1 norm);
 //   - a frame belongs to one chunk (the frames of the chunks tile the whole run's), and the output is complex, its columns the frames.
 // Synthetic data only (compute/test/frames_wt_inputs.h).
 #include <unistd.h>
@@ -14,7 +14,7 @@
 #include "nxr/io/subject_package.h"
 #include "nxr/pipelines/dispatch.h"
 #include "nxr/pipelines/registry.h"
-#include "nxr/spectral/line/wavelet.h"
+#include "nxr/signal/wavelet.h"
 
 namespace g = nxr::pipelines::expression;
 using nxr::io::Json;
@@ -34,7 +34,7 @@ int main() {
   g::Bound db(sub, &pkg);
 
   const g::StepSpec& node = g::step("spectral.analytic_frames");
-  CHECK(node.traits.declared() && node.chunk_at && node.frame_place && node.halo);
+  CHECK(node.traits.declared() && node.chunk_at && node.frame_place && node.overlap);
   const std::int64_t N = fwi::kN, C = fwi::kC;
   const std::int64_t count = static_cast<std::int64_t>(std::ceil(static_cast<double>(N) / fwi::kHop - 1e-9));
   g::Values ins;
@@ -49,12 +49,12 @@ int main() {
   p["band"] = Json::array({8.0, 12.0});
   g::NodeCall prep = g::NodeCall::prepare(ins, p, ctx);
   g::dispatch(node, prep);
-  const std::int64_t H = node.halo(prep.made_state);
-  std::printf("  halo %lld samples\n", static_cast<long long>(H));
+  const std::int64_t H = node.overlap(prep.made_state);
+  std::printf("  overlap %lld samples\n", static_cast<long long>(H));
   CHECK(H > 0);
 
   const Eigen::MatrixXd rec = fwi::recording();
-  auto run = [&](std::int64_t own) {                       // the frames of every chunk of `own` samples, with the declared halo, gathered
+  auto run = [&](std::int64_t own) {                       // the frames of every chunk of `own` samples, with the declared overlap, gathered
     std::vector<std::complex<double>> all(static_cast<std::size_t>(C * count));
     std::int64_t frames_seen = 0;
     for (std::int64_t first = 0; first < N; first += own) {
@@ -93,7 +93,7 @@ int main() {
   }
   std::printf("  whole run vs wt: %.2e; chunks of 1024 vs whole: %.2e; of 700: %.2e (peak %.3g)\n", e0, e1, e2, peak);
   CHECK(e0 < 1e-5 * peak);
-  CHECK(e1 < 2e-6 * peak && e2 < 2e-6 * peak);          // the declared halo is the impulse response down to 1e-6 of its L1 norm: chunked == whole to the float32 storage
+  CHECK(e1 < 2e-6 * peak && e2 < 2e-6 * peak);          // the declared overlap is the impulse response down to 1e-6 of its L1 norm: chunked == whole to the float32 storage
   std::filesystem::remove_all(root);
   return nxrtest::finish("analytic_frames_step");
 }

@@ -4,6 +4,7 @@
 
 #include <cstdlib>
 #include <filesystem>
+#include <map>
 #include <fstream>
 
 #include "check.h"
@@ -101,6 +102,24 @@ int main() {
     CHECK(!fs::exists(shelf / "bare@1.0.nxr.zarr"));
   }
 
+  // COMPLETE ORIGINS: a root is stated, what is made from it inherits its terms; a dry run writes nothing; an unstated root refuses
+  {
+    const fs::path c = make_template(root / "work" / "C.nxr.zarr", "C", false);
+    const OriginCompletion dry = complete_origins(c, {}, true);
+    CHECK(!dry.written && dry.set.empty() && dry.unresolved.size() == 3);   // the sphere has no source; the map and the tiles wait on it
+    CHECK(has(what_of([&] { complete_origins(c, {}, false); }), "no source that has one"));
+    CHECK_EQ(items_without_origin(SubjectPackage::open(c).db()).size(), std::size_t(3));                       // nothing written
+    CHECK(has(what_of([&] { complete_origins(c, {{"nothing", OriginRecord{"s", "l", "a", true}}}, false); }), "names no item"));
+    const OriginCompletion done = complete_origins(c, {{"sphere", OriginRecord{"a synthetic sphere", "CC0", "the test authors", true}}}, false);
+    CHECK(done.written && done.set.size() == 3 && done.unresolved.empty());
+    CHECK(items_without_origin(SubjectPackage::open(c).db()).empty());
+    const SubjectPackage cp = SubjectPackage::open(c);
+    for (const auto& it : package_items(cp.db())) if (it.name == "reference_map") {
+      const auto o = origin_of(cp.db(), it.table, it.id);
+      CHECK(o && o->licence == "CC0" && o->redistributable && has(o->source, "manifold sphere"));
+    }
+  }
+
   // RELEASE: a frozen copy in the shelf, the same content hash
   const fs::path work = make_template(root / "work" / "A.nxr.zarr", "A");
   const std::string work_hash = hash_of(work);
@@ -112,6 +131,61 @@ int main() {
   CHECK(SubjectPackage::open(rel.folder).verify().ok);
   CHECK(SubjectPackage::open(rel.folder).record().release.value("version", "") == "1.0");
   CHECK(!SubjectPackage::open(work).record().release.is_object());                         // the working package is not the release
+  {
+    // THE MANIFEST: every form, what it derives from by name, its bytes' digest; in the release and beside it
+    const Json m = SubjectPackage::open(rel.folder).record().release["manifest"];
+    CHECK_EQ(m.value("content_hash", ""), work_hash);
+    CHECK_EQ(m["forms"].size(), std::size_t(3));
+    std::map<std::string, Json> by;
+    for (const auto& f : m["forms"]) by[f.value("name", "")] = f;
+    CHECK(by["sphere"].value("table", "") == "manifold" && by["sphere"].value("n_vertices", 0) == 4);
+    CHECK(by["reference_map"].value("on", "") == "sphere" && by["tiles"].value("on", "") == "sphere");
+    CHECK_EQ(by["reference_map"].value("sha256", "").size(), std::size_t(64));
+    CHECK(by["reference_map"].value("sha256", "") != by["sphere"].value("sha256", ""));
+    std::ifstream beside(shelf / "A@1.0.manifest.json");
+    CHECK(beside.good());
+    const Json b = Json::parse(beside);
+    CHECK(b.value("version", "") == "1.0" && b["forms"] == m["forms"]);
+    CHECK(template_manifest(work)["forms"] == m["forms"]);                  // the working package's manifest is the release's
+  }
+
+  // FETCH: a catalogue dataset's template is the release, copied whole, recording what it is a copy of; COMPARE: by the manifests
+  {
+    const TemplateRef a = parse_template_ref("A@1.0");
+    CHECK_EQ(find_release(a, here).record.content_hash, work_hash);                // no hash named: the one release found
+    const fs::path ds = root / "fetched";
+    CreateCatalogueOptions co;
+    co.name = "fetched";
+    create_catalogue(ds, co);
+    const Json f = fetch_template(ds, a, here, "test");
+    const PackageRecord pr = SubjectPackage::open(f["package"].get<std::string>()).record();
+    CHECK(!pr.release.is_object() && pr.copy_of.value("content_hash", "") == work_hash && pr.copy_of.value("version", "") == "1.0");
+    CHECK_EQ(dataset_template(ds).name, std::string("A"));
+    CHECK(has(what_of([&] { fetch_template(ds, a, here, "test"); }), "already has a template"));
+    Json c = compare_template(ds, find_release(a, here));
+    CHECK(c["standard"].get<bool>() && c["same"].get<int>() == 3 && c["extra"].empty() && c["missing"].empty() && c["differ"].empty());
+    {
+      DatasetWriter w = open_subject_package(ds, "A");
+      SubjectWriter sub = SubjectWriter::open(w, "A");
+      add_sphere(sub, "sphere2");
+      sub.complete();
+    }
+    c = compare_template(ds, find_release(a, here));
+    CHECK(c["extra"].size() == 1 && c["extra"][0] == "manifold sphere2" && c["standard"].get<bool>());   // an addition the release lacks: still the standard
+    CHECK_EQ(code_of([&] { find_release(parse_template_ref("A@9.9"), here); }), std::string(code::not_found));
+    // REPLACE: another release of the template (another subject id) takes its place; the old package is kept aside, its entry marked replaced
+    const std::string old_id = dataset_template(ds).subject_id;
+    const fs::path work2 = make_template(root / "work" / "A2" / "A.nxr.zarr", "A");
+    const fs::path shelf2 = root / "shelf2";   // its own shelf: the listings below count the first shelf's releases
+    release_package(work2, ReleaseOptions{"A", "1.1", "test", shelf2});
+    TemplateSearch there;
+    there.command_paths = {shelf2};
+    there.use_environment = false;
+    const Json f2 = fetch_template(ds, parse_template_ref("A@1.1"), there, "test", true);
+    CHECK(SubjectPackage::open(f2["package"].get<std::string>()).record().copy_of.value("version", "") == "1.1");
+    CHECK(dataset_template(ds).subject_id != old_id && dataset_template(ds).status == "registered");
+    CHECK(fs::is_regular_file(ds / ("A" + std::string(kPackageSuffix) + ".replaced") / kPackageDatabaseFile));
+  }
   CHECK_EQ(code_of([&] { open_package_writer(rel.folder); }), std::string(code::not_writable));   // frozen
   CHECK_EQ(code_of([&] { release_package(rel.folder, ReleaseOptions{"A", "2.0", "test", shelf}); }), std::string(code::invalid_argument));   // already released
   CHECK_EQ(release_package(work, ReleaseOptions{"A", "1.0", "test", shelf}).content_hash, work_hash);   // the same release again is the same

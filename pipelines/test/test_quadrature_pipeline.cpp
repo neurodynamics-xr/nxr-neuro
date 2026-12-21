@@ -1,5 +1,5 @@
 // quadrature_compute (nxr-neuro quadrature compute) on a small synthetic dataset, for a FREE kernel (three orientation rows per source: vector3 pair maps) and a FIXED one: the fraction, the energy
-// map and the top pairs equal the maths of nxr/spectral/line/crossspectral.h on the N x N cross-spectrum; one field per map; rows and arrays together; cache hit; replace.
+// map and the top pairs equal the maths of nxr/signal/crossspectral.h on the N x N cross-spectrum; one field per map; rows and arrays together; cache hit; replace.
 #include <unistd.h>
 
 #include <cmath>
@@ -13,18 +13,18 @@
 #include "nxr/io/testing/probe.h"
 #include "nxr/io/measures.h"
 #include "mesh_helpers.h"
-#include "nxr/bst/entities.h"
+#include "nxr/io/entities.h"
 #include "nxr/pipelines/meeg.h"
-#include "nxr/core/algebra.h"
-#include "nxr/selection/congruence_norms.h"
+#include "nxr/linear_algebra/algebra.h"
+#include "nxr/grids/congruence_norms.h"
 #include "nxr/geometry/mesh.h"
-#include "nxr/spectral/line/complex_signal.h"
-#include "nxr/spectral/line/crossspectral.h"
-#include "nxr/spectral/line/crossspectral_decomposition.h"
-#include "nxr/spectral/surface/phase_gradient.h"
+#include "nxr/signal/complex_signal.h"
+#include "nxr/signal/crossspectral.h"
+#include "nxr/linear_algebra/crossspectral_decomposition.h"
+#include "nxr/grids/phase_gradient.h"
 #include "nxr/statistics/circular.h"
-#include "nxr/selection/congruence_norms.h"
-#include "nxr/spectral/line/spectral.h"
+#include "nxr/grids/congruence_norms.h"
+#include "nxr/signal/spectral.h"
 #include "make_grids.h"
 
 using namespace nxr::io;
@@ -64,7 +64,7 @@ static void run() {
         GeometrySpec g; g.form = "stored"; g.cs_key = "scs"; g.positions_path = "sensor/sensors"; m.geometry = g;
         m.populate = [&](nxr::io::Store&, const std::string&) { sub.write_array("sensor/sensors", view(pos, {M, 3}), {}, std::nullopt, "manifold", cid); };
         sub.manifold(std::move(m));
-        nxr::bst::label_set(sub, "sensor/sensors_labels", {{"type", {0, 0, 0, 0}, {"MEG MAG"}, {}}, {"quality", {0, 0, 0, 0}, {"good"}, {}}}, cid, "the montage families", std::nullopt,
+        nxr::io::label_set(sub, "sensor/sensors_labels", {{"type", {0, 0, 0, 0}, {"MEG MAG"}, {}}, {"quality", {0, 0, 0, 0}, {"good"}, {}}}, cid, "the montage families", std::nullopt,
                             [](const std::string& fam) { return std::make_pair(fam, std::string("app")); });
         ManifoldSpec tm;
         tm.name = "rest_time"; tm.path = "time/rest_time"; tm.type = "line"; tm.n_vertices = T;
@@ -135,7 +135,7 @@ static void run() {
         a.pairs[b].push_back(std::move(pr));
       }
     }
-    // direct: the same cross-spectra, then the maths of nxr/spectral/line/crossspectral.h on the N x N matrices
+    // direct: the same cross-spectra, then the maths of nxr/signal/crossspectral.h on the N x N matrices
     auto wo = nxr::spectral::welch::brainstormPsdOptions(sfreq, 4.0);
     const double df = sfreq / wo.segmentSamples;
     std::vector<nxr::spectral::welch::BinGroup> gr;

@@ -82,11 +82,14 @@ int main() {
     const auto cs = row(p, "coordinate_system", c.system);
     CHECK(cs.has_value());
     if (cs) CHECK_EQ(text(*cs, "unit"), std::string(c.unit));
+    if (cs) CHECK_EQ(opt_text(*cs, "axes").value_or(""), std::string("RAS"));   // every NIfTI world frame is right, anterior, superior
     const auto tr = row(p, "operator", out["transition"].get<std::string>());
     CHECK(tr.has_value());
     CHECK_EQ(text(*tr, "kind"), std::string("transition"));
     const auto M = read_numbers(p, text(*tr, "path"), {3, 4});
-    for (int i = 0; i < 12; ++i) CHECK(std::fabs(M[i] - gc["best_affine"][i].get<double>()) < 1e-5 * (1.0 + std::fabs(gc["best_affine"][i].get<double>())));
+    // in the target system's unit (the file's affine is millimetres)
+    const double per_mm = std::string(c.unit) == "m" ? 1e-3 : 1.0;
+    for (int i = 0; i < 12; ++i) CHECK(std::fabs(M[i] - per_mm * gc["best_affine"][i].get<double>()) < 1e-5 * per_mm * (1.0 + std::fabs(gc["best_affine"][i].get<double>())));
     // a voxel's position in the world, by the transition, is nibabel's
     // the values: nibabel's are x fastest, the field's are C order
     const std::int64_t ni = gc["shape"][0], nj = gc["shape"][1], nk = gc["shape"][2];

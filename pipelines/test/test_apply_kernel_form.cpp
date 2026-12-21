@@ -17,16 +17,16 @@
 #include "check.h"
 #include "hemispheres.h"
 #include "store_at.h"
-#include "nxr/bst/entities.h"
-#include "nxr/spectral/surface/forms.h"
+#include "nxr/io/entities.h"
+#include "nxr/exterior_calculus/forms.h"
 #include "nxr/io.h"
 #include "nxr/io/task/task.h"
 #include "nxr/io/yaml.h"
 #include "nxr/pipelines/eigen.h"
 #include "nxr/pipelines/runner.h"
 #include "nxr/pipelines/spatial_band.h"
-#include "nxr/spectral/line/timefilterbank.h"
-#include "nxr/spectral/line/filters_fir.h"
+#include "nxr/signal/timefilterbank.h"
+#include "nxr/signal/filters_fir.h"
 #include "make_grids.h"
 
 using namespace nxr::io;
@@ -48,7 +48,7 @@ std::vector<float> read_floats(const fs::path& p) {
 std::string def(const std::string& form, const std::string& shape, const std::string& extra = "") {
   return "pipeline: form_run\ninputs:\n  recording: {field: recording, each: true, where: {name: rest}}\n  kernel: {operator: inverse kernel, from: recording.manifold.0, where: {name: " + std::string(form == "fixed" ? "fixed" : "free") +
          "}}\n  tiles: {selection: ladder, manifold: kernel.to}\nsteps:\n  chunks:\n    over: recording\n    do:\n      - {node: spectral.analytic, in: {x: recording}, with: {band: [8.0, 12.0], shape: morlet}, out: z}\n"
-         "      - {node: operators.apply_kernel, in: {x: z, kernel: kernel, tiles: tiles}, with: {spatial_scale: \"index:3\", transform: exact, spatial_shape: " + shape + ", form: " + (form == "fixed" ? "none" : form) + extra + "}, out: j}\n"
+         "      - {node: operators.apply_kernel, in: {x: z, kernel: kernel, tiles: tiles}, with: {spatial_scale: \"index:3\", transform: exact, spatial_shape: " + shape + ", form: " + (form == "fixed" ? "none" : form) + extra + "}, out: [j, fused_operator]}\n"
          "      - {node: spectral.field_form, in: {x: j}, with: {form: power}, out: p}\n      - {node: statistics.estimate, in: {x: p}, with: {method: sample}, out: power}\noutputs:\n  power: {kind: statistic}\n";
 }
 }  // namespace
@@ -127,11 +127,11 @@ int main() {
   // the DIRECT computation: Z the band's analytic signal on the channels (Morlet taps), M = F_l form(K) with the dense exact hat, |M Z|² averaged over the run
   const SurfaceInput S = read_surface(sub, std::string("cortex"), true);
   const SurfaceLevel SL = read_surface_level(sub, S, level);
-  SpatialBandOptions sbo; sbo.transform = "exact"; sbo.spatial_shape = "mexhat"; sbo.glued = true;
+  SpatialBandOptions sbo; sbo.spatial_half_width = 1.0 / 3.0; sbo.transform = "exact"; sbo.spatial_shape = "mexhat"; sbo.glued = true;
   const SpatialBand sband = make_spatial_band(ds, sub, S, SL, sbo);
   const std::int64_t Vg = sband.glued_vertices;
   CHECK(Vg > N && sband.glued_surface == "cortex_glued");
-  const auto gain = [&](double f) { return nxr::spectral::timefilterbank::morletBand(f, 8.0, 12.0); };
+  const auto gain = [&](double f) { return nxr::spectral::shapes::morletBand(f, 8.0, 12.0); };
   const auto h = nxr::spectral::gainTaps(gain, sfreq, false), q = nxr::spectral::gainTaps(gain, sfreq, true);
   const auto re = nxr::spectral::convolveRows(xf.data(), M, T, h, 0, T, false), im = nxr::spectral::convolveRows(xf.data(), M, T, q, 0, T, true);
   Eigen::MatrixXd Re(M, T), Im(M, T);

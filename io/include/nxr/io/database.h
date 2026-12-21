@@ -41,6 +41,7 @@ inline Value V(double x) { return x; }
 inline Value V(const char* s) { return std::string(s); }
 inline Value V(const std::string& s) { return s; }
 inline Value V(const std::optional<std::string>& s) { return s ? Value(*s) : Value(std::monostate{}); }
+inline Value V(const std::optional<std::int64_t>& x) { return x ? Value(*x) : Value(std::monostate{}); }
 inline Value V(unsigned int x) { return static_cast<std::int64_t>(x); }
 inline Value V(unsigned long long x) { return static_cast<std::int64_t>(x); }
 inline Value V(bool x) { return static_cast<std::int64_t>(x ? 1 : 0); }
@@ -90,6 +91,13 @@ class Database {
   void tx_begin();
   void tx_commit();
   void tx_rollback() noexcept;
+  // A HOOK RUN AFTER EACH OUTERMOST COMMIT (a savepoint's release is no commit), on this database, once the transaction is durable: what follows the
+  // committed rows (a subject package's object store) sees them at the write's commit, not only at the writer's close. Not run again from inside itself;
+  // null removes it.
+  void on_commit(std::function<void(Database&)> hook) { on_commit_ = std::move(hook); }
+  // A HOOK RUN BEFORE EACH OUTERMOST COMMIT, inside the transaction (it sees the rows about to be committed): a throw rolls the transaction back and
+  // propagates, so the write is refused with the hook's reason. Not run again from inside itself; null removes it.
+  void before_commit(std::function<void(Database&)> hook) { before_commit_ = std::move(hook); }
 
   std::vector<Row> all(const std::string& sql, const std::vector<Value>& params = {}) const;
   std::optional<Row> one(const std::string& sql, const std::vector<Value>& params = {}) const;
@@ -115,6 +123,9 @@ class Database {
   bool read_only_ = false;
   void* db_ = nullptr;  // sqlite3*
   int depth_ = 0;
+  std::function<void(Database&)> on_commit_;
+  std::function<void(Database&)> before_commit_;
+  bool in_commit_hook_ = false;
   mutable std::map<std::string, void*> stmts_;   // the prepared-statement cache: SQL text -> sqlite3_stmt*, kept for the life of the connection, reset after every use
   void* prepared(const std::string& sql) const;
   void finalize_prepared() noexcept;
@@ -151,6 +162,11 @@ constexpr const char* kStatusTables[] = {"statistic", "manifold", "selection", "
 // (SQLite's procedure for a constraint change that leaves the data valid: writable_schema, the schema_version bumped, an integrity check), and noted
 // in `meta` (`value_type:<type>`). Called by the writer before it writes a row of that type. Returns true when it relaxed something.
 bool allow_value_type(Database& db, const std::string& value_type);
+// THE FACTORED LAYOUT (a field kept as several parts whose product is its value: a cross-spectrum's draws, right draws and weights), added ADDITIVELY
+// as `allow_value_type` adds a value type: a database made before it has the older `field.layout` list ('dense', 'csc') and no `parts_json` column. Both are
+// relaxed IN PLACE on the writer's first factored field (the CHECK widened with writable_schema, the column added with ALTER TABLE, the field view made
+// again with it), the stored rows untouched, noted in `meta` (`layout:factored`). Returns true when it relaxed something.
+bool allow_factored_layout(Database& db);
 
 // A FOLDER removed, tolerating entries that vanish while it goes (what FolderStore's erase_prefix does for a key prefix; for the folders that are not store keys).
 void remove_folder(const std::filesystem::path& p);

@@ -136,6 +136,16 @@ std::vector<std::string> computed_by_over_statistic(const Database& db, const st
   return out;
 }
 
+std::vector<std::string> computed_by_own(const Database& db, const std::string& selection_id, const std::optional<std::string>& measure) {
+  std::string sql = "SELECT DISTINCT computed_by FROM selection_measurement WHERE selection_id = ? AND of_field_id IS NULL";
+  if (has_column(db, "selection_measurement", "of_statistic_id")) sql += " AND of_statistic_id IS NULL";
+  std::vector<Value> a{V(selection_id)};
+  if (measure) { sql += " AND measure = ?"; a.push_back(V(*measure)); }
+  std::vector<std::string> out;
+  for (const Row& r : db.all(sql, a)) out.push_back(opt_text(r, "computed_by").value_or(""));
+  return out;
+}
+
 std::optional<MeasuredOf> measured_of(const Database& db, const std::string& selection_id, const std::string& measure) {
   const bool stat_cols = has_column(db, "selection_measurement", "of_statistic_id");
   const auto rows = db.all(std::string("SELECT DISTINCT of_field_id") + (stat_cols ? ", of_statistic_id" : "") + " FROM selection_measurement WHERE selection_id = ? AND measure = ? AND array_path IS NOT NULL",

@@ -1,3 +1,6 @@
+// DEPRECATED (2026-12-16): the expression checker and executor are no longer the route for computation. Computation is the session's
+// (session/): its operations on the four classes, checked from the objects' attributes, their arrays held where they live (the GPU source).
+// Kept until the session's operations replace what calls it; nothing new is built on it.
 // nxr-expression — A NODE: one pure function of matrices with typed ports, parameters with defaults, declared traits, and the reference it is held equal to.
 // The spec: docs/specs/2026-11-17-compute-and-run.md, sections 2 and 3.2. A node's functions are called only through `dispatch` (dispatch.h).
 //
@@ -26,7 +29,7 @@ namespace nxr::expression {
 enum class TimeBehaviour {
   undeclared,   // not yet declared: refused
   pointwise,    // each timestep is computed on its own: any block split or order gives the same values
-  windowed,     // each timestep needs a halo or window around it: the rule is stated in `window_rule`
+  windowed,     // each timestep needs an overlap or window around it: the rule is stated in `window_rule`
   stateful      // carries state forward in time: blocks must meet in time order
 };
 enum class Precision { undeclared, float32, float64 };
@@ -37,7 +40,7 @@ enum class OutputPrecision {
 };
 struct NodeTraits {
   TimeBehaviour time = TimeBehaviour::undeclared;
-  std::string window_rule;                              // windowed: the halo or window, in words and units; empty otherwise
+  std::string window_rule;                              // windowed: the overlap or window, in words and units; empty otherwise
   Precision computes_in = Precision::undeclared;        // the precision its arithmetic runs in
   OutputPrecision output = OutputPrecision::undeclared;
   bool uncertain = false;                               // the classification is a judgement the maintainers should confirm
@@ -79,10 +82,10 @@ std::string port_of_key(const std::string& key);
 /** a parameter: its default (null: the caller must set it, unless `optional`), meaning and unit; the command line's help is made from these. `optional`: null is a value, "not given": the node decides what that means (a pipeline's optional bound) */
 struct ParamSpec { std::string name; Json def; std::string meaning, unit; std::vector<std::string> choices; bool optional = false; };
 
-/** what a node's plan gives back: the outputs' types (by output port name) and the halo it needs on each side (a chunk node), or to the RIGHT only (an accumulate node that forms segments longer than a block: a segment family's n - 1; the node reads own + right columns, `Place` says where the span ends); 0 otherwise */
+/** what a node's plan gives back: the outputs' types (by output port name) and the overlap it needs on each side (a chunk node), or to the RIGHT only (an accumulate node that forms segments longer than a block: a segment family's n - 1; the node reads own + right columns, `Place` says where the span ends); 0 otherwise */
 struct Planned {
   Types out;
-  std::int64_t halo = 0;
+  std::int64_t overlap = 0;
   std::int64_t align = 0;   // samples: the grid the run's span must snap to (a power of two on the line's tiles; 0: none). `check` takes the largest over the expression (Checked::align)
 };
 /** node-held constants shared between nodes that ask for the same key (a bound operator built once: the Studio's "uploaded once") */
@@ -113,7 +116,7 @@ struct NodeSpec {
   std::function<Planned(const Types& in, const Json& params)> plan;
   /** PREPARE (optional): once, before any block: the constants bound (taps designed, a matrix built), from the parameters and the inputs that are not streamed. Immutable for the run. */
   std::function<std::any(const Types& in, const Arrays& constants, const Json& params, Shared& shared)> prepare;
-  /** chunk, pointwise or windowed: blocks in (the streamed inputs), blocks out, `keep` samples of halo left on each side for the nodes after it */
+  /** chunk, pointwise or windowed: blocks in (the streamed inputs), blocks out, `keep` samples of overlap left on each side for the nodes after it */
   std::function<Blocks(const std::any& prepared, const Blocks& in, std::int64_t keep, const Place& at)> chunk;
   /** stateful chunk and accumulate: (block, state) -> (output, state). State is a value, moved in and moved out; the executor owns it. An accumulate node returns no blocks. */
   std::function<std::any(const std::any& prepared)> start;
@@ -122,6 +125,9 @@ struct NodeSpec {
   std::function<Arrays(const std::any& prepared, std::any state)> finish;
   /** array: arrays in, arrays out */
   std::function<Arrays(const std::any& prepared, const Arrays& in)> run;
+  /** a LOOP node's outputs that are constants of its inputs (its fused operator, composed once by its preparation): arrays by output port, put in the run's data once, after
+   *  preparation, for the `after` nodes and the outputs; never streamed. Null: none. Where such an output is written is the caller's store option, never the node's. */
+  std::function<Arrays(const std::any& prepared)> made_at_prepare;
   /** a RETIMING chunk node (the frame tiling): where a block's own columns fall as frames; its outputs carry axis `frames` */
   std::function<FramePlace(const std::any& prepared, const Place& samples)> frame_place;
   /** what preparation resolved that the parameters leave open: into the provenance */

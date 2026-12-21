@@ -17,7 +17,7 @@
 #include "nxr/geometry/intrinsic_surface.h"
 #include "nxr/io/measures.h"
 #include "nxr/io/task/task.h"
-#include "nxr/grid/dyadic.h"
+#include "nxr/grids/dyadic.h"
 #include "nxr/pipelines/frames.h"
 #include "nxr/pipelines/run_shipped.h"
 #include "nxr/statistics/summary.h"

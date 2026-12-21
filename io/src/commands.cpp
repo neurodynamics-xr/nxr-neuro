@@ -58,15 +58,37 @@ CommandResult create_dataset(const CreateDatasetRequest& rq, const Progress& pro
     co.source_path = rq.source_path;
     co.created_by = rq.created_by;
     co.built_by = rq.created_by;
+    if (rq.template_hash && !rq.template_ref) throw Refused("--template-hash pins the release --template names: give --template");
+    TemplateSearch search;
+    for (const auto& p : rq.template_path) search.command_paths.push_back(p);
+    std::optional<TemplateRef> ref;
+    if (rq.template_ref) {                     // checked before anything is made: the release must be there
+      ref = parse_template_ref(*rq.template_ref);
+      if (rq.template_hash) ref->content_hash = *rq.template_hash;
+      find_release(*ref, search);
+    }
     const Catalogue c = create_catalogue(*rq.dataset, co);
     r.result = Json{{"dataset", text(c.dataset_row(), "name")}, {"id", text(c.dataset_row(), "id")}, {"folder", c.folder().string()}, {"form", "catalogue"}};
+    if (ref) r.result["template"] = fetch_template(c.folder(), *ref, search, rq.created_by);
     return r;
   }
+  if (rq.template_ref) throw Refused("--template fetches a released template into a catalogue dataset (--dataset), not the one-database form");
   const CreateOptions o = one_database_options(rq, progress);
   if (rq.templates) throw Refused("--templates writes the default subject with its frames and group tree, and needs the pipelines (-DNXR_NEURO_BUILD_PIPELINES=ON)");
   DatasetWriter ds = nxr::io::create_dataset(*rq.datastore, *rq.name, o);
   r.result = Json{{"dataset", text(ds.row(), "name")}, {"id", ds.id()}, {"database", (ds.folder() / kDatasetFile).string()}};
   ds.close();
+  return r;
+}
+
+CommandResult migrate_template(const MigrateTemplateRequest& rq) {
+  // --dry-run compares the dataset's template with the release and writes nothing; without it the release replaces the template (fetch_template, `replace`)
+  TemplateSearch search;
+  for (const auto& p : rq.template_path) search.command_paths.push_back(p);
+  TemplateRef ref = parse_template_ref(rq.to);
+  if (rq.template_hash) ref.content_hash = *rq.template_hash;
+  CommandResult r;
+  r.result = rq.dry_run ? compare_template(rq.dataset, find_release(ref, search)) : fetch_template(rq.dataset, ref, search, "nxr-neuro migrate template", true);
   return r;
 }
 
@@ -154,15 +176,47 @@ CommandResult recover_dataset(const RecoverDatasetRequest& rq) {
 CommandResult compact_dataset(const CompactDatasetRequest& rq) {
   // FORMAT 50 -> 51 -> 52, array by array (io/include/nxr/io/compact.h): the new layout beside the old, every value compared byte for byte, then swapped; resumable and
   // idempotent. The writer lock is taken (a dataset another writer holds is refused); nothing is recovered. A dry run reports the files and folders before and after.
-  OpenOptions o;
-  o.recover = false;
-  DatasetWriter ds = open_one_database(rq.dataset, "compact dataset", o);
   CompactOptions co;
   co.subject = rq.subject;
   co.dry_run = rq.dry_run;
   co.shard = !rq.no_shard;
   co.small_files = !rq.no_small_files;
   CommandResult r;
+  if (is_catalogue_dataset(rq.dataset)) {
+    // a catalogue: each member's package in turn (or the one named), under its own writer; a package that changed gets its key digests and record
+    // recomputed (the full hash, as this is a request that rewrote arrays) and is registered again, so the catalogue's entry follows it
+    const Catalogue cat = Catalogue::open(rq.dataset);
+    CompactOptions one = co;
+    one.subject.reset();
+    Json members = Json::array();
+    std::int64_t compacted = 0;
+    bool found = !rq.subject;
+    for (const auto& e : cat.entries()) {
+      if (e.status == "replaced" || (rq.subject && e.name != *rq.subject && e.subject_id != *rq.subject)) continue;
+      found = true;
+      const fs::path pkg = cat.package_path(e);
+      DatasetWriter w = open_package_writer(pkg);
+      Json report = nxr::io::compact_dataset(w, one);
+      report.erase("stage");
+      const std::int64_t n = report.value("compacted", static_cast<std::int64_t>(0));
+      if (!rq.dry_run && n > 0) {
+        FolderStore files(pkg);                                   // the digests are of the package's own keys (relative to its folder), as the migration makes them
+        SmallFileStore small(files, w.db(), SmallFileOptions{});
+        rebuild_key_digests(w.db(), small);
+        refresh_package_record(w.db());
+      }
+      w.close();
+      if (!rq.dry_run && n > 0) register_member(rq.dataset, pkg, e.name, "compact dataset");
+      compacted += n;
+      members.push_back(Json{{"subject", e.name}, {"report", report}});
+    }
+    if (!found) throw Error(code::no_such_row, "compact dataset: " + rq.dataset + " has no member " + *rq.subject);
+    r.result = Json{{"catalogue", true}, {"compacted", compacted}, {"members", members}};
+    return r;
+  }
+  OpenOptions o;
+  o.recover = false;
+  DatasetWriter ds = open_one_database(rq.dataset, "compact dataset", o);
   r.result = nxr::io::compact_dataset(ds, co);
   r.result.erase("stage");   // the report's own result marker: the command line adds it
   ds.close();
@@ -207,7 +261,8 @@ CommandResult migrate_template_links(const MigrateTemplateLinksRequest& rq, cons
 // ---- subjects ----
 
 CommandResult create_subject(const CreateSubjectRequest& rq, const Progress& progress) {
-  if (rq.kind != "subject" && rq.kind != "template") throw Refused("argument --kind: invalid choice: '" + rq.kind + "' (choose from 'subject', 'template'; a cohort's results go into the dataset's template)");
+  if (rq.kind != "subject" && rq.kind != "template" && rq.kind != "model")
+    throw Refused("argument --kind: invalid choice: '" + rq.kind + "' (choose from 'subject', 'template', 'model'; a cohort's results go into the dataset's template)");
   CommandResult r;
   if (is_catalogue_dataset(rq.dataset)) {   // a catalogue: a new package in the dataset's folder, registered
     const Catalogue cat = Catalogue::open(rq.dataset);
@@ -307,6 +362,13 @@ CommandResult delete_subject(const DeleteSubjectRequest& rq) {
   }
   if (rq.by) throw Refused("--by goes with --node: it names the author of the node to delete");
   if (rq.of_field || rq.of_statistic || rq.rows_on) throw Refused("--of-field, --of-statistic and --rows-on go with --node measurement:SELECTION:MEASURE");
+  if (is_catalogue_dataset(rq.dataset)) {   // a catalogue of subject packages: the member's package and its catalogue rows go together (#361)
+    pieces::discard_orphans(rq.dataset);
+    const CatalogueEntry removed = remove_member(rq.dataset, rq.subject);
+    CommandResult c;
+    c.result = Json{{"removed", removed.name}};
+    return c;
+  }
   DatasetWriter ds = open_one_database(rq.dataset, "delete subject");
   OpenSubjectOptions oo;
   oo.created_by = rq.created_by;
@@ -342,7 +404,7 @@ CommandResult add_surface(const AddSurfaceRequest& rq, const Progress& progress)
   } else {
     mesh = read_mesh(rq.file);
   }
-  const std::string name = sanitize_node_name(rq.name.value_or(mesh_name(rq.file)));
+  const std::string name = safe_name(rq.name.value_or(mesh_name(rq.file)));
   DatasetWriter ds = open_dataset(rq.dataset, rq.subject, OpenOptions{}, progress);
   OpenSubjectOptions oo;
   oo.created_by = rq.by && !rq.by->empty() ? *rq.by : rq.created_by;   // the author (`--by`), else the program
@@ -356,6 +418,14 @@ CommandResult add_surface(const AddSurfaceRequest& rq, const Progress& progress)
   }
   so.source = arrays ? rq.vertices->label() + ", " + rq.faces->label() : fs::path(rq.file).filename().string();
   so.primary = !rq.no_primary;
+  if (rq.producer) {   // the maker's facts, under keys of its own (the record's own keys are refused)
+    const Json made = Json::parse(*rq.producer, nullptr, false);
+    if (made.is_discarded() || !made.is_object()) throw Refused("--producer: a JSON object ({...})");
+    for (const char* k : {"mesh_health", "flipped", "grid"})
+      if (made.contains(k)) throw Refused(std::string("--producer: the key '") + k + "' is the record's own; name the maker's facts under other keys");
+    so.producer = made;
+  }
+  if (rq.require_coordinate_system && !rq.coordinate_system) throw Refused("--coordinate-system is required: the surface's positions lie in one frame, and none is assumed for them (the subject's reference frame may count in another unit): state it (scs, mri, ...)");
   if (rq.coordinate_system) so.cs_key = *rq.coordinate_system;
   if (rq.left_vertices) {
     const std::int64_t n = static_cast<std::int64_t>(mesh.vertices.size() / 3), nl = *rq.left_vertices;
@@ -365,6 +435,38 @@ CommandResult add_surface(const AddSurfaceRequest& rq, const Progress& progress)
       if (l0 != l1 || l1 != l2) throw Refused("--left-vertices " + std::to_string(nl) + ": face " + std::to_string(f / 3) + " joins the two hemispheres");
     }
     so.hemispheres = {{"left", 0, nl}, {"right", nl, n - nl}};
+  }
+  const std::int64_t nv = static_cast<std::int64_t>(mesh.vertices.size() / 3);
+  if (rq.sphere) {
+    const std::vector<std::int64_t> shape = array_shape(*rq.sphere);
+    if (shape.size() != 2 || shape[0] != nv || shape[1] != 3) throw Refused("--sphere " + rq.sphere->label() + ": the registration sphere is [" + std::to_string(nv) + " x 3], vertex i of the sphere vertex i of the surface");
+    so.sphere = array_all<double>(*rq.sphere);
+  }
+  if (rq.atlas_codes.has_value() != rq.atlases.has_value()) throw Refused("--atlas-codes and --atlases go together: the codes [atlases x n] and each atlas's family, levels and colours");
+  if (rq.atlases) {
+    const Json list = Json::parse(*rq.atlases, nullptr, false);
+    if (list.is_discarded() || !list.is_array() || list.empty()) throw Refused("--atlases: a JSON list of {family, levels, colours}");
+    const std::vector<std::int64_t> shape = array_shape(*rq.atlas_codes);
+    const std::string adtype = array_dtype(*rq.atlas_codes);
+    if (adtype.rfind("int", 0) != 0 && adtype.rfind("uint", 0) != 0) throw Refused("--atlas-codes " + rq.atlas_codes->label() + ": level numbers are integers (" + adtype + " given)");
+    if (shape.size() != 2 || shape[0] != static_cast<std::int64_t>(list.size()) || shape[1] != nv)
+      throw Refused("--atlas-codes " + rq.atlas_codes->label() + ": the codes are [" + std::to_string(list.size()) + " atlases x " + std::to_string(nv) + " vertices]");
+    const std::vector<std::int64_t> all = array_all<std::int64_t>(*rq.atlas_codes);
+    for (std::size_t k = 0; k < list.size(); ++k) {
+      const Json& e = list[k];
+      if (!e.is_object() || !e.contains("family") || !e.contains("levels") || !e.contains("colours")) throw Refused("--atlases: atlas " + std::to_string(k) + " is {family, levels, colours}");
+      AtlasMember a;
+      a.family = e["family"].get<std::string>();
+      a.levels = e["levels"].get<std::vector<std::string>>();
+      for (const auto& c : e["colours"]) a.colors.push_back({c.at(0).get<int>(), c.at(1).get<int>(), c.at(2).get<int>()});
+      if (a.colors.size() != a.levels.size()) throw Refused("--atlases: " + a.family + " has " + std::to_string(a.levels.size()) + " levels and " + std::to_string(a.colors.size()) + " colours");
+      for (std::int64_t i = 0; i < nv; ++i) {
+        const std::int64_t c = all[k * nv + i];
+        if (c < 0 || c >= static_cast<std::int64_t>(a.levels.size())) throw Refused("--atlas-codes: " + a.family + " vertex " + std::to_string(i) + " has level " + std::to_string(c) + ", not one of its " + std::to_string(a.levels.size()));
+        a.codes.push_back(static_cast<std::int32_t>(c));
+      }
+      so.atlases.push_back(std::move(a));
+    }
   }
   SurfaceInfo info;
   sub.compose([&] { info = nxr::io::add_surface(sub, so, mesh.vertices, mesh.faces); });

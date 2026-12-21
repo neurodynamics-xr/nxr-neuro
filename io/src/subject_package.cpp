@@ -5,12 +5,15 @@
 #include <algorithm>
 #include <cctype>
 #include <functional>
+#include <iostream>
 #include <memory>
 #include <map>
 #include <set>
 
 #include "nxr/io/bundle.h"
 #include "nxr/io/hash.h"
+#include "nxr/io/object_store.h"
+#include "nxr/io/store_from_56.h"
 #include "nxr/io/small_file_store.h"
 #include "nxr/io/statistic.h"
 
@@ -422,7 +425,7 @@ std::string package_prefix(const Database& db) {
 
 Json PackageRecord::to_json() const {
   return Json{{"subject_id", subject_id}, {"name", name}, {"kind", kind}, {"schema_version", schema_version}, {"store_format", store_format},
-              {"template_reference", template_reference}, {"release", release}, {"description", description}, {"content_hash", content_hash}, {"hashed_utc", hashed_utc},
+              {"template_reference", template_reference}, {"copy_of", copy_of}, {"release", release}, {"description", description}, {"content_hash", content_hash}, {"hashed_utc", hashed_utc},
               {"generation", generation}, {"hashed_generation", hashed_generation}};
 }
 PackageRecord PackageRecord::from_json(const Json& j) {
@@ -432,6 +435,7 @@ PackageRecord PackageRecord::from_json(const Json& j) {
   r.schema_version = j.value("schema_version", 0);
   r.store_format = j.value("store_format", 0);
   r.template_reference = j.contains("template_reference") && j.value("kind", "") == "registration" ? j["template_reference"] : Json(nullptr);   // a subject's (format 55) is dropped
+  r.copy_of = j.contains("copy_of") ? j["copy_of"] : Json(nullptr);
   r.release = j.contains("release") ? j["release"] : Json(nullptr);
   r.description = j.contains("description") ? j["description"] : Json(nullptr);
   r.content_hash = str("content_hash"); r.hashed_utc = str("hashed_utc");
@@ -561,6 +565,41 @@ struct RowDigests {
 };
 }  // namespace
 
+namespace {
+// THE OBJECT STORE'S ROWS ARE CONTENT (an operator of a declared form lives only there: its parameters, its form, its ends and the names it is found by). Every table of
+// store.sqlite but its meta and the transitional schema-56 maps is hashed as the subject's rows are: by what a row says and what it points at, never by its id or by when it was written (the same digests, in a set of
+// their own: the store's ids are its own). Only for the hash, which is made on request; a close never hashes.
+void hash_object_store_rows(const fs::path& file, Sha256& h) {
+  if (!fs::is_regular_file(file)) return;
+  const Database store = Database::open_plain(file, false, true);
+  RowDigests rd;
+  for (const auto& tr : store.all("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('meta', 'from_56', 'from_56_name') ORDER BY name")) {   // (from_56: the transitional map from schema-56 row ids and content keys, which hold the build's own ids)
+    const std::string table = text(tr, "name");
+    RowDigests::Table t;
+    for (const auto& c : store.all("SELECT name FROM pragma_table_info(?) ORDER BY cid", {V(table)})) t.cols.push_back(text(c, "name"));
+    for (const auto& f : store.all("SELECT \"from\" AS f FROM pragma_foreign_key_list(?)", {V(table)})) t.fk.insert(text(f, "f"));
+    t.has_id = std::find(t.cols.begin(), t.cols.end(), "id") != t.cols.end() && integer(*store.one("SELECT count(*) AS n FROM pragma_table_info(?) WHERE pk > 0", {V(table)}), "n") == 1 &&
+               integer(*store.one("SELECT pk FROM pragma_table_info(?) WHERE name = 'id'", {V(table)}), "pk") == 1;
+    std::string list;
+    for (const auto& c : t.cols) list += (list.empty() ? "" : ", ") + std::string("\"") + c + "\"";
+    if (list.empty()) continue;
+    t.rows = store.all("SELECT " + list + " FROM \"" + table + "\"");
+    if (table == "object")   // an imported object's source says when its array was written (the version of the store it was kept in) and the source's modification time: not content
+      for (auto& r : t.rows)
+        if (auto it = r.find("import_source"); it != r.end() && std::holds_alternative<std::string>(it->second)) {
+          Json src = Json::parse(std::get<std::string>(it->second), nullptr, false);
+          if (!src.is_object()) continue;
+          src.erase("importer_version");
+          src.erase("mtime_ns");
+          it->second = jdump(src);
+        }
+    rd.tables[table] = std::move(t);
+  }
+  h.update(std::string("object store\n"));
+  for (const auto& l : rd.digests()) h.update(l + "\n");
+}
+}  // namespace
+
 std::string package_content_hash(const Database& db) {
   Sha256 h;
   // the arrays' bytes: every key but the nodes' own texts (`zarr.json`: written from the rows, with their ids and times, so they say nothing the rows do not)
@@ -584,6 +623,7 @@ std::string package_content_hash(const Database& db) {
     rd.tables[table] = std::move(t);
   }
   for (const auto& l : rd.digests()) h.update(l + "\n");
+  hash_object_store_rows(db.path().parent_path() / "store.sqlite", h);
   return h.hex();
 }
 
@@ -694,15 +734,123 @@ bool counts_as_content(const char* table) {
   const std::string t = table ? table : "";
   return t == "key_digest" || (is_content_table(t) && t != "job" && t != "datastore");
 }
-void on_row_change(void* changed, int, const char*, const char* table, sqlite3_int64) { if (counts_as_content(table)) *static_cast<bool*>(changed) = true; }
+// THE OBJECT STORE IS KEPT BY THE WRITERS (transitional, until schema 56 is retired): the rows of the tables the store's objects come from, written by
+// this writer, are mapped (only they, the rows they name resolved in the store) and kept in the package's store.sqlite when the writer closes; the
+// rows it deleted lose their names there. A package with no store yet is left to `migrate store`.
+// a node row stands for itself (its id); a measurement, span or extent row for its selection (its selection_id), read before the row changes, so a
+// deleted row is seen too
+bool is_node_table(const std::string& t) {
+  return t == "manifold" || t == "field" || t == "selection" || t == "operator" || t == "coordinate_system" || t == "statistic";
+}
+// what a write's rows give the store, made before its commit and kept after it
+struct Prepared {
+  std::set<std::pair<std::string, std::string>> rows;   // (the table the id is a row of, the id): put back when the keep fails, for the next keep
+  std::set<std::string> gone;                          // rows deleted: their names are forgotten
+  Mapped56 mapped;                                     // the rows that stay, mapped
+  bool any_live = false;                               // some rows stay (mapped, perhaps to factors only)
+};
+struct Written {
+  bool changed = false;
+  std::set<std::pair<std::string, std::string>> rows;   // (table, the id the row stands for)
+  std::map<std::string, int> id_column;                // table -> the column of that id
+  std::optional<Prepared> prepared;                    // mapped before the commit, kept after it
+};
+void on_row_change(void* written, sqlite3* db, int op, const char*, const char* table, sqlite3_int64, sqlite3_int64) {
+  auto& w = *static_cast<Written*>(written);
+  if (!table) return;
+  if (counts_as_content(table)) w.changed = true;
+  const auto column = w.id_column.find(table);
+  if (column == w.id_column.end()) return;
+  sqlite3_value* v = nullptr;
+  for (const bool old : {true, false}) {   // an update can move a row to another selection: both
+    if ((old && op == SQLITE_INSERT) || (!old && op == SQLITE_DELETE)) continue;
+    if ((old ? sqlite3_preupdate_old(db, column->second, &v) : sqlite3_preupdate_new(db, column->second, &v)) == SQLITE_OK && v && sqlite3_value_type(v) == SQLITE_TEXT)
+      w.rows.emplace(is_node_table(table) ? table : "selection", reinterpret_cast<const char*>(sqlite3_value_text(v)));
+  }
+}
+// MAP the rows written since the last keep (rows only: each read by its id; the rows they name resolved in the package's store, `root`/store.sqlite).
+// A row that cannot be mapped (a complete row whose array is missing) is the writer's fault: with `refuse`, the write is refused, naming each such row
+// with its reason (the caller's transaction rolls back, so the store, which held the state before the write, stays right); without it (the close, when
+// nothing can be refused) each such row is reported and left out, and every other row is mapped. Nothing while the package has no store yet (its
+// creation): the rows wait for the next commit or the close.
+void prepare_written(Database& db, const fs::path& root, Written& w, bool refuse) {
+  const fs::path file = root / "store.sqlite";
+  w.prepared.reset();   // what an earlier transaction that did not commit prepared
+  if (w.rows.empty() || !fs::exists(file)) return;
+  Prepared p;
+  p.rows = std::move(w.rows);
+  w.rows.clear();
+  std::set<std::string> live;
+  for (const auto& [home, id] : p.rows) (db.one("SELECT 1 FROM " + home + " WHERE id = ?", {V(id)}) ? live : p.gone).insert(id);
+  p.any_live = !live.empty();
+  if (!live.empty()) {
+    const ObjectStore store = ObjectStore::open(file, true);
+    try {
+      p.mapped = map_rows_56(db, root, live, store);
+    } catch (const std::exception& whole) {
+      // which rows: each mapped on its own (only when the whole write failed to map)
+      std::vector<std::string> failing;
+      std::set<std::string> mappable;
+      for (const auto& id : live) {
+        try { (void)map_rows_56(db, root, {id}, store); mappable.insert(id); } catch (const std::exception& e) { failing.push_back(id + ": " + e.what()); }
+      }
+      if (failing.empty()) failing.push_back(whole.what());
+      std::string why;
+      for (const auto& f : failing) why += (why.empty() ? "" : "; ") + f;
+      if (refuse) throw Error(code::invalid_argument, root.string() + ": the write is refused: the object store cannot keep a row it wrote (" + why + ")");
+      std::cerr << "nxr-neuro: " << root.string() << ": rows left out of the object store (nxr-neuro migrate store makes it again): " << why << "\n";
+      p.mapped = map_rows_56(db, root, mappable, store);
+    }
+  }
+  w.prepared = std::move(p);
+}
+// KEEP what was mapped in the package's store, after the write's commit. Never throws (the write stands): a keep that fails is reported with its
+// reason, the store stays in use, and the write's rows are tried again at the next keep (mapping a row again gives the same objects).
+void keep_prepared(Database& db, const fs::path& root, Written& w) noexcept {
+  if (!w.prepared) return;
+  Prepared p = std::move(*w.prepared);
+  w.prepared.reset();
+  try {
+    ObjectStore store = ObjectStore::open(root / "store.sqlite");
+    if (!p.gone.empty()) forget_rows_56(store, p.gone);
+    if (p.any_live) keep_mapped(store, p.mapped, db);
+    store.close();
+  } catch (const std::exception& e) {
+    try {
+      w.rows.insert(p.rows.begin(), p.rows.end());
+      std::cerr << "nxr-neuro: " << root.string() << ": the object store did not keep this write; it is tried again at the next write or the close: " << e.what() << "\n";
+    } catch (...) {}
+  } catch (...) {}
+}
 
-std::function<void(DatasetWriter&)> close_hook(const Database& opened) {
+// THE OBJECT STORE FOLLOWS EACH WRITE AT ITS COMMIT (and what is left at the close): the rows a write changed reach the package's object store when the
+// write's transaction commits, so an object written by an open writer is an object of its store at once (an object file of a field on a manifold written
+// by the same writer). Rows only: the changed rows, read by their ids.
+std::function<void(DatasetWriter&)> close_hook(Database& opened, const fs::path& folder) {
   if (opened.read_only()) return [](DatasetWriter&) {};
-  auto changed = std::make_shared<bool>(false);
-  sqlite3_update_hook(static_cast<sqlite3*>(opened.handle()), &on_row_change, changed.get());
-  return [changed](DatasetWriter& w) {
+  auto written = std::make_shared<Written>();
+  for (const char* t : {"manifold", "field", "selection", "operator", "coordinate_system", "statistic", "selection_measurement", "selection_span", "selection_extent"}) {
+    const std::string want = is_node_table(t) ? "id" : "selection_id";
+    for (const auto& c : opened.all(std::string("PRAGMA table_info(") + t + ")"))
+      if (text(c, "name") == want) written->id_column[t] = static_cast<int>(integer(c, "cid"));
+  }
+  written->id_column.emplace("statistic", 0);   // a package made before the table: the first statistic adds it (ensure_statistics), its id first
+  sqlite3_preupdate_hook(static_cast<sqlite3*>(opened.handle()), &on_row_change, written.get());
+  opened.before_commit([written, folder](Database& db) { prepare_written(db, folder, *written, true); });
+  opened.on_commit([written, folder](Database& db) { keep_prepared(db, folder, *written); });
+  return [written](DatasetWriter& w) {
     Database& db = w.db();
-    sqlite3_update_hook(static_cast<sqlite3*>(db.handle()), nullptr, nullptr);
+    sqlite3_preupdate_hook(static_cast<sqlite3*>(db.handle()), nullptr, nullptr);
+    db.before_commit(nullptr);
+    db.on_commit(nullptr);
+    try {
+      prepare_written(db, w.root(), *written, false);
+    } catch (const std::exception& e) {
+      written->prepared.reset();
+      std::cerr << "nxr-neuro: " << w.root().string() << ": the object store did not keep the last rows written (nxr-neuro migrate store makes it again): " << e.what() << "\n";
+    }
+    keep_prepared(db, w.root(), *written);
+    auto changed = std::make_shared<bool>(written->changed);
     const std::string cookie = std::to_string(schema_cookie(db));
     const auto seen = db.one("SELECT value FROM meta WHERE key = ?", {std::string(kClosedSchemaKey)});
     const bool migrated = seen && text(*seen, "value") != cookie;
@@ -738,7 +886,7 @@ DatasetWriter create_package(const fs::path& folder_in, const std::string& subje
     db.emplace(Database::open(folder / kPackageDatabaseFile, true, opt.built_by.value_or("nxr-io")));
     db->execute("UPDATE meta SET value = ? WHERE key = 'store_format'", {std::string(kStoreFormat53)});
     db->exec_script(std::string(kPackageTables) + path_ref_sql());
-    if (opt.subject.kind == "registration") allow_subject_kind(*db, "registration");
+    if (opt.subject.kind == "registration" || opt.subject.kind == "model") allow_subject_kind(*db, opt.subject.kind);
     const std::string now = now_utc();
     const std::string datastore_id = opt.datastore_id.value_or(uuid7());
     home = {{"id", opt.home_dataset_id.value_or(uuid7())}, {"datastore_id", datastore_id}, {"name", opt.home_dataset}, {"path", opt.home_dataset},
@@ -759,7 +907,7 @@ DatasetWriter create_package(const fs::path& folder_in, const std::string& subje
   }
   Row dsrow = *db->read("dataset", text(home, "id"));
   const std::string prefix = opt.home_dataset + "/" + opt.subject.folder.value_or(subject_name + kPackageSuffix);
-  auto on_close = close_hook(*db);   // before the database is moved into the writer
+  auto on_close = close_hook(*db, folder);   // before the database is moved into the writer
   DatasetWriter w = DatasetWriter::over_package(std::move(*db), folder, std::move(dsrow), std::move(lock),
                                                 [&](Database& d) { return make_package_store(folder, d, prefix); }, std::move(on_close));
   try {
@@ -773,11 +921,14 @@ DatasetWriter create_package(const fs::path& folder_in, const std::string& subje
     rec.schema_version = schema_version();
     rec.store_format = kStoreFormatPackage;
     write_package_record(w.db(), rec);
+    ObjectStore store = ObjectStore::create(folder / "store.sqlite");   // a package has its object store from the start; its writers keep it
+    store.add_subject(sub.id(), subject_name, so.kind == "template" ? "template" : "subject");
+    store.close();
   } catch (...) {
-    // nothing is left behind: the writer is closed without a hook, then the folder (made here) or the database goes
+    // nothing is left behind: the writer is closed without a hook, then the folder (made here) or the database and the store go
     try { w.close(); } catch (...) {}
     if (made) { try { remove_folder(folder); } catch (...) {} }
-    else { std::error_code ec; fs::remove(folder / kPackageDatabaseFile, ec); }
+    else { std::error_code ec; fs::remove(folder / kPackageDatabaseFile, ec); fs::remove(folder / "store.sqlite", ec); }
     throw;
   }
   return w;
@@ -808,7 +959,13 @@ DatasetWriter open_package_writer(const fs::path& folder_in, const OpenOptions& 
     // a released package is frozen to a writer; a reader reads it
     if (!read_only && read_package_record(*db).release.is_object())
       throw Error(code::not_writable, folder.string() + ": a released package is frozen: a change is a new version (a new package)");
-    if (!read_only) db->exec_script(std::string(kPackageTables) + path_ref_sql());   // a package made before a table of the package format existed gets it (a reader reads it as it is: origin_of answers none)
+    if (!read_only) db->exec_script(std::string(kPackageTables) + path_ref_sql());
+    // a writable open migrates the database in place to this schema (database.cpp); the record says so too, or a reader comparing records (copy nodes)
+    // refuses a package whose database is already current
+    if (!read_only) {
+      PackageRecord rec = read_package_record(*db);
+      if (rec.schema_version < schema_version()) { rec.schema_version = schema_version(); write_package_record(*db, rec); }
+    }   // a package made before a table of the package format existed gets it (a reader reads it as it is: origin_of answers none)
   } catch (...) {
     db.reset();
     held.release();
@@ -826,7 +983,7 @@ DatasetWriter open_package_writer(const fs::path& folder_in, const OpenOptions& 
     held.release();
     throw;
   }
-  auto on_close = close_hook(*db);   // before the database is moved into the writer
+  auto on_close = close_hook(*db, folder);   // before the database is moved into the writer
   DatasetWriter w = DatasetWriter::over_package(std::move(*db), folder, std::move(home), std::move(held),
                                                 [&](Database& d) { return make_package_store(folder, d, prefix); }, std::move(on_close));
   if (do_recover) {
@@ -1030,12 +1187,17 @@ bool allow_subject_kind(Database& db, const std::string& kind) {
   const std::string quoted = "'" + kind + "'";
   const auto r = db.one("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'subject'");
   if (!r) throw Error(code::not_a_database, "no subject table");
-  if (text(*r, "sql").find(quoted) != std::string::npos) return false;
-  static const std::string before = "kind IN ('subject', 'template', 'group')";
-  if (text(*r, "sql").find(before) == std::string::npos) throw Error(code::schema_version, "the subject table's kind list is not the schema's; " + kind + " cannot be allowed in place");
+  const std::string sql = text(*r, "sql");
+  const std::string head = "kind IN ('subject', 'template'";   // the schema's list, whatever kinds were allowed after it: the new one goes before its closing bracket
+  if (sql.find(quoted) != std::string::npos) return false;
+  const auto open = sql.find(head);
+  const auto close = open == std::string::npos ? open : sql.find(')', open);
+  if (close == std::string::npos) throw Error(code::schema_version, "the subject table's kind list is not the schema's; " + kind + " cannot be allowed in place");
+  const std::string before = sql.substr(open, close - open + 1);
+  const std::string after = sql.substr(open, close - open) + ", " + quoted + ")";
   const std::int64_t v = integer(*db.one("PRAGMA schema_version"), "schema_version");
   db.with_writable_schema([&] {
-    db.execute("UPDATE sqlite_master SET sql = replace(sql, ?, ?) WHERE type = 'table' AND name = 'subject'", {V(before), V("kind IN ('subject', 'template', 'group', " + quoted + ")")});
+    db.execute("UPDATE sqlite_master SET sql = replace(sql, ?, ?) WHERE type = 'table' AND name = 'subject'", {V(before), V(after)});
     db.execute("PRAGMA schema_version = " + std::to_string(v + 1));
   });
   const auto ok = db.one("PRAGMA quick_check");

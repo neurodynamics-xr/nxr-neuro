@@ -42,22 +42,22 @@
 #include <map>
 #include <optional>
 
-#include "nxr/spectral/surface/graphfilterbank.h"
-#include "nxr/spectral/surface/forms.h"
-#include "nxr/selection/events.h"
+#include "nxr/signal/graphfilterbank.h"
+#include "nxr/exterior_calculus/forms.h"
+#include "nxr/statistics/events.h"
 #include "nxr/statistics/summary.h"
-#include "nxr/spectral/surface/phase_gradient.h"
-#include "nxr/spectral/surface/intrinsic_forms.h"
+#include "nxr/grids/phase_gradient.h"
+#include "nxr/spectral_geometry/intrinsic_forms.h"
 #include "nxr/geometry/surface_arrays.h"
-#include "nxr/spectral/line/timefilterbank.h"
-#include "nxr/spectral/line/wavelet.h"
-#include "nxr/selection/risefall.h"
-#include "nxr/grid/dyadic.h"
+#include "nxr/signal/timefilterbank.h"
+#include "nxr/signal/wavelet.h"
+#include "nxr/grids/risefall.h"
+#include "nxr/grids/dyadic.h"
 #include "nxr/pipelines/input.h"
-#include "nxr/spectral/surface/riesz.h"
+#include "nxr/geometry/riesz.h"
 #include "nxr/pipelines/spatial_band.h"
 #include "nxr/pipelines/meeg_internal.h"
-#include "nxr/spectral/line/filters_fir.h"
+#include "nxr/signal/filters_fir.h"
 
 namespace nxr::pipelines::expression {
 
@@ -70,6 +70,10 @@ void add_surrogate_steps(std::vector<StepSpec>& r);   // surrogate_steps.cpp: po
 void add_connectome_steps(std::vector<StepSpec>& r);   // connectome_steps.cpp: fiber_ends, nearest_vertex, end_gate, registration_match, carry_ends, smooth_memberships, partition_counts, end_connectome, connection_weights, prune_below, largest_component
 void add_tile_steps(std::vector<StepSpec>& r);          // tiles_steps.cpp: tile_grid, group_tile_grid
 void add_eigen_steps(std::vector<StepSpec>& r);         // eigen_steps.cpp: hodge_dirac
+void add_stored_steps(std::vector<StepSpec>& r);         // stored_steps.cpp: registration, the read of a volume at points, a stored composition run
+void add_product_steps(std::vector<StepSpec>& r);        // product_steps.cpp: a field on M x M held as its draws and what is read from it
+void add_lattice_steps(std::vector<StepSpec>& r);        // lattice_steps.cpp: the spectral reads of a volume and the sheet detector
+void add_surface_fit_steps(std::vector<StepSpec>& r);    // surface_fit_steps.cpp: the generative surface fit and its steps
 void add_montage_steps(std::vector<StepSpec>& r);       // montage_steps.cpp: eeg_montage_1005
 void add_sensor_surface_steps(std::vector<StepSpec>& r);   // sensor_surface_steps.cpp: channel_positions, point_set_mesh, surface_from_parts
 void add_spatial_events_steps(std::vector<StepSpec>& r);   // spatial_events_steps.cpp: at_level, relative, …
@@ -208,7 +212,9 @@ void band_check(const Json& p, const Value& x, const std::string& who, bool opti
                                                                (p.contains("voices") ? std::string(" or morlet_ladder (the squared gains of a Morlet ladder's members in the band: ladder_min, ladder_max, voices)") : std::string()));
   if (ladder) need(p["ladder_min"].is_number() && p["ladder_max"].is_number() && p["ladder_min"].get<double>() > 0 && p["ladder_max"].get<double>() > p["ladder_min"].get<double>() && p["voices"].is_number_integer() && p["voices"].get<int>() >= 1,
                    who + ": morlet_ladder: 0 < ladder_min < ladder_max (Hz) and voices a whole number of at least 1");
-  need(p["half_width"].is_number() && p["half_width"].get<double>() > 0, who + ": half_width " + p["half_width"].dump() + ": a positive number of octaves (the Meyer edges' half width; unused by morlet)");
+  if (p["shape"] == "meyer") need(p.contains("half_width") && p["half_width"].is_number(), who + ": a meyer band states half_width (octaves): it has no default");
+  need(!p.contains("half_width") || p["half_width"].is_null() || (p["half_width"].is_number() && p["half_width"].get<double>() > 0),
+       who + ": half_width " + p.value("half_width", Json()).dump() + ": a positive number of octaves (the Meyer edges' half width; no default; unused by morlet)");
   need(band[1].get<double>() < x.rate / 2, who + ": band " + band.dump() + " reaches past Nyquist (" + std::to_string(x.rate / 2) + " Hz)");
 }
 // A BAND SET as [lo, hi) Hz pairs in member order: a stored selection of spans on the Frequency line (read through the binding), or one made earlier in the run (`grid.bands`: its set in the facts)
@@ -252,12 +258,13 @@ Json where_range(const Json& range, const std::string& m) {
   need(range[0].is_null() || range[1].is_null() || range[0].get<double>() <= range[1].get<double>(), "keep_where: where." + m + ": lo is at most hi");
   return range;
 }
-struct BandAnalytic { std::vector<std::int32_t> channels; double sfreq = 0; nxr::spectral::timefilterbank::Family shape = nxr::spectral::timefilterbank::Family::Morlet; std::vector<std::pair<double, double>> bank; std::int64_t halo = 0; };
+// the band analytic signal's state: the bands' design stated once in preparation, its bank designed once per block grid (timefilterbank::BanksOnGrids) and reused by every chunk
+struct BandAnalytic { std::vector<std::int32_t> channels; double sfreq = 0; std::size_t bands = 0; std::shared_ptr<const nxr::spectral::timefilterbank::BanksOnGrids> banks; std::int64_t overlap = 0; };
 std::vector<StepSpec> build() {
   std::vector<StepSpec> r;
-  r.push_back({"spectral.band_filter", "chunk", {"x"}, {}, {"y"}, Json{{"band", nullptr}, {"shape", "morlet"}, {"half_width", 1.0 / 3.0}, {"ladder_min", 1.0}, {"ladder_max", 64.0}, {"voices", 8}},
+  r.push_back({"spectral.band_filter", "chunk", {"x"}, {}, {"y"}, Json{{"band", nullptr}, {"shape", "morlet"}, {"half_width", nullptr}, {"ladder_min", 1.0}, {"ladder_max", 64.0}, {"voices", 8}},
                "Studio engine/gpu/deviceChain.ts gainTaps · convolveRows (a wavelet band of the Signal chain: toolbox/wavelets/dyadicFrame.ts meyerBand; `shape` morlet, the default: kernels.ts morlet, nxr vortex.morlet_gain); nxr.filters.taps; compute nxr::signal",
-               "a field on … × time filtered to a band, zero phase: the band's gain taken to taps once, each chunk convolved with them over its halo",
+               "a field on … × time filtered to a band, zero phase: the band's gain taken to taps once, each chunk convolved with them over its overlap",
                [](const Values& ins, const Json& p, const PlanContext&) {
                  const Value& x = ins.at("x");
                  in_loop(x, "band_filter");
@@ -267,7 +274,7 @@ std::vector<StepSpec> build() {
                  y.facts["band"] = p["band"];
                  return Values{{"y", y}};
                }});
-  r.push_back({"spectral.analytic", "chunk", {"x", "bands", "channels_of"}, {"bands", "channels_of"}, {"y"}, Json{{"band", nullptr}, {"shape", "morlet"}, {"half_width", 1.0 / 3.0}, {"halo_seconds", 8.0}},
+  r.push_back({"spectral.analytic", "chunk", {"x", "bands", "channels_of"}, {"bands", "channels_of"}, {"y"}, Json{{"band", nullptr}, {"shape", "morlet"}, {"half_width", nullptr}, {"overlap_seconds", 8.0}},
                "Studio engine/gpu/deviceChain.ts THE ANALYTIC SIGNAL (the band's even taps and its odd taps, hilbertImag, on the same raw rows); compute nxr::signal (gainTaps, convolveRows)",
                "the analytic signal of a band of a real field on … × time (the Signal chain's filter with the transform 'complex'): the band's even taps give the real part, "
                "its odd (Hilbert) taps the imaginary, on the same raw rows; band null: the plain Hilbert, cut at 1024 taps (its lowest frequencies lose their quadrature)",
@@ -280,7 +287,7 @@ std::vector<StepSpec> build() {
                    need(p["band"].is_null(), "analytic: `band` (one band) or `bands` (a band set), not both");
                    const std::vector<std::pair<double, double>> bank = band_set_of(ins.at("bands"), c.bound, "analytic");
                    need(p["shape"] == "morlet" || p["shape"] == "power_partition", "analytic: bands: shape " + p["shape"].dump() + ": morlet (a Gaussian a band, neighbours overlap) or power_partition (nxr's bank: the band powers add to broadband)");
-                   need(p["halo_seconds"].is_number() && p["halo_seconds"].get<double>() >= 0, "analytic: halo_seconds is 0 or more (the filter is circular over the block read: its edge effect lies inside the halo)");
+                   need(p["overlap_seconds"].is_number() && p["overlap_seconds"].get<double>() >= 0, "analytic: overlap_seconds is 0 or more (the filter is circular over the block read: its edge effect lies inside the overlap)");
                    for (const auto& b : bank) need(b.second < x.rate / 2, "analytic: band [" + std::to_string(b.first) + ", " + std::to_string(b.second) + ") Hz reaches past Nyquist (" + std::to_string(x.rate / 2) + " Hz)");
                    try { nxr::spectral::timefilterbank::bandGains(Eigen::VectorXd::Ones(1), bank, nxr::spectral::timefilterbank::bandFamilyOf(p["shape"].get<std::string>())); } catch (const std::invalid_argument& e) { refuse(std::string("analytic: ") + e.what()); }
                    Value y = made(x);
@@ -298,7 +305,7 @@ std::vector<StepSpec> build() {
                  y.facts["band_shape"] = p["shape"];
                  return Values{{"y", y}};
                }});
-  r.push_back({"spectral.envelope", "chunk", {"x"}, {}, {"y"}, Json{{"band", nullptr}, {"shape", "morlet"}, {"half_width", 1.0 / 3.0}}, "Studio engine/gpu/deviceChain.ts THE ENVELOPE (√(re² + im²) of the even and the odd pass)",
+  r.push_back({"spectral.envelope", "chunk", {"x"}, {}, {"y"}, Json{{"band", nullptr}, {"shape", "morlet"}, {"half_width", nullptr}}, "Studio engine/gpu/deviceChain.ts THE ENVELOPE (√(re² + im²) of the even and the odd pass)",
                "the envelope of a band of a real field on … × time, |analytic| (non-linear: no linear map may follow it, D106)",
                [](const Values& ins, const Json& p, const PlanContext&) {
                  const Value& x = ins.at("x");
@@ -311,11 +318,11 @@ std::vector<StepSpec> build() {
                  if (!p["band"].is_null()) y.facts["band"] = p["band"];
                  return Values{{"y", y}};
                }});
-  r.push_back({"spectral.analytic_frames", "chunk", {"x", "tiling", "within"}, {"within"}, {"y"}, Json{{"band", nullptr}, {"shape", "morlet"}, {"half_width", 1.0 / 3.0}, {"frames_per_cycle", nullptr}, {"frames_per_tile", nullptr}, {"origin", nullptr}, {"tolerance", 1e-6}},
+  r.push_back({"spectral.analytic_frames", "chunk", {"x", "tiling", "within"}, {"within"}, {"y"}, Json{{"band", nullptr}, {"shape", "morlet"}, {"half_width", nullptr}, {"frames_per_cycle", nullptr}, {"frames_per_tile", nullptr}, {"origin", nullptr}, {"tolerance", 1e-6}},
                "nxr vortex.band_at_frames (the band's analytic signal at the frames); here the band's wavelet `wt(bank, member, window, instants)` (nxr::signal, Morlet or Meyer, the Studio's gains) evaluated at the START of each frame, exactly (no interpolation)",
                "the analytic signal of a band of a real field read at the FRAME TILING (a closed-form spans Selection of frames, `grid.time_grid` rule frames: a frame's time is its tile's start): ONE step, the band's wavelet transform "
                "of the chunk's block evaluated at each frame's (non-integer) sample position, a sum over the band's bins, never a signal on every sample interpolated. The band is `band` [lo, hi] Hz with its `shape` (morlet | meyer, "
-               "`half_width` octaves for meyer's edges), the analytic signal of gain 2 as `analytic`. The block is the chunk with the halo the band's response needs (its impulse response down to `tolerance` of its L1 norm, default 1e-6: timefilterbank::haloOf), so the result does not depend on the chunk size; a frame "
+               "`half_width` octaves for meyer's edges), the analytic signal of gain 2 as `analytic`. The block is the chunk with the overlap the band's response needs (its impulse response down to `tolerance` of its L1 norm, default 1e-6: timefilterbank::overlapOf), so the result does not depend on the chunk size; a frame "
                "belongs to the chunk holding the sample at or before it. The output's columns are FRAMES (axis `frames`): the steps after it are pointwise in time (a linear map, a form, |x|², a series kept) and fold frames; a step that reads the "
                "samples' own time refuses it. With `within` (a spans Selection of the recording's time line: the bursts, a stage) only the frames inside a span are GOOD (the steps after it leave the others out); without it every frame is. "
                "Beyond the recording the signal reads 0",
@@ -369,13 +376,13 @@ std::vector<StepSpec> build() {
                  y.origin = origin_s;
                  return Values{{"y", y}};
                }});
-  r.push_back({"operators.apply_kernel", "chunk", {"x", "kernel", "tiles", "pre_operator", "glued"}, {"tiles", "pre_operator", "glued"}, {"y"}, Json{{"spatial_scale", nullptr}, {"spatial_scales", nullptr}, {"transform", "auto"}, {"modes", 0}, {"order", 0}, {"tolerance", 0.01}, {"envelope", "temporal"}, {"spatial_shape", "mexhat"}, {"form", "none"}},
+  r.push_back({"operators.apply_kernel", "chunk", {"x", "kernel", "tiles", "pre_operator", "glued"}, {"tiles", "pre_operator", "glued"}, {"y", "operator"}, Json{{"spatial_scale", nullptr}, {"spatial_scales", nullptr}, {"transform", "auto"}, {"modes", 0}, {"order", 0}, {"tolerance", 0.01}, {"envelope", "temporal"}, {"spatial_shape", "mexhat"}, {"spatial_half_width", nullptr}, {"form", "none"}},
                "Studio adapters/nxr kernelOf (the kernel padded to every member, its from_selection's columns); nxr.io.adapter.kernel_from_rows; with `tiles`, the level's Weyl band folded into the kernel (nxr::spectral::graphfilterbank, pipelines/spatial_band.h)",
                "a linear operator from the field's first factor applied to it: x [members × time] → K x [target × time] (an imaging kernel: sensors → sources). `levels` (; instead of `level`) is ONE operator a hat level, all bound in preparation: the output is [vertex × level] (the rows of a vertex's levels consecutive, then a vertex's components: row = (vertex · levels + level) · components + component; `facts.levels` names them), the scale-space the spatial events' scale selection reads. `glued` (default false; a `form` is always glued) evaluates the band on EVERY vertex of the glued surface for a field with no form too (a free current: each component through the band, the bridge filled). `form` folds a LINEAR form of the free current into the same operator, in preparation: kernel (x y z a vertex) → its tangent part → curl_tan (or div_tan; `normal`: n·x) → the spatial band, ONE linear map before any non-linear step (D106); the output is ONE scalar a vertex (complex when x is: the analytic signal's curl; nxr vortex.Cortex.readings: div_curl(tangent(q)), then the hat of vortex_cores.hat_operator). With `tiles` the output is on EVERY vertex of the GLUED surface. With `tiles` (the target surface's "
                "tile ladder) and `level`: M x with M = (F_l ⊗ I) K, F_l the level's Weyl band on each component of the kernel's rows, bound ONCE in preparation (a linear map reads the chain "
-               "before any non-linear step, D106; no graph filtering per sample). `envelope` temporal (the default: M x) | spatiotemporal. `spatial_shape` mexhat | meyer (the level IS its Weyl band: compact, the levels add up). `transform` auto, eigen, chebyshev (order 0: chosen from `tolerance`) or exact (dense modes of the mesh, ≤ 4096 vertices). "
+               "before any non-linear step, D106; no graph filtering per sample). `envelope` temporal (the default: M x) | spatiotemporal. `spatial_shape` mexhat | meyer (the level IS its Weyl band: compact, the levels add up); `spatial_half_width` (octaves, no default): the transition half-width of a meyer level, stated by the caller (unused by mexhat). `transform` auto, eigen, chebyshev (order 0: chosen from `tolerance`) or exact (dense modes of the mesh, ≤ 4096 vertices). "
                "`pre_operator` (optional): a linear operator on x's rows applied BEFORE the kernel (an array [M × M] over `meta.channels`, made by an earlier node: a surrogate's zero-lag mixing), COMPOSED once into the same operator (M · P, the type system's compose move; "
-               "spec docs/specs/2026-11-17-surrogates.md, section 5); x then awaits it (`awaits_operator` names what the operator is of) and the mark is cleared. The bound operator is cached across runs by its inputs' provenance",
+               "spec docs/specs/2026-11-17-surrogates.md, section 5); x then awaits it (`awaits_operator` names what the operator is of) and the mark is cleared. The bound operator is the second output, `operator` (from x's first factor to the target), made once by the preparation: the caller's store option writes it under its inputs' provenance (the outputs' default: written), and a later run finds it there instead of building it again",
                [](const Values& ins, const Json& p, const PlanContext& c) {
                  const Value &x = ins.at("x"), &k = ins.at("kernel");
                  need(k.cls == "operator", "apply_kernel: kernel must be an operator");
@@ -434,6 +441,7 @@ std::vector<StepSpec> build() {
                    const int l = lvs[0];
                    need(p["transform"] == "auto" || p["transform"] == "eigen" || p["transform"] == "chebyshev" || p["transform"] == "exact", "apply_kernel: transform " + p["transform"].dump() + ": auto, eigen, chebyshev or exact");
                    need(p["spatial_shape"] == "mexhat" || p["spatial_shape"] == "meyer", "apply_kernel: spatial_shape " + p["spatial_shape"].dump() + ": mexhat (the default: the level's Mexican hat) or meyer (the level's Weyl band)");
+                   need(p["spatial_shape"] != "meyer" || (p["spatial_half_width"].is_number() && p["spatial_half_width"].get<double>() > 0), "apply_kernel: a meyer spatial band states spatial_half_width (octaves, positive): it has no default");
                    need(p["modes"].is_number_integer() && p["modes"].get<int>() >= 0, "apply_kernel: modes is at least 0 (0: the standard package size, or what the band needs)");
                    need(p["order"].is_number_integer() && p["order"].get<int>() >= 0 && p["tolerance"].is_number() && p["tolerance"].get<double>() > 0, "apply_kernel: order is at least 0 (0: chosen), tolerance above 0");
                    if (ins.count("glued")) {
@@ -450,11 +458,16 @@ std::vector<StepSpec> build() {
                    Json snapped, dictionary;
                    scale_levels(t, p, c.bound, "apply_kernel", &snapped, &dictionary);   // the stated scales, their levels and the snapped quantities, in the run's record
                    const std::string lunit = nxr::io::opt_text(*t.row, "unit").value_or(std::string()).empty() ? std::string("m") : nxr::io::text(*t.row, "unit");
-                   y.facts["spatial_band"] = Json{{"level", p["spatial_scales"].is_null() ? Json(l) : Json(nullptr)}, {"ladder", nxr::io::text(*t.row, "id")}, {"transform", p["transform"]}, {"spatial_shape", p["spatial_shape"]}, {"scales", snapped},
+                   y.facts["spatial_band"] = Json{{"level", p["spatial_scales"].is_null() ? Json(l) : Json(nullptr)}, {"ladder", nxr::io::text(*t.row, "id")}, {"transform", p["transform"]}, {"spatial_shape", p["spatial_shape"]}, {"spatial_half_width", p["spatial_shape"] == "meyer" ? p["spatial_half_width"] : Json(nullptr)}, {"scales", snapped},
                                                   {"ladder_levels", dictionary}, {"ladder_unit", lunit}};
                    if (!p["spatial_scales"].is_null()) { y.facts["spatial_band"]["levels"] = lvs; y.facts["levels"] = lvs; }
                  }
-                 return Values{{"y", y}};
+                 // the fused operator, the step's second output: from x's first factor to the kernel's target, made once by the preparation (never inside the loop)
+                 Value op;
+                 op.cls = "operator";
+                 op.manifolds = {x.manifolds[0], y.manifolds[0]};                     // y's first factor: the kernel's target, or its glued surface
+                 op.facts["made_by"] = "apply_kernel";
+                 return Values{{"y", y}, {"operator", op}};
                }});
   r.push_back({"magnitude", "chunk", {"x"}, {}, {"y"}, Json::object(), "compute: |x| per element, the norm over its components (the Studio's abs of a ℍ / ℂ field; nxr::spectral::power's square root)",
                "|x| per vertex per sample, the norm over the vertex's components and the complex part (a free current: no orientation assumed): pointwise, non-linear (nothing linear may follow, D106)",
@@ -714,6 +727,10 @@ std::vector<StepSpec> build() {
   add_sensor_surface_steps(r);
   add_tile_steps(r);
   add_eigen_steps(r);
+  add_lattice_steps(r);
+  add_stored_steps(r);
+  add_product_steps(r);
+  add_surface_fit_steps(r);
   bind_execution(r);                                                    // each step's state and its kind's methods, then its declared traits (a combined step takes its parts' afterwards)
   bind_traits(r);
   return r;
@@ -721,7 +738,7 @@ std::vector<StepSpec> build() {
 
 // ─────────────────────────────────────────── execution: each step's state and its kind's methods ───────────────────────────────────────────
 
-// the block cut to its own columns and `keep` of its halo on each side
+// the block cut to its own columns and `keep` of its overlap on each side
 Block crop(const Block& b, std::int64_t keep) {
   const std::int64_t kl = std::min(keep, b.left), kr = std::min(keep, b.right), w = b.own() + kl + kr, c0 = b.left - kl;
   Block o{b.rows, w, kl, kr, std::vector<float>(static_cast<std::size_t>(b.rows * w)), {}};
@@ -732,11 +749,11 @@ Block crop(const Block& b, std::int64_t keep) {
   }
   return o;
 }
-// rows convolved with taps (compute nxr::spectral::convolveRows) over the own columns and `keep` of the halo
+// rows convolved with taps (compute nxr::spectral::convolveRows) over the own columns and `keep` of the overlap
 std::vector<float> convolve(const Block& b, const std::vector<float>& taps, std::int64_t keep, bool odd, std::int64_t& kl, std::int64_t& kr) {
   kl = std::min(keep, b.left);
   kr = std::min(keep, b.right);
-  return nxr::spectral::convolveRows(b.re.data(), static_cast<std::size_t>(b.rows), static_cast<std::size_t>(b.width), taps, static_cast<std::size_t>(b.left - kl),
+  return nxr::spectral::convolveRows(b.re.data(), static_cast<std::size_t>(b.rows), static_cast<std::size_t>(b.width), taps, static_cast<std::size_t>(b.left - kl),  // time-domain: debt: band filter by taps convolved over samples; the stored-spectrum gain route (domain: frequency) is the default
                                  static_cast<std::size_t>(b.own() + kl + kr), odd);
 }
 // a band's gain: shape morlet or meyer (the Studio's
@@ -757,7 +774,9 @@ std::function<double(double)> band_gain(const Json& p) {
   return tb::bandGain(shape);
 }
 struct AnalyticTaps { std::vector<float> even, odd; };
-struct KernelState { std::shared_ptr<const Eigen::MatrixXd> K; Json resolved; };
+// `made`: what the fused operator is, when this preparation BUILT it (its key, provenance, ends, name): the step's `operator` output carries it, and the runner writes it under its key by the
+// caller's store option. Empty when it was found stored (or composed from a found one): nothing to write.
+struct KernelState { std::shared_ptr<const Eigen::MatrixXd> K; Json resolved; Json made = Json(); bool float64 = false; };   // float64: the precision the operator is handed in (its inputs')
 // the spatial band's choice for apply_kernel's request (eigenmodes stored or computable, else the series): null without `tiles`; one choice a level with `levels`
 Json spatial_band_choice(const Values& ins, const Json& p, const Bound& bound) {
   if (!ins.count("tiles")) return nullptr;
@@ -766,6 +785,7 @@ Json spatial_band_choice(const Values& ins, const Json& p, const Bound& bound) {
   nxr::pipelines::SpatialBandOptions bo;
   bo.transform = p["transform"].get<std::string>(); bo.modes = p["modes"].get<int>(); bo.order = p["order"].get<int>(); bo.tolerance = p["tolerance"].get<double>();
   bo.spatial_shape = p["spatial_shape"].get<std::string>();
+  if (p["spatial_half_width"].is_number()) bo.spatial_half_width = p["spatial_half_width"].get<double>();
   bo.glued = p["form"] != "none" || ins.count("glued") != 0;                                                             // a form is taken on the glued surface (the glued surface is a manifold of its own, named by the kernel's target)
   const std::vector<int> lvs = scale_levels(ins.at("tiles"), p, bound, "apply_kernel");
   if (p["spatial_scales"].is_null()) return bound.plan_spatial_band(S, bound.surface_level(S, lvs[0]), bo).key;
@@ -800,7 +820,7 @@ std::any compose_pre_operator(const KernelState& base, const nxr::expression::Ar
   Json resolved = base.resolved;
   resolved["pre_operator"] = Json{{"provenance", provenance}, {"channels", static_cast<std::int64_t>(m)},
                                   {"fused", "M . P: the pre-operator composed into the kernel, form and spatial band, one linear operator (spec docs/specs/2026-11-17-surrogates.md, section 4)"}};
-  return std::any(KernelState{std::shared_ptr<const Eigen::MatrixXd>(out), resolved});
+  return std::any(KernelState{std::shared_ptr<const Eigen::MatrixXd>(out), resolved, Json(), true});   // P's values are double (`data`): the composition follows them
 }
 // the Studio's field type and the number of rows a vertex holds
 int per_vertex(const Value& v) { return v.value_type == "scalar" ? 1 : v.value_type == "quaternion" ? 4 : v.value_type == "monogenic" ? 4 * v.facts["monogenic"]["components"].get<int>() : 3; }
@@ -850,7 +870,7 @@ void bind_traits(std::vector<StepSpec>& r) {
   declare("spectral.band_filter", node_traits(TimeBehaviour::windowed, Precision::float64, OutputPrecision::follows_input, "a zero-phase FIR band filter; float32 taps, each output sample a float64 sum over the window, stored as float32", "the taps' reach: taps.size() - 1 samples each side (set by the band's width; a recording's end is reflected)"));
   declare("spectral.analytic", node_traits(TimeBehaviour::windowed, Precision::float64, OutputPrecision::follows_input, "the band's even and odd FIR passes (the analytic signal); float64 sums, float32 result", "the longer of the even and odd taps' reach: taps.size() - 1 samples each side"));
   declare("spectral.envelope", node_traits(TimeBehaviour::windowed, Precision::float64, OutputPrecision::follows_input, "the analytic signal's modulus: the same FIR passes, then |z| in double, stored as float32", "the longer of the even and odd taps' reach: taps.size() - 1 samples each side"));
-  declare("spectral.analytic_frames", node_traits(TimeBehaviour::windowed, Precision::float64, OutputPrecision::follows_input, "the band's analytic signal at the frame tiling by wt at the frames' instants (a sum over the band's bins of the block's spectrum); float64 throughout, float32 result", "the band's impulse response down to `tolerance` (default 1e-6) of its L1 norm (timefilterbank::haloOf), samples each side of the chunk"));
+  declare("spectral.analytic_frames", node_traits(TimeBehaviour::windowed, Precision::float64, OutputPrecision::follows_input, "the band's analytic signal at the frame tiling by wt at the frames' instants (a sum over the band's bins of the block's spectrum); float64 throughout, float32 result", "the band's impulse response down to `tolerance` (default 1e-6) of its L1 norm (timefilterbank::overlapOf), samples each side of the chunk"));
   declare("operators.apply_kernel", node_traits(TimeBehaviour::pointwise, Precision::float64, OutputPrecision::follows_input, "a linear map of the rows (kernel, spatial band) applied to each column independently; the product is formed in double and stored as float32", {}));
   declare("magnitude", node_traits(TimeBehaviour::pointwise, Precision::float64, OutputPrecision::follows_input, "the norm over an element's components, per sample; sums in double, float32 result", {}));
   declare("selection.collect", node_traits(TimeBehaviour::stateful, Precision::float64, OutputPrecision::float64, "appends each block's own columns in time order: the order of the blocks fixes the result", {}));
@@ -867,11 +887,11 @@ void bind_traits(std::vector<StepSpec>& r) {
 
 void bind_execution(std::vector<StepSpec>& r) {
   auto at = [&](const char* n) -> StepSpec& { for (auto& s : r) if (s.name == n) return s; refuse(std::string("no step ") + n); };
-  auto taps_halo = [](const std::any& st) { return static_cast<std::int64_t>(std::any_cast<const std::vector<float>&>(st).size()) - 1; };
+  auto taps_overlap = [](const std::any& st) { return static_cast<std::int64_t>(std::any_cast<const std::vector<float>&>(st).size()) - 1; };
 
   StepSpec& bf = at("spectral.band_filter");
-  bf.prepare = [](const Values& ins, const Json& p, ExecContext&) { return std::any(nxr::spectral::gainTaps(band_gain(p), ins.at("x").rate)); };
-  bf.halo = taps_halo;
+  bf.prepare = [](const Values& ins, const Json& p, ExecContext&) { return std::any(nxr::spectral::gainTaps(band_gain(p), ins.at("x").rate)); };  // time-domain: debt: band filter by taps of a gain, convolved over samples; use the stored-spectrum gain route
+  bf.overlap = taps_overlap;
   bf.chunk = [](const std::any& st, const Blocks& ins, std::int64_t keep) {
     const Block& b = ins.at("x");
     std::int64_t kl, kr;
@@ -884,17 +904,20 @@ void bind_execution(std::vector<StepSpec>& r) {
     if (ins.count("bands")) {
       BandAnalytic a;
       a.sfreq = ins.at("x").rate;
-      a.bank = band_set_of(ins.at("bands"), c.bound, "analytic");
-      a.shape = nxr::spectral::timefilterbank::bandFamilyOf(p["shape"].get<std::string>());
+      const auto bands = band_set_of(ins.at("bands"), c.bound, "analytic");
+      a.bands = bands.size();
+      a.banks = std::make_shared<const nxr::spectral::timefilterbank::BanksOnGrids>(
+          nxr::spectral::bandAnalyticDesign(bands, nxr::spectral::timefilterbank::bandFamilyOf(p["shape"].get<std::string>()),
+                                            p["half_width"].is_number() ? std::optional<double>(p["half_width"].get<double>()) : std::nullopt), a.sfreq);
       a.channels = channels_for(ins, c);
-      a.halo = static_cast<std::int64_t>(std::ceil(p["halo_seconds"].get<double>() * a.sfreq));
+      a.overlap = static_cast<std::int64_t>(std::ceil(p["overlap_seconds"].get<double>() * a.sfreq));
       return std::any(std::move(a));
     }
     const auto g = band_gain(p);
-    return std::any(AnalyticTaps{nxr::spectral::gainTaps(g, ins.at("x").rate, false), nxr::spectral::gainTaps(g, ins.at("x").rate, true)});
+    return std::any(AnalyticTaps{nxr::spectral::gainTaps(g, ins.at("x").rate, false), nxr::spectral::gainTaps(g, ins.at("x").rate, true)});  // time-domain: debt: analytic signal by taps; use analytic_stored
   };
-  auto analytic_halo = [](const std::any& st) -> std::int64_t {
-    if (st.type() == typeid(BandAnalytic)) return std::any_cast<const BandAnalytic&>(st).halo;
+  auto analytic_overlap = [](const std::any& st) -> std::int64_t {
+    if (st.type() == typeid(BandAnalytic)) return std::any_cast<const BandAnalytic&>(st).overlap;
     const auto& t = std::any_cast<const AnalyticTaps&>(st);
     return static_cast<std::int64_t>(std::max(t.even.size(), t.odd.size())) - 1;
   };
@@ -902,23 +925,24 @@ void bind_execution(std::vector<StepSpec>& r) {
     StepSpec& s = at(n);
     const bool env = std::string(n) == "spectral.envelope";
     s.prepare = analytic_prepare;
-    s.halo = analytic_halo;
+    s.overlap = analytic_overlap;
     s.chunk = [env](const std::any& st, const Blocks& ins, std::int64_t keep) {
       const Block& b = ins.at("x");
       if (st.type() == typeid(BandAnalytic)) {
-        // ONE transform of the block (the chunk with its halo; circular, the halo holds the edge effect) shared by every band: each band's gain on its spectrum, positive frequencies doubled, back
+        // ONE transform of the block (the chunk with its overlap; circular, the overlap holds the edge effect) shared by every band: each band's gain on its spectrum, positive frequencies doubled, back
         const BandAnalytic& a = std::any_cast<const BandAnalytic&>(st);
-        const std::int64_t M = static_cast<std::int64_t>(a.channels.size()), NB = static_cast<std::int64_t>(a.bank.size());
+        const std::int64_t M = static_cast<std::int64_t>(a.channels.size()), NB = static_cast<std::int64_t>(a.bands);
         Eigen::MatrixXd block(b.width, M);                                   // [samples x channels]
         for (std::int64_t i = 0; i < M; ++i) {
           const std::int32_t ch = a.channels[static_cast<std::size_t>(i)];
           if (ch < 0 || ch >= b.rows) refuse("analytic: a channel (" + std::to_string(ch) + ") is outside the recording's " + std::to_string(b.rows) + " rows");
           for (std::int64_t t = 0; t < b.width; ++t) block(t, i) = b.re[static_cast<std::size_t>(ch * b.width + t)];
         }
-        // the block's analytic bank (the wavelet filterbank, analytic, gain 2, DC and Nyquist dropped as the band analytic signal always did), one transform of the block shared by all its members
+        // the block's analytic bank (the wavelet filterbank, analytic, gain 2, DC and Nyquist dropped as the band analytic signal always did), designed once for the block's
+        // grid and reused by every chunk of that width; one transform of the block shared by all its members
         namespace tb = nxr::spectral::timefilterbank;
         if (block.rows() < 2) refuse("analytic: a block holds at least 2 samples");
-        const tb::Coefficients coefficients = nxr::spectral::bandAnalytic(block, a.sfreq, a.bank, a.shape);   // per band: [samples x channels]
+        const tb::Coefficients coefficients = nxr::spectral::wt(a.banks->on(static_cast<std::size_t>(block.rows())), block);   // per band: [samples x channels]
         const std::int64_t kl = std::min(keep, b.left), kr = std::min(keep, b.right), w = b.own() + kl + kr, c0 = b.left - kl;
         Block y{NB * M, w, kl, kr, std::vector<float>(static_cast<std::size_t>(NB * M * w)), std::vector<float>(static_cast<std::size_t>(NB * M * w))};
         for (std::int64_t bi = 0; bi < NB; ++bi) {
@@ -944,11 +968,11 @@ void bind_execution(std::vector<StepSpec>& r) {
     };
   }
 
-  // the analytic signal's halo from its request alone (a band set reads stored channels in preparation: the plan must not prepare it): the closed form of the circular block's context, or the taps' reach
-  at("spectral.analytic").halo_at_plan = [](const Values& ins, const Json& p) -> std::int64_t {
-    if (ins.count("bands")) return static_cast<std::int64_t>(std::ceil(p["halo_seconds"].get<double>() * ins.at("x").rate));
+  // the analytic signal's overlap from its request alone (a band set reads stored channels in preparation: the plan must not prepare it): the closed form of the circular block's context, or the taps' reach
+  at("spectral.analytic").overlap_at_plan = [](const Values& ins, const Json& p) -> std::int64_t {
+    if (ins.count("bands")) return static_cast<std::int64_t>(std::ceil(p["overlap_seconds"].get<double>() * ins.at("x").rate));
     const auto g = band_gain(p);
-    return static_cast<std::int64_t>(std::max(nxr::spectral::gainTaps(g, ins.at("x").rate, false).size(), nxr::spectral::gainTaps(g, ins.at("x").rate, true).size())) - 1;
+    return static_cast<std::int64_t>(std::max(nxr::spectral::gainTaps(g, ins.at("x").rate, false).size(), nxr::spectral::gainTaps(g, ins.at("x").rate, true).size())) - 1;  // time-domain: debt: the overlap of the taps route; the spectral route needs none
   };
   // the frame tiling: the band's analytic signal of the chunk's block read (wt) at the frames inside its own samples
   // THE FRAME GRID is the time grid the maker `grid.time_grid` (rule frames) made: frame j starts at sample origin + j hop (a closed-form Rule on the line, no tower, no day anchor); its time is the frame's START
@@ -972,11 +996,11 @@ void bind_execution(std::vector<StepSpec>& r) {
       namespace tb = nxr::spectral::timefilterbank;
       tb::Design design(p["shape"] == "morlet" ? tb::Family::Morlet : tb::Family::Meyer, 2.0, tb::Sides::Analytic);
       design.bands = {{p["band"][0].get<double>(), p["band"][1].get<double>()}};
-      design.halfWidth = p["half_width"].get<double>();
+      if (p["half_width"].is_number()) design.halfWidth = p["half_width"].get<double>();   // meyer: stated (band_check refuses it missing); morlet does not read it
       design.edgeBins = tb::EdgeBins::Drop;
       s.bank = tb::timeBank(design, std::size_t(1) << 16, x.rate);
-      // THE HALO is the member's impulse response down to `tolerance` of its L1 norm (timefilterbank::haloOf): the frames of a chunk are the whole record's to the tail the taps leave out, whatever the chunk size
-      s.H = static_cast<std::int64_t>(tb::haloOf(s.bank, 0, p.value("tolerance", 1e-6)));
+      // THE OVERLAP is the member's impulse response down to `tolerance` of its L1 norm (timefilterbank::overlapOf): the frames of a chunk are the whole record's to the tail the taps leave out, whatever the chunk size
+      s.H = static_cast<std::int64_t>(tb::overlapOf(s.bank, 0, p.value("tolerance", 1e-6)));
     }
     if (ins.count("within")) {
       s.has_within = true;
@@ -984,10 +1008,10 @@ void bind_execution(std::vector<StepSpec>& r) {
     }
     return std::any(std::make_shared<FramesState>(std::move(s)));
   };
-  fr.halo = [](const std::any& st) { return std::any_cast<const std::shared_ptr<FramesState>&>(st)->H; };
+  fr.overlap = [](const std::any& st) { return std::any_cast<const std::shared_ptr<FramesState>&>(st)->H; };
   fr.chunk_at = [](const std::any& st_, const Blocks& ins, std::int64_t keep, const Place& at) {
     const FramesState& st = *std::any_cast<const std::shared_ptr<FramesState>&>(st_);
-    if (keep != 0) refuse("analytic_frames: a step after it needs a halo; the steps after the frame grid are pointwise in time");
+    if (keep != 0) refuse("analytic_frames: a step after it needs an overlap; the steps after the frame grid are pointwise in time");
     const Block& b = ins.at("x");
     const auto [j0, j1] = st.span(at.first, at.n);
     // the block read as the recording is: zero outside. Where the block has less than the band's reach of context (a recording's end) it is padded with zeros to that reach, so the block's circular wrap (wt takes the window periodic)
@@ -1066,7 +1090,8 @@ void bind_execution(std::vector<StepSpec>& r) {
       for (std::int64_t i = 0; i < C; ++i) chans.push_back(static_cast<std::int32_t>(i));
     }
     std::vector<std::int64_t> shape;
-    const auto kf = c.bound.array_float(nxr::io::text(k, "path"), &shape);
+    const auto kf = c.bound.array_double(nxr::io::text(k, "path"), &shape);   // read in double (exact from either precision); the fused operator is handed in the kernel's own
+    const bool kernel_float64 = c.bound.array_is_float64(nxr::io::text(k, "path"));
     if (shape.size() != 2 || shape[1] != static_cast<std::int64_t>(chans.size())) refuse("apply_kernel: " + kname + ": its array is not [rows x " + std::to_string(chans.size()) + " channels]");
     auto K = std::make_shared<Eigen::MatrixXd>(Eigen::MatrixXd::Zero(shape[0], C));
     for (std::int64_t i = 0; i < shape[0]; ++i)
@@ -1108,6 +1133,7 @@ void bind_execution(std::vector<StepSpec>& r) {
         nxr::pipelines::SpatialBandOptions bo;
         bo.transform = p["transform"].get<std::string>(); bo.modes = p["modes"].get<int>(); bo.order = p["order"].get<int>(); bo.tolerance = p["tolerance"].get<double>();
         bo.spatial_shape = p["spatial_shape"].get<std::string>();
+        if (p["spatial_half_width"].is_number()) bo.spatial_half_width = p["spatial_half_width"].get<double>();
         bo.glued = glued;
         bo.riesz = mono;
         const nxr::pipelines::SpatialBand band = c.bound.make_spatial_band(S, L, bo);
@@ -1148,7 +1174,7 @@ void bind_execution(std::vector<StepSpec>& r) {
       if (NL > 1) resolved["levels"] = lvs;
       resolved["envelope"] = p["envelope"];
     }
-    std::any bound = KernelState{std::shared_ptr<const Eigen::MatrixXd>(K), resolved};
+    std::any bound = KernelState{std::shared_ptr<const Eigen::MatrixXd>(K), resolved, Json(), kernel_float64};
     std::any_cast<KernelState&>(bound).resolved["operator_key"] = base_key + "|" + band_choice;
     if (pre) {
       bound = compose_pre_operator(std::any_cast<const KernelState&>(bound), *pre, *pre_provenance);
@@ -1156,21 +1182,39 @@ void bind_execution(std::vector<StepSpec>& r) {
     }
     c.shared[shared_key] = bound;
     {
-      // rule 32: the operator built is OFFERED to the runner, which stores it through io under its key with its provenance (found next time by `stored_operator`); no process-wide cache
-      const KernelState& ks = std::any_cast<const KernelState&>(bound);
-      nxr::pipelines::expression::MadeOperator op;
-      op.key = Json(shared_key);
-      op.matrix = ks.K;
-      op.provenance = Json{{"resolved", ks.resolved}, {"request", p}, {"kernel", nxr::io::text(k, "id")}};
-      op.name = "fused " + nxr::io::text(k, "name") + (pre ? " (pre-operator composed)" : "");
-      op.from_manifold_id = ins.at("x").manifolds[0];
-      op.to_manifold_id = ins.at("kernel").manifolds[1];
-      op.description = "the kernel with its form, spatial band and pre-operator folded into one linear operator";
-      c.bound.offer_operator(std::move(op));
+      // the operator built is the step's `operator` output (made at preparation): what it is, for the runner, which writes it under its key by the caller's store option (found next time
+      // by `stored_operator`); the node never writes and never decides writing
+      KernelState& ks = std::any_cast<KernelState&>(bound);
+      ks.made = Json{{"key", shared_key}, {"provenance", Json{{"resolved", ks.resolved}, {"request", p}, {"kernel", nxr::io::text(k, "id")}}},
+                     {"name", "fused " + nxr::io::text(k, "name") + (pre ? " (pre-operator composed)" : "")}, {"from", ins.at("x").manifolds[0]}, {"to", ins.at("kernel").manifolds[1]},
+                     {"description", "the kernel with its form, spatial band and pre-operator folded into one linear operator"}};
     }
     return bound;
   };
   ak.record = [](const std::any& st) { return std::any_cast<const KernelState&>(st).resolved; };
+  // THE FUSED OPERATOR as the step's output `operator` (rows: the target's, columns: x's first factor), made once by the preparation. Its meta says what it is (`made`: its key,
+  // provenance and ends when this run built it; absent when it was found stored). Where it is written is the caller's store option (the outputs' default: subject).
+  ak.made_at_prepare = [](const std::any& st) {
+    const KernelState& ks = std::any_cast<const KernelState&>(st);
+    // COPIED ONLY WHEN READ (written by the store option, or read by a node): the operator the preparation holds is shared, never copied for a run that holds it; its copy is in
+    // the precision of its inputs (a float32 kernel: float32; a float64 kernel, or a pre-operator composed in: float64)
+    nxr::expression::Array a;
+    a.rows = ks.K->rows(); a.cols = ks.K->cols();
+    const std::shared_ptr<const Eigen::MatrixXd> K = ks.K;
+    const bool float64 = ks.float64;
+    a.fill_values = std::make_shared<const std::function<void(nxr::expression::Array&)>>([K, float64](nxr::expression::Array& out) {
+      const std::size_t n = static_cast<std::size_t>(K->size());
+      if (float64) out.data.resize(n); else out.single.resize(n);
+      for (Eigen::Index r = 0; r < K->rows(); ++r)
+        for (Eigen::Index c = 0; c < K->cols(); ++c) {
+          const std::size_t i = static_cast<std::size_t>(r * K->cols() + c);
+          if (float64) out.data[i] = (*K)(r, c); else out.single[i] = static_cast<float>((*K)(r, c));
+        }
+    });
+    a.meta = Json{{"operator_key", ks.resolved.value("operator_key", Json())}};
+    if (!ks.made.is_null()) a.meta["made"] = ks.made;
+    return Arrays{{"operator", std::move(a)}};
+  };
   // the spatial band's choice (eigenmodes stored or computable, else the series) enters the run's cache key, read before anything is computed or stored
   ak.resolve = [](const Values& ins, const Json& p, const Bound& bound) -> Json { return spatial_band_choice(ins, p, bound); };
   ak.chunk = [](const std::any& st, const Blocks& ins, std::int64_t keep) {
@@ -1672,7 +1716,7 @@ const std::map<std::string, std::string>& retired_steps() {
       {"flow.velocity", "optimisation.optical_flow_velocity"},
       {"hodge.speed_spectrum", "spectral.speed_spectrum"},
       {"hodge.weights", "spectral.hodge_weights"},
-      {"positions.transition", "instrument.positions_transition"},
+      {"positions.transition", "geometry.positions_transition"},
       {"quadrature.source_pairs", "spectral.source_planes"},
       {"rotary.pair", "operators.linear_map"}, {"signal.pair_series", "operators.linear_map"},
       {"statistic.pca", "statistics.pca"},
@@ -1680,8 +1724,7 @@ const std::map<std::string, std::string>& retired_steps() {
       {"surrogate.lagfree", "statistics.lagfree"},
       {"surrogate.lagfree_mixing", "statistics.lagfree_mixing"},
       {"surrogate.lagfree_pairs", "statistics.lagfree_pairs"},
-      {"timebank.analytic_bands", "spectral.analytic_bands"},
-      {"timebank.member_analytic", "spectral.member_analytic"},
+      {"timebank.member_analytic", "spectral.member_analytic_stored"},
       {"welch.complex_psd", "spectral.psd"},
       {"welch.cross_spectrum", "spectral.xpsd"},
       {"welch.mode_cross_spectra", "spectral.mode_cross_spectra"},
@@ -1698,8 +1741,8 @@ const std::map<std::string, std::string>& retired_steps() {
       {"form", "spectral.form"},
       {"field.form", "spectral.field_form"},
       {"apply_kernel", "operators.apply_kernel"},
-      {"eeg_montage_1005", "instrument.eeg_montage_1005"},
-      {"pointspread", "instrument.pointspread"},
+      {"eeg_montage_1005", "meeg.eeg_montage_1005"},
+      {"pointspread", "meeg.pointspread"},
       {"carry_ends", "geometry.carry_ends"},
       {"connection_weights", "geometry.connection_weights"},
       {"end_connectome", "geometry.end_connectome"},
@@ -1726,7 +1769,7 @@ const std::map<std::string, std::string>& retired_steps() {
       {"summarize", "statistics.summarize"},
       {"relative", "selection.relative"},
       {"collect", "selection.collect"},
-      {"hodge_dirac", "geometry.hodge_dirac"},
+      {"hodge_dirac", "geometry.hodge_dirac_eigensolve"},
       {"surface_frames", "geometry.surface_frames"}};
   return m;
 }

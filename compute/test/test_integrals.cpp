@@ -12,9 +12,9 @@
 #include <vector>
 
 #include "nxr/geometry/intrinsic_surface.h"
-#include "nxr/geometry/weak_forms.h"
-#include "nxr/selection/reduce.h"
-#include "nxr/spectral/surface/intrinsic_forms.h"
+#include "nxr/exterior_calculus/weak_forms.h"
+#include "nxr/grids/reduce.h"
+#include "nxr/spectral_geometry/intrinsic_forms.h"
 
 // a tile's integral is the SUM of the pointwise vertex form over the tile's vertices: the measures `outflow` and `circulation`, `reduce` with measure sum (a negative code is in no tile)
 static Eigen::VectorXd tileSum(const Eigen::VectorXd& vertexForm, const std::int32_t* codes, int nCodes) {

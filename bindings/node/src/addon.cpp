@@ -19,20 +19,20 @@
 #include "nxr/geometry/frames.h"
 #include "nxr/geometry/geodesics.h"
 #include "nxr/geometry/direction_fields.h"
-#include "nxr/geometry/trivial_connection.h"
+#include "nxr/exterior_calculus/trivial_connection.h"
 #include "nxr/geometry/transport.h"
 #include "nxr/geometry/parametrization.h"
-#include "nxr/geometry/factorization.h"
-#include "nxr/geometry/dec.h"
-#include "nxr/geometry/dirac.h"
-#include "nxr/geometry/laplacians.h"
-#include "nxr/geometry/eigen.h"
-#include "nxr/spectral/surface/hodge_decomposition.h"
-#include "nxr/geometry/assembled.h"
-#include "nxr/geometry/fields.h"
-#include "nxr/spectral/surface/surface_calculus.h"
-#include "nxr/geometry/registry/operator_registry.h"
-#include "nxr/geometry/registry/field_registry.h"
+#include "nxr/exterior_calculus/factorization.h"
+#include "nxr/exterior_calculus/dec.h"
+#include "nxr/spectral_geometry/dirac.h"
+#include "nxr/exterior_calculus/laplacians.h"
+#include "nxr/spectral_geometry/eigen.h"
+#include "nxr/exterior_calculus/hodge_split.h"
+#include "nxr/exterior_calculus/assembled.h"
+#include "nxr/spectral_geometry/fields.h"
+#include "nxr/exterior_calculus/surface_calculus.h"
+#include "nxr/spectral_geometry/registry/operator_registry.h"
+#include "nxr/spectral_geometry/registry/field_registry.h"
 
 #include <atomic>
 #include <cstring>
@@ -679,7 +679,7 @@ public:
                 progress.totalIterations = reinterpret_cast<std::atomic<int32_t>*>(progressPtr_ + 1);
                 progress.residualMicro   = reinterpret_cast<std::atomic<int32_t>*>(progressPtr_ + 2);
             }
-            result_ = ops::eigen(A_, B_, k_, hasSigma_ ? sigma_ : ops::kShiftLadder, normalize_, removeDC_, cancel, progress);
+            result_ = ops::eigensolve(A_, B_, k_, hasSigma_ ? sigma_ : ops::kShiftLadder, normalize_, removeDC_, cancel, progress);
         } catch (const nxr::core::Error& e) {
             // Preserve structured error info for OnError to attach to the JS Error.
             errorCode_ = std::string(nxr::core::errorCodeName(e.code()));
@@ -794,7 +794,7 @@ public:
 
     void Execute() override {
         try {
-            result_ = ops::eigenOperator(surface_, spec_, k_, sigma_, normalize_, multiplets_, dense_);
+            result_ = ops::operatorEigensolve(surface_, spec_, k_, sigma_, normalize_, multiplets_, dense_);
         } catch (const nxr::core::Error& e) {
             errorCode_ = std::string(nxr::core::errorCodeName(e.code()));
             errorHint_ = std::string(e.hint());
@@ -841,7 +841,7 @@ private:
     std::string errorCode_, errorHint_;
 };
 
-// ─── operators.eigenOperator(surface, opts) → Promise<{eigenvectors,eigenvalues,k,nConverged,blockSize}> ───
+// ─── operators.operatorEigensolve(surface, opts) → Promise<{eigenvectors,eigenvalues,k,nConverged,blockSize}> ───
 // Async. Mirrors the wasm function's opts parsing; the operator AND its natural generalized mass are assembled C++-side.
 Napi::Value EigenOperatorJS(const Napi::CallbackInfo& info) {
     Napi::Env env = info.Env();
@@ -856,10 +856,10 @@ Napi::Value EigenOperatorJS(const Napi::CallbackInfo& info) {
     };
     try {
         if (info.Length() < 2 || !info[1].IsObject())
-            return fail("INVALID_INPUT", "operators.eigenOperator(surface, opts): opts must be an object.", "");
+            return fail("INVALID_INPUT", "operators.operatorEigensolve(surface, opts): opts must be an object.", "");
         Napi::Object opts = info[1].As<Napi::Object>();
         if (!opts.Has("operator"))
-            return fail("INVALID_INPUT", "operators.eigenOperator: expected { operator, k, ... }.", "");
+            return fail("INVALID_INPUT", "operators.operatorEigensolve: expected { operator, k, ... }.", "");
 
         ops::EigenOperatorSpec spec;
         int blockSize = 1;
@@ -868,7 +868,7 @@ Napi::Value EigenOperatorJS(const Napi::CallbackInfo& info) {
             const std::string sub = opts.Has("subtype") ? opts.Get("subtype").As<Napi::String>().Utf8Value() : "";
             if      (sub == "cotan") spec.op = ops::EigenOperator::LaplacianCotan;
             else if (sub == "graph") spec.op = ops::EigenOperator::LaplacianGraph;
-            else return fail("INVALID_INPUT", "operators.eigenOperator laplacian: subtype must be cotan|graph.", "");
+            else return fail("INVALID_INPUT", "operators.operatorEigensolve laplacian: subtype must be cotan|graph.", "");
         } else if (op == "cotan") {
             spec.op = ops::EigenOperator::LaplacianCotan;
         } else if (op == "graph") {
@@ -886,7 +886,7 @@ Napi::Value EigenOperatorJS(const Napi::CallbackInfo& info) {
         } else if (op == "spinIntrinsicYe") {
             spec.op = ops::EigenOperator::SpinIntrinsicYe; blockSize = 4;
         } else {
-            return fail("INVALID_INPUT", "operators.eigenOperator: operator must be laplacian|cotan|graph|dirac|diracFace|hodgeDirac|spinExtrinsic|spinIntrinsicHY|spinIntrinsicYe.", "");
+            return fail("INVALID_INPUT", "operators.operatorEigensolve: operator must be laplacian|cotan|graph|dirac|diracFace|hodgeDirac|spinExtrinsic|spinIntrinsicHY|spinIntrinsicYe.", "");
         }
         if (opts.Has("graphMass")) spec.graphDegreeMass = opts.Get("graphMass").As<Napi::String>().Utf8Value() == "degree";
         if (opts.Has("star1Floor")) spec.star1Floor = opts.Get("star1Floor").As<Napi::Number>().DoubleValue();
@@ -895,7 +895,7 @@ Napi::Value EigenOperatorJS(const Napi::CallbackInfo& info) {
 
         if (opts.Has("tau"))  spec.tau  = opts.Get("tau").As<Napi::Number>().DoubleValue();
         if (opts.Has("mass")) spec.mass = ops::parseMassMatrixVariant(opts.Get("mass").As<Napi::String>().Utf8Value());
-        if (!opts.Has("k")) return fail("INVALID_INPUT", "operators.eigenOperator: k is required.", "");
+        if (!opts.Has("k")) return fail("INVALID_INPUT", "operators.operatorEigensolve: k is required.", "");
 
         const int    k          = opts.Get("k").As<Napi::Number>().Int32Value();
         const double sigma      = opts.Has("sigma")      ? opts.Get("sigma").As<Napi::Number>().DoubleValue()     : ops::kShiftLadder;
@@ -1483,8 +1483,8 @@ Napi::Value FieldByIdJS(const Napi::CallbackInfo& info) {
 struct Renamed { const char* oldName; const char* newName; };
 static const Renamed kRenamed[] = {
     {"assembleManifoldOperators", "geometry.assembleManifoldOperators"}, {"assembleDECOperators", "geometry.assembleDECOperators"},
-    {"assembleConnectionLaplacian", "geometry.assembleConnectionLaplacian"}, {"solve", "geometry.eigen"}, {"eigsPencil", "geometry.eigen"},
-    {"eigs", "geometry.eigenOperator"}, {"poisson", "geometry.poisson"}, {"heat", "geometry.heat"}, {"tracePath", "geometry.tracePath"},
+    {"assembleConnectionLaplacian", "geometry.assembleConnectionLaplacian"}, {"solve", "geometry.eigensolve"}, {"eigsPencil", "geometry.eigensolve"},
+    {"eigs", "geometry.operatorEigensolve"}, {"poisson", "geometry.poisson"}, {"heat", "geometry.heat"}, {"tracePath", "geometry.tracePath"},
     {"exactDistance", "geometry.exactDistance"}, {"hodge", "spectral.hodge"}, {"curvatures", "geometry.curvatures"}, {"normals", "geometry.normals"},
     {"whitney", "spectral.whitney"}, {"gradient", "geometry.gradient"}, {"isoline", "spectral.isoline"}, {"trivial", "geometry.trivial"},
     {"streamline", "spectral.streamline"}, {"heatDiffusion", "geometry.heatDiffusion"}, {"dampedWave", "geometry.dampedWave"},
@@ -1512,8 +1512,8 @@ Napi::Object Init(Napi::Env env, Napi::Object exports) {
     exports.Set("geometry.assembleManifoldOperators", Napi::Function::New(env, AssembleManifoldOperatorsJS));
     exports.Set("geometry.assembleDECOperators", Napi::Function::New(env, AssembleDECOperatorsJS));
     exports.Set("geometry.assembleConnectionLaplacian", Napi::Function::New(env, AssembleConnectionLaplacianJS));
-    exports.Set("geometry.eigen", Napi::Function::New(env, EigenJS));
-    exports.Set("geometry.eigenOperator", Napi::Function::New(env, EigenOperatorJS));
+    exports.Set("geometry.eigensolve", Napi::Function::New(env, EigenJS));
+    exports.Set("geometry.operatorEigensolve", Napi::Function::New(env, EigenOperatorJS));
     exports.Set("geometry.poisson", Napi::Function::New(env, PoissonJS));
     exports.Set("geometry.gradient", Napi::Function::New(env, GradientJS));
     exports.Set("geometry.trivial", Napi::Function::New(env, TrivialJS));

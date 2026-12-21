@@ -1,5 +1,5 @@
 // THE REPLICA PROTOCOL (nxr/session/replica.h) between native copies over the in-process loopback, on a synthetic dataset: a sequencer and a follower reach
-// the same state through a scripted sequence (made selections with their arrays, a combination, a refusal, a store, one undo step a gesture, a local camera),
+// the same state through a scripted sequence (made selections with their arrays, a combination, a refusal, a store, one undo step a gesture),
 // the follower drops off and rejoins mid-session (its proposal made meanwhile applied once), a new copy joins late (hello, state, the arrays by request), and
 // a field's values read by grid cell are the bytes a direct read gives (a field on a surface; a time-resolved one).
 #include <unistd.h>
@@ -164,11 +164,6 @@ int main() {
   kernel.run("undo");
   link->pump();
   CHECK(kernel.undo_depth() == depth - 1 && stage.state().display_layers.back().opacity == 1 && kernel.state().display_layers.back().opacity == 1);
-  // the camera is local: applied by the stage only, never sent
-  const auto numbered = kernel.sequence();
-  CHECK(stage.run("set_camera", {{"right", {1, 0, 0}}, {"up", {0, 0, 1}}, {"view", {0, 1, 0}}}).applied());
-  link->pump();
-  CHECK(stage.camera() && !kernel.camera() && kernel.sequence() == numbered);
   CHECK(shared(stage) == shared(kernel) && logged(stage) == logged(kernel));
 
   // ── the stage drops off; the kernel goes on; the stage's proposal waits; it rejoins: hello, the operations it missed, its proposal applied once ──
@@ -222,7 +217,7 @@ int main() {
   kernel.put_made(on_product);
   CHECK(kernel.run("store", {{"id", on_product->id()}, {"name", "made on product"}}).applied());
   const auto tetra = cl::Manifold::surface(cl::memory_source(std::vector<double>{0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1}, {4, 3}),
-                                           cl::memory_source(std::vector<std::int32_t>{0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3}, {4, 3}), "made tetra");
+                                           cl::memory_source(std::vector<std::int32_t>{0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3}, {4, 3}), "made tetra", nullptr, Json(), Json{{"name", "scs"}, {"unit", "m"}});
   const auto on_tetra = cl::Field::made(tetra, cl::memory_source(std::vector<float>{1, 2, 3, 4}, {4}), "made on tetra");
   kernel.put_made(on_tetra);
   CHECK(kernel.run("store", {{"id", on_tetra->id()}}).applied());
@@ -305,6 +300,37 @@ int main() {
   follows.read(pair->id(), "values", {2, 0}, {4, 2}, [&](const Message& m) { reply = m; });
   link->pump();
   CHECK(reply && reply->buffers.size() == 1 && reply->buffers[0] == pair->array("values")->read({2, 0}, {4, 2}));
+  // THE TIME CHUNK under the playhead (Session::chunk, attributes only), read by its index through the sequencer, then served again from its resident chunks
+  {
+    const Json at = stage.chunk(rec->id());
+    CHECK(at["axis"] == 1 && at["index"] == 0 && at["start"] == Json::array({0, 0}) && at["stop"][0] == V);
+    const std::int64_t width = at["chunk_samples"], chunks = at["chunks"];
+    CHECK(chunks == (64 + width - 1) / width && at["stop"][1] == std::min<std::int64_t>(64, width));
+    const auto last = stage.chunk(rec->id(), "values", chunks - 1);
+    CHECK(last["stop"][1] == 64 && last["start"][1] == (chunks - 1) * width);
+    bool refused = false;
+    try { stage.chunk(rec->id(), "values", chunks); } catch (const std::invalid_argument&) { refused = true; }
+    CHECK(refused);
+    for (const bool again : {false, true}) {
+      reply.reset();
+      follows.read_chunk(rec->id(), "values", chunks - 1, [&](const Message& m) { reply = m; });
+      link->pump();
+      CHECK(reply && reply->structured["kind"] == "array" && reply->structured["resident"] == again && reply->structured["start"] == last["start"]);
+      if (reply && reply->structured["kind"] == "array")
+        CHECK(reply->buffers[0] == rec->array("values")->read(last["start"].get<std::vector<std::int64_t>>(), last["stop"].get<std::vector<std::int64_t>>()));
+    }
+    orders.set_resident_chunks(0);   // none kept: read from the store again
+    reply.reset();
+    follows.read_chunk(rec->id(), "values", chunks - 1, [&](const Message& m) { reply = m; });
+    link->pump();
+    CHECK(reply && reply->structured["resident"] == false);
+    orders.set_resident_chunks(4);
+    CHECK(kernel.run("seek", {{"time", 5.0}}).applied());   // past the line's 0.64 s: no chunk
+    link->pump();
+    CHECK(stage.chunk(rec->id())["index"].is_null());
+    CHECK(kernel.run("seek", {{"time", 0.0}}).applied());
+    link->pump();
+  }
   reply.reset();
   follows.read_cells("no such field", level, 0, cells, [&](const Message& m) { reply = m; });
   link->pump();
@@ -314,7 +340,7 @@ int main() {
   // sequencer adopts them under the proposer's id, the echo applies everywhere; the sequencer then stores the follower's manifold ──
   {
     const auto page_surface = cl::Manifold::surface(cl::memory_source(std::vector<double>{0, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0, 2}, {4, 3}),
-                                                    cl::memory_source(std::vector<std::int32_t>{0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3}, {4, 3}), "page surface");
+                                                    cl::memory_source(std::vector<std::int32_t>{0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3}, {4, 3}), "page surface", nullptr, Json(), Json{{"name", "scs"}, {"unit", "m"}});
     const auto page_field = cl::Field::made(page_surface, cl::memory_source(std::vector<float>{4, 3, 2, 1}, {4}), "page layer");
     stage.put_made(page_surface);
     stage.put_made(page_field);
@@ -346,6 +372,23 @@ int main() {
     if (!joins.diverged().empty()) std::printf("  third diverged: %s\n", joins.diverged().c_str());
   }
 
+  // ── the SEQUENCER's made objects named by its own operation (a display layer over a surface it made): sent with their properties and arrays, once under
+  // their id, before the echo; every copy applies the layer over the same object ──
+  {
+    const auto made_surface = cl::Manifold::surface(cl::memory_source(std::vector<double>{0, 0, 0, 3, 0, 0, 0, 3, 0, 0, 0, 3}, {4, 3}),
+                                                    cl::memory_source(std::vector<std::int32_t>{0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3}, {4, 3}), "kernel surface", nullptr, Json(), Json{{"name", "scs"}, {"unit", "m"}});
+    kernel.put_made(made_surface);
+    const Operation shown = kernel.run("add_display_layer", {{"shows", {{"kind", "surface"}, {"manifold", made_surface->id()}}}});
+    CHECK(shown.applied() && shown.arrays == std::vector<std::string>({made_surface->id()}));
+    link->pump(); link3.pump(); link4.pump();
+    for (Session* copy : {&stage, &third, &far}) {
+      const auto m = std::dynamic_pointer_cast<cl::Manifold>(copy->object(made_surface->id()));
+      CHECK(m && !m->stored() && m->array("positions")->read() == made_surface->array("positions")->read());
+      CHECK(copy->log().back().name == "add_display_layer" && copy->log().back().applied());
+    }
+    CHECK(shared(stage) == shared(kernel) && shared(third) == shared(kernel) && shared(far) == shared(kernel));
+  }
+
   // ── the sequencer reads what a copy made and holds (a result an executor computed there): asked of the copies that joined, answered by the holder ──
   const auto result_line = cl::Manifold::line(6, 1.0, "", 0, "result cells");
   const auto result = cl::Field::made(result_line, cl::memory_source(std::vector<float>{1.5f, -2, 3, 0.25f, 7, -1}, {6}), "a result");
@@ -365,6 +408,51 @@ int main() {
 
   CHECK(follows.diverged().empty() && joins.diverged().empty());
   if (!follows.diverged().empty()) std::printf("  diverged: %s\n", follows.diverged().c_str());
+  // ── a surface shown on a copy that reads no dataset: it comes into play by its rows, NOTHING fetched; the page reads its positions once and HOLDS them on
+  //    a device (the GPU source): read back by region from there, counted in the device memory plan ──
+  {
+    Session k2, page;
+    Replica seq(k2, Replica::Role::sequencer), fol(page, Replica::Role::follower, false);
+    Loopback l;
+    seq.connect(l.a);
+    fol.connect(l.b);
+    l.pump();
+    CHECK(k2.run("open_subject", {{"dataset", ds}, {"subject", "S1"}}).applied());
+    CHECK(k2.run("add_display_layer", {{"shows", {{"kind", "surface"}, {"manifold", helmet}}}}).applied());
+    std::size_t delivered = l.pump();
+    const auto m = std::dynamic_pointer_cast<cl::Manifold>(page.object(helmet));
+    CHECK(m && m->property("kind") == "surface" && m->property("n_vertices") == V);   // from its row
+    CHECK(m && !m->array("positions")->in_memory() && !m->array("faces")->in_memory());   // nothing fetched
+    CHECK(delivered == 2);   // the echoes of the two operations, no read and no array
+    CHECK(m && m->properties().is_object());   // every property answered from the rows (a manifold's names as described)
+    const auto stored = subject->manifold("helmet")->array("positions");
+    std::optional<Message> got;
+    fol.read(helmet, "positions", {}, {}, [&](const Message& r) { got = r; });   // the drawer's one read
+    l.pump();
+    CHECK(got && got->structured["kind"] == "array" && got->buffers[0] == stored->read());
+    auto bytes = std::make_shared<std::vector<std::uint8_t>>(got ? got->buffers[0] : std::vector<std::uint8_t>());
+    int readbacks = 0;
+    cl::DeviceBuffer buffer{bytes, "webgpu", "test", "C", [&, bytes](const std::vector<std::int64_t>& start, const std::vector<std::int64_t>& stop) {
+                              ++readbacks;
+                              const std::size_t row = 3 * sizeof(double);
+                              return std::vector<std::uint8_t>(bytes->begin() + start[0] * row, bytes->begin() + stop[0] * row);
+                            }};
+    bool refused = false;
+    try { fol.hold(helmet, "positions", cl::device_source(buffer, "float32", stored->shape())); } catch (const std::invalid_argument&) { refused = true; }
+    CHECK(refused);   // not the dtype described
+    page.set_device_budget("webgpu", 8);
+    refused = false;
+    try { fol.hold(helmet, "positions", cl::device_source(buffer, "float64", stored->shape())); } catch (const std::invalid_argument&) { refused = true; }
+    CHECK(refused);   // over the device's budget
+    page.set_device_budget("webgpu", std::nullopt);
+    fol.hold(helmet, "positions", cl::device_source(buffer, "float64", stored->shape()));
+    const auto held = m->array("positions");
+    CHECK(held->device() == "webgpu" && !held->in_memory());
+    CHECK(held->read({1, 0}, {3, 3}) == stored->read({1, 0}, {3, 3}) && readbacks == 1);
+    CHECK(page.device_plan()["webgpu"]["objects"][helmet] == stored->bytes());
+    CHECK(fol.refusals().empty() && fol.diverged().empty());
+  }
+
   fs::remove_all(root);
   std::printf(failures ? "test_replica: %d FAILED\n" : "test_replica: ok\n", failures);
   return failures ? 1 : 0;

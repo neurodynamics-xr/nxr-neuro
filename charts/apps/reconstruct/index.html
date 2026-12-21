@@ -1,0 +1,47 @@
+<!doctype html>
+<html>
+  <head><meta charset="utf-8" /><title>nxr-neuro</title>
+    <style>
+      :root { --nxr-chart-label: #444; --nxr-chart-label-emphasis: #111; --nxr-chart-label-muted: #777; --nxr-chart-axis: #666; --nxr-chart-legend-text: #222 }
+      body { margin: 0; font: 13px system-ui, sans-serif; display: flex; height: 100vh; background: #e9e9e9; color: #222 }
+      #side { width: 300px; padding: 10px; overflow: auto; background: #f6f6f6; border-right: 1px solid #ccc; flex: none }
+      #area { flex: 1; overflow: auto; padding: 6px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: min-content; gap: 6px; align-content: start }
+      .window { background: #fff; border: 1px solid #bbb; display: flex; flex-direction: column; height: 420px; min-width: 0 }
+      .window header { display: flex; justify-content: space-between; align-items: center; padding: 2px 6px; background: #ececec; border-bottom: 1px solid #ccc; font-size: 12px }
+      .window header button { border: none; background: none; font-size: 16px; cursor: pointer; width: auto; margin: 0 }
+      .window .controls { font-size: 12px; padding: 0 6px } .window .controls:empty { display: none }
+      .window .body { flex: 1; position: relative; min-height: 0 }
+      .window .body.quad { display: grid; grid-template: 1fr 1fr / 1fr 1fr; gap: 2px; background: #000 }
+      .window .body.quad > div { position: relative; min-height: 0 }
+      select, button, input { margin: 2px 0; font: inherit } #side select, #side button, #side input { width: 100%; box-sizing: border-box }
+      h4 { margin: 12px 0 4px } details { margin: 2px 0 } summary { cursor: pointer; font-weight: 600 }
+      .item { display: flex; gap: 4px; align-items: baseline; padding: 1px 0 1px 10px } .item a { cursor: pointer; color: #1f5fbf; flex: 1; overflow-wrap: anywhere }
+      .item a.none { color: #888; cursor: default } #side .item select { width: 18px; flex: none } #make-form label { display: block; font-size: 12px; color: #555 }
+      #side .item button.save { width: 18px; margin: 0; flex: none; border: none; background: none; cursor: pointer; padding: 0; color: #555 }
+      .icon { flex: none; vertical-align: -3px } .item { align-items: center }
+      .window .body.with-card { display: flex } .window .body.with-card .canvas { flex: 1; position: relative; min-width: 0 }
+      .window .body.with-card .side { width: 300px; overflow: auto; padding: 6px; font-size: 12px; border-left: 1px solid #ddd }
+      .card table { border-collapse: collapse; margin: 4px 0 } .card th { text-align: left; font-weight: 500; color: #666; padding: 1px 8px 1px 0; vertical-align: top } .card td { overflow-wrap: anywhere }
+      .card-title { font-weight: 600; margin: 6px 0 2px; display: flex; gap: 4px; align-items: center } .layer { display: flex; gap: 4px; align-items: center; padding: 1px 0 } .note { color: #777 }
+      .running { color: #a07800 } .done { color: #2a7d2a } .failed { color: #c03030 }
+    </style></head>
+  <body>
+    <div id="side">
+      <b>nxr-neuro</b>
+      <div id="native-state"></div>
+      <label>package <select id="container"></select></label>
+      <div id="open-folder-box"><label>folder of object files (a path) <input id="folder-path" placeholder="/path/to/objects"></label><button id="open-folder">Open folder</button></div>
+      <label>positions' unit, for a surface that states none <select id="unit"><option value="">(not stated)</option><option>m</option><option>cm</option><option>mm</option></select></label>
+      <h4>Clock (shared by every view)</h4>
+      <div id="cursor">–</div>
+      <label>rate (s of data a second) <input id="rate" type="number" step="0.01" value="0.05"></label>
+      <button id="play">Play / pause</button>
+      <div id="make"><h4>Make (no stored data)</h4><select id="maker"></select><div id="make-form"></div></div>
+      <h4>Objects</h4>
+      <div id="tree"></div>
+      <div id="say">loading the core</div>
+    </div>
+    <div id="area"></div>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

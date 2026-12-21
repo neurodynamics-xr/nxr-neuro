@@ -8,6 +8,7 @@
 #include <sstream>
 
 #include "nxr/io/surface.h"
+#include "nxr/io/layout.h"
 
 namespace fs = std::filesystem;
 
@@ -326,19 +327,6 @@ FsAnnot read_freesurfer_annot(const fs::path& path) {
     a.labels[v] = ord[pos];
   }
   return a;
-}
-
-std::string sanitize_node_name(const std::string& name) {
-  std::string out;
-  bool run = false;
-  for (unsigned char c : name) {
-    const bool ok = (std::isalnum(c) && c < 128) || c == '_' || c == '.' || c == '-';
-    if (ok) { out += static_cast<char>(c); run = false; }
-    else if (!run) { out += '_'; run = true; }
-  }
-  const auto a = out.find_first_not_of("_.-");
-  if (a == std::string::npos) throw value_error("name sanitizes to nothing: " + std::string("'") + name + "'");
-  return out.substr(a, out.find_last_not_of("_.-") - a + 1);
 }
 
 }  // namespace nxr::io

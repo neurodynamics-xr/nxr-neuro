@@ -335,6 +335,43 @@ IntrinsicOptions intrinsicOptions(bool intrinsicDelaunay, const DelaunayOptions&
 }
 
 SurfaceArrays surfaceArrays(const double* positions, int nV, const int32_t* faces, int nF, const IntrinsicOptions& options) {
+    if (options.isolatedVertices != "refuse" && options.isolatedVertices != "drop")
+        throw Error(ErrorCode::InvalidInput, "surfaceArrays: isolatedVertices is 'refuse' or 'drop', not '" + options.isolatedVertices + "'");
+    if (nV < 0 || nF < 0) throw Error(ErrorCode::InvalidInput, "surfaceArrays: negative size");
+    std::vector<std::uint8_t> used(static_cast<std::size_t>(nV), 0);
+    for (std::int64_t k = 0; k < 3 * static_cast<std::int64_t>(nF); ++k) {
+        const int32_t v = faces[k];
+        if (v < 0 || v >= nV) throw Error(ErrorCode::InvalidInput, "surfaceArrays: a face index is outside [0, nV)");
+        used[static_cast<std::size_t>(v)] = 1;
+    }
+    std::vector<int32_t> isolated;
+    for (int v = 0; v < nV; ++v)
+        if (!used[static_cast<std::size_t>(v)]) isolated.push_back(v);
+    if (!isolated.empty() && options.isolatedVertices == "refuse") {
+        std::string first;
+        for (std::size_t k = 0; k < isolated.size() && k < 5; ++k) first += (k ? ", " : "") + std::to_string(isolated[k]);
+        throw Error(ErrorCode::InvalidInput, "surfaceArrays: " + std::to_string(isolated.size()) + " vertices belong to no face (" + first +
+                                                 (isolated.size() > 5 ? ", ..." : "") + "): isolatedVertices = 'drop' makes the arrays on the others and states which");
+    }
+    if (!isolated.empty()) {
+        // the vertices that belong to a face, renumbered in their input order; the faces renumbered with them
+        std::vector<int32_t> renumber(static_cast<std::size_t>(nV), -1), vertexMap;
+        vertexMap.reserve(static_cast<std::size_t>(nV) - isolated.size());
+        for (int v = 0; v < nV; ++v)
+            if (used[static_cast<std::size_t>(v)]) { renumber[static_cast<std::size_t>(v)] = static_cast<int32_t>(vertexMap.size()); vertexMap.push_back(v); }
+        const int kept = static_cast<int>(vertexMap.size());
+        std::vector<double> keptPositions(3 * static_cast<std::size_t>(kept));
+        for (int k = 0; k < kept; ++k)
+            for (int a = 0; a < 3; ++a) keptPositions[3 * static_cast<std::size_t>(k) + a] = positions[3 * static_cast<std::size_t>(vertexMap[k]) + a];
+        std::vector<int32_t> keptFaces(faces, faces + 3 * static_cast<std::size_t>(nF));
+        for (auto& v : keptFaces) v = renumber[static_cast<std::size_t>(v)];
+        IntrinsicOptions inner = options;
+        inner.isolatedVertices = "refuse";
+        SurfaceArrays s = surfaceArrays(keptPositions.data(), kept, keptFaces.data(), nF, inner);
+        s.vertexMap = std::move(vertexMap);
+        s.isolatedVertices = std::move(isolated);
+        return s;
+    }
     SurfaceArrays s;
     s.positions = Eigen::Map<const RowMat3>(positions, nV, 3);
     s.faces = Eigen::Map<const FaceMat>(faces, nF, 3);

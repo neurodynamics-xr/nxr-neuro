@@ -81,7 +81,7 @@ def test_two_copies_over_a_python_transport(tmp_path):
     assert np.frombuffer(buffers[0], np.float64).reshape(-1, 2).tolist() == values[rows].tolist()
 
     # the copy's made objects (its own surface, a layer's field on it) travel with the proposal that names them; the sequencer adopts them, then stores one
-    surface = nn.Manifold.surface(2 * P, F, name="page surface")
+    surface = nn.Manifold.surface(2 * P, F, name="page surface", coordinate_system={"name": "scs", "unit": "m"})
     layer = nn.Field.made(surface, np.linspace(0, 1, len(P)).astype(np.float32), name="page layer")
     stage.put_made(surface)
     stage.put_made(layer)

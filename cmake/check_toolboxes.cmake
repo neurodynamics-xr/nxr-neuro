@@ -1,36 +1,39 @@
-# THE TOOLBOX GUARD (ARCHITECTURE.md, "The toolboxes"): compute is cut into the groupings of the MATHEMATICS, one folder each under compute/include/nxr/ and
-# compute/src/ (spectral has the sub-folders line, surface and joint), and the includes between them follow ONE direction.
-# Run as a test: cmake -DROOT=<repo> -P cmake/check_toolboxes.cmake  (with -DALLOW=NONE: no ratchet file, every cross edge outside the DAG fails).
+# THE TOOLBOX GUARD (ARCHITECTURE.md, "The toolboxes"): compute is cut into the library's toolboxes, one folder each under compute/include/nxr/ and
+# compute/src/, in LAYERS (the operations library, compute/include/nxr/core/operation.h), and a toolbox includes only itself, the toolboxes before it in
+# its own layer, and the layers below. The order (each includes only those above it in this list):
 #
-#   core          <- nothing                                     (types, errors, cancellation, progress, parallel, general algebra, quantities)
-#   operators     <- core                                        (the linear operator type and its forms)
-#   geometry      <- core, operators                             (meshes, discrete calculus, Laplacians, the Hodge-Dirac pencil and eigensolve, registration)
-#   statistics    <- core                                        (summaries, histograms, covariance, components, nulls and surrogates)
-#   selection     <- core, geometry, statistics                  (selections, labellings, detections, reductions over members)
-#   spectral      <- core, operators, geometry, statistics, selection   (line, surface, joint: transforms, filterbanks, cross-spectra and their flow)
-#   grid          <- core, operators, geometry, statistics, selection, spectral   (the grid of a manifold, levels, addresses, ladder, band sets)
-#   optimisation  <- core, operators, geometry, spectral         (the solvers, the optical flow's variational solve, the Gabor fit)
-#   instrument (the nxr_instrument library: instrument/include, instrument/src)  <- core, optimisation   (Eigen only; never compute)
-#   instrument (channels, montage: compute/include/nxr/instrument, compute/src/instrument, in nxr_compute)  <- core, geometry, operators
+#   core               (types, errors, cancellation, progress, parallel, quantities, the operations library's declarations)
+#   linear_algebra     layer 0  (the linear operator type and its forms, general algebra, congruence, solves, PCA and the SVD)
+#   statistics         layer 0  (summaries, histograms, estimates over segments, covariance, nulls and surrogates, spans)
+#   signal             layer 0  (signal processing: the gain library, Fourier, time filterbanks and wavelets, filters, spectra and cross-spectra)
+#   optimisation       layer 0  (the general solvers, the Gabor fit)
+#   geometry           layer 1  (meshes, the intrinsic triangulation, frames, distances, transport, regions)
+#   exterior_calculus  layer 1  (the DEC complex, stars, Laplacians, weak forms, the Hodge split, the surface calculus)
+#   spectral_geometry  layer 1  (Dirac operators and the eigensolves, graph and joint wavelets, analysis and synthesis on modes)
+#   grids              layer 1  (grids and selections: the grid of a manifold, levels, partitions, selections and their algebra, measures)
+#   anatomy            layer 2  (gluing, resampling between surfaces, the sphere registration, the structural connectome)
+#   meeg               layer 2  (MEG and EEG: the sensor space in compute/include/nxr/meeg/sensors; the nxr_meeg library, meeg/include and meeg/src:
+#                               inverse kernels, source mapping, analysis of source maps, which includes only core and optimisation: Eigen and
+#                               nxr_core only, never compute)
+#
+# Run as a test: cmake -DROOT=<repo> -P cmake/check_toolboxes.cmake  (with -DALLOW=NONE: no ratchet file, every edge against the order fails).
 #
 # Three rules, each failing the test:
-#   1. every include of "nxr/<grouping>/..." from a grouping's file is an edge of the DAG above (the ratchet below is the one exception);
+#   1. every include of "nxr/<toolbox>/..." from a toolbox's file names a toolbox at or before it in the order above (the ratchet below is the one exception);
 #   2. no header stays at compute/include/nxr/*.h top level but the ones listed in cmake/toolboxes_allow.txt (:top lines), and no include names
 #      "nxr/compute.h" or a former top-level header (the forwarders are gone);
-#   3. the RATCHET: edges that run against the DAG and predate it (the Manifold's convenience members call the surface calculus and the optical flow's
-#      gauge; the dyadic ladder's frames) are listed in cmake/toolboxes_allow.txt as `edge <from> <to> <count>`; the count may only fall.
+#   3. the RATCHET: edges that run against the order and predate it are listed in cmake/toolboxes_allow.txt as `edge <from> <to> <count>`; the count may
+#      only fall.
 cmake_policy(SET CMP0057 NEW)
-set(tbs core operators geometry statistics selection spectral grid optimisation instrument)
-set(dag_core "")
-set(dag_operators core)
-set(dag_geometry "core;operators")
-set(dag_statistics core)
-set(dag_selection "core;geometry;statistics")
-set(dag_spectral "core;operators;geometry;statistics;selection")
-set(dag_grid "core;operators;geometry;statistics;selection;spectral")
-set(dag_optimisation "core;operators;geometry;spectral")
-set(dag_instrument "core;optimisation")                   # the nxr_instrument library
-set(dag_computeinstrument "core;geometry;operators")      # channels, montage (compute side)
+set(tbs core linear_algebra statistics signal optimisation geometry exterior_calculus spectral_geometry grids anatomy meeg)
+# dag_<toolbox>: every toolbox before it in the order
+set(before "")
+foreach(tb IN LISTS tbs)
+  set(dag_${tb} "${before}")
+  list(APPEND before ${tb})
+endforeach()
+set(dag_computemeeg "${dag_meeg}")                 # the sensor space, in nxr_compute: the whole order below it
+set(dag_meeg "core;optimisation")                   # the nxr_meeg library: nxr_core only
 
 # the ratchet file
 set(allow_file ${ROOT}/cmake/toolboxes_allow.txt)
@@ -44,7 +47,7 @@ if(allow_file AND EXISTS ${allow_file})
   foreach(l IN LISTS alines)
     if(l MATCHES "^:top +([A-Za-z0-9_./]+)")
       list(APPEND top_allowed ${CMAKE_MATCH_1})
-    elseif(l MATCHES "^edge +([a-z]+) +([a-z]+) +([0-9]+)")
+    elseif(l MATCHES "^edge +([a-z_]+) +([a-z_]+) +([0-9]+)")
       set(ratchet_${CMAKE_MATCH_1}_${CMAKE_MATCH_2} ${CMAKE_MATCH_3})
       list(APPEND ratchet_edges "${CMAKE_MATCH_1}_${CMAKE_MATCH_2}")
     endif()
@@ -53,7 +56,7 @@ endif()
 
 file(GLOB_RECURSE files
   ${ROOT}/compute/include/nxr/*.h ${ROOT}/compute/src/*.cpp
-  ${ROOT}/instrument/include/nxr/*.h ${ROOT}/instrument/src/*.cpp)
+  ${ROOT}/meeg/include/nxr/*.h ${ROOT}/meeg/src/*.cpp)
 set(bad "")
 set(checked 0)
 foreach(f ${files})
@@ -62,13 +65,13 @@ foreach(f ${files})
   endif()
   # which toolbox is this file in
   set(from "")
-  if(f MATCHES "^${ROOT}/instrument/")
-    set(from instrument)
-    set(rule instrument)
-  elseif(f MATCHES "^${ROOT}/compute/(include/nxr|src)/instrument/")
-    set(from instrument)
-    set(rule computeinstrument)
-  elseif(f MATCHES "^${ROOT}/compute/(include/nxr|src)/([a-z]+)/")
+  if(f MATCHES "^${ROOT}/meeg/")
+    set(from meeg)
+    set(rule meeg)
+  elseif(f MATCHES "^${ROOT}/compute/(include/nxr|src)/meeg/")
+    set(from meeg)
+    set(rule computemeeg)
+  elseif(f MATCHES "^${ROOT}/compute/(include/nxr|src)/([a-z_]+)/")
     set(from ${CMAKE_MATCH_2})
     set(rule ${from})
     if(NOT from IN_LIST tbs)
@@ -106,7 +109,7 @@ foreach(f ${files})
       continue()
     endif()
     if(first STREQUAL "pipelines" OR first STREQUAL "io" OR first STREQUAL "expression" OR first STREQUAL "bst")
-      string(APPEND bad "  ${f}: compute and instrument include no ${first} header (${l})\n")
+      string(APPEND bad "  ${f}: compute and meeg include no ${first} header (${l})\n")
       continue()
     endif()
     if(NOT first IN_LIST tbs)
@@ -139,7 +142,7 @@ foreach(e IN LISTS seen_edges)
   endif()
 endforeach()
 # every nxr/compute.h and every former header in the other layers
-file(GLOB_RECURSE users ${ROOT}/pipelines/*.cpp ${ROOT}/pipelines/*.h ${ROOT}/cli/*.cpp ${ROOT}/cli/*.h ${ROOT}/bindings/*.cpp ${ROOT}/bindings/*.h ${ROOT}/compute/test/*.cpp ${ROOT}/instrument/test/*.cpp)
+file(GLOB_RECURSE users ${ROOT}/pipelines/*.cpp ${ROOT}/pipelines/*.h ${ROOT}/cli/*.cpp ${ROOT}/cli/*.h ${ROOT}/bindings/*.cpp ${ROOT}/bindings/*.h ${ROOT}/compute/test/*.cpp ${ROOT}/meeg/test/*.cpp)
 foreach(f ${users})
   if(f MATCHES "/(deps|node_modules|_deps)/")
     continue()

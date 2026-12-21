@@ -56,20 +56,16 @@ std::vector<std::int64_t> as_int64(const io::task::CommandArray& a) {
 }
 
 struct Found { std::string id; Json record; std::vector<std::int32_t> codes; };
-// the stored tree of a surface, when there is one: its row's record and its codes (ONE small integer array), nothing of the geometry
+// THE GRID STORED ON THE MANIFOLD (nxr/io/manifold_grid.h): its record from the manifold's row, its codes (ONE small integer array) from its node; nothing of the geometry
 std::optional<Found> find_tree(const cl::Manifold& m) {
-  std::shared_ptr<cl::Selection> t;
-  if (!m.holder()) return std::nullopt;   // a made manifold: no stored tree
-  try { t = m.holder()->selection(tree_name(m.name())); } catch (const io::Error&) { return std::nullopt; }
-  if (!t || t->row().value("manifold_id", std::string()) != m.id()) return std::nullopt;
-  Found f;
-  f.id = t->id();
-  const Json params = t->property("params");
-  f.record = params.is_object() && params.contains("producer") ? params["producer"].value("grid_tree", Json()) : Json();
-  if (!f.record.is_object()) throw std::invalid_argument("'" + tree_name(m.name()) + "' is not a grid tree (no grid_tree record in its producer)");
-  const auto codes = t->array("values");   // through the selection's own row (its array_path): the one array read
+  const Json record = m.property("grid_record");
+  if (!record.is_object()) return std::nullopt;   // a manifold stored before grids were stored with it
+  const auto codes = m.array("grid_codes");
   io::task::CommandArray a;
   a.name = "codes"; a.dtype = codes->dtype(); a.shape = codes->shape(); a.bytes = codes->read();
+  Found f;
+  f.id = m.id();
+  f.record = record;
   for (const auto c : as_int64(a)) f.codes.push_back(static_cast<std::int32_t>(c));
   return f;
 }
@@ -121,8 +117,9 @@ std::shared_ptr<const grid::TreeGrid> tree_grid(const std::shared_ptr<cl::Manifo
   }
   const grid::Tree tree{found->codes, found->record.value("depth", 0), found->record.value("slots", std::int64_t(2))};
   std::weak_ptr<cl::Manifold> weak = m;   // the grid is cached by the manifold: it must not keep it alive
-  auto read = [weak, graph, name = m->name()] {
-    const auto held = weak.lock();
+  auto read = [weak, holder = m->holder(), id = m->id(), graph, name = m->name()] {
+    auto held = weak.lock();
+    if (!held && holder) held = holder->manifold(id);   // let go of by its user (a session holds its grid, not the instance): opened again by its subject
     if (!held) throw std::invalid_argument("'" + name + "' was let go of before its grid read its geometry");
     return geometry_of(*held, graph);
   };
@@ -166,7 +163,7 @@ grid::Grid make(const std::shared_ptr<cl::Manifold>& m, const std::optional<Thro
                       nullptr};
   }
   if (kind == "surface" || kind == "graph") return grid::Grid{tree_grid(m, kind == "graph"), nullptr};
-  if (kind == "image" || kind == "volume") {   // a regular lattice: the product of its lines, read from its rows
+  if (kind == "image" || (kind == "volume" && cl::is_lattice_volume(*m))) {   // a regular lattice: the product of its lines, read from its rows
     const Json dims = m->property("dimensions");
     if (!dims.is_array() || dims.empty()) throw std::invalid_argument("'" + m->name() + "' (" + kind + ") is not a closed-form lattice: no grid by counts and spacings");
     std::vector<std::int64_t> counts;
@@ -187,56 +184,20 @@ grid::Grid make(const std::shared_ptr<cl::Manifold>& m, const std::optional<Thro
 
 }  // namespace
 
-std::string tree_name(const std::string& surface) { return surface + " grid tree"; }
-std::string order_name(const std::string& surface) { return surface + " grid order"; }
-
 std::string store_tree(const std::shared_ptr<cl::Manifold>& m) {
-  if (m && !m->stored()) throw std::invalid_argument("'" + m->name() + "' is a made manifold: its tree is stored once the manifold is stored");
+  if (m && !m->stored()) throw std::invalid_argument("'" + m->name() + "' is a made manifold: its grid is stored with it when it is stored");
   const auto g = std::dynamic_pointer_cast<const grid::TreeGrid>(grid_of(m).factor);
-  if (!g) throw std::invalid_argument("'" + (m ? m->name() : std::string()) + "' has no tree: only a surface's or a graph manifold's tree is stored (a line is its own order)");
+  if (!g) throw std::invalid_argument("'" + (m ? m->name() : std::string()) + "' has no tree: only a surface's or a graph manifold's grid is stored (a line's is its rows)");
   if (const auto id = g->storedTree(); !id.empty()) return id;
-  const auto t = g->tree();
-  Json pieces = Json::array();
-  for (const auto& [a, n] : g->pieces()) pieces.push_back(Json::array({a, n}));
-  Json occupied = Json::array();   // each tree level's grid cells holding a vertex: the structure is read from these rows, with no array
-  for (int j = 0; j <= t.depth; ++j) occupied.push_back(g->occupied(j));
-  const bool graph = std::dynamic_pointer_cast<const grid::GraphGrid>(g) != nullptr;
-  Json record{{"method", graph ? grid::kGraphTreeMethod : grid::kTreeMethod}, {"version", grid::kTreeVersion}, {"depth", t.depth}, {"slots", t.slots}, {"pieces", pieces},
-              {"occupied", occupied}, {"order", order_name(m->name())}};
-  if (graph) record["lambda_max"] = g->lambdaMax();   // Gershgorin's bound needs the edges: kept with the tree, so the structure is read from the rows
-  const std::string folder = m->holder()->dataset_instance()->folder().string();
-  auto bytes_of = [](const auto& v) {
-    std::vector<std::uint8_t> b(v.size() * sizeof(std::int32_t));
-    for (std::size_t i = 0; i < v.size(); ++i) { const auto x = static_cast<std::int32_t>(v[i]); std::memcpy(b.data() + 4 * i, &x, 4); }
-    return b;
-  };
-  std::vector<std::int64_t> order(static_cast<std::size_t>(g->order().count));
-  for (std::int64_t k = 0; k < g->order().count; ++k) order[static_cast<std::size_t>(k)] = g->order().at(k);
-  io::task::AddSelectionRequest ord;
-  ord.dataset = folder;
-  ord.subject = m->holder()->name();
-  ord.name = order_name(m->name());
-  ord.manifold = m->id();
-  ord.type = "indices";
-  ord.indices = io::task::ArrayInput::memory("order.npy", "int32", {static_cast<std::int64_t>(order.size())}, bytes_of(order));
-  ord.description = "the vertices of " + m->name() + " in its grid's order (position k holds vertex order[k])";
-  ord.producer = Json{{"grid_tree_order", Json{{"method", grid::kTreeMethod}, {"version", grid::kTreeVersion}}}, {"element_order", "stored"}}.dump();
-  ord.created_by = "nxr-neuro grid";
-  io::task::add_selection(ord);
-  io::task::AddSelectionRequest tree;
-  tree.dataset = folder;
-  tree.subject = m->holder()->name();
-  tree.name = tree_name(m->name());
-  tree.manifold = m->id();
-  tree.type = "partition";
-  tree.members = io::task::ArrayInput::memory("codes.npy", "int32", {static_cast<std::int64_t>(t.codes.size())}, bytes_of(t.codes));
-  tree.description = "the grid tree of " + m->name() + ": each vertex's finest tree code; level l's cell is code >> (depth - l)";
-  tree.producer = Json{{"grid_tree", record}, {"element_order", "stored"}}.dump();
-  tree.created_by = "nxr-neuro grid";
-  io::task::add_selection(tree);
-  const auto stored = m->holder()->selection(tree_name(m->name()));
-  g->noteStoredTree(stored->id());
-  return stored->id();
+  io::task::AddGridRequest rq;
+  rq.dataset = m->holder()->dataset_instance()->folder().string();
+  rq.subject = m->holder()->name();
+  rq.manifold = m->id();
+  rq.grid = pipelines::face::stored_grid(*g);
+  rq.created_by = "nxr-neuro grid";
+  io::task::add_grid(rq);
+  g->noteStoredTree(m->id());
+  return m->id();
 }
 
 namespace {
@@ -275,13 +236,7 @@ Json structure_of(const std::shared_ptr<cl::Manifold>& m, const grid::GridMode& 
   if (kind != "surface" && kind != "graph") throw std::invalid_argument("'" + m->name() + "' (" + kind + "): a structure from the rows for a line, a surface, a graph manifold or their products");
   const bool graph = kind == "graph";
   const double n = static_cast<double>(m->property("n_vertices").get<std::int64_t>());
-  Json measure = m->property("measure"), record;
-  if (m->stored()) try {   // a made surface has no stored tree
-    if (const auto t = m->holder()->selection(tree_name(m->name())); t && t->row().value("manifold_id", std::string()) == m->id()) {
-      const Json params = t->property("params");
-      if (params.is_object() && params.contains("producer")) record = params["producer"].value("grid_tree", Json());
-    }
-  } catch (const io::Error&) {}
+  Json measure = m->property("measure"), record = m->property("grid_record");   // the grid's record from the manifold's row (any copy: a follower's from its description)
   std::vector<std::string> computed;
   std::shared_ptr<const grid::TreeGrid> g;   // only when the rows lack something: the arrays are read then, and `source` says so
   auto full = [&] { if (!g) g = std::dynamic_pointer_cast<const grid::TreeGrid>(grid_of(m).factor); return g; };
@@ -294,7 +249,7 @@ Json structure_of(const std::shared_ptr<cl::Manifold>& m, const grid::GridMode& 
   } else {
     depth = full()->depth();
     for (int j = 0; j <= depth; ++j) occupied.push_back(full()->occupied(j));
-    computed.push_back("the tree from the geometry (no stored tree)");
+    computed.push_back("the tree from the geometry (no grid stored on the manifold)");
   }
   occupied.push_back(static_cast<std::int64_t>(n));   // the vertex level
   const double A = measure.get<double>();
@@ -302,7 +257,7 @@ Json structure_of(const std::shared_ptr<cl::Manifold>& m, const grid::GridMode& 
   double top = weyl(n);
   if (graph) {   // Gershgorin's bound, kept with the stored tree (it needs the edges)
     if (record.is_object() && record.contains("lambda_max")) top = record["lambda_max"].get<double>();
-    else { top = full()->lambdaMax(); computed.push_back("lambda_max from the edges (Gershgorin; no stored tree)"); }
+    else { top = full()->lambdaMax(); computed.push_back("lambda_max from the edges (Gershgorin; no grid stored on the manifold)"); }
   }
   std::vector<double> sizes;
   for (const auto o : occupied) sizes.push_back(n / static_cast<double>(o));

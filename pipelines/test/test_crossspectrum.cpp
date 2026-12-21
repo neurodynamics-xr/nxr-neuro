@@ -16,13 +16,13 @@
 #include "check.h"
 #include "run_definition.h"
 #include "nxr/io/task/task.h"
-#include "nxr/bst/entities.h"
-#include "nxr/spectral/line/crossspectral.h"
-#include "nxr/core/congruence.h"
-#include "nxr/spectral/line/polarisation.h"
+#include "nxr/io/entities.h"
+#include "nxr/signal/crossspectral.h"
+#include "nxr/linear_algebra/congruence.h"
+#include "nxr/signal/polarisation.h"
 #include "nxr/pipelines/frames.h"
 #include "nxr/pipelines/meeg.h"
-#include "nxr/spectral/line/timefilterbank.h"
+#include "nxr/signal/timefilterbank.h"
 
 using namespace nxr::io;
 using namespace nxr::pipelines;
@@ -101,7 +101,7 @@ int main() {
       GeometrySpec g; g.form = "stored"; g.cs_key = "scs"; g.positions_path = "sensor/sensors"; m.geometry = g;
       m.populate = [&](nxr::io::Store&, const std::string&) { sub.write_array("sensor/sensors", view(pos, {M, 3}), {}, std::nullopt, "manifold", cid); };
       sub.manifold(std::move(m));
-      nxr::bst::label_set(sub, "sensor/sensors_labels", {{"type", {0, 0, 0}, {"MEG MAG"}, {}}, {"quality", {0, 0, 0}, {"good"}, {}}}, cid, "the montage families", std::nullopt,
+      nxr::io::label_set(sub, "sensor/sensors_labels", {{"type", {0, 0, 0}, {"MEG MAG"}, {}}, {"quality", {0, 0, 0}, {"good"}, {}}}, cid, "the montage families", std::nullopt,
                           [](const std::string& fam) { return std::make_pair(fam, std::string("app")); });
       ManifoldSpec tm;
       tm.name = "rest_time"; tm.path = "time/rest_time"; tm.type = "line"; tm.n_vertices = T;
@@ -125,8 +125,8 @@ int main() {
         rec.name = "rest_c"; rec.path = nxr::io::task::Subject::of(sub).node_path(prod, "rest_c"); rec.kind = "recording"; rec.manifold_id = prod;
         rec.data = view(xf, {M, T}); rec.array.chunks = Shape{M, 700}; rec.array.compress = false; rec.cols.set("unit", "T");
         const std::string rid = sub.field(std::move(rec));
-        nxr::bst::TimeSpansOptions so; so.line_id = tid; so.of_field_id = rid; so.description = "bad segments";
-        nxr::bst::time_spans(sub, "time/rest_c_bad_segments", {{9.1, 9.3, 0}}, {"BAD"}, so);
+        nxr::io::TimeSpansOptions so; so.line_id = tid; so.of_field_id = rid; so.description = "bad segments";
+        nxr::io::time_spans(sub, "time/rest_c_bad_segments", {{9.1, 9.3, 0}}, {"BAD"}, so);
       }
       {
         FieldSpec rec;

@@ -20,11 +20,17 @@
 #include "nxr/io/task/commands.h"
 
 namespace nxr::operators { class LinearOperator; }
+namespace nxr::grid { class TreeGrid; }
 
 namespace nxr::pipelines::face {
 
 using nxr::io::Json;
 using Progress = std::function<void(const Json&)>;
+
+/** A MANIFOLD'S GRID as io stores it on the manifold (nxr/io/manifold_grid.h): a tree grid's finest codes, its order and its record {method, version, depth,
+ *  slots, pieces, occupied, measure[, lambda_max]}. Linking this library installs io's grid maker (nxr::io::set_grid_maker) with it, so every writer of a
+ *  surface or a graph manifold stores the manifold's grid with it. */
+nxr::io::ManifoldGrid stored_grid(const nxr::grid::TreeGrid& grid);
 
 /** the producer stamp of what a face makes ("nxr-neuro <version> / C++17", as the command line's) */
 std::string stamp();
@@ -181,7 +187,7 @@ CommandResult read_statistic(const ReadNodeRequest& request);
 CommandResult read_operator(const ReadNodeRequest& request);
 CommandResult read_selection(const ReadNodeRequest& request);
 CommandResult read_manifold(const ReadNodeRequest& request);
-/** A STORED OPERATOR AS AN OPERATOR OF COMPUTE (the read-only classes' `Operator.linear()`; nxr/operators/linear_operator.h): its row's two ends as spaces (manifold by name,
+/** A STORED OPERATOR AS AN OPERATOR OF COMPUTE (the read-only classes' `Operator.linear()`; nxr/linear_algebra/linear_operator.h): its row's two ends as spaces (manifold by name,
  *  cell, value type, selection; no metric, as the row stores none yet), its values read into the dense or sparse form ([to x from]: rows are the target's), an analytic
  *  `fft` row as the Fourier form. An adjoint is never read or stored: it is computed. Another analytic method is refused, naming it. Here because only the pipelines
  *  meet io and compute (the dependency rule): io's classes cannot return a compute type. */
@@ -256,9 +262,9 @@ CommandResult export_measurements(const ExportMeasurementsRequest& request);
 /** `compile`: a pipeline definition expanded and type-checked WITHOUT running it; the COMPILED GRAPH handed back, so another program (a renderer) builds on nxr-neuro's types.
  *  Nothing is read beyond metadata and nothing is written. Each plan of the definition (one per match of its `each:` input and per combination of its `plans:` lists) is compiled:
  *  - with `dataset` and `subject` (both, read-only): the inputs are found as `run` finds them and typed from their stored records, and the graph is checked as `run` checks it
- *    (every node's plan and signature: the halo and the span grid are known); `bind` names the stored node each input that is not streamed is bound to, `streams` the recording read;
+ *    (every node's plan and signature: the overlap and the span grid are known); `bind` names the stored node each input that is not streamed is bound to, `streams` the recording read;
  *  - without them: each input's type is the caller's (`inputs`: name -> a type in the structured JSON form or the printed form; an optional input left out is absent) and the
- *    graph is checked by the node signatures alone (no node's plan runs: `halo` and `align` are null).
+ *    graph is checked by the node signatures alone (no node's plan runs: `overlap` and `align` are null).
  *  `signatures` declares nodes nxr-neuro does not implement (nxr/expression/type_json.h `external_nodes`), checked with the rest; a node neither registered nor declared is refused.
  *  Result: {definition, subject (or null), types: "stored" | "given", plans: [{parameters, anchor, graph (nxr::expression::compiled_json), bind, streams}]}. A refusal is an Error
  *  invalid_argument carrying the checker's message. */

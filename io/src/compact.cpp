@@ -19,6 +19,7 @@ namespace {
 
 constexpr const char* kStaging = ".compact";
 constexpr const char* kVerified = ".verified";
+constexpr const char* kAside = ".relayout-old";   // a re-laid recording's old shard files, kept (never deleted by compact)
 constexpr std::int64_t kSlabBytes = 128LL * 1024 * 1024;   // a slab of the array held at a time (three copies at most: old, new, read back)
 
 struct Counts {
@@ -74,9 +75,25 @@ std::string attributes_of(const std::string& raw, const Json& doc) {
 }
 
 // the new layout of an array: the same values, the separator ".", an array over 4 MiB sharded by the default policy
-ArrayMeta new_meta_of(const ArrayMeta& old, bool shard) {
+// a recording stored one channel an inner chunk in shards of every channel (imports before 2026-12-15): its target is a whole time tile an inner chunk
+// (every channel x the same samples), so a tile is one contiguous read; the shards (the files) stay the same
+bool tile_relayout(const ArrayMeta& old, bool recording) {
+  return recording && old.shape.size() == 2 && old.chunks != old.grid && old.chunks[0] == 1 && old.shape[0] > 1 && old.grid[0] == old.shape[0];
+}
+
+ArrayMeta new_meta_of(const ArrayMeta& old, bool shard, bool recording = false) {
   ArrayMeta m = old;
   m.separator = ".";
+  if (tile_relayout(old, recording)) {
+    ArrayOptions o;
+    o.chunks = Shape{old.shape[0], old.chunks[1]};
+    o.shards = old.grid;
+    o.compress = compressed(old);
+    const ArrayMeta made = array_meta(dtype_from_string(old.data_type), old.shape, o);
+    m.chunks = made.chunks;
+    m.codecs = made.codecs;
+    return m;
+  }
   const bool was_sharded = old.chunks != old.grid;
   if (shard && !was_sharded && !old.in_pieces) {   // an array written in pieces stays unsharded: `write_region` refuses a sharded one
     if (const auto sh = default_shards(old.shape, old.chunks, old.itemsize())) {
@@ -109,6 +126,7 @@ std::int64_t files_in(const Store& store, const std::string& at) {   // the chun
 struct Row_ {
   std::string table, id;
   std::string codecs_json, chunk_shape_json;
+  bool recording = false;   // a field of kind "recording"
 };
 
 struct Work {
@@ -170,7 +188,8 @@ ArrayResult compact_array(const Work& w, const std::string& at, const std::optio
   r.before = count_under(store, at);
   const bool scalar = old.shape.empty();
 
-  if (old.separator == ".") {
+  const bool relayout = row && row->recording && tile_relayout(old, true);
+  if (old.separator == "." && !relayout) {
     // already format 51; remove what a crash after the commit left (the old c/ folder: an array of rank 0 has the file `c` instead), and bring the row to the file
     r.done = Done::Already;
     if (!w.opt.dry_run) {
@@ -182,7 +201,7 @@ ArrayResult compact_array(const Work& w, const std::string& at, const std::optio
     return r;
   }
 
-  const ArrayMeta nm = new_meta_of(old, w.opt.shard);
+  const ArrayMeta nm = new_meta_of(old, w.opt.shard, row && row->recording);
   r.done = Done::Compacted;
   if (w.opt.dry_run) {
     r.after = Counts{1 + (scalar ? 1 : grid_cells(nm)), 0};
@@ -210,7 +229,8 @@ ArrayResult compact_array(const Work& w, const std::string& at, const std::optio
   if (!resume) {
     // a first or restarted attempt: what an earlier one left is not trusted
     if (store.exists_prefix(staging)) store.erase_prefix(staging);
-    for (const auto& k : store.list(at).keys) if (k.rfind("c.", 0) == 0) store.erase(join_key(at, k));   // the old layout's chunks are c/…: these are orphans
+    if (!relayout)   // the old layout's chunks are c/…: these are orphans (a re-laid recording's c.* ARE its old layout)
+      for (const auto& k : store.list(at).keys) if (k.rfind("c.", 0) == 0) store.erase(join_key(at, k));
     bool ok = write_and_verify(w, at, staging, nm, false, old_files);
     if (!ok) {
       store.erase_prefix(staging);
@@ -225,8 +245,25 @@ ArrayResult compact_array(const Work& w, const std::string& at, const std::optio
     stage(w, "verified", at);
   }
 
-  // the swap: the new chunk files move up beside the old c/ folder (other keys), then zarr.json is written (the commit), then the old layout goes
   const Json ndoc = Json::parse(store.get_text(join_key(staging, "zarr.json")).value());
+  if (relayout) {
+    // the same keys in both layouts: a key at a time, the old file moves aside (kept) and the new one in; a crash between leaves either the old file in
+    // place, or it aside and the new one still staged: the next run does the rest of that key. Then zarr.json is written (the commit)
+    const std::string aside = join_key(at, kAside);
+    for (const auto& k : store.list(staging).keys) {
+      if (k.rfind("c.", 0) != 0) continue;
+      if (store.exists(join_key(at, k)) && !store.exists(join_key(aside, k))) store.rename_prefix(join_key(at, k), join_key(aside, k));
+      store.rename_prefix(join_key(staging, k), join_key(at, k));
+    }
+    stage(w, "moved", at);
+    store.set(zkey, zarr_json_text(ndoc, attrs));
+    stage(w, "committed", at);
+    store.erase_prefix(staging);
+    r.after = count_under(store, at);
+    if (row) stale_row = true;
+    return r;
+  }
+  // the swap: the new chunk files move up beside the old c/ folder (other keys), then zarr.json is written (the commit), then the old layout goes
   for (const auto& k : store.list(staging).keys) {
     if (k.rfind("c.", 0) != 0 && k != "c") continue;
     store.rename_prefix(join_key(staging, k), join_key(at, k));
@@ -357,7 +394,7 @@ bool has_table(const Database& db, const std::string& t) {
 
 Json compact_dataset(DatasetWriter& ds, const CompactOptions& opt) {
   Database& db = ds.db();
-  Store& store = ds.store();
+  Store& store = ds.node_store();   // a dataset's store, or a subject package's own
   const Work w{ds, opt, store};
   std::vector<Row> subjects = db.all("SELECT id, name FROM subject WHERE dataset_id = ? ORDER BY name", {ds.id()});
   if (opt.subject) {
@@ -376,8 +413,9 @@ Json compact_dataset(DatasetWriter& ds, const CompactOptions& opt) {
     std::map<std::string, Row_> rows;
     for (const char* t : {"field", "operator", "statistic"}) {
       if (!has_table(db, t)) continue;
-      for (const Row& r : db.all(std::string("SELECT id, path, codecs_json, chunk_shape_json FROM ") + t + " WHERE subject_id = ? AND path IS NOT NULL AND data_type IS NOT NULL", {text(s, "id")}))
-        rows[join_key(base, text(r, "path"))] = Row_{t, text(r, "id"), text(r, "codecs_json"), text(r, "chunk_shape_json")};
+      const std::string kind = std::string(t) == "field" ? "kind" : "NULL";
+      for (const Row& r : db.all("SELECT id, path, codecs_json, chunk_shape_json, " + kind + " AS kind FROM " + t + " WHERE subject_id = ? AND path IS NOT NULL AND data_type IS NOT NULL", {text(s, "id")}))
+        rows[join_key(base, text(r, "path"))] = Row_{t, text(r, "id"), text(r, "codecs_json"), text(r, "chunk_shape_json"), opt_text(r, "kind").value_or("") == "recording"};
     }
     Counts sb, sa;
     const Counts db_ = disk_counts(ds.root() / base);
@@ -409,7 +447,7 @@ Json compact_dataset(DatasetWriter& ds, const CompactOptions& opt) {
     }
     // format 52: the small keys into the subject's table
     SmallMove sm;
-    if (opt.small_files) sm = move_small_keys(w, base, opt.dry_run);
+    if (opt.small_files && !ds.is_package()) sm = move_small_keys(w, base, opt.dry_run);   // a package's small keys are its own business
     const Counts da = opt.dry_run ? Counts{db_.files - sm.keys + (sm.keys > 0 && !fs::exists(ds.root() / base / kSmallFilesFile) ? 1 : 0), 0} : disk_counts(ds.root() / base);
     small_moved += sm.keys;
     disk_before += db_;
@@ -426,7 +464,7 @@ Json compact_dataset(DatasetWriter& ds, const CompactOptions& opt) {
                                    {"files_on_disk_before", db_.files}, {"folders_on_disk_before", db_.folders}, {"files_on_disk_after", da.files}, {"folders_on_disk_after", opt.dry_run ? Json() : Json(da.folders)}});
   }
   // meta.store_format: set when no array of the dataset is left in format 50 (every subject, not only the ones this run named)
-  bool all51 = !opt.dry_run;
+  bool all51 = !opt.dry_run && !ds.is_package();   // a subject package keeps its own store format (no dataset format to stamp)
   if (all51) {
     for (const Row& s : db.all("SELECT id FROM subject WHERE dataset_id = ?", {ds.id()})) {
       std::vector<std::string> arrays, links;

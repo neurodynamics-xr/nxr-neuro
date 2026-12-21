@@ -22,6 +22,7 @@ NodeCall NodeCall::frame_place(const std::any& prepared, const Place& samples) {
   NodeCall c; c.phase = NodePhase::frame_place; c.prepared = &prepared; c.place = &samples; return c;
 }
 NodeCall NodeCall::record(const std::any& prepared) { NodeCall c; c.phase = NodePhase::record; c.prepared = &prepared; return c; }
+NodeCall NodeCall::made_at_prepare(const std::any& prepared) { NodeCall c; c.phase = NodePhase::made_at_prepare; c.prepared = &prepared; return c; }
 
 namespace {
 
@@ -63,6 +64,9 @@ void run_on_cpu(const NodeSpec& node, NodeCall& call) {
       return;
     case NodePhase::record:
       call.made_json = node.record ? node.record(*call.prepared) : Json::object();
+      return;
+    case NodePhase::made_at_prepare:
+      if (node.made_at_prepare) call.made_arrays = node.made_at_prepare(*call.prepared);
       return;
   }
 }

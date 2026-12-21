@@ -9,24 +9,24 @@
 #include <random>
 
 #include "check.h"
-#include "nxr/spectral/line/spectral.h"
+#include "nxr/signal/spectral.h"
 #include "run_definition.h"
 #include "nxr/io/task/task.h"
 #include "golden_io.h"
 #include "chunked_feed.h"
-#include "nxr/bst/entities.h"
-#include "nxr/instrument/sources.h"
+#include "nxr/io/entities.h"
+#include "nxr/linear_algebra/kernel_application.h"
 #include "nxr/pipelines/meeg.h"
 #include "nxr/pipelines/measure.h"
 #include "nxr/io/measures.h"
-#include "nxr/spectral/line/spectral.h"
+#include "nxr/signal/spectral.h"
 
 using namespace nxr::io;
 using namespace nxr::pipelines;
 namespace fs = std::filesystem;
 using Eigen::MatrixXd;
 
-static std::vector<nxr::spectral::welch::BinGroup> groups_of(const std::vector<nxr::instrument::Band>& bands, double df, std::size_t bins, bool total) {
+static std::vector<nxr::spectral::welch::BinGroup> groups_of(const std::vector<nxr::grid::BandSpec>& bands, double df, std::size_t bins, bool total) {
   std::vector<nxr::spectral::welch::BinGroup> g;
   for (const auto& b : bands) g.push_back({static_cast<std::size_t>(std::ceil(b.lo / df - 1e-9)), static_cast<std::size_t>(std::min<double>(std::floor(b.hi / df + 1e-9), bins - 1)), true});
   if (total) g.push_back({0, bins - 1, false});
@@ -120,7 +120,7 @@ int main() {
         GeometrySpec g; g.form = "stored"; g.cs_key = "scs"; g.positions_path = "sensor/sensors"; m.geometry = g;
         m.populate = [&](nxr::io::Store&, const std::string&) { sub.write_array("sensor/sensors", view(pos, {M, 3}), {}, std::nullopt, "manifold", cid); };
         sub.manifold(std::move(m));
-        nxr::bst::label_set(sub, "sensor/sensors_labels", {{"type", {0, 0, 0, 0}, {"MEG MAG"}, {}}, {"quality", {0, 0, 0, 0}, {"good"}, {}}}, cid, "the montage families", std::nullopt,
+        nxr::io::label_set(sub, "sensor/sensors_labels", {{"type", {0, 0, 0, 0}, {"MEG MAG"}, {}}, {"quality", {0, 0, 0, 0}, {"good"}, {}}}, cid, "the montage families", std::nullopt,
                             [](const std::string& fam) { return std::make_pair(fam, std::string("app")); });
         ManifoldSpec tm;
         tm.name = "rest_time"; tm.path = "time/rest_time"; tm.type = "line"; tm.n_vertices = T;
@@ -164,7 +164,7 @@ int main() {
     SubjectWriter sub = SubjectWriter::open(ds, "S1");
     // the definition `sourcepsd` through the runner (what `nxr-neuro run sourcepsd` does): every chunk (stored 700 wide), against the whole-record reference; Brainstorm's exact 4 s segments
     const Json bands = Json::array({Json{{"name", "alpha"}, {"lo", 8}, {"hi", 12}}, Json{{"name", "beta"}, {"lo", 15}, {"hi", 29}}});
-    const std::vector<nxr::instrument::Band> bl = {{"alpha", 8, 12}, {"beta", 15, 29}};
+    const std::vector<nxr::grid::BandSpec> bl = {{"alpha", 8, 12}, {"beta", 15, 29}};
     const Json set = Json{{"recording", "rest"}, {"kernel", "kern"}, {"bands", bands}, {"segment_seconds", 4.0}};
     auto run = [&](const Json& st, bool replace) { return nxrtest::run_definition(ds, sub, "sourcepsd", st, replace); };
     auto stat_maps = [&](const std::string& name) {   // the statistic's values [N x bands]

@@ -96,6 +96,17 @@ std::optional<Shape> default_shards(const Shape& shape, const Shape& chunks, std
   return shards;
 }
 
+ArrayOptions recording_array_options(std::int64_t n_channels, std::int64_t n_samples) {
+  constexpr std::int64_t kRawChunk = 1 << 15, kBlock = 1 << 17;
+  const std::int64_t c = std::min(kRawChunk, std::max<std::int64_t>(1, n_samples));
+  const std::int64_t s = n_samples >= kRawChunk ? kBlock : c;
+  ArrayOptions o;
+  o.chunks = Shape{std::max<std::int64_t>(1, n_channels), c};
+  o.shards = Shape{std::max<std::int64_t>(1, n_channels), s};
+  o.compress = false;
+  return o;
+}
+
 ArrayMeta array_meta(DType dtype, const Shape& shape_in, const ArrayOptions& opt) {
   const std::size_t isz = dtype_size(dtype);
   Shape shape = shape_in;

@@ -1,6 +1,6 @@
 // nxr::filter: parity with Brainstorm's filters (golden/filter_bst_golden.txt from gen_filter_golden.m) on synthetic signals; the frequency response at known points (passband, stopband, the -6 dB / -3 dB points the references define, DC, Nyquist); zero phase / no delay;
 // chunk-size invariance of the windowed filter (FIR to rounding, IIR to its stated tolerance); the refusals.
-#include "nxr/spectral/line/filters.h"
+#include "nxr/signal/filters.h"
 #include "golden_io.h"
 #include "mesh_helpers.h"
 #include <random>
@@ -181,7 +181,7 @@ static void chunkInvariance() {
         EXPECT(d.lookAhead > 0 && static_cast<int>(d.lookAhead) < T / 2, std::string(s.name) + ": look-ahead " + std::to_string(d.lookAhead) + " samples");
         double worst = 0;
         for (int chunk : {1, 7, 100, 333, 1000, 1023, 1024, 2500, 8999, 9000}) {
-            // the node's way: each block of `chunk` own samples, with its halo of look-behind and look-ahead samples (or the record's ends)
+            // the node's way: each block of `chunk` own samples, with its overlap of look-behind and look-ahead samples (or the record's ends)
             MatrixXd y(C, T);
             for (int i = 0; i < T; i += chunk) {
                 const int own = std::min(chunk, T - i);

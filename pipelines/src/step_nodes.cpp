@@ -113,13 +113,13 @@ ng::NodeSpec node_of(const StepSpec& st, const std::shared_ptr<Binding>& binding
                      "is applied (give it to the first linear map as `pre_operator`, e.g. apply_kernel's)");
     ng::Planned out;
     for (const auto& [port, v] : made) out.out[port] = port_of(v);
-    // the halo a chunk step needs is known from its prepared state (the taps designed, the frame tiling read); prepared here on the records alone, as the plan reads nothing stored.
-    // An ACCUMULATING step may declare one too (the executor hands it the block with the loop's halo, as it does a Welch segment family's): its own columns are folded, the halo only read
-    if ((s->kind == "chunk" || s->kind == "accumulate") && s->halo) {
-      if (s->halo_at_plan) out.halo = s->halo_at_plan(ins, params);
+    // the overlap a chunk step needs is known from its prepared state (the taps designed, the frame tiling read); prepared here on the records alone, as the plan reads nothing stored.
+    // An ACCUMULATING step may declare one too (the executor hands it the block with the loop's overlap, as it does a Welch segment family's): its own columns are folded, the overlap only read
+    if ((s->kind == "chunk" || s->kind == "accumulate") && s->overlap) {
+      if (s->overlap_at_plan) out.overlap = s->overlap_at_plan(ins, params);
       else {
         ExecContext ec{*binding->bound, nullptr, {}};
-        out.halo = s->halo(s->prepare ? s->prepare(ins, params, ec) : std::any{});
+        out.overlap = s->overlap(s->prepare ? s->prepare(ins, params, ec) : std::any{});
       }
     }
     return out;
@@ -142,6 +142,7 @@ ng::NodeSpec node_of(const StepSpec& st, const std::shared_ptr<Binding>& binding
   if (s->kind == "chunk") {
     n.chunk = [s](const std::any& state, const Blocks& in, std::int64_t keep, const Place& at) { return s->chunk_at ? s->chunk_at(state, in, keep, at) : s->chunk(state, in, keep); };
     if (s->frame_place) n.frame_place = [s](const std::any& state, const Place& samples) { return s->frame_place(state, samples); };
+    if (s->made_at_prepare) n.made_at_prepare = [s](const std::any& state) { return s->made_at_prepare(state); };
   } else if (s->kind == "accumulate") {
     n.start = [s](const std::any& state) { return s->start(state); };
     n.step = [s](const std::any& state, std::any acc, const Blocks& in, std::int64_t, const Place& at) {
@@ -175,7 +176,7 @@ std::optional<ng::ManifoldRef> stored_manifold(const Value& v, const std::string
   if (id.empty() || !v.manifold_facts.contains(id)) return std::nullopt;
   const Json& f = v.manifold_facts[id];
   std::optional<ng::CoordinateSystem> cs;
-  if (f.contains("cs")) cs = ng::CoordinateSystem{f["cs"].value("space", std::string()), f["cs"].value("name", std::string()), f["cs"].value("unit", std::string())};
+  if (f.contains("cs")) cs = ng::CoordinateSystem{f["cs"].value("space", std::string()), f["cs"].value("name", std::string()), f["cs"].value("unit", std::string()), f["cs"].value("axes", std::string())};
   // a line's topology comes from the stored topology's kind (io's facts): a rank-1 lattice is a regular path, a path is a path, a circle is a cycle
   const std::string tk = f.value("topology", std::string());
   const ng::Topology topology = f.value("type", std::string()) != "line" ? ng::Topology::none : tk == "circle" ? ng::Topology::cycle : (tk == "lattice" || tk == "path") ? ng::Topology::path : ng::Topology::none;
@@ -218,7 +219,7 @@ void typed_from_rows(ng::PortType& t, const Value& v) {
     t.target.cells = nxr::io::opt_text(r, "to_cell").value_or("0");
     t.quantity = nxr::io::opt_text(r, "kind").value_or("");
     if (v.facts.contains("transition") && v.facts["transition"].contains("from") && v.facts["transition"].contains("to")) {   // T5: a transition's two systems
-      auto cs_of = [](const Json& c) { return ng::CoordinateSystem{c.value("space", std::string()), c.value("name", std::string()), c.value("unit", std::string())}; };
+      auto cs_of = [](const Json& c) { return ng::CoordinateSystem{c.value("space", std::string()), c.value("name", std::string()), c.value("unit", std::string()), c.value("axes", std::string())}; };
       t.transition = std::make_pair(cs_of(v.facts["transition"]["from"]), cs_of(v.facts["transition"]["to"]));
     }
     const std::string fv = nxr::io::opt_text(r, "from_value_type").value_or("scalar");

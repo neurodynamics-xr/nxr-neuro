@@ -4,7 +4,7 @@
 // A PIPELINE STEP is one node of the graph (the paramount architecture, CONTRIBUTING.md). It declares, once:
 //   name        what a definition calls it (`step: band_filter`); nxr's names and ports exactly, new steps added to both tools
 //   kind        setup       once, before the chunk loop, on no recording data
-//               chunk       on every chunk of the recording (with the halo it asks for); its outputs stay inside the loop. POINTWISE: per element, per sample
+//               chunk       on every chunk of the recording (with the overlap it asks for); its outputs stay inside the loop. POINTWISE: per element, per sample
 //               accumulate  a REDUCTION over a time partition (the cardinal rule: reductions belong to the Selection system; the measurement functions
 //                           folded chunk by chunk); its outputs leave the loop
 //               after       once, after the loop, on what the loop reduced (never on recording data)
@@ -44,7 +44,7 @@ struct PlanContext {
 };
 
 /** The values and the node's declarations are the executor's (nxr_expression, pipelines/expression/): one type, no copies between the runner's steps and the executor.
- *  Block: a value INSIDE THE LOOP (a chunk's columns, the halo still round them). Array: a value OUTSIDE it (`meta`: what a step records about it for the steps after it and the store).
+ *  Block: a value INSIDE THE LOOP (a chunk's columns, the overlap still round them). Array: a value OUTSIDE it (`meta`: what a step records about it for the steps after it and the store).
  *  Place: where a block's own columns lie. FramePlace: where a RETIMING step (the frame tiling) puts them. */
 using nxr::expression::Array;
 using nxr::expression::Arrays;
@@ -84,10 +84,10 @@ struct StepSpec {
    *  provenance (producer_json of Fields, spans and statistics; the recipe entry the measurement rows name), so every option of a result is on record (the method rule). Generic: no step is special. */
   std::function<Json(const std::any& state)> record;
   /** a chunk step: the samples it needs on EACH side of a chunk's own columns */
-  std::function<std::int64_t(const std::any& state)> halo;
-  /** a chunk step whose halo is known from its request alone: the plan asks this instead of preparing the step (a step whose preparation reads stored arrays). Null: the plan prepares it on the records and asks `halo`. */
-  std::function<std::int64_t(const Values& ins, const Json& params)> halo_at_plan;
-  /** a chunk step: its outputs on the own columns and `keep` samples of halo on each side (what the steps after it still need) */
+  std::function<std::int64_t(const std::any& state)> overlap;
+  /** a chunk step whose overlap is known from its request alone: the plan asks this instead of preparing the step (a step whose preparation reads stored arrays). Null: the plan prepares it on the records and asks `overlap`. */
+  std::function<std::int64_t(const Values& ins, const Json& params)> overlap_at_plan;
+  /** a chunk step: its outputs on the own columns and `keep` samples of overlap on each side (what the steps after it still need) */
   std::function<Blocks(const std::any& state, const Blocks& ins, std::int64_t keep)> chunk;
   /** a chunk step that needs the chunk's PLACE (the first own sample): used instead of `chunk` when set */
   std::function<Blocks(const std::any& state, const Blocks& ins, std::int64_t keep, const Place& at)> chunk_at;
@@ -98,6 +98,9 @@ struct StepSpec {
   std::function<std::any(const std::any& state)> start;
   std::function<void(const std::any& state, std::any& acc, const Blocks& ins, const Place& place)> fold;
   std::function<Arrays(const std::any& state, std::any& acc)> finish;
+  /** a chunk step's outputs that are constants of its inputs (its fused operator), made by its preparation: arrays by output port, never streamed. Where they are written is the
+   *  caller's store option, never the step's. Null: none. */
+  std::function<Arrays(const std::any& state)> made_at_prepare;
   /** a setup or after step: once, on arrays */
   std::function<Arrays(const std::any& state, const Arrays& ins, ExecContext& ctx)> run;
   /** the node's declared time behaviour and precision (see NodeTraits); set where the node is registered */

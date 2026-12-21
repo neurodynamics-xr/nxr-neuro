@@ -1,4 +1,5 @@
 // nxr-io — the record API's read side (io/include/nxr/io/records/records.h). The only place that writes the node tables' SELECTs for orchestration.
+#include "nxr/io/coordinate_axes.h"
 #include "nxr/io/records/records.h"
 
 #include "nxr/io/database.h"
@@ -133,6 +134,7 @@ std::optional<ManifoldRecord> Manifolds::read(std::string_view id) const {
     rec.dimensions = factors(id);
     if (rec.geometry && rec.geometry->coordinate_system_id)
       rec.coordinate_system = by_id<CoordinateSystemRow>(*db_, "coordinate_system", *rec.geometry->coordinate_system_id);
+    if (rec.coordinate_system && !rec.coordinate_system->axes) rec.coordinate_system->axes = known_axes(rec.coordinate_system->name);   // a package made before the column
   }
   return rec;
 }
