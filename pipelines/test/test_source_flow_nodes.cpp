@@ -15,6 +15,7 @@
 #include <random>
 
 #include "check.h"
+#include "portable_normal.h"
 #include "mesh_helpers.h"
 #include "nxr/geometry/surface_arrays.h"
 #include "nxr/expression/dispatch.h"
@@ -88,8 +89,7 @@ int main() {
   nxr::pipelines::expression::register_spectral_nodes();
   nxr::pipelines::expression::register_source_flow_nodes();
   for (const char* name : {"spectral.source_mode_operator", "spectral.cortical_flow", "spectral.cortical_time_cells"}) CHECK(ng::registry().at(name).traits.declared());
-  std::mt19937 rng(17);
-  std::normal_distribution<double> normal(0, 1);
+  nxr_test::PortableNormal normal(17);   // the same numbers on every platform (std::normal_distribution is implementation-defined)
 
   // ── the cortex: two spheres as hemispheres of one surface ──
   Sphere left = sphere(2, 80, 0.0), right = sphere(2, 80, 3.0);
@@ -103,7 +103,7 @@ int main() {
   for (int c = 0; c < channels; ++c) sensorMass(c) = 0.5 + 0.01 * c;
   Eigen::MatrixXd orth = Eigen::MatrixXd::Zero(channels, channels);
   orth.col(0) = sensorMass.cwiseSqrt() / std::sqrt(sensorMass.sum());
-  for (int j = 1; j < channels; ++j) for (int c = 0; c < channels; ++c) orth(c, j) = normal(rng);
+  for (int j = 1; j < channels; ++j) for (int c = 0; c < channels; ++c) orth(c, j) = normal();
   const Eigen::HouseholderQR<Eigen::MatrixXd> qr(orth);
   Eigen::MatrixXd orthonormal = qr.householderQ() * Eigen::MatrixXd::Identity(channels, channels);
   if (orthonormal.col(0).dot(orth.col(0)) < 0) orthonormal.col(0) *= -1;
@@ -126,7 +126,7 @@ int main() {
 
   // ── the kernel: 3 x (2 nV) rows, the left hemisphere's x current cos(2 z) / sin(2 z) from channels 0 / 1 ──
   Eigen::MatrixXd W(3 * 2 * nV, channels);
-  for (Eigen::Index i = 0; i < W.size(); ++i) W.data()[i] = 1e-3 * normal(rng);
+  for (Eigen::Index i = 0; i < W.size(); ++i) W.data()[i] = 1e-3 * normal();
   for (int v = 0; v < nV; ++v) { const double z = left.positions[static_cast<std::size_t>(3 * v + 2)]; W(3 * v, 0) = std::cos(2 * z); W(3 * v, 1) = std::sin(2 * z); }
   ng::Array kernel;
   kernel.rows = W.rows(); kernel.cols = W.cols();
@@ -218,7 +218,7 @@ int main() {
   const double fs = 128.0, f0 = 10.0;
   const std::int64_t chunk = 256, overlap = 128, transform = 512, total = 3 * chunk;
   Eigen::MatrixXd x(channels, total);
-  for (int c = 0; c < channels; ++c) for (std::int64_t t = 0; t < total; ++t) x(c, t) = 0.01 * normal(rng);
+  for (int c = 0; c < channels; ++c) for (std::int64_t t = 0; t < total; ++t) x(c, t) = 0.01 * normal();
   for (std::int64_t t = 0; t < total; ++t) { x(0, t) += std::cos(2 * M_PI * f0 * t / fs); x(1, t) += std::sin(2 * M_PI * f0 * t / fs); }
   const std::int64_t bins = static_cast<std::int64_t>(40.0 / (fs / transform));
   auto spectra_through = [&](const ng::Array& serving) {
@@ -257,15 +257,16 @@ int main() {
   };
   const ng::Arrays flowB = flow_of(optionB, spectraB), flowA = flow_of(optionA, spectraA);
   // PARITY WITH THE FLOW READOUT BEFORE ITS CROSS-SPECTRUM WAS A FIELD ON THE PRODUCT (pairFlow read it): the six outputs' digests (the sum, the sum of squares, and the sum weighted by 1 + index
-  // mod 7 of every value) taken from that run on this synthetic subject; the outputs are stored in single precision, so equal to 1e-5 relative
+  // mod 7 of every value) on this synthetic subject; the outputs are stored in single precision, so equal to 1e-5 relative. The parity with pairFlow was shown when the readout
+  // moved to the product; the digests were taken again from this readout when the planted noise became portable (std::normal_distribution draws other numbers on another library)
   struct Digest { const char* name; std::int64_t rows, cols; double total, squares, weighted; };
   const Digest before[] = {
-      {"whole_vertices", 486, 8, 4806049.251718482, 15741812237180.971, 19623181.070668966},
-      {"whole_edges", 1440, 1, -544160.53992499434, 886600532038.01123, -2363818.5502285953},
-      {"whole_modes", 126, 1, 507191514180.08624, 2.5694764186653317e+23, 1522109959492.3193},
-      {"pair_vertices", 4374, 8, 4806049.1318785185, 9157789355089.166, 15261622.679930456},
-      {"pair_edges", 12960, 1, -544160.53621287481, 1523790177876.9236, -1412109.4834303583},
-      {"pair_modes", 1134, 1, 1588117261336.6667, 5.5017846561219176e+23, 9302802227465.457}};
+      {"whole_vertices", 486, 8, 4786507.9710473279, 15784400690918.328, 19544676.404504124},
+      {"whole_edges", 1440, 1, -545052.92445140472, 889594479160.31348, -2367642.5866386062},
+      {"whole_modes", 126, 1, 508904174384.39001, 2.5868579557749429e+23, 1527249809014.615},
+      {"pair_vertices", 4374, 8, 4786507.8793251049, 9177887358991.8105, 15179730.406450652},
+      {"pair_edges", 12960, 1, -545052.97102266585, 1528935017820.2388, -1414314.2255576674},
+      {"pair_modes", 1134, 1, 1593479545995.2029, 5.5390035891758539e+23, 9334214564612.2266}};
   for (const Digest& d : before) {
     const ng::Array& a = flowB.at(d.name);
     double total = 0, squares = 0, weighted = 0;

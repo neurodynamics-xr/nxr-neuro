@@ -11,6 +11,7 @@
 #include <complex>
 #include <cstdio>
 #include <cstring>
+#include <random>
 
 #include "check.h"
 #include "mesh_helpers.h"
@@ -108,9 +109,9 @@ int main() {
   const double fs = 128.0, f0 = 10.0;
   const std::int64_t chunk = 256, overlap = 128, transform = 512, total = 3 * chunk;
   Eigen::MatrixXd x(nV, total);
-  std::srand(3);
+  std::mt19937 noise(3);   // its own output is fixed by the standard: the same numbers on every platform (std::rand is not)
   for (int v = 0; v < nV; ++v)
-    for (std::int64_t t = 0; t < total; ++t) x(v, t) = std::cos(2 * M_PI * f0 * t / fs - 2.0 * V[3 * v + 2]) + 0.01 * (std::rand() / double(RAND_MAX) - 0.5);
+    for (std::int64_t t = 0; t < total; ++t) x(v, t) = std::cos(2 * M_PI * f0 * t / fs - 2.0 * V[3 * v + 2]) + 0.01 * (static_cast<double>(noise()) / 4294967295.0 - 0.5);
   const Json sp = Json{{"overlap_samples", overlap}, {"transform_samples", transform}, {"frequency_span", Json::array({0.0, 40.0})}};
   ng::Types stypes;
   ng::PortType xt; xt.sfreq = fs; xt.axis = ng::Axis::samples; stypes["x"] = xt; stypes["operator"] = pk;
@@ -179,22 +180,27 @@ int main() {
   const ng::Arrays inputs{{"spectra", spectra}, {"package", H}, {"frequency", kernel_set(atoms)}, {"scale", kernel_set(bands)}};
   const ng::Arrays flow = run_array(ng::registry().at("spectral.spectral_flow"), inputs, fp);
   const ng::Array& wm = flow.at("whole_modes"), &we = flow.at("whole_edges"), &pe = flow.at("pair_edges");
-  // PARITY WITH THE FLOW READOUT BEFORE ITS CROSS-SPECTRUM WAS A FIELD ON THE PRODUCT (nxr/spectral_geometry/flow_readout.h's pairFlow read it): the six outputs' digests, taken from that
-  // run on this synthetic subject (the sum, the sum of squares, and the sum weighted by 1 + index mod 7 of every value), equal to 1e-10 relative
+  // PARITY WITH THE FLOW READOUT BEFORE ITS CROSS-SPECTRUM WAS A FIELD ON THE PRODUCT (nxr/spectral_geometry/flow_readout.h's pairFlow read it): the six outputs' digests on this
+  // synthetic subject (the sum, the sum of squares, and the sum weighted by 1 + index mod 7 of every value), equal to 1e-10 relative. The parity with pairFlow was shown when the
+  // readout moved to the product; the digests were taken again from this readout when the planted noise became portable (std::rand draws other numbers on another C library).
+  // The modes' outputs are each mode's coefficient: on this sphere, whose eigenvalues are multiple, the basis of a multiple eigenvalue (and each mode's sign) is the solver's
+  // choice and may differ between compilers, so for them only the sum of squares (the same in any orthonormal basis of the kept modes) is compared
   struct Digest { const char* name; std::int64_t rows, cols; double total, squares, weighted; };
   const Digest before[] = {
-      {"whole_vertices", 486, 6, 4843599.1922756061, 15723801890523.98, 21912399.97255639},
-      {"whole_edges", 1440, 1, -540210.02396440937, 885739024751.91626, -2308608.5089551741},
-      {"whole_modes", 120, 1, 478065.056451176, 1012110995377.7891, 3783470.0020781676},
-      {"pair_vertices", 1944, 6, 4843599.1922755893, 6430825477566.4414, 21447015.877615314},
-      {"pair_edges", 5760, 1, -540210.02396441007, 1130778724485.2087, -2518575.3089183019},
-      {"pair_modes", 480, 1, 478065.05645117629, 347858392220.86383, 2355386.0015160758}};
+      {"whole_vertices", 486, 6, 4843107.4912516261, 15723207254244.309, 21910429.315662269},
+      {"whole_edges", 1440, 1, -540088.75095682137, 885711257988.66138, -2308197.6613661335},
+      {"whole_modes", 120, 1, 478457.85746406048, 1012078170105.8242, 3784613.895502219},
+      {"pair_vertices", 1944, 6, 4843107.4912516288, 6430461583600.8838, 21443980.323681176},
+      {"pair_edges", 5760, 1, -540088.75095682079, 1130549238495.5916, -2518596.3405148084},
+      {"pair_modes", 480, 1, 478457.85746406007, 347848658326.16095, 2356398.1914016339}};
   for (const Digest& d : before) {
     const ng::Array& a = flow.at(d.name);
     double total = 0, squares = 0, weighted = 0;
     for (std::size_t k = 0; k < a.data.size(); ++k) { total += a.data[k]; squares += a.data[k] * a.data[k]; weighted += a.data[k] * static_cast<double>(k % 7 + 1); }
-    const bool same = a.rows == d.rows && a.cols == d.cols && std::abs(total - d.total) <= 1e-10 * std::sqrt(d.squares * static_cast<double>(a.data.size())) &&
-                      std::abs(squares - d.squares) <= 1e-10 * d.squares && std::abs(weighted - d.weighted) <= 1e-10 * std::sqrt(d.squares * static_cast<double>(a.data.size())) * 7;
+    const bool of_modes = std::strstr(d.name, "_modes") != nullptr;
+    const bool same = a.rows == d.rows && a.cols == d.cols && std::abs(squares - d.squares) <= 1e-10 * d.squares &&
+                      (of_modes || (std::abs(total - d.total) <= 1e-10 * std::sqrt(d.squares * static_cast<double>(a.data.size())) &&
+                                    std::abs(weighted - d.weighted) <= 1e-10 * std::sqrt(d.squares * static_cast<double>(a.data.size())) * 7));
     if (!same) std::printf("  %s: %lld x %lld, total %.17g squares %.17g weighted %.17g\n", d.name, static_cast<long long>(a.rows), static_cast<long long>(a.cols), total, squares, weighted);
     CHECK(same);
   }

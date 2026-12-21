@@ -14,6 +14,7 @@
 #include <Eigen/Dense>
 
 #include "check.h"
+#include "portable_normal.h"
 #include "nxr/expression/dispatch.h"
 #include "nxr/expression/node.h"
 #include "nxr/spectral_geometry/tile_network.h"
@@ -100,16 +101,15 @@ int main() {
   const double fs = 200, tau = 0.012;
   const std::int64_t N = 4096, overlap = 1024, own = 2048;
   const double f = fs * 205.0 / static_cast<double>(N);
-  std::mt19937 rng(5);
-  std::normal_distribution<double> normal(0, 1);
+  nxr_test::PortableNormal normal(5);   // the same numbers on every platform (std::normal_distribution is implementation-defined)
   Eigen::MatrixXd x(C, N);
   for (std::int64_t t = 0; t < N; ++t) {
     const double s = static_cast<double>(t) / fs;
-    for (int r = 0; r < C; ++r) x(r, t) = 0.05 * normal(rng);
+    for (int r = 0; r < C; ++r) x(r, t) = 0.05 * normal();
     x(0, t) += std::cos(2 * M_PI * f * s); x(3, t) += std::cos(2 * M_PI * f * (s - tau));
   }
   Eigen::MatrixXd serving(C, C);
-  for (int i = 0; i < C * C; ++i) serving(i / C, i % C) = normal(rng);
+  for (int i = 0; i < C * C; ++i) serving(i / C, i % C) = normal();
   const Eigen::MatrixXcd Y = serving.cast<std::complex<double>>() * nxr::spectral::rfft(x, 1);   // [K x bins]
   const std::int64_t B = Y.cols();
   ng::Array spectra;
@@ -158,12 +158,21 @@ int main() {
   const ng::Array& Fp = flow.at("tile_power");
   CHECK(F.rows == 6 && F.cols == 2 && Fp.rows == 4 && Fp.cols == 1);
   {   // PARITY WITH THE FLOW READOUT BEFORE ITS CROSS-SPECTRUM WAS A FIELD ON THE PRODUCT (pairFlow read it): every value of both outputs on this synthetic subject, to 1e-10 relative to the largest
-    const double beforeF[] = {12186537.875044411, 11489558.418831196, 12939.19997619959, -1125.1119549112575, 53376.922561560328, 28406.666397399014, 8343.4150188279054, -10236.886810722888, 58182.779955577331, -16432.847291961527, -67.724104443341645, 301.5020012843292};
-    const double beforeP[] = {16788673.03657401, 16715725.365393966, 4443.8715309559147, 4325.5672112365655};
+    // (taken again from this readout when the planted noise became portable: std::normal_distribution draws other numbers on another library)
+    const double beforeF[] = {12224647.118706757, 11477422.671041282, -24326.97989249674, -5962.9105623197811, 18635.981535541021, 24315.942486928132, -21497.118275645644, 12516.222262462135, 29757.840340537834, 5028.0222792191316, 40.936749512720155, 133.21246332091687};
+    const double beforeP[] = {16803945.827858098, 16739347.66226631, 3425.1725964996317, 3662.8587529599645};
     double worstF = 0, worstP = 0;
     for (std::size_t k = 0; k < 12; ++k) worstF = std::max(worstF, std::abs(F.data[k] - beforeF[k]));
     for (std::size_t k = 0; k < 4; ++k) worstP = std::max(worstP, std::abs(Fp.data[k] - beforeP[k]));
-    CHECK(F.data.size() == 12 && Fp.data.size() == 4 && worstF < 1e-10 * beforeF[0] && worstP < 1e-10 * beforeP[0]);
+    const bool same = F.data.size() == 12 && Fp.data.size() == 4 && worstF < 1e-10 * beforeF[0] && worstP < 1e-10 * beforeP[0];
+    if (!same) {
+      std::printf("  pair_flow");
+      for (const double v : F.data) std::printf(" %.17g", v);
+      std::printf("\n  tile_power");
+      for (const double v : Fp.data) std::printf(" %.17g", v);
+      std::printf("\n");
+    }
+    CHECK(same);
   }
   const std::int64_t q01 = nxr::spectral::pairIndex(0, 1, 4);
   const double lag = -std::atan2(at(F, q01, 1), at(F, q01, 0)) / (2 * M_PI * f);
