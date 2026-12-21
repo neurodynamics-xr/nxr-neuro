@@ -108,6 +108,7 @@ test_fibers	unit
 test_field_generators	unit
 test_field_registry	unit
 test_filter	golden
+test_filters_resample	unit
 test_filter_pipeline	integration
 test_filterbank	golden
 test_form_columns	golden
