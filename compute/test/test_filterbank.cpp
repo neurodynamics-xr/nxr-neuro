@@ -240,6 +240,21 @@ int main() {
         try { nxr::spectral::gwt(wb, 9, Tw, X); } catch (const std::invalid_argument&) { refused = true; }
         EXPECT(refused, "a member outside the bank is refused");
     }
+    {   // the shared frame arithmetic, closed form: gains [[3,4],[0,0],[1,0]] -> S = 25, 0, 1
+        MatrixXd G(3, 2); G << 3, 4, 0, 0, 1, 0;
+        const MatrixXd D = dualOfGains(G);
+        EXPECT(std::abs(D(0, 0) - 3.0 / 25) < 1e-15 && std::abs(D(0, 1) - 4.0 / 25) < 1e-15 && D.row(1).norm() == 0 && std::abs(D(2, 0) - 1.0) < 1e-15,
+               "dualOfGains: g / S where S covers the point (S = 25: 3/25, 4/25; S = 1: 1), 0 where S = 0");
+        EXPECT(std::abs(dualFloor(Eigen::MatrixXd(Eigen::Vector3d(25, 0, 1))) - 25e-12) < 1e-24, "dualFloor = 1e-12 times the largest S");
+        MatrixXd S(3, 1); S << 25, 0, 1;
+        const Bounds all = boundsOfFrameOperator(S, {}, 1e-12, 0.0);
+        EXPECT(all.A == 0 && all.B == 25 && std::abs(all.uncovered - 1.0 / 3) < 1e-15, "boundsOfFrameOperator: A = 0, B = 25, one of three points uncovered");
+        Eigen::Array<bool, Eigen::Dynamic, Eigen::Dynamic> counted(3, 1); counted << true, false, true;
+        const Bounds some = boundsOfFrameOperator(S, counted, 1e-12, 0.0);
+        EXPECT(some.A == 1 && some.B == 25 && some.uncovered == 0 && std::abs(some.tightness - 25) < 1e-14 && !isTight(some, 1e-6), "boundsOfFrameOperator: the points that do not count are left out");
+        MatrixXd flat(2, 1); flat << 4, 4;
+        EXPECT(isTight(boundsOfFrameOperator(flat, {}, 0.0, 2.220446049250313e-16), 1e-12), "a constant frame operator is tight");
+    }
     std::cout << (g_failures ? "\nFAILURES\n" : "\nALL PASSED\n");
     return g_failures ? 1 : 0;
 }

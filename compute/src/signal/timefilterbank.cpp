@@ -393,30 +393,16 @@ MatrixXd gains(const TimeFilterbank& b) {
 
 VectorXd frameOperator(const TimeFilterbank& b) { return gains(b).array().square().rowwise().sum(); }
 
-MatrixXd dualGains(const TimeFilterbank& b) {
-    const MatrixXd G = gains(b);
-    const VectorXd S = G.array().square().rowwise().sum();
-    const double tol = 1e-12 * S.maxCoeff();
-    MatrixXd D = G;
-    for (Eigen::Index k = 0; k < G.rows(); ++k) {
-        if (S(k) <= tol) D.row(k).setZero(); else D.row(k) /= S(k);
-    }
-    return D;
-}
+MatrixXd dualGains(const TimeFilterbank& b) { return fb::dualOfGains(gains(b)); }
 
 fb::Bounds framebounds(const TimeFilterbank& b) {
-    const VectorXd S = frameOperator(b);
-    double A = std::numeric_limits<double>::infinity(), B = 0, unc = 0; Eigen::Index count = 0;
-    for (Eigen::Index k = 0; k < S.size(); ++k) {
-        if (isEdgeBin(b, k)) continue;
-        A = std::min(A, S(k)); B = std::max(B, S(k)); if (S(k) <= 1e-12) ++unc; ++count;
-    }
-    fb::Bounds r;
-    r.A = A; r.B = B; r.tightness = B / std::max(A, 2.220446049250313e-16); r.uncovered = count ? unc / static_cast<double>(count) : 0.0;
-    return r;
+    const MatrixXd S = frameOperator(b);
+    Eigen::Array<bool, Eigen::Dynamic, Eigen::Dynamic> counted(S.rows(), S.cols());
+    for (Eigen::Index k = 0; k < S.rows(); ++k) counted.row(k).setConstant(!isEdgeBin(b, k));
+    return fb::boundsOfFrameOperator(S, counted, 1e-12, 0.0);
 }
 
-bool isframetight(const TimeFilterbank& b, double tol) { const fb::Bounds r = framebounds(b); return std::abs(r.B / std::max(r.A, 2.220446049250313e-16) - 1) <= tol; }
+bool isframetight(const TimeFilterbank& b, double tol) { return fb::isTight(framebounds(b), tol); }
 
 VectorXd centerFrequencies(const TimeFilterbank& b) {
     VectorXd fc(b.size());

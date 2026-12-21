@@ -32,7 +32,7 @@ MatrixXcd ijwtSpectrum(const JointFilterbank& b, const VectorXd& lambda, const s
     if (static_cast<int>(Y.size()) != b.size()) throw std::invalid_argument("ijwtSpectrum: one block per member");
     const Plane F = plane(b, lambda);
     MatrixXd S; double tol = 0;
-    if (mode == graphfilterbank::Synthesis::Dual) { S = frameOperator(b, F, lambda); tol = 1e-12 * S.maxCoeff(); }
+    if (mode == graphfilterbank::Synthesis::Dual) { S = frameOperator(b, F, lambda); tol = graphfilterbank::dualFloor(S); }
     MatrixXcd C = MatrixXcd::Zero(lambda.size(), F.f.size());
     for (int m = 0; m < b.size(); ++m) {
         MatrixXcd W = jointfilters(b, F, lambda, m);
@@ -71,7 +71,7 @@ static MatrixXcd combineModes(const JointFilterbank& b, const VectorXd& lambda, 
     const Plane F = plane(b, lambda);
     MatrixXd S;
     double tol = 0, nominal = 1;
-    if (mode == graphfilterbank::Synthesis::Dual) { S = frameOperator(b, F, lambda); tol = 1e-12 * S.maxCoeff(); }
+    if (mode == graphfilterbank::Synthesis::Dual) { S = frameOperator(b, F, lambda); tol = graphfilterbank::dualFloor(S); }
     else {
         if (!b.separable() || std::isnan(b.graph.total) || std::isnan(b.time.total))
             throw std::invalid_argument("jointbank: tight synthesis needs a separable bank of two tight banks; use the dual");

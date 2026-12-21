@@ -54,13 +54,9 @@ static bool isEdgeColumn(const JointFilterbank& b, Eigen::Index j) {
 
 static fb::Bounds boundsOfPlane(const JointFilterbank& b, const VectorXd& lambda) {
     const MatrixXd S = frameOperator(b, lambda);
-    double A = std::numeric_limits<double>::infinity(), B = 0, unc = 0, count = 0;
-    for (Eigen::Index j = 0; j < S.cols(); ++j) {
-        if (isEdgeColumn(b, j)) continue;
-        for (Eigen::Index i = 0; i < S.rows(); ++i) { A = std::min(A, S(i, j)); B = std::max(B, S(i, j)); if (S(i, j) <= 1e-12) ++unc; ++count; }
-    }
-    fb::Bounds r; r.A = A; r.B = B; r.tightness = B / std::max(A, 2.220446049250313e-16); r.uncovered = count > 0 ? unc / count : 0.0;
-    return r;
+    Eigen::Array<bool, Eigen::Dynamic, Eigen::Dynamic> counted(S.rows(), S.cols());
+    for (Eigen::Index j = 0; j < S.cols(); ++j) counted.col(j).setConstant(!isEdgeColumn(b, j));
+    return fb::boundsOfFrameOperator(S, counted, 1e-12, 0.0);
 }
 
 static fb::Bounds boundsOfProduct(const JointFilterbank& b, const VectorXd& lambda) {
@@ -73,7 +69,7 @@ static fb::Bounds boundsOfProduct(const JointFilterbank& b, const VectorXd& lamb
 
 fb::Bounds framebounds(const JointFilterbank& b, const VectorXd& lambda, BoundsBy by) { return by == BoundsBy::Plane ? boundsOfPlane(b, lambda) : boundsOfProduct(b, lambda); }
 
-bool isframetight(const JointFilterbank& b, const VectorXd& lambda, double tol) { const fb::Bounds r = framebounds(b, lambda); return std::abs(r.B / std::max(r.A, 2.220446049250313e-16) - 1) <= tol; }
+bool isframetight(const JointFilterbank& b, const VectorXd& lambda, double tol) { return fb::isTight(framebounds(b, lambda), tol); }
 
 Axes axes(const JointFilterbank& b, const VectorXd& lambda, bool padded) {
     Axes a; a.lambda = lambda; a.f = tb::bins(b.time); a.fs = b.time.fs; a.nfft = b.time.nfft; a.half = b.time.sides;
