@@ -94,13 +94,15 @@ int main() {
         }
         const auto op = cl::Operator::function("sample_at_points", volume, points, params, {}, name);
         CHECK(op->property("library") == "L-M25" && op->form() == "sample_at_points");
-        const Composition composition{fields, {{op, reads, "y", "y"}}, {"y"}};
+        // one output id a run: an id names one object (#440), and the cases differ in their channels
+        const std::string out = "y " + name + " " + (given ? coordinates : std::string("own positions"));
+        const Composition composition{fields, {{op, reads, out, "y"}}, {out}};
         const Json fits = check_fits(composition);
         CHECK(fits.back()["channels"] == channels && fits.back()["manifold"]["id"] == points->id());
         const Json stated = describe(composition).document["operators"][0]["params"];
         CHECK(stated["outside"] == outside && stated["coordinates"] == (given ? coordinates : "mm"));
         CHECK(stated.contains("voxel_to_mm") == (!given || coordinates == "mm"));
-        return worst_difference(std::dynamic_pointer_cast<cl::Field>(execute(composition).at("y")), want);
+        return worst_difference(std::dynamic_pointer_cast<cl::Field>(execute(composition).at(out)), want);
       };
       const double a = run("normalised", &grid), b = run("voxel", &voxel), c = run("mm", &millimetres), d = run("mm", nullptr);
       if (!(a < 1e-5 && b < 1e-5 && c < 1e-5 && d < 1e-5)) std::printf("  %s: worst differences normalised %g, voxel %g, mm %g, own positions %g\n", name.c_str(), a, b, c, d);
@@ -112,10 +114,11 @@ int main() {
       Json affine = Json::array();
       for (const double v : golden.at(name, "affine")) affine.push_back(v);
       const auto op = cl::Operator::function("sample_at_points", volume, patch, {{"outside", outside}, {"affine", affine}}, {}, name);
-      const Composition composition{{x}, {{op, {{"x", x->id()}}, "y", "y"}}, {"y"}};
+      const std::string out = "y " + name;   // one output id a case (#440)
+      const Composition composition{{x}, {{op, {{"x", x->id()}}, out, "y"}}, {out}};
       CHECK(check_fits(composition).back()["manifold"]["id"] == patch->id());
       CHECK(describe(composition).document["operators"][0]["params"]["affine"] == affine);
-      const double worst = worst_difference(std::dynamic_pointer_cast<cl::Field>(execute(composition).at("y")), want);
+      const double worst = worst_difference(std::dynamic_pointer_cast<cl::Field>(execute(composition).at(out)), want);
       if (!(worst < 1e-5)) std::printf("  %s: worst difference %g\n", name.c_str(), worst);
       CHECK(worst < 1e-5);
     }

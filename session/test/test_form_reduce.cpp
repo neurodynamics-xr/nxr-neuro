@@ -58,11 +58,12 @@ int main() {
     for (const std::string rule : {"minimum", "maximum"}) {
       const auto op = cl::Operator::function("reduce", on, result_on, {{"rule", rule}}, {}, rule);
       CHECK(op->property("library") == "L-ME01" && op->form() == "reduce");
-      const Composition composition{{field}, {{op, {{"x", field->id()}}, "r", "r"}}, {"r"}};
+      const std::string out = "r " + name + " " + rule;   // one output id a case and rule: an id names one object (#440), and the cases differ in their channels
+      const Composition composition{{field}, {{op, {{"x", field->id()}}, out, "r"}}, {out}};
       const Json fits = check_fits(composition);
       CHECK(fits.back()["channels"] == channels && fits.back()["manifold"]["id"] == result_on->id());
       CHECK(describe(composition).document["operators"][0]["params"]["rule"] == rule);
-      const auto held = std::dynamic_pointer_cast<cl::Field>(execute(composition).at("r"));
+      const auto held = std::dynamic_pointer_cast<cl::Field>(execute(composition).at(out));
       CHECK(held != nullptr);
       if (!held) continue;
       const auto got = values_of(held);
@@ -77,7 +78,7 @@ int main() {
     const auto on = cl::Manifold::points(cl::memory_source(std::vector<double>(9, 1.0), {3, 3}), "cloud");
     const auto field = cl::Field::made(on, cl::memory_source(std::vector<float>{1, 5, std::nanf(""), 4, 3, 6}, {3, 2}), "x", "vector2", "1");
     const auto op = cl::Operator::function("reduce", on, result_on, {{"rule", "maximum"}}, {}, "most");
-    const auto held = std::dynamic_pointer_cast<cl::Field>(execute(Composition{{field}, {{op, {{"x", field->id()}}, "r", "r"}}, {"r"}}).at("r"));
+    const auto held = std::dynamic_pointer_cast<cl::Field>(execute(Composition{{field}, {{op, {{"x", field->id()}}, "r nan", "r"}}, {"r nan"}}).at("r nan"));
     const auto got = values_of(held);
     CHECK(got.size() == 2 && std::isnan(got[0]) && got[1] == 6.0f);
   }

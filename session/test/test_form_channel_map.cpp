@@ -63,11 +63,12 @@ int main() {
       fields.push_back(added);
       reads["add"] = added->id();
     }
-    const Composition composition{fields, {{op, reads, "y", "y"}}, {"y"}};
+    const std::string out = "y " + name;   // one output id a case: an id names one object (#440), and the cases differ in their channels
+    const Composition composition{fields, {{op, reads, out, "y"}}, {out}};
     const Json fits = check_fits(composition);
     CHECK(fits.back()["channels"] == cout && fits.back()["manifold"]["id"] == on->id());
     CHECK(describe(composition).document["operators"][0]["params"]["relu"] == relu);
-    const auto held = std::dynamic_pointer_cast<cl::Field>(execute(composition).at("y"));
+    const auto held = std::dynamic_pointer_cast<cl::Field>(execute(composition).at(out));
     CHECK(held != nullptr);
     if (!held) continue;
     const auto bytes = held->array("values")->read();
