@@ -9,6 +9,8 @@
 //       constant mode holds the whole power, 1^T M 1 (the area), the others none; a later step (L-C04 noise_field) planned on the made line before its count is
 //       known runs on it
 //   (d) AN ANSWER, NO OBJECT: L-M23 sphereThroughPoints on points of a sphere of radius 3 about (1, -2, 0.5): the radius and centre back (algebraic, exact)
+//   (e) A MADE FIELD ON THE CELLS OF A READ FIELD AND A UNIT NAMED BY A READ FIELD'S UNIT: L-M15 expandByLabelling of the codes 0, 1, 2, -1 with the values 10, 20, 30: 10, 20,
+//       30 and NaN (exact), on the cells of the codes, in the unit stated; the older face name runs the same implementation
 // The made ids are derived (the same step, the same ids, in two copies).
 #include <algorithm>
 #include <cmath>
@@ -295,6 +297,27 @@ void derived_ids() {
   CHECK(dispatch::made_ids(signature, a) == dispatch::made_ids(signature, b));
   CHECK(dispatch::made_ids(signature, a) != dispatch::made_ids(signature, c2));
 }
+// (e) a value for each cell from the code of its part
+void expand_by_code() {
+  std::printf("(e) L-M15 expandByLabelling: a made field on the cells of a read field\n");
+  const auto points = cl::Manifold::points(cl::memory_source(std::vector<double>{0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1}, {4, 3}), "four points", Json{{"name", "x"}});
+  const auto codes = cl::Field::made(points, cl::memory_source(std::vector<double>{0, 1, 2, -1}, {4}), "codes", "scalar", "");
+  Session session;
+  session.put_made(points);
+  session.put_made(codes);
+  const Operation run = session.run("expand_labelling", {{"labelling", codes->id()}, {"values", Json::array({10, 20, 30})}, {"unit", "K"}});
+  CHECK(run.applied());
+  if (!run.applied()) {
+    std::printf("  %s\n", run.result.c_str());
+    return;
+  }
+  const auto made = std::dynamic_pointer_cast<cl::Field>(session.object(run.arguments["made"]["values"].get<std::string>()));
+  const auto v = values_of<double>(made);
+  CHECK(v.size() == 4 && v[0] == 10 && v[1] == 20 && v[2] == 30 && std::isnan(v[3]));
+  CHECK(made->property("unit") == "K" && std::get<std::shared_ptr<cl::Manifold>>(made->relation("manifold"))->id() == points->id());
+  const Operation refused = session.run("expand_labelling", {{"labelling", codes->id()}, {"unit", "K"}});
+  CHECK(!refused.applied() && refused.result.find("the parameter `values`") != std::string::npos);
+}
 }  // namespace
 
 int main() {
@@ -303,6 +326,7 @@ int main() {
   mode_power();
   sphere_fit();
   derived_ids();
+  expand_by_code();
   if (failures == 0) std::printf("PASS test_generic_route\n");
   else std::printf("FAIL test_generic_route (%d)\n", failures);
   return failures == 0 ? 0 : 1;
