@@ -16,11 +16,9 @@
 #include <tuple>
 
 #include "nxr/exterior_calculus/dec.h"
-#include "nxr/geometry/cell_domains.h"
 #include "nxr/geometry/homology.h"
 #include "nxr/geometry/lattice.h"
 #include "nxr/io/classes/made_objects.h"
-#include "nxr/linear_algebra/expression.h"
 #include "nxr/io/identity.h"
 #include "nxr/geometry/nested_shells.h"
 #include "nxr/geometry/surface_arrays.h"
@@ -30,7 +28,6 @@
 #include "nxr/geometry/surface_repair.h"
 #include "nxr/geometry/volume_registration.h"
 #include "nxr/io/identity.h"
-#include "nxr/pipelines/eigen.h"
 #include "nxr/session/grid_of.h"
 
 namespace nxr::session::makes {
@@ -44,27 +41,6 @@ std::string id_of(const Json& arguments, const std::string& role) {
   if (!made.contains(role) || !made[role].is_string()) throw std::invalid_argument("the made object '" + role + "' has no id (propose the operation first)");
   return made[role].get<std::string>();
 }
-Json parsed(const Json& j) { return j.is_string() ? Json::parse(j.get<std::string>(), nullptr, false) : j; }
-
-// THE SOLVE'S OPTIONS, named as eigensolve.yaml states them, with its defaults
-pipelines::SolveMethod method_of(const Json& a) {
-  pipelines::SolveMethod sm;
-  const std::string shift = a.value("shift", std::string("absolute"));
-  if (shift != "absolute" && shift != "relative") throw std::invalid_argument("eigensolve: shift is absolute or relative, not " + shift);
-  sm.solve.shift = shift == "absolute" ? geometry::HodgeShift::Absolute : geometry::HodgeShift::RelativeLadder;
-  if (a.contains("sigma") && a["sigma"].is_number()) sm.solve.sigma = a["sigma"].get<double>();
-  if (a.contains("slice") && !a["slice"].is_null()) sm.solve.slice = a["slice"].get<int>();
-  sm.solve.normalize = a.value("normalize", false);
-  if (a.contains("star1_floor") && a["star1_floor"].is_number() && a["star1_floor"].get<double>() > 0) sm.star1_floor = a["star1_floor"].get<double>();
-  const Json dense = a.value("dense_limit", Json(3000));
-  if (!dense.is_number_integer() || dense.get<int>() < 0) throw std::invalid_argument("eigensolve: dense_limit is a whole number of vertices and faces (0: never the dense solve)");
-  sm.solve.denseLimit = dense.get<int>();
-  sm.mollify = a.value("mollify", 1e-6);
-  sm.flip_eps = a.value("flip_eps", 1e-6);
-  if (sm.mollify < 0 || sm.flip_eps < 0) throw std::invalid_argument("eigensolve: mollify and flip_eps are >= 0");
-  return sm;
-}
-
 // the Meyer half-width (octaves) the caller states; absent (or null): none, and the bank refuses (no default)
 std::optional<double> half_width_of(const Json& a) {
   if (!a.contains("half_width") || a["half_width"].is_null()) return std::nullopt;
@@ -118,7 +94,6 @@ std::vector<std::string> roles(const std::string& operation, const Json& argumen
     for (const auto k : members) r.push_back("filter_" + std::to_string(k));
     return r;
   }
-  if (operation == "parametric") return {"surface"};
   if (operation == "slice") return {"first_line", "second_line", "manifold", "operator"};
   if (operation == "repair_white_pial") return {"white", "pial", "record", "white_crossing_before", "pial_crossing_before", "white_outside_before", "pial_inside_before",
                                                 "white_crossing_after", "pial_crossing_after", "white_outside_after", "pial_inside_after",
@@ -154,94 +129,7 @@ std::vector<std::string> roles(const std::string& operation, const Json& argumen
   }
   if (operation == "register_affine") return {"transition", "record", "loss", "start_pitch", "start_rise", "cut_fraction"};
   if (operation == "carry_by_transition") return carry_by_transition_roles(arguments);
-  if (operation == "exterior_calculus") return {"triangulation", "d0", "d1", "hodge0", "hodge1", "hodge2", "hodge1Inverse", "laplacian", "bending"};
-  if (operation == "eigensolve") {
-    std::vector<std::string> r{"line", "eigenvalues", "kinds"};
-    if (!arguments.contains("intrinsic") || arguments["intrinsic"].is_null()) r.push_back("triangulation");
-    r.push_back("eigenvectors");
-    return r;
-  }
   return {};
-}
-
-Made eigensolve(const std::shared_ptr<cl::Manifold>& surface, const std::shared_ptr<cl::Manifold>& intrinsic, const Json& a) {
-  if (!surface || surface->kind() != std::optional<std::string>("surface")) throw std::invalid_argument("eigensolve: `surface` is a surface manifold");
-  const int modes = a.value("modes", 3000);
-  if (modes < 2) throw std::invalid_argument("eigensolve: modes must be at least 2");
-  const std::string precision = a.value("precision", std::string("float32"));
-  if (precision != "float32" && precision != "float64") throw std::invalid_argument("eigensolve: precision is float32 or float64, not " + precision);
-  pipelines::SolveMethod method = method_of(a);
-  const Json made_as = intrinsic ? intrinsic->derivation() : Json();
-  if (intrinsic && made_as.is_object() && made_as.value("operation", std::string()) == "L-M05") {
-    // the triangulation's own construction options, as its store says it was made (the intrinsic Delaunay triangulation, L-M05, of this surface)
-    const Json of = made_as["inputs"].value("surface", Json::array());
-    if (!of.is_array() || std::find(of.begin(), of.end(), Json(surface->id())) == of.end())
-      throw std::invalid_argument("eigensolve: " + intrinsic->name() + " is not the intrinsic triangulation of " + surface->name());
-    const Json& p = made_as["parameters"];
-    if (!p.contains("mollify") || !p.contains("flip_eps")) throw std::invalid_argument("eigensolve: " + intrinsic->name() + " was made with no stated mollify and flip_eps");
-    method.mollify = p["mollify"].get<double>();
-    method.flip_eps = p["flip_eps"].get<double>();
-  } else if (intrinsic) {   // made by the runner: its construction options in its record
-    const Json pj = parsed(intrinsic->row().value("producer_json", Json()));
-    if (!pj.is_object() || !pj.contains("delaunay") || !pj["delaunay"].contains("mollify") || !pj["delaunay"].contains("flip_eps"))
-      throw std::invalid_argument("eigensolve: " + intrinsic->name() + " records no construction options (made by `run intrinsic`)");
-    if (pj.value("intrinsic_of", std::string()) != surface->name())
-      throw std::invalid_argument("eigensolve: " + intrinsic->name() + " is not the intrinsic triangulation of " + surface->name());
-    method.mollify = pj["delaunay"]["mollify"].get<double>();
-    method.flip_eps = pj["delaunay"]["flip_eps"].get<double>();
-  }
-  const auto positions = surface->array("positions");
-  const std::vector<double> P = doubles_of(*positions);
-  const std::vector<std::int32_t> F = ints_of(*surface->array("faces"));
-  const std::int64_t V = static_cast<std::int64_t>(P.size() / 3);
-  const int pieces = pipelines::connected_pieces(F, V);
-  if (pieces != 1)
-    throw std::invalid_argument("eigensolve: " + surface->name() + " is " + std::to_string(pieces) + " pieces: the Hodge-Dirac eigensolve takes a surface of one closed piece (glue a cortex's two hemispheres first)");
-
-  pipelines::HodgeDirac h = pipelines::solve_hodge_dirac(P, F, modes, method);
-
-  const std::int64_t K = h.n_modes(), nE = static_cast<std::int64_t>(h.lengths.size()), nF = static_cast<std::int64_t>(h.faces.size() / 3), N = V + nE + nF;
-  if (intrinsic && (ints_of(*intrinsic->array("faces")) != h.faces || intrinsic->cells(1).value_or(nE) != nE))
-    throw std::invalid_argument("eigensolve: " + intrinsic->name() + " is not the intrinsic triangulation the construction makes from " + surface->name() + " with its recorded options");
-  const bool primary = surface->row().value("is_primary", Json(0)) == Json(1);
-  const std::string stem = primary ? "hodgeDirac" : "hodgeDirac__" + surface->name();
-  const Json cs = surface->property("coordinate_system");
-  const std::string unit = cs.is_object() && cs.contains("unit") && cs["unit"].is_string() ? cs["unit"].get<std::string>() : std::string();
-
-  Made made;
-  // the eigenvalue line states its own coordinate system (the pipeline's: `eigenvalue:<stem>`), mu = sqrt(lambda), no length unit: a made line that states none is refused when stored (#400)
-  auto line = cl::Manifold::points(cl::memory_source(h.mu, {K}), stem, Json{{"name", "eigenvalue:" + stem}}, id_of(a, "line"));
-  made.push_back(line);
-  std::vector<double> lambda(h.mu.size());
-  for (std::size_t i = 0; i < lambda.size(); ++i) lambda[i] = h.mu[i] * h.mu[i];
-  made.push_back(cl::Field::made(line, cl::memory_source(std::move(lambda), {K}), stem + "_eigenvalues", "scalar", unit.empty() ? std::string() : "1/" + unit + "^2",
-                                 id_of(a, "eigenvalues")));
-  std::vector<std::int32_t> kinds(h.kind.begin(), h.kind.end());
-  made.push_back(cl::Field::labelling(line, cl::memory_source(std::move(kinds), {K}), {"exact", "harmonic", "coexact"}, 0, stem + "_kinds", id_of(a, "kinds")));
-  std::shared_ptr<cl::Manifold> to = intrinsic;
-  if (!to) {   // the triangulation: the surface's positions (the same array), the solve's own faces
-    to = cl::Manifold::surface(positions, cl::memory_source(h.faces, {nF, 3}), surface->name() + "_intrinsic", nullptr, Json(),
-                               cs.is_object() && cs.contains("name") ? cs : Json(), id_of(a, "triangulation"), cl::memory_source(h.edges, {nE, 2}), Json(), true);
-    made.push_back(to);
-  }
-  // each mode's mixed form, rows 0-forms [0, V) · 1-forms [V, V+E) · 2-forms [V+E, N), one column a mode (row-major [N x K], as the solve gives each part)
-  std::shared_ptr<const cl::ArraySource> values;
-  if (precision == "float64") {
-    std::vector<double> stacked;
-    stacked.reserve(static_cast<std::size_t>(N * K));
-    for (std::vector<double>* part : {&h.eigenvectors, &h.forms1, &h.forms2}) { stacked.insert(stacked.end(), part->begin(), part->end()); std::vector<double>().swap(*part); }
-    values = cl::memory_source(std::move(stacked), {N, K});
-  } else {
-    std::vector<float> stacked;
-    stacked.reserve(static_cast<std::size_t>(N * K));
-    for (std::vector<double>* part : {&h.eigenvectors, &h.forms1, &h.forms2}) { for (const double x : *part) stacked.push_back(static_cast<float>(x)); std::vector<double>().swap(*part); }
-    values = cl::memory_source(std::move(stacked), {N, K});
-  }
-  // the solved spectrum's ends (lambda = mu^2, as the pipeline's eigensolve records them): the made modes' basis and gain coverage read the largest from here (#402)
-  const auto ends = std::minmax_element(h.mu.begin(), h.mu.end(), [](double x, double y) { return std::abs(x) < std::abs(y); });
-  const Json producer = h.mu.empty() ? Json() : Json{{"eigenvalue_range", Json{{"smallest", *ends.first * *ends.first}, {"largest", *ends.second * *ends.second}}}};
-  made.push_back(cl::Operator::made(line, to, std::move(values), stem + "_eigenvectors", "0", "0+1+2", "scalar", id_of(a, "eigenvectors"), producer));
-  return made;
 }
 
 Made filterbank_design(const std::shared_ptr<cl::Manifold>& manifold, const std::vector<std::shared_ptr<cl::Instance>>& lines, const Json& a) {
@@ -295,254 +183,6 @@ Made filterbank_design(const std::shared_ptr<cl::Manifold>& manifold, const std:
     made.push_back(cl::Operator::csr(points, points, cl::memory_source(std::move(gains), {n}), cl::memory_source(diagonal, {n}), cl::memory_source(pointer, {n + 1}),
                                      manifold->name() + " filter " + std::to_string(members[j]), "0", "0", "scalar", id_of(a, "filter_" + std::to_string(members[j]))));
   }
-  return made;
-}
-
-Made exterior_calculus(const std::shared_ptr<cl::Manifold>& surface, const Json& a) {
-  if (!surface || surface->kind() != std::optional<std::string>("surface")) throw std::invalid_argument("exterior_calculus: `surface` is a surface manifold");
-  const std::string mesh = a.value("mesh", std::string("intrinsic"));
-  if (mesh != "intrinsic" && mesh != "embedded") throw std::invalid_argument("exterior_calculus: mesh is intrinsic or embedded, not " + mesh);
-  geometry::IntrinsicOptions options;
-  options.intrinsic = mesh == "intrinsic";
-  options.mollify = a.value("mollify", 1e-6);
-  options.flipEps = a.value("flip_eps", 1e-6);
-  const auto positions = surface->array("positions");
-  const std::vector<double> P = doubles_of(*positions);
-  const std::vector<std::int32_t> F = ints_of(*surface->array("faces"));
-  const int V = static_cast<int>(P.size() / 3), nF = static_cast<int>(F.size() / 3);
-  const geometry::SurfaceArrays arrays = geometry::surfaceArrays(P.data(), V, F.data(), nF, options);
-  const geometry::DECOperators dec = geometry::assembleDECOperators(arrays);
-
-  // the operator mesh as the DEC numbers it: edge e is halfedge 2e (tail -> tip, d0's orientation); face f's corners from its first halfedge
-  const auto nE = static_cast<std::int64_t>(dec.d0.rows());
-  std::vector<std::int32_t> edges(static_cast<std::size_t>(2 * nE)), faces(static_cast<std::size_t>(3 * nF));
-  if (options.intrinsic) {
-    const auto& t = arrays.triangulation;
-    for (std::int64_t e = 0; e < nE; ++e) {
-      edges[static_cast<std::size_t>(2 * e)] = static_cast<std::int32_t>(t.halfedgeVertex[static_cast<std::size_t>(2 * e)]);
-      edges[static_cast<std::size_t>(2 * e + 1)] = static_cast<std::int32_t>(t.halfedgeVertex[static_cast<std::size_t>(2 * e + 1)]);
-    }
-    for (int f = 0; f < nF; ++f) {
-      auto h = t.faceHalfedge[static_cast<std::size_t>(f)];
-      for (int k = 0; k < 3; ++k, h = t.halfedgeNext[static_cast<std::size_t>(h)]) faces[static_cast<std::size_t>(3 * f + k)] = static_cast<std::int32_t>(t.halfedgeVertex[static_cast<std::size_t>(h)]);
-    }
-  } else {   // the input itself: d0's rows give each edge's ends (-1 at the tail, +1 at the tip)
-    faces = F;
-    const Eigen::SparseMatrix<double, Eigen::RowMajor> d0 = dec.d0;
-    for (std::int64_t e = 0; e < nE; ++e)
-      for (Eigen::SparseMatrix<double, Eigen::RowMajor>::InnerIterator it(d0, static_cast<Eigen::Index>(e)); it; ++it)
-        edges[static_cast<std::size_t>(2 * e + (it.value() > 0 ? 1 : 0))] = static_cast<std::int32_t>(it.col());
-  }
-  const Json cs = surface->property("coordinate_system");
-  Made made;
-  auto triangulation = cl::Manifold::surface(positions, cl::memory_source(std::move(faces), {nF, 3}), surface->name() + (options.intrinsic ? "_intrinsic" : "_mesh"), nullptr,
-                                             Json(), cs.is_object() && cs.contains("name") ? cs : Json(), id_of(a, "triangulation"),
-                                             cl::memory_source(std::move(edges), {nE, 2}), Json(), options.intrinsic);
-  made.push_back(triangulation);
-  auto sparse = [&](const Eigen::SparseMatrix<double>& m, const std::string& role, const char* from_cell, const char* to_cell) {
-    Eigen::SparseMatrix<double, Eigen::RowMajor> r = m;   // [to cells x from cells], CSR
-    r.makeCompressed();
-    const auto nnz = static_cast<std::int64_t>(r.nonZeros());
-    std::vector<double> data(r.valuePtr(), r.valuePtr() + nnz);
-    std::vector<std::int64_t> indices(r.innerIndexPtr(), r.innerIndexPtr() + nnz), pointer(r.outerIndexPtr(), r.outerIndexPtr() + r.rows() + 1);
-    made.push_back(cl::Operator::csr(triangulation, triangulation, cl::memory_source(std::move(data), {nnz}), cl::memory_source(std::move(indices), {nnz}),
-                                     cl::memory_source(std::move(pointer), {static_cast<std::int64_t>(r.rows()) + 1}), surface->name() + "_" + role, from_cell, to_cell,
-                                     "scalar", id_of(a, role)));
-  };
-  sparse(dec.d0, "d0", "0", "1");
-  sparse(dec.d1, "d1", "1", "2");
-  sparse(dec.hodge0, "hodge0", "0", "0");
-  sparse(dec.hodge1, "hodge1", "1", "1");
-  sparse(dec.hodge2, "hodge2", "2", "2");
-  sparse(dec.hodge1Inverse, "hodge1Inverse", "1", "1");
-  // the cotangent Laplacian (the stiffness L = d0^T hodge1 d0, positive semidefinite) and the bending operator B = L hodge0^-1 L (the thin-plate / biharmonic form: x^T B x is
-  // the squared norm of the mass-normalised Laplacian of x), both of vertices to vertices, composed from the operators above (the same operator mesh, the same options)
-  const Eigen::SparseMatrix<double> stiffness = dec.d0.transpose() * dec.hodge1 * dec.d0;
-  Eigen::VectorXd mass_inverse(dec.hodge0.rows());
-  for (Eigen::Index v = 0; v < dec.hodge0.rows(); ++v) {
-    const double m = dec.hodge0.coeff(v, v);
-    if (!(m > 0)) throw std::invalid_argument("exterior_calculus: the bending operator needs every vertex's dual area above 0; vertex " + std::to_string(v) + " has " + std::to_string(m));
-    mass_inverse[v] = 1.0 / m;
-  }
-  const Eigen::SparseMatrix<double> bending = stiffness * mass_inverse.asDiagonal() * stiffness;
-  sparse(stiffness, "laplacian", "0", "0");
-  sparse(bending, "bending", "0", "0");
-  return made;
-}
-
-namespace {
-const char* kParametric = "parametric: ";
-
-// a number of a domain's parameters, a whole number or a finite number, by name in an object
-double number_in(const Json& j, const std::string& what) {
-  if (!j.is_number()) throw std::invalid_argument(kParametric + what + " is a number, not " + j.dump());
-  const double x = j.get<double>();
-  if (!std::isfinite(x)) throw std::invalid_argument(kParametric + what + " is a finite number");
-  return x;
-}
-std::int64_t whole_in(const Json& j, const std::string& what) {
-  const double x = number_in(j, what);
-  if (x != std::floor(x) || std::abs(x) > 1e9) throw std::invalid_argument(kParametric + what + " is a whole number, not " + j.dump());
-  return static_cast<std::int64_t>(x);
-}
-// a pair [a, b] of numbers, or the default
-std::array<double, 2> pair_in(const Json& domain, const char* key, std::array<double, 2> fallback) {
-  if (!domain.contains(key)) return fallback;
-  const Json& j = domain[key];
-  if (!j.is_array() || j.size() != 2) throw std::invalid_argument(std::string(kParametric) + "the lattice's `" + key + "` is two numbers [u, v], not " + j.dump());
-  return {number_in(j[0], std::string("the lattice's ") + key), number_in(j[1], std::string("the lattice's ") + key)};
-}
-
-struct Domain {
-  std::string kind;          // "lattice" | "icosahedral"
-  std::string row;           // the operations library's row of its cells
-  Json stated;               // its parameters with their defaults stated
-};
-
-Domain domain_of(const Json& a) {
-  if (!a.contains("domain") || !a["domain"].is_object() || a["domain"].size() != 1)
-    throw std::invalid_argument(std::string(kParametric) + "`domain` is {\"lattice\": {...}} or {\"icosahedral\": {...}}: the cells the positions are given to");
-  const std::string kind = a["domain"].begin().key();
-  const Json& d = a["domain"].begin().value();
-  if (!d.is_object()) throw std::invalid_argument(std::string(kParametric) + "the domain '" + kind + "' takes its parameters as an object");
-  if (kind == "lattice") {
-    if (!d.contains("vertices") || !d["vertices"].is_array() || d["vertices"].size() != 2)
-      throw std::invalid_argument(std::string(kParametric) + "the lattice's `vertices` is [vertices along u, vertices along v]");
-    const std::int64_t nu = whole_in(d["vertices"][0], "the lattice's vertices along u"), nv = whole_in(d["vertices"][1], "the lattice's vertices along v");
-    const auto origin = pair_in(d, "origin", {0.0, 0.0}), spacing = pair_in(d, "spacing", {1.0, 1.0});
-    Json stated{{"vertices", Json::array({nu, nv})}, {"origin", Json::array({origin[0], origin[1]})}, {"spacing", Json::array({spacing[0], spacing[1]})}};
-    if (d.contains("periodic")) {   // stated only when asked, so a lattice made without it keeps its id: [u, v] true glues that axis's last row to its first (the axis keeps `vertices` distinct vertices; the period is vertices * spacing)
-      const Json& p = d["periodic"];
-      if (!p.is_array() || p.size() != 2 || !p[0].is_boolean() || !p[1].is_boolean())
-        throw std::invalid_argument(std::string(kParametric) + "the lattice's `periodic` is two booleans [along u, along v], not " + p.dump());
-      if (p[0].get<bool>() || p[1].get<bool>()) stated["periodic"] = p;
-    }
-    return {kind, "L-M26", stated};
-  }
-  if (kind == "icosahedral") {
-    if (!d.contains("subdivisions")) throw std::invalid_argument(std::string(kParametric) + "the icosahedral domain's `subdivisions` is required");
-    return {kind, "L-M27", Json{{"subdivisions", whole_in(d["subdivisions"], "the icosahedral domain's subdivisions")}}};
-  }
-  throw std::invalid_argument(std::string(kParametric) + "`domain` is lattice or icosahedral, not '" + kind + "'");
-}
-
-std::vector<std::string> formulas_of(const Json& a) {
-  if (!a.contains("positions") || !a["positions"].is_array() || a["positions"].size() != 3)
-    throw std::invalid_argument(std::string(kParametric) + "`positions` is three formulas, one each of x, y and z of the coordinate system" +
-                                (a.contains("positions") && a["positions"].is_array() ? " (" + std::to_string(a["positions"].size()) + " given)" : std::string()));
-  std::vector<std::string> out;
-  for (const auto& f : a["positions"]) {
-    if (!f.is_string()) throw std::invalid_argument(std::string(kParametric) + "a position formula is text, not " + f.dump());
-    out.push_back(f.get<std::string>());
-  }
-  return out;
-}
-
-Json coordinate_system_of(const Json& a) {
-  if (!a.contains("coordinate_system") || a["coordinate_system"].is_null()) return Json();
-  if (a["coordinate_system"].is_string()) return Json{{"name", a["coordinate_system"]}};
-  return a["coordinate_system"];
-}
-}  // namespace
-
-namespace {
-// THE ROUND SPHERE the positions lie on, {radius, centre}, or null: every vertex at one distance from their mean (within 1e-9 of it) and every face wound
-// outward from it (no fold). Read once, here, from the positions the make has just computed.
-Json round_sphere(const std::vector<double>& positions, const std::vector<std::int32_t>& faces) {
-  const std::size_t n = positions.size() / 3;
-  if (n < 4) return Json();
-  std::array<double, 3> centre{0, 0, 0};
-  for (std::size_t v = 0; v < n; ++v)
-    for (int c = 0; c < 3; ++c) centre[c] += positions[3 * v + c] / static_cast<double>(n);
-  const auto distance = [&](std::size_t v) {
-    double s = 0;
-    for (int c = 0; c < 3; ++c) s += (positions[3 * v + c] - centre[c]) * (positions[3 * v + c] - centre[c]);
-    return std::sqrt(s);
-  };
-  const double radius = distance(0);
-  if (!(radius > 0)) return Json();
-  for (std::size_t v = 1; v < n; ++v)
-    if (std::abs(distance(v) - radius) > 1e-9 * radius) return Json();
-  for (std::size_t f = 0; f + 2 < faces.size(); f += 3) {
-    const double* a = &positions[3 * static_cast<std::size_t>(faces[f])];
-    const double* b = &positions[3 * static_cast<std::size_t>(faces[f + 1])];
-    const double* c = &positions[3 * static_cast<std::size_t>(faces[f + 2])];
-    const double u[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]}, w[3] = {c[0] - a[0], c[1] - a[1], c[2] - a[2]};
-    const double normal[3] = {u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]};
-    double outward = 0;
-    for (int k = 0; k < 3; ++k) outward += normal[k] * ((a[k] + b[k] + c[k]) / 3.0 - centre[k]);
-    if (!(outward > 0)) return Json();
-  }
-  return Json{{"radius", radius}, {"centre", Json::array({centre[0], centre[1], centre[2]})}};
-}
-}  // namespace
-
-Json parametric_parameters(const Json& a) {
-  const Domain d = domain_of(a);
-  Json formulas = Json::array();
-  for (const auto& text : formulas_of(a)) {
-    try {
-      formulas.push_back(nxr::operators::Expression::parse(text).canonical());   // equal formulas written differently (spaces) make the same manifold
-    } catch (const std::invalid_argument& e) {
-      throw std::invalid_argument(std::string(kParametric) + "the formula '" + text + "': " + e.what());
-    }
-  }
-  return Json{{"domain", Json{{d.kind, d.stated}}}, {"positions", formulas}, {"coordinate_system", coordinate_system_of(a)}};
-}
-
-std::string parametric_id(const Json& a) {
-  const Domain d = domain_of(a);
-  return io::made_id(io::derivation_id(d.row, {}, parametric_parameters(a), "parametric 1"), "surface");
-}
-
-Made parametric(const Json& a) {
-  const Domain d = domain_of(a);
-  const Json parameters = parametric_parameters(a);
-  geometry::domain::TriangulatedDomain cells;
-  if (d.kind == "lattice") {
-    const Json& s = d.stated;
-    cells = geometry::domain::triangulated_lattice(s["vertices"][0].get<std::int64_t>(), s["vertices"][1].get<std::int64_t>(), s["origin"][0].get<double>(), s["origin"][1].get<double>(),
-                                                   s["spacing"][0].get<double>(), s["spacing"][1].get<double>(),
-                                                   s.contains("periodic") && s["periodic"][0].get<bool>(), s.contains("periodic") && s["periodic"][1].get<bool>());
-  } else {
-    const auto k = d.stated["subdivisions"].get<std::int64_t>();
-    if (k < 0 || k > geometry::domain::kMaxIcosahedralSubdivisions)
-      throw std::invalid_argument(std::string(kParametric) + "the icosahedral domain's subdivisions is a whole number from 0 to " + std::to_string(geometry::domain::kMaxIcosahedralSubdivisions));
-    cells = geometry::domain::icosahedral_subdivision(static_cast<int>(k));
-  }
-  // the positions: each formula over the domain's coordinates, evaluated once, here, over every vertex (columns of the domain's points)
-  const std::size_t n = static_cast<std::size_t>(cells.n_points()), dims = cells.coordinates.size();
-  std::vector<std::vector<double>> columns(dims, std::vector<double>(n));
-  for (std::size_t v = 0; v < n; ++v)
-    for (std::size_t c = 0; c < dims; ++c) columns[c][v] = cells.points[v * dims + c];
-  Json offered = Json::array();
-  for (const auto& name : cells.coordinates) offered.push_back(name);
-  std::vector<double> positions(3 * n);
-  std::vector<double> values(n);
-  const auto texts = formulas_of(a);
-  for (std::size_t axis = 0; axis < 3; ++axis) {
-    const auto e = nxr::operators::Expression::parse(texts[axis]);
-    std::vector<const double*> read;
-    for (const auto& variable : e.variables()) {
-      const auto at = std::find(cells.coordinates.begin(), cells.coordinates.end(), variable);
-      if (at == cells.coordinates.end())
-        throw std::invalid_argument(std::string(kParametric) + "the formula '" + texts[axis] + "' reads '" + variable + "', which the " + d.kind + " domain does not offer (it offers " + offered.dump() + ")");
-      read.push_back(columns[static_cast<std::size_t>(at - cells.coordinates.begin())].data());
-    }
-    e.evaluate(read, n, values.data());
-    for (std::size_t v = 0; v < n; ++v) {
-      if (!std::isfinite(values[v]))
-        throw std::invalid_argument(std::string(kParametric) + "the formula '" + texts[axis] + "' is not finite at vertex " + std::to_string(v) + " (" + std::to_string(values[v]) + ")");
-      positions[3 * v + axis] = values[v];
-    }
-  }
-  const std::string name = a.contains("name") && a["name"].is_string() && !a["name"].get<std::string>().empty() ? a["name"].get<std::string>() : d.kind;
-  const std::int64_t V = cells.n_points(), F = cells.n_faces();
-  const Json sphere = d.kind == "icosahedral" ? round_sphere(positions, cells.faces) : Json();   // what makes its basis spherical harmonics
-  Made made;
-  made.push_back(cl::Manifold::surface(cl::memory_source(std::move(positions), {V, 3}), cl::memory_source(std::move(cells.faces), {F, 3}), name, nullptr, Json(), parameters["coordinate_system"],
-                                       id_of(a, "surface"), nullptr, sphere));
-  keep_homology(std::static_pointer_cast<cl::Manifold>(made.back()));
   return made;
 }
 
