@@ -1,0 +1,11 @@
+#pragma once
+// nxr::geometry — the geometry toolbox's IMPLEMENTATIONS RUN AS STEPS (nxr/core/operation.h, ArrayCallable): each takes arrays and the stated parameters and
+// gives arrays, as its library entry's signature declares; the session's dispatch turns its objects into arrays and back. No object, no store here.
+//   L-M27 icosahedral_subdivision   the icosahedral subdivision of the unit sphere, its vertices placed by three formulas of x y z
+//   L-B01 forward, inverse           the Fourier transform of a field on a lattice: its half spectrum on the lattice's frequencies, and back
+namespace nxr::geometry {
+
+/** bind this toolbox's implementations into the operations library (once; again does nothing) */
+void bindGeometryImplementations();
+
+}  // namespace nxr::geometry

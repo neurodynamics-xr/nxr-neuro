@@ -2143,6 +2143,39 @@ std::shared_ptr<Field> Field::made(std::shared_ptr<Manifold> on, std::shared_ptr
   return f;
 }
 
+std::shared_ptr<Field> Field::stacked(std::shared_ptr<Manifold> on, std::shared_ptr<const ArraySource> values, std::vector<int> ranks, const std::string& name,
+                                      const std::string& value_type, const std::string& unit, const std::string& id) {
+  if (!on) throw Error(code::invalid_argument, "a field lies on a manifold");
+  if (!values) throw Error(code::invalid_argument, "a field is made from its values");
+  if (on->made_by()) throw Error(code::invalid_argument, "'" + on->name() + "' is a product: name a product's cells by their bidegree, not by stacked ranks");
+  if (ranks.size() < 2) throw Error(code::invalid_argument, "a field on stacked cells names two ranks or more (one rank: Field::made)");
+  std::string key;
+  std::int64_t n = 0;
+  for (std::size_t k = 0; k < ranks.size(); ++k) {
+    if (ranks[k] < 0 || ranks[k] > 3 || (k > 0 && ranks[k] <= ranks[k - 1])) throw Error(code::invalid_argument, "stacked ranks are ascending, each 0 to 3");
+    const auto c = on->cells(ranks[k]);
+    if (!c) throw Error(code::invalid_argument, "'" + on->name() + "' does not record its count of cells of rank " + std::to_string(ranks[k]));
+    n += *c;
+    key += (k ? "+" : "") + std::to_string(ranks[k]);
+  }
+  const auto shape = values->shape();
+  if (shape.empty() || shape[0] != n)
+    throw Error(code::invalid_argument, "'" + on->name() + "' has " + std::to_string(n) + " cells of the ranks " + key + "; the values have " + (shape.empty() ? std::string("none") : std::to_string(shape[0])));
+  std::int64_t components = 1;
+  for (std::size_t k = 1; k < shape.size(); ++k) components *= shape[k];
+  const std::string dt = values->dtype();
+  const bool complex_values = dt == "complex64" || dt == "complex128";
+  if (complex_values && value_type != "scalar" && value_type != "complex") throw Error(code::invalid_argument, "complex values are a scalar (complex) field, not " + value_type);
+  if (value_type != "features") value_element_shape(value_type);
+  Json row{{"id", id.empty() ? uuid7() : id}, {"name", name}, {"kind", "made"}, {"cell", key}, {"value_type", complex_values ? std::string("complex") : value_type}, {"n_components", components},
+           {"unit", unit.empty() ? Json() : Json(unit)}, {"data_type", dt}, {"layout", "dense"}, {"manifold_id", on->id()}, {"subject_id", on->holder() ? Json(on->holder()->id()) : Json()}};
+  auto f = std::make_shared<Field>(std::move(row), on->holder());
+  f->on_ = std::move(on);
+  f->sources_["values"] = std::move(values);
+  f->stored_ = false;
+  return f;
+}
+
 // ── the operations ──────────────────────────────────────────────────────────────────────────────────────────────────
 
 namespace {

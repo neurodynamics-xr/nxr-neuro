@@ -5,6 +5,7 @@
 #include <mutex>
 #include <sstream>
 #include <stdexcept>
+#include <tuple>
 
 namespace nxr::operators {
 
@@ -1015,6 +1016,7 @@ std::vector<OperationDeclaration> kLibrary = {
    {{"cells", "exact", {{"fir1", "compute/include/nxr/signal/filters_fir_design.h"}}},
     {"spectral", "exact", {{"timeBank", "compute/include/nxr/signal/timefilterbank.h"}, {"design", "compute/include/nxr/signal/graphfilterbank.h"}, {"shapeBank", "compute/include/nxr/signal/graphfilterbank.h"}, {"dyadic", "compute/include/nxr/signal/graphfilterbank.h"}, {"session::filterbank_on", "session/src/filterbank_of.cpp"}, {"filterbank_of", "session/src/filterbank_of.cpp"}, {"filterbank_gains", "session/src/filterbank_of.cpp"}}}},
    {{"C++", "fir1", "compute/include/nxr/signal/filters_fir_design.h"},
+    {"C++", "gain", "compute/include/nxr/signal/shapes.h"},
     {"C++", "butter", "compute/include/nxr/signal/filters_iir.h"},
     {"C++", "butterSos", "compute/include/nxr/signal/filters_iir.h"},
     {"C++", "timeBank", "compute/include/nxr/signal/timefilterbank.h"},
@@ -1889,7 +1891,8 @@ std::vector<OperationDeclaration> kLibrary = {
    {"any", "any", "any"}, {"any", "any", "any"}, true, "",
    {{"cells", "exact", {{"LinearOperator::apply", "compute/include/nxr/linear_algebra/linear_operator.h"}}},
     {"cells", "exact: a matrix `values` [out, in], over the channels at every cell (params.over channels) or over the cells, from one manifold's to another's (over cells)", {}, "dense"},
-    {"cells", "exact: a CSR matrix (`data`, `indices`, `indptr`) [out, in] over the cells, from one manifold's to another's", {{"sparse", "compute/include/nxr/linear_algebra/linear_operator.h"}}, "sparse"}},
+    {"cells", "exact: a CSR matrix (`data`, `indices`, `indptr`) [out, in] over the cells, from one manifold's to another's", {{"sparse", "compute/include/nxr/linear_algebra/linear_operator.h"}}, "sparse"},
+    {"cells", "exact: two matrices kept apart, `left` [out, rank] times `right` [rank, in], over the cells (a composition of linear maps through fewer coordinates than either end has, held at its smallest size)", {{"lowRank", "compute/include/nxr/linear_algebra/linear_operator.h"}}, "low_rank"}},
    {{"C++", "LinearOperator::apply", "compute/include/nxr/linear_algebra/linear_operator.h"},
     {"C++", "identity", "compute/include/nxr/linear_algebra/linear_operator.h"},
     {"C++", "dense", "compute/include/nxr/linear_algebra/linear_operator.h"},
@@ -2139,6 +2142,131 @@ std::vector<OperationDeclaration> kLibrary = {
     {"C++", "surface_fit", "pipelines/definitions/anatomy/surface_fit.yaml"}}},
 };
 
+// ── THE IMPLEMENTATIONS RUN AS STEPS (OperationSignature): what each reads and makes, by role, and its parameters; merged into their entries below ──
+
+OperationObject reads(const std::string& role, const std::string& object, std::vector<std::string> arrays, const std::string& on = "", const std::string& cell = "",
+                      const std::string& to_cell = "") {
+  OperationObject o;
+  o.role = role;
+  o.object = object;
+  o.arrays = std::move(arrays);
+  o.on = on;
+  o.cell = cell;
+  o.to_cell = to_cell;
+  return o;
+}
+OperationObject givesManifold(const std::string& role, const std::string& kind, std::vector<std::string> arrays, std::vector<std::string> cells, const std::string& frame,
+                              const std::string& intrinsic = "") {
+  OperationObject o;
+  o.role = role;
+  o.object = "manifold";
+  o.kind = kind;
+  o.arrays = std::move(arrays);
+  o.cells = std::move(cells);
+  o.frame = frame;
+  o.intrinsic = intrinsic;
+  return o;
+}
+OperationObject givesField(const std::string& role, const std::string& on, const std::string& cell, const std::string& value, std::vector<std::string> labels = {}) {
+  OperationObject o;
+  o.role = role;
+  o.object = "field";
+  o.arrays = {"values"};
+  o.on = on;
+  o.cell = cell;
+  o.value = value;
+  o.labels = std::move(labels);
+  return o;
+}
+OperationObject givesOperator(const std::string& role, const std::string& layout, const std::string& from, const std::string& from_cell, const std::string& to,
+                              const std::string& to_cell) {
+  OperationObject o;
+  o.role = role;
+  o.object = "operator";
+  o.layout = layout;
+  o.arrays = layout == "dense" ? std::vector<std::string>{"values"} : std::vector<std::string>{"data", "indices", "indptr"};
+  o.on = from;
+  o.cell = from_cell;
+  o.to = to;
+  o.to_cell = to_cell;
+  return o;
+}
+
+const std::vector<std::pair<std::string, OperationSignature>>& signatureTable() {
+  static const std::vector<std::pair<std::string, OperationSignature>> table = [] {
+    std::vector<std::pair<std::string, OperationSignature>> t;
+    // L-M27: the icosahedral subdivision, its vertices placed by three formulas of the point on the unit sphere
+    t.push_back({"L-M27", {"icosahedral_subdivision",
+                           {{"subdivisions", "whole", "", "the times every triangle of the icosahedron is split in four (0 to 9)"},
+                            {"positions", "texts", "[\"x\", \"y\", \"z\"]", "three formulas, x y and z of a vertex, in the coordinates x y z of its point on the unit sphere"},
+                            {"coordinate_system", "text", "\"\"", "the name of the frame the positions are in (empty: none)"}},
+                           {},
+                           {givesManifold("surface", "surface", {"positions", "faces"}, {"10 * 4 ^ subdivisions + 2", "30 * 4 ^ subdivisions", "20 * 4 ^ subdivisions"},
+                                          "@coordinate_system")}}});
+    // L-M06: the DEC complex of a surface (its intrinsic Delaunay triangulation, or the surface itself) and its operators
+    {
+      OperationSignature s{"assembleDECOperators",
+                           {{"mesh", "text", "\"intrinsic\"", "intrinsic (the intrinsic Delaunay triangulation of the surface) or embedded (the surface's own triangles)"},
+                            {"mollify", "number", "1e-6", "the mollification margin, relative to the mean edge length"},
+                            {"flip_eps", "number", "1e-6", "an edge is flipped while its cotangent weight is below -flip_eps"}},
+                           {reads("surface", "manifold", {"positions", "faces"})},
+                           {givesManifold("triangulation", "surface", {"positions=surface/positions", "faces", "edges"}, {"surface_cells0", "surface_cells1", "surface_cells2"},
+                                          "surface", "mesh=intrinsic")}};
+      for (const auto& [role, from, to] : std::vector<std::tuple<std::string, std::string, std::string>>{
+               {"d0", "0", "1"}, {"d1", "1", "2"}, {"hodge0", "0", "0"}, {"hodge1", "1", "1"}, {"hodge2", "2", "2"}, {"hodge1Inverse", "1", "1"}, {"laplacian", "0", "0"}})
+        s.gives.push_back(givesOperator(role, "csr", "triangulation", from, "triangulation", to));
+      t.push_back({"L-M06", s});
+    }
+    // L-M01: the Hodge-Dirac eigensolve of a surface, its modes on the cells 0+1+2 of its intrinsic triangulation (made by L-M06 with the same options)
+    t.push_back({"L-M01", {"hodgeDiracEigensolve",
+                           {{"count", "whole", "", "the modes the solve is asked for (about half exact, half coexact, under one eigenvalue cut)"},
+                            {"modes", "whole", "", "the lowest modes kept (refused when the solve gives fewer)"},
+                            {"mollify", "number", "1e-6", "the triangulation's mollification margin (as L-M06's)"},
+                            {"flip_eps", "number", "1e-6", "the triangulation's flip tolerance (as L-M06's)"},
+                            {"star1_floor", "number", "0", "the floor of the star of rank 1 (0: none)"}},
+                           {reads("surface", "manifold", {"positions", "faces"}), reads("triangulation", "manifold", {"faces", "edges"})},
+                           {givesManifold("line", "points", {"positions"}, {"modes"}, "=eigenvalue"),
+                            givesField("eigenvalues", "line", "0", "scalar"),
+                            givesField("kinds", "line", "0", "labelling", {"exact", "harmonic", "coexact"}),
+                            givesField("stars", "triangulation", "0+1+2", "scalar"),
+                            givesOperator("eigenvectors", "dense", "line", "0", "triangulation", "0+1+2")}}});
+    // L-B05: the analysis onto the stored modes, and the synthesis from them, of a field on the cells of one rank
+    t.push_back({"L-B05", {"modeAnalysis",
+                           {{"rank", "whole", "", "the rank of the cells the field lies on (0, 1 or 2)"}},
+                           {reads("modes", "operator", {"values"}, "", "0", "0+1+2"), reads("stars", "field", {"values"}, "modes.to", "0+1+2")},
+                           {givesOperator("analysis", "dense", "modes.to", "{rank}", "modes.from", "0")}}});
+    t.push_back({"L-B05", {"modeSynthesis",
+                           {{"rank", "whole", "", "the rank of the cells the field is made on (0, 1 or 2)"}},
+                           {reads("modes", "operator", {"values"}, "", "0", "0+1+2")},
+                           {givesOperator("synthesis", "dense", "modes.from", "0", "modes.to", "{rank}")}}});
+    // L-M13: a gain of the gain library on a coordinate (a field on a line: the eigenvalues), a diagonal operator on that line
+    t.push_back({"L-M13", {"gain",
+                           {{"shape", "text", "", "a shape of the gain library (nxr/signal/shapes.h): heat, green, meyer_band, ..."},
+                            {"parameters", "named", "{}", "the shape's parameters by name (heat: t)"}},
+                           {reads("coordinates", "field", {"values"}, "", "0")},
+                           {givesOperator("gain", "csr", "coordinates.on", "0", "coordinates.on", "0")}}});
+    // L-B01: the Fourier transform of a field on a lattice (forward: its half spectrum on the lattice's frequencies; inverse: back on a lattice)
+    t.push_back({"L-B01", {"forward",
+                           {},
+                           {reads("x", "field", {"values"}, "", "0")},
+                           {givesManifold("frequencies", "points", {"positions"}, {"x_shape0 * x_shape1 * (floor(x_shape2 / 2) + 1)"}, "=frequency"),
+                            givesField("spectrum", "frequencies", "0", "complex")}}});
+    t.push_back({"L-B01", {"inverse",
+                           {},
+                           {reads("spectrum", "field", {"values"}, "", "0"), reads("volume", "manifold", {})},
+                           {givesField("x", "volume", "0", "scalar")}}});
+    return t;
+  }();
+  return table;
+}
+
+[[maybe_unused]] const bool kSignaturesMerged = [] {
+  for (const auto& [id, signature] : signatureTable())
+    for (auto& d : kLibrary)
+      if (d.id == id) d.signatures.push_back(signature);
+  return true;
+}();
+
 }  // namespace
 
 const std::vector<std::string>& operationFamilies() {
@@ -2289,5 +2417,77 @@ std::string libraryTable() {
   }
   return o.str();
 }
+
+// ── implementations run as steps ──
+
+const OperationSignature* findSignature(std::string_view id, std::string_view function) {
+  const auto* d = findOperation(id);
+  if (!d) return nullptr;
+  for (const auto& s : d->signatures)
+    if (s.function == function) return &s;
+  return nullptr;
+}
+
+std::int64_t OperationArray::size() const {
+  std::int64_t n = 1;
+  for (const auto d : shape) n *= d;
+  return n;
+}
+
+namespace {
+template <class T> const char* dtypeOf();
+template <> const char* dtypeOf<double>() { return "float64"; }
+template <> const char* dtypeOf<float>() { return "float32"; }
+template <> const char* dtypeOf<std::int32_t>() { return "int32"; }
+template <> const char* dtypeOf<std::int64_t>() { return "int64"; }
+template <> const char* dtypeOf<std::complex<double>>() { return "complex128"; }
+
+template <class T>
+const T& parameterOf(const OperationParameters& p, const std::string& name, const char* kind) {
+  const auto it = p.find(name);
+  if (it == p.end()) throw std::invalid_argument("the parameter '" + name + "' is not stated");
+  const auto* v = std::get_if<T>(&it->second);
+  if (!v) throw std::invalid_argument("the parameter '" + name + "' is not " + kind);
+  return *v;
+}
+}  // namespace
+
+template <class T>
+OperationArray OperationArray::of(std::vector<T> values, std::vector<std::int64_t> shape) {
+  auto held = std::make_shared<std::vector<T>>(std::move(values));
+  OperationArray a;
+  a.dtype = dtypeOf<T>();
+  a.shape = std::move(shape);
+  if (a.size() != static_cast<std::int64_t>(held->size()))
+    throw std::invalid_argument("OperationArray: " + std::to_string(held->size()) + " values for a shape of " + std::to_string(a.size()));
+  a.data = held->data();
+  a.owner = std::move(held);
+  return a;
+}
+template OperationArray OperationArray::of<double>(std::vector<double>, std::vector<std::int64_t>);
+template OperationArray OperationArray::of<float>(std::vector<float>, std::vector<std::int64_t>);
+template OperationArray OperationArray::of<std::int32_t>(std::vector<std::int32_t>, std::vector<std::int64_t>);
+template OperationArray OperationArray::of<std::int64_t>(std::vector<std::int64_t>, std::vector<std::int64_t>);
+template OperationArray OperationArray::of<std::complex<double>>(std::vector<std::complex<double>>, std::vector<std::int64_t>);
+
+std::vector<double> realsOf(const OperationArray& a, const std::string& what) {
+  const auto n = static_cast<std::size_t>(a.size());
+  if (a.dtype == "float64") { const auto* p = static_cast<const double*>(a.data); return std::vector<double>(p, p + n); }
+  if (a.dtype == "float32") { const auto* p = static_cast<const float*>(a.data); return std::vector<double>(p, p + n); }
+  throw std::invalid_argument(what + " holds " + a.dtype + " values, not real ones (float32 or float64)");
+}
+
+std::vector<std::int64_t> integersOf(const OperationArray& a, const std::string& what) {
+  const auto n = static_cast<std::size_t>(a.size());
+  if (a.dtype == "int64") { const auto* p = static_cast<const std::int64_t*>(a.data); return std::vector<std::int64_t>(p, p + n); }
+  if (a.dtype == "int32") { const auto* p = static_cast<const std::int32_t*>(a.data); return std::vector<std::int64_t>(p, p + n); }
+  throw std::invalid_argument(what + " holds " + a.dtype + " values, not integers (int32 or int64)");
+}
+
+double numberOf(const OperationParameters& p, const std::string& name) { return parameterOf<double>(p, name, "a number"); }
+const std::string& textOf(const OperationParameters& p, const std::string& name) { return parameterOf<std::string>(p, name, "a text"); }
+const std::vector<double>& numbersOf(const OperationParameters& p, const std::string& name) { return parameterOf<std::vector<double>>(p, name, "a list of numbers"); }
+const std::vector<std::string>& textsOf(const OperationParameters& p, const std::string& name) { return parameterOf<std::vector<std::string>>(p, name, "a list of texts"); }
+const std::map<std::string, double>& namedOf(const OperationParameters& p, const std::string& name) { return parameterOf<std::map<std::string, double>>(p, name, "numbers by name"); }
 
 }  // namespace nxr::operators

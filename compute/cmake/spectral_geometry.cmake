@@ -25,6 +25,7 @@ target_sources(nxr_compute PRIVATE
   src/spectral_geometry/magnetic.cpp
   src/spectral_geometry/mode_spectrum.cpp
   src/spectral_geometry/normalize.cpp
+  src/spectral_geometry/operation_implementations.cpp
   src/spectral_geometry/operator_registry.cpp
   src/spectral_geometry/opticalflow.cpp
   src/spectral_geometry/opticalflow_connection.cpp

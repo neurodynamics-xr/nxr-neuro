@@ -44,6 +44,7 @@
 #include "nxr/io/classes/classes.h"
 #include "nxr/linear_algebra/expression.h"
 #include "nxr/session/describe.h"
+#include "dispatch.h"
 
 namespace nxr::session {
 
@@ -55,7 +56,7 @@ namespace {
 using Index = std::int64_t;
 
 const std::set<std::string>& realised() {
-  static const std::set<std::string> forms = {"expression", "threshold", "laplacian", "add", "multiply", "maximum", "dense", "sparse", "neighbour_sum", "restriction", "convolution", "sample_at_points", "channel_map", "reduce", "barrier_flow", "chebyshev"};
+  static const std::set<std::string> forms = {"expression", "threshold", "laplacian", "add", "multiply", "maximum", "dense", "sparse", "neighbour_sum", "restriction", "convolution", "sample_at_points", "channel_map", "reduce", "barrier_flow", "chebyshev", "low_rank"};
   return forms;
 }
 const std::set<std::string>& pointwise_forms() {
@@ -133,8 +134,15 @@ std::int64_t cells_of(const Json& manifold, int rank = 0, const Json& bidegree =
   if (rank == 0) return manifold.at("count").get<std::int64_t>();
   return manifold.at("cells").at(static_cast<std::size_t>(rank)).get<std::int64_t>();   // checked by check_fits: recorded
 }
-// a field's count of cells: its manifold's cells of the field's rank
-std::int64_t cells_of_field(const Json& field) { return cells_of(field.at("manifold"), field.value("rank", 0), field.value("bidegree", Json())); }
+// a field's count of cells: its manifold's cells of the field's rank, or of each of its stacked ranks together
+std::int64_t cells_of_field(const Json& field) {
+  if (field.contains("ranks")) {
+    std::int64_t n = 0;
+    for (const auto& r : field["ranks"]) n += cells_of(field.at("manifold"), r.get<int>());
+    return n;
+  }
+  return cells_of(field.at("manifold"), field.value("rank", 0), field.value("bidegree", Json()));
+}
 
 // a variable of an expression that names a field its step reads (an input that is no array of the document's positions), not a coordinate
 bool is_field_variable(const Json& inputs, const std::string& variable) { return variable != "positions" && inputs.contains(variable); }
@@ -982,7 +990,16 @@ std::map<std::string, std::shared_ptr<cl::Instance>> run(const Composition& comp
         y = acquire(size);
         const T* x = field_values(x_id).data();
         T* out = y.data();
-        if (form == "dense") {
+        if (form == "low_rank") {   // left (right x): the rank's coefficients first ([rank x channels], one pass over right), then one pass over left
+          const auto& left = array_values(in.at("left").get<std::string>());
+          const auto& right = array_values(in.at("right").get<std::string>());
+          const Index rank = static_cast<Index>(right.size()) / x_cells;
+          const Eigen::Matrix<T, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor> coefficients =
+              Eigen::Map<const RowMajor<T>>(right.data(), rank, x_cells) * Eigen::Map<const RowMajor<T>>(x, x_cells, channels);
+          for_blocks(cells, block_of(rank, sizeof(T)), [&](Index r0, Index r1) {
+            Eigen::Map<RowMajor<T>>(out + r0 * channels, r1 - r0, channels).noalias() = Eigen::Map<const RowMajor<T>>(left.data() + r0 * rank, r1 - r0, rank) * coefficients;
+          });
+        } else if (form == "dense") {
           const auto& m = array_values(in.at("values").get<std::string>());
           for_blocks(cells, block_of(x_cells, sizeof(T)), [&](Index r0, Index r1) {
             Eigen::Map<RowMajor<T>>(out + r0 * channels, r1 - r0, channels).noalias() =
@@ -1069,6 +1086,11 @@ std::map<std::string, std::shared_ptr<cl::Instance>> run(const Composition& comp
     };
     const std::string data_type = f.value("data_type", std::string(std::is_same_v<T, float> ? "float32" : "float64"));
     if (data_type != "float32" && data_type != "float64") throw std::invalid_argument("the held field '" + name + "': the C++ engine holds float32 or float64 values, not " + data_type);
+    if (f.contains("ranks")) {   // on stacked cells of several ranks (a mixed form), the blocks in the order of its ranks
+      held[id] = cl::Field::stacked(on, data_type == "float32" ? held_in(float{}) : held_in(double{}), f["ranks"].get<std::vector<int>>(), name, f.value("value_type", std::string("scalar")),
+                                    f.value("unit", std::string()), id);
+      continue;
+    }
     held[id] = cl::Field::made(on, data_type == "float32" ? held_in(float{}) : held_in(double{}), name, f.value("value_type", std::string("scalar")), f.value("unit", std::string()), id,
                                bidegree.empty() ? f.value("rank", 0) : 0, bidegree);
   }
@@ -1078,6 +1100,7 @@ std::map<std::string, std::shared_ptr<cl::Instance>> run(const Composition& comp
 }  // namespace
 
 std::map<std::string, std::shared_ptr<cl::Instance>> execute(const Composition& composition, Json* record) {
+  if (gives_objects(composition)) return dispatch::execute_staged(composition, record);   // steps that give objects of any class: run in order (dispatch.cpp)
   const Description d = describe(composition);
   for (const auto& op : d.document.at("operators"))
     if (!realised().count(op.at("form").get<std::string>()))

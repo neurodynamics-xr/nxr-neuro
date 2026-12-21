@@ -447,6 +447,12 @@ class Field : public Node, public std::enable_shared_from_this<Field> {
   static std::shared_ptr<Field> made(std::shared_ptr<Manifold> on, std::shared_ptr<const ArraySource> values, const std::string& name = "field",
                                      const std::string& value_type = "scalar", const std::string& unit = "", const std::string& id = "", int rank = 0,
                                      std::vector<int> bidegree = {});
+  // A FIELD ON THE STACKED CELLS of several ranks of one manifold (a mixed form, a Hodge-Dirac cochain: the vertices' values, then the edges', then the faces'):
+  // `ranks` ascending, at least two, each 0 to 3; values [n] or [n x components], n the sum of the manifold's counts of those cells, the blocks in the order of
+  // `ranks`. Its cell key is the ranks joined by '+' ("0+1+2", cells.h). Not on a product (name a product's cells by bidegree). Held in memory only: a store
+  // does not take it yet. Error(invalid_argument) for ranks or values that do not fit.
+  static std::shared_ptr<Field> stacked(std::shared_ptr<Manifold> on, std::shared_ptr<const ArraySource> values, std::vector<int> ranks, const std::string& name = "field",
+                                        const std::string& value_type = "scalar", const std::string& unit = "", const std::string& id = "");
   // `bidegree` (a product only): the cells it lies on, one rank per factor (a volume x a line's (3, 1): cubes x edges, the tesseract cells), each within its
   // factor's rank; n is then their count, the factors' counts multiplied, and the cell key "3,1". `rank` is then 0 or their sum. A product's total rank may
   // exceed 3; each factor's stays at most 3 (as stored).

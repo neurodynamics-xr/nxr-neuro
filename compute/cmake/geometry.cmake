@@ -28,6 +28,7 @@ target_sources(nxr_compute PRIVATE
   src/geometry/nonuniform_fourier.cpp
   src/geometry/normalize_delaunay.cpp
   src/geometry/normals.cpp
+  src/geometry/operation_implementations.cpp
   src/geometry/parametrization.cpp
   src/geometry/cell_domains.cpp
   src/geometry/point_set_mesh.cpp

@@ -1,6 +1,6 @@
 # session/: the session (nxr_session: the grid of a stored manifold, io's classes and task API, the pipelines' face). The grid itself is compute's (the grid grouping).
 # Above compute and io, as the command line and the bindings are (ARCHITECTURE.md, the dependency table, amended 2026-12-11).
-add_library(nxr_session STATIC src/grid_of.cpp src/filterbank_of.cpp src/session.cpp src/navigation.cpp src/objects.cpp src/replica.cpp src/description.cpp src/cpu_engine.cpp src/makes.cpp src/lattice_operations.cpp src/view_fields.cpp src/product_operations.cpp src/runtime_fields.cpp src/operation_callables.cpp src/array_values.cpp src/volume_operations.cpp src/makes_surface_fit.cpp src/distance_selection.cpp src/pipeline.cpp src/stored_composition.cpp)
+add_library(nxr_session STATIC src/grid_of.cpp src/filterbank_of.cpp src/session.cpp src/navigation.cpp src/objects.cpp src/replica.cpp src/description.cpp src/dispatch.cpp src/cpu_engine.cpp src/makes.cpp src/lattice_operations.cpp src/view_fields.cpp src/product_operations.cpp src/runtime_fields.cpp src/operation_callables.cpp src/array_values.cpp src/volume_operations.cpp src/makes_surface_fit.cpp src/distance_selection.cpp src/pipeline.cpp src/stored_composition.cpp)
 target_include_directories(nxr_session PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(nxr_session PUBLIC nxr_compute nxr_io_classes PRIVATE nxr_pipelines)
 
@@ -25,6 +25,12 @@ if(NXR_NEURO_BUILD_TESTS)
   target_include_directories(test_form_chebyshev PRIVATE ${CMAKE_SOURCE_DIR}/compute/test)
   target_link_libraries(test_form_chebyshev PRIVATE nxr_session)
   add_test(NAME test_form_chebyshev COMMAND test_form_chebyshev)
+  add_executable(test_spectral_forms test/test_spectral_forms.cpp)
+  target_link_libraries(test_spectral_forms PRIVATE nxr_session)
+  add_test(NAME test_spectral_forms COMMAND test_spectral_forms)
+  add_executable(test_end_to_end test/test_end_to_end.cpp)   # one composition of library operations by id: a sphere, its calculus, its modes, a heat gain; a lattice's Fourier transform
+  target_link_libraries(test_end_to_end PRIVATE nxr_session)
+  add_test(NAME test_end_to_end COMMAND test_end_to_end)
   add_executable(test_open_object_files test/test_open_object_files.cpp)
   target_include_directories(test_open_object_files PRIVATE ${CMAKE_SOURCE_DIR}/compute/test)
   target_link_libraries(test_open_object_files PRIVATE nxr_session nxr_pipelines)
