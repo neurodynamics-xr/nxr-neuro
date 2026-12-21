@@ -2,9 +2,6 @@
 session/src/array_values.cpp
 session/src/array_values.h
 session/src/cpu_engine.cpp
-session/src/distance_selection.cpp
-session/src/distance_selection.h
-session/src/filterbank_of.cpp
 session/src/grid_of.cpp
 session/src/lattice_operations.cpp
 session/src/lattice_operations.h

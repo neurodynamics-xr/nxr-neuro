@@ -6,6 +6,8 @@
 #include <cstdlib>
 #include <iterator>
 #include <numeric>
+#include <set>
+#include <utility>
 #include <stdexcept>
 
 namespace nxr::geometry::homology {
@@ -360,6 +362,67 @@ Betti bettiOfVoxelMask(const std::vector<std::uint8_t>& mask, std::array<std::in
     }
   }
   return {b0, b0 + b2 - chi, b2};
+}
+
+Betti bettiOfTopology(const TopologyArrays& t, const std::string& who) {
+  const std::string kind = t.kind;
+  try {
+    if (kind == "points") return bettiOfPoints(t.nVertices);
+    if (kind == "line") return t.nVertices >= 1 ? bettiOfPath() : Betti{0, 0};
+    if (kind == "volume" && t.regularLattice) return {t.nVertices > 0 ? 1 : 0, 0, 0, 0};   // a lattice of paths: one piece, no cycle, no cavity
+    if (kind == "surface") {
+      std::optional<std::vector<std::int32_t>> edges = t.edges;
+      if (edges && !t.boundary && !t.intrinsic) {   // an ordinary triangulation: its stored edges must be exactly the distinct vertex pairs of the faces, in lexicographic order
+        if (t.faces && edges->size() % 2 == 0) {
+          const std::vector<std::int32_t>& f = *t.faces;
+          const std::vector<std::int32_t>& e = *edges;
+          std::set<std::pair<std::int32_t, std::int32_t>> pairs;
+          for (std::size_t c = 0; c + 2 < f.size(); c += 3)
+            for (int k = 0; k < 3; ++k) {
+              const auto a = f[c + k], b = f[c + (k + 1) % 3];
+              pairs.insert({std::min(a, b), std::max(a, b)});
+            }
+          bool same = pairs.size() * 2 == e.size();
+          std::size_t at = 0;
+          for (auto it = pairs.begin(); same && it != pairs.end(); ++it, at += 2) same = e[at] == it->first && e[at + 1] == it->second;
+          if (!same) throw std::invalid_argument(who + " names edges that are not its faces' own and is not stated intrinsic (its attribute `intrinsic` is false): state it an intrinsic triangulation, or drop its edges");
+          edges.reset();
+        }
+      }
+      if (!t.intrinsic && edges) edges.reset();   // not intrinsic: its faces name its edges (a boundary given is then refused below)
+      if (t.boundary && !edges) throw std::invalid_argument(who + " has no named edges: its edges are those of its faces, so no boundary operator is given");
+      if (edges && !t.boundary)
+        throw std::invalid_argument(who + " names its edges (an intrinsic triangulation: two may join one pair of vertices, so its faces cannot say which): give `boundary`, its operator of cells 1 to 2");
+      if (edges) {
+        const TopologyArrays::Boundary& b = *t.boundary;
+        const std::int64_t nE = static_cast<std::int64_t>(edges->size() / 2), nF = t.faceCount;
+        if (b.columns != nE || b.rows != nF || static_cast<std::int64_t>(b.pointer.size()) != nF + 1)
+          throw std::invalid_argument(who + ": `boundary` is not a sparse operator of cells 1 (" + std::to_string(nE) + ") to cells 2 (" + std::to_string(nF) + ")");
+        return bettiOfNamedEdgeSurface(t.nVertices, *edges, b.pointer, b.indices);
+      }
+      if (!t.faces) throw std::invalid_argument(who + " (a surface) has no faces");
+      return bettiOfTriangleMesh(*t.faces, t.nVertices).betti;
+    }
+    if (t.boundary) throw std::invalid_argument(who + " (" + kind + ") takes no boundary operator");
+    if (kind == "volume") {   // a volume cell complex of tetrahedra (topology simplicial; the lattice is above)
+      if (!t.volumes) throw std::invalid_argument(who + " (a tetrahedral mesh) has no volumes");
+      std::vector<std::int64_t> counts;
+      const auto boundaries = simplicialBoundaries(*t.volumes, 3, t.nVertices, counts);
+      return bettiFromBoundaries(counts, boundaries);
+    }
+    if (kind == "graph") {
+      if (!t.edges) throw std::invalid_argument(who + " (a graph) has no edges");
+      return bettiOfGraph(t.nVertices, *t.edges);
+    }
+  } catch (const std::invalid_argument& e) {
+    const std::string why = e.what();
+    throw std::invalid_argument(why.rfind("homology:", 0) == 0 && why.find(who) == std::string::npos ? who + ": " + why.substr(10) : why);   // arrays that are no simplicial complex
+  }
+  throw std::invalid_argument(who + " is of kind " + kind + ", whose homology is not found here (surfaces, tetrahedral meshes, graphs, points, lines, volumes and their products are)");
+}
+
+void appendMaskAbove(const double* values, std::int64_t count, double threshold, std::vector<std::uint8_t>& mask) {
+  for (std::int64_t k = 0; k < count; ++k) mask.push_back(values[k] > threshold);   // a value that is not a number is never above it
 }
 
 std::int64_t eulerCharacteristicOf(const Betti& betti) {

@@ -1,4 +1,4 @@
-// A MANIFOLD'S FILTERBANK (nxr/session/grid_of.h, filterbank_on): the three filterbanks with their edges from the grid, on synthetic domains and an icosphere:
+// THE FILTERBANK ON STATED DOMAINS (nxr/signal/domain_filterbank.h): the three filterbanks with their edges from the grid, on synthetic domains and an icosphere:
 //   1. one filter per grid level in each mode (ratio 2, ratio 4, uniform), the top filter open-ended above the next coarser level's scale; a line's is
 //      the time filterbank's Meyer frame, an eigenvalue factor's the graph filterbank's; a level at the domain's top: one all-pass filter;
 //   2. a tight frame (sum of g^2 = 1) on [0, 2 top], also where neighbouring levels are closer than two half-widths (each edge its own half-width);
@@ -16,15 +16,15 @@
 #include "mesh_helpers.h"
 #include "nxr/exterior_calculus/dec.h"
 #include "nxr/geometry/surface_arrays.h"
-#include "nxr/session/grid_of.h"
+#include "nxr/signal/domain_filterbank.h"
 #include "nxr/spectral_geometry/graphwavelet.h"
 
-namespace mf = nxr::session;
+namespace mf = nxr::spectral::domainfilterbank;
 namespace fb = nxr::spectral::graphfilterbank;
 namespace gt = nxr::spectral::graphtransforms;
 
 namespace {
-// the banks on given domains with the half-width the caller states (the session has no default): 1/3 octave here
+// the banks on given domains with the half-width the caller states (there is no default): 1/3 octave here
 mf::Filterbank bank_on(const std::vector<mf::FilterDomain>& domains, std::optional<double> halfWidth = 1.0 / 3.0) { return mf::filterbank_on(domains, halfWidth); }
 // a line of 1024 samples at 250 Hz: level k (0 the finest) stands for 125 / 2^k Hz
 mf::FilterDomain line(const std::string& mode, int ratio, int uniformLevel = 5) {
@@ -208,5 +208,5 @@ int main() {
     try { bank_on({surface(4 * M_PI)}, std::nullopt); } catch (const std::invalid_argument& e) { why = e.what(); }
     CHECK(why.find("half-width") != std::string::npos);
   }
-  return nxrtest::finish("test_filterbank_of");
+  return nxrtest::finish("test_domain_filterbank");
 }

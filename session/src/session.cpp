@@ -22,7 +22,8 @@
 #include "nxr/io/task/commands.h"
 #include "nxr/io/task/handle.h"
 #include "nxr/io/uuid.h"
-#include "distance_selection.h"
+#include "nxr/io/selection_distance.h"
+#include "nxr/io/classes/manifold_homology.h"
 #include "nxr/geometry/geodesics.h"
 #include "nxr/geometry/surface_arrays.h"
 #include "nxr/expression/type_json.h"
@@ -887,7 +888,7 @@ bool Session::dispatch(const Operation& op, State& s) {
         say(kept.get<std::vector<std::int64_t>>());
         return false;
       }
-      const std::vector<std::int64_t> betti = makes::betti_of(manifold_in, boundary);
+      const std::vector<std::int64_t> betti = io::classes::betti_of(manifold_in, boundary);
       if (manifold_in->stored()) {   // kept with its package: by the copy that orders the operations (a follower reads them from the dataset)
         if (!following()) {
           const std::string held = manifold_in->holder()->id();
@@ -901,7 +902,7 @@ bool Session::dispatch(const Operation& op, State& s) {
       } else {
         if (const auto by = manifold_in->made_by())   // a product's numbers are its factors' by Kunneth: keep the factors' (found for the product's) and it is answered from them
           for (const auto& factor : by->of)
-            if (!factor->stored() && !factor->property("betti").is_array()) factor->keep_homology(makes::betti_of(factor, nullptr));
+            if (!factor->stored() && !factor->property("betti").is_array()) factor->keep_homology(io::classes::betti_of(factor, nullptr));
         manifold_in->keep_homology(betti);
       }
       say(betti);
@@ -940,8 +941,8 @@ bool Session::dispatch(const Operation& op, State& s) {
     const std::string id = text_of(a, "id");
     if (s.objects.count(id) || values_.count(id)) throw Refused("id " + id + " is in use");
     const auto m = manifold(text_of(a, "manifold"), s);
-    if (a.contains("distance") && !arrays_.count(id)) {   // a distance ball: its elements by the manifold's own metric (distance_selection.h), in every copy alike
-      try { arrays_[id] = distance_elements(*m, a["distance"], [this](const std::string& o) { return object(o); }); }
+    if (a.contains("distance") && !arrays_.count(id)) {   // a distance ball: its elements by the manifold's own metric (io's selection_distance.h calling compute's resolve_distance), in every copy alike
+      try { arrays_[id] = io::selection::distance_elements(*m, a["distance"], [this](const std::string& o) { return object(o); }); }
       catch (const std::invalid_argument& e) { throw Refused(e.what()); }
     }
     const auto cells = arrays_.find(id);

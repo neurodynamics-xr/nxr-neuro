@@ -47,6 +47,7 @@ using emscripten::val;
 using nxr::io::Json;
 namespace cl = nxr::io::classes;
 namespace ss = nxr::session;
+namespace dfb = nxr::spectral::domainfilterbank;
 namespace g = nxr::grid;
 
 // ── a refusal as a JavaScript error carrying the library's code (js/core.mjs makes it an NxrError) ──
@@ -330,7 +331,7 @@ val factor_js(const std::shared_ptr<const g::FactorGrid>& f) { return val(Factor
 
 // ── a manifold's filterbank ──
 struct Filterbank {
-  ss::Filterbank b;
+  dfb::Filterbank b;
 };
 std::vector<Eigen::VectorXd> coordinates_of(val coordinates) {
   std::vector<Eigen::VectorXd> coords;
@@ -365,10 +366,10 @@ val complex_js(const Eigen::MatrixXcd& M) {
   o.set("re", vr); o.set("im", vi); o.set("shape", js_ints({M.rows(), M.cols()}));
   return o;
 }
-val bank_factors(const ss::Filterbank& b) {
+val bank_factors(const dfb::Filterbank& b) {
   val out = val::array();
   for (std::size_t i = 0; i < b.domains.size(); ++i) {
-    const ss::FilterDomain& f = b.domains[i];
+    const dfb::FilterDomain& f = b.domains[i];
     val d = val::object(), dom = val::object();
     dom.set("kind", f.kind); dom.set("coordinate", f.coordinate); dom.set("top", f.top); dom.set("count", static_cast<double>(f.count)); dom.set("mode", f.mode);
     dom.set("levels", val::array(f.levels)); dom.set("scales", val::array(f.scales)); dom.set("source", f.source);
@@ -810,7 +811,7 @@ EMSCRIPTEN_BINDINGS(nxr_neuro_core) {
           }
           std::optional<std::vector<std::int64_t>> chosen;
           if (!members.isUndefined() && !members.isNull()) chosen = ints_of(members);
-          const Eigen::MatrixXd G = ss::filterbank_gains(b.b, coords, chosen);
+          const Eigen::MatrixXd G = dfb::filterbank_gains(b.b, coords, chosen);
           const Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor> R = G;
           val data = val::global("Float64Array").new_(static_cast<std::size_t>(R.size()));
           if (R.size()) data.call<void>("set", val(emscripten::typed_memory_view(static_cast<std::size_t>(R.size()), R.data())));
@@ -825,7 +826,7 @@ EMSCRIPTEN_BINDINGS(nxr_neuro_core) {
           std::optional<std::vector<std::int64_t>> chosen;
           if (!members.isUndefined() && !members.isNull()) chosen = ints_of(members);
           val out = val::array();
-          for (const auto& w : ss::filterbank_analysis(b.b, coordinates_of(coordinates), complex_block(coefficients), chosen)) out.call<void>("push", complex_js(w));
+          for (const auto& w : dfb::filterbank_analysis(b.b, coordinates_of(coordinates), complex_block(coefficients), chosen)) out.call<void>("push", complex_js(w));
           return out;
         });
       })
@@ -833,7 +834,7 @@ EMSCRIPTEN_BINDINGS(nxr_neuro_core) {
         return guard([&] {
           std::vector<Eigen::MatrixXcd> W;
           for (unsigned i = 0, n = blocks["length"].as<unsigned>(); i < n; ++i) W.push_back(complex_block(blocks[i]));
-          return complex_js(ss::filterbank_synthesis(b.b, coordinates_of(coordinates), W));
+          return complex_js(dfb::filterbank_synthesis(b.b, coordinates_of(coordinates), W));
         });
       })
       .function("coverage", +[](const Filterbank& b, double solved_top) {

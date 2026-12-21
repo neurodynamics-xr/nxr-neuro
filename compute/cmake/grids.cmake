@@ -8,6 +8,7 @@ target_sources(nxr_compute PRIVATE
   src/grids/congruence_norms.cpp
   src/grids/crossspectral_measures.cpp
   src/grids/product_distance.cpp
+  src/grids/distance_ball.cpp
   src/grids/distance_pairs.cpp
   src/grids/edges.cpp
   src/grids/extent.cpp
@@ -58,6 +59,9 @@ if(NOT EMSCRIPTEN AND NXR_COMPUTE_BUILD_TESTS)
   add_executable(test_roll_up_values test/test_roll_up_values.cpp)   # the closed-form groups, the value folds (sum, max, min, weighted mean), across subjects, the derived formulas' two conventions
   target_link_libraries(test_roll_up_values PRIVATE nxr_compute)
   add_test(NAME test_roll_up_values COMMAND test_roll_up_values)
+  add_executable(test_distance_ball test/test_distance_ball.cpp)   # a distance selection resolved by the space's kind: lattice and points closed form, surface heat method, a product
+  target_link_libraries(test_distance_ball PRIVATE nxr_compute)
+  add_test(NAME test_distance_ball COMMAND test_distance_ball)
   add_executable(test_stated_extent_points test/test_stated_extent_points.cpp)   # a span's bounds as points of a line: outward, the centre's point held, not clipped
   target_link_libraries(test_stated_extent_points PRIVATE nxr_compute)
   add_test(NAME test_stated_extent_points COMMAND test_stated_extent_points)

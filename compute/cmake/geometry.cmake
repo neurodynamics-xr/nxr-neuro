@@ -35,6 +35,7 @@ target_sources(nxr_compute PRIVATE
   src/geometry/point_set_mesh.cpp
   src/geometry/point_transform.cpp
   src/geometry/polylines.cpp
+  src/geometry/space_time_views.cpp
   src/geometry/query_measure.cpp
   src/geometry/regions.cpp
   src/geometry/riesz.cpp
@@ -159,6 +160,9 @@ if(NOT EMSCRIPTEN AND NXR_COMPUTE_BUILD_TESTS)
   add_executable(test_point_set_mesh test/test_point_set_mesh.cpp)
   target_link_libraries(test_point_set_mesh PRIVATE nxr_compute)
   add_test(NAME test_point_set_mesh COMMAND test_point_set_mesh)
+  add_executable(test_space_time_views test/test_space_time_views.cpp)   # a path restriction and its speed, a seed's row, the sharp on named edges, the local chart: array functions with known answers
+  target_link_libraries(test_space_time_views PRIVATE nxr_compute)
+  add_test(NAME test_space_time_views COMMAND test_space_time_views)
   add_executable(test_polylines test/test_polylines.cpp)   # points at equal arc length along polylines; the ones with no length left out
   target_link_libraries(test_polylines PRIVATE nxr_compute)
   add_test(NAME test_polylines COMMAND test_polylines)
