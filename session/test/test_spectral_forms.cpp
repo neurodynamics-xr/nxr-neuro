@@ -105,7 +105,11 @@ int main() {
     CHECK(calculus.applied());
     if (calculus.applied()) {
       const auto d0 = object_of<cl::Operator>(s, calculus.arguments["made"]["d0"]);
-      Composition wrong{{mixed}, {Step{d0, {{"x", mixed->id()}}, "out", ""}}, {"out"}};
+      // the calculus of the triangulation is on its own operator mesh: the mixed form is made on d0's from manifold, so the refusal is the rank's
+      const auto mesh = std::get<std::shared_ptr<cl::Manifold>>(d0->relation("from_manifold"));
+      const std::int64_t mesh_cells = *mesh->cells(0) + *mesh->cells(1) + *mesh->cells(2);
+      const auto on_mesh = cl::Field::stacked(mesh, cl::memory_source(std::vector<double>(static_cast<std::size_t>(mesh_cells), 1.0), {mesh_cells}), {0, 1, 2}, "ones");
+      Composition wrong{{on_mesh}, {Step{d0, {{"x", on_mesh->id()}}, "out", ""}}, {"out"}};
       CHECK(refused_with([&] { check_fits(wrong); }, "the field lies on cells of rank [0,1,2]"));
     }
   }
