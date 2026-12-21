@@ -1,6 +1,8 @@
 // A stored manifold's Betti numbers (nxr/io/classes/manifold_homology.h).
 #include "nxr/io/classes/manifold_homology.h"
 
+#include <algorithm>
+#include <array>
 #include <cstring>
 #include <stdexcept>
 #include <string>
@@ -121,6 +123,48 @@ std::optional<std::vector<std::int64_t>> betti_if_found(const std::shared_ptr<Ma
 void keep_homology_if_found(const std::shared_ptr<Manifold>& manifold) {
   if (!manifold->property("betti").is_null()) return;
   if (const auto betti = betti_if_found(manifold)) manifold->keep_homology(*betti);
+}
+
+std::vector<std::int64_t> betti_of_mask(const std::shared_ptr<Field>& field, double threshold) {
+  const std::string op = "homology: ";
+  if (!field) throw std::invalid_argument(op + "`field` is a field on a volume");
+  const Related related = field->relation("manifold");
+  const auto on = std::get_if<std::shared_ptr<Manifold>>(&related);
+  if (!on || !*on || !is_lattice_volume(**on))
+    throw std::invalid_argument(op + "`field` (" + field->name() + ") lies on " + (on && *on ? "'" + (*on)->name() + "', which is no volume" : std::string("no volume")));
+  const Json shape = (*on)->property("shape");
+  if (!shape.is_array() || shape.size() != 3) throw std::invalid_argument(op + "the volume '" + (*on)->name() + "' states no shape");
+  const std::array<std::int64_t, 3> counts{shape[0].get<std::int64_t>(), shape[1].get<std::int64_t>(), shape[2].get<std::int64_t>()};
+  const std::int64_t cells = counts[0] * counts[1] * counts[2];
+  const auto values = field->array("values");
+  if (!values || values->size() != cells)
+    throw std::invalid_argument(op + "`field` (" + field->name() + ") has " + std::to_string(values ? values->size() : 0) + " values, one channel on the " + std::to_string(cells) + " voxels is read");
+  const auto extent = values->shape();
+  std::vector<std::uint8_t> mask;
+  mask.reserve(static_cast<std::size_t>(cells));
+  const std::int64_t per_row = extent.empty() ? 1 : std::max<std::int64_t>(1, cells / std::max<std::int64_t>(1, extent.front()));
+  const std::int64_t rows_per_slab = std::max<std::int64_t>(1, (std::int64_t{1} << 22) / per_row);
+  const std::string dtype = values->dtype();
+  for (std::int64_t row = 0; row < extent.front(); row += rows_per_slab) {
+    std::vector<std::int64_t> start(extent.size(), 0), stop = extent;
+    start[0] = row;
+    stop[0] = std::min(extent.front(), row + rows_per_slab);
+    const auto bytes = values->read(start, stop);
+    const std::int64_t n = (stop[0] - start[0]) * per_row;
+    std::vector<double> slab(static_cast<std::size_t>(n));
+    for (std::int64_t k = 0; k < n; ++k) {
+      double v;
+      if (dtype == "float64") std::memcpy(&v, bytes.data() + 8 * k, 8);
+      else if (dtype == "float32") { float f; std::memcpy(&f, bytes.data() + 4 * k, 4); v = f; }
+      else if (dtype == "int32") { std::int32_t i; std::memcpy(&i, bytes.data() + 4 * k, 4); v = i; }
+      else if (dtype == "int64") { std::int64_t i; std::memcpy(&i, bytes.data() + 8 * k, 8); v = static_cast<double>(i); }
+      else if (dtype == "uint8") v = bytes[static_cast<std::size_t>(k)];
+      else throw std::invalid_argument(op + "values of dtype " + dtype + " where float32, float64, int32, int64 or uint8 are read");
+      slab[static_cast<std::size_t>(k)] = v;
+    }
+    geometry::homology::appendMaskAbove(slab.data(), n, threshold, mask);
+  }
+  return geometry::homology::bettiOfVoxelMask(mask, counts);
 }
 
 }  // namespace nxr::io::classes

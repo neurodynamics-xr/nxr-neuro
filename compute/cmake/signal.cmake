@@ -17,6 +17,7 @@ target_sources(nxr_compute PRIVATE
   src/signal/fourier.cpp
   src/signal/graphfilterbank.cpp
   src/signal/domain_filterbank.cpp
+  src/signal/cross_spectrum_row.cpp
   src/signal/graphtransforms.cpp
   src/signal/istft.cpp
   src/signal/jointfilterbank.cpp

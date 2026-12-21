@@ -491,3 +491,4 @@ test_kd_tree	unit
 test_face_basis	unit
 test_pcg_matrix_free	unit
 test_distance_ball	unit
+test_space_time_views	unit

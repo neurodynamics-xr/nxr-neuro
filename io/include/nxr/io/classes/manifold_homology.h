@@ -19,4 +19,9 @@ std::optional<std::vector<std::int64_t>> betti_if_found(const std::shared_ptr<Ma
 /** keep them as the manifold's homology rows (Manifold::keep_homology) when it has none and they are found; otherwise it is left as it is */
 void keep_homology_if_found(const std::shared_ptr<Manifold>& manifold);
 
+/** THE HOMOLOGY OF A MASK (L-ME19): `field`, one channel on a lattice volume; a voxel is in the mask when its value is above `threshold`. The values are read in slabs of
+ *  the first axis (about four million at a time) and kept as one byte a voxel; compute's bettiOfVoxelMask (26-connected set, 6-connected complement) gives the numbers.
+ *  std::invalid_argument with the reason. */
+std::vector<std::int64_t> betti_of_mask(const std::shared_ptr<Field>& field, double threshold);
+
 }  // namespace nxr::io::classes

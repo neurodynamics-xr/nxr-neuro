@@ -23,20 +23,6 @@ using Made = std::vector<std::shared_ptr<io::classes::Instance>>;
 using nxr::session::doubles_of;
 using nxr::session::ints_of;
 
-/** A MANIFOLD'S BETTI NUMBERS by rank (compute's homology, L-M30), from the arrays it holds: a surface of triangles (its faces; the fast path of a triangle
- *  mesh), a tetrahedral mesh (its tetrahedra), a graph (its edges), points (their count). Nothing for a manifold that carries them already (a line, a volume),
- *  a product, or a surface whose edges are named by an operator (an intrinsic triangulation is no simplicial complex of its faces: two edges may join one
- *  pair of vertices). */
-std::optional<std::vector<std::int64_t>> betti_of(const std::shared_ptr<io::classes::Manifold>& manifold);
-/** THE SAME, ASKED FOR (the make `homology`): the numbers, or std::invalid_argument saying why not. The manifold's kept rows when it has them (no array is read);
- *  else found from the arrays its kind needs, each read whole once: a surface's faces, a tetrahedral mesh's volumes, a graph's edges, a surface of NAMED edges (an
- *  intrinsic triangulation, whose faces cannot say which of two edges joining the same vertices a face holds) its edges and `boundary`, the operator of cells 1 to 2
- *  on it (a sparse operator: its pointer and indices); positions are never read. A product's are its factors' multiplied (their rows, else found the same way);
- *  a line is a path and a volume a lattice of paths (their attributes only). */
-std::vector<std::int64_t> betti_of(const std::shared_ptr<io::classes::Manifold>& manifold, const std::shared_ptr<io::classes::Operator>& boundary);
-/** keep them as the made manifold's homology rows (io's keep_homology) when it has none; a manifold nothing is found for is left without (its properties null) */
-void keep_homology(const std::shared_ptr<io::classes::Manifold>& manifold);
-
 /** ONE RECORD of a make's numbers: a manifold of one point (role "record", named `title`) and on it a scalar field a number (role, value, unit) */
 void put_record(Made& made, const Json& ids, const std::string& title, const std::vector<std::tuple<std::string, double, std::string>>& numbers);
 /** a field on a volume: the volume's lattice (counts, voxel-to-mm, row-major values the last axis fastest), one channel; std::invalid_argument naming `role` otherwise */

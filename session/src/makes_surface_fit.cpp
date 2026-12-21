@@ -1,5 +1,6 @@
 // nxr::session — the makes of the generative surface fit (makes_surface_fit.h).
 #include "makes_surface_fit.h"
+#include "nxr/io/classes/manifold_homology.h"
 
 #include <algorithm>
 #include <array>
@@ -247,7 +248,7 @@ std::shared_ptr<cl::Manifold> made_surface(const Surface& like, std::vector<doub
   Json frame = frame_of(like.manifold);   // the input's frame, its unit stated (the one the positions were read in)
   if (frame.is_object()) frame["unit"] = like.unit;
   auto m = cl::Manifold::surface(cl::memory_source(std::move(mm), {n, 3}), cl::memory_source(std::vector<std::int32_t>(like.faces), {f, 3}), name, nullptr, Json(), frame, id);
-  keep_homology(m);
+  io::classes::keep_homology_if_found(m);
   return m;
 }
 

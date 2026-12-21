@@ -19,6 +19,7 @@ target_sources(nxr_compute PRIVATE
   src/spectral_geometry/hodge_dirac.cpp
   src/spectral_geometry/hodge_weights.cpp
   src/spectral_geometry/intrinsic_forms.cpp
+  src/spectral_geometry/sharp_on_edges.cpp
   src/spectral_geometry/jointtransforms.cpp
   src/spectral_geometry/jointwavelet.cpp
   src/spectral_geometry/linear_forms.cpp

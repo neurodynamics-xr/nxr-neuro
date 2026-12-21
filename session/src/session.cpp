@@ -23,6 +23,7 @@
 #include "nxr/io/task/handle.h"
 #include "nxr/io/uuid.h"
 #include "nxr/io/selection_distance.h"
+#include "nxr/io/classes/manifold_homology.h"
 #include "nxr/geometry/geodesics.h"
 #include "nxr/geometry/surface_arrays.h"
 #include "nxr/expression/type_json.h"
@@ -887,7 +888,7 @@ bool Session::dispatch(const Operation& op, State& s) {
         say(kept.get<std::vector<std::int64_t>>());
         return false;
       }
-      const std::vector<std::int64_t> betti = makes::betti_of(manifold_in, boundary);
+      const std::vector<std::int64_t> betti = io::classes::betti_of(manifold_in, boundary);
       if (manifold_in->stored()) {   // kept with its package: by the copy that orders the operations (a follower reads them from the dataset)
         if (!following()) {
           const std::string held = manifold_in->holder()->id();
@@ -901,7 +902,7 @@ bool Session::dispatch(const Operation& op, State& s) {
       } else {
         if (const auto by = manifold_in->made_by())   // a product's numbers are its factors' by Kunneth: keep the factors' (found for the product's) and it is answered from them
           for (const auto& factor : by->of)
-            if (!factor->stored() && !factor->property("betti").is_array()) factor->keep_homology(makes::betti_of(factor, nullptr));
+            if (!factor->stored() && !factor->property("betti").is_array()) factor->keep_homology(io::classes::betti_of(factor, nullptr));
         manifold_in->keep_homology(betti);
       }
       say(betti);
