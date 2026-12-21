@@ -40,6 +40,10 @@ if(EMSCRIPTEN)   # WebAssembly: every library (compute, io, meeg, pipelines) int
   # ONE exception model for every object (mixing them does not link): WebAssembly's own, which io's errors need (a throw otherwise aborts)
   add_compile_options(-fwasm-exceptions)
   add_link_options(-fwasm-exceptions)
+  # WebAssembly's 128-bit vector instructions, so the compiler vectorises the loops of the products (phase_current at the app's shapes: 15 to 20% faster). Every browser with JSPI,
+  # which the browser module needs, and Node have them. Eigen 3.4 has no WebAssembly vector path of its own, and its SSE path through Emscripten's emulation is not open to us
+  # (a dependency includes the MMX header, which Emscripten does not translate).
+  add_compile_options(-msimd128)
 endif()
 if(NXR_NEURO_BUILD_PIPELINES AND NOT (NXR_NEURO_BUILD_COMPUTE AND NXR_NEURO_BUILD_IO AND NXR_NEURO_BUILD_MEEG))
   message(FATAL_ERROR "NXR_NEURO_BUILD_PIPELINES needs NXR_NEURO_BUILD_COMPUTE, NXR_NEURO_BUILD_IO and NXR_NEURO_BUILD_MEEG")
