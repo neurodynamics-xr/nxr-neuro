@@ -1,5 +1,7 @@
-// nxr::session — the makes of a volume's spectrum (makes_lattice.h).
-#include "makes_lattice.h"
+// nxr::session — the operations on a field on a lattice (lattice_operations.h).
+#include "lattice_operations.h"
+#include "array_values.h"
+#include "operation_callables.h"
 
 #include <algorithm>
 #include <array>
@@ -19,13 +21,17 @@
 #include "nxr/io/classes/made_objects.h"
 #include "nxr/io/identity.h"
 
-namespace nxr::session::makes {
+namespace nxr::session::lattice_operations {
+
+using Made = Objects;
+using nxr::session::doubles_of;
+using nxr::session::ints_of;
 
 namespace cl = io::classes;
 namespace ls = geometry::lattice_spectrum;
 namespace lp = geometry::lattice_pointwise;
 namespace lsh = geometry::lattice_sheets;
-using Object = std::function<std::shared_ptr<cl::Instance>(const std::string&)>;
+using Object = ObjectFinder;
 
 namespace {
 
@@ -129,9 +135,9 @@ Json derived(const std::string& name, const Json& a, const std::vector<const cha
   const std::string op = name;
   io::Inputs inputs;
   for (const char* k : input_keys) inputs[k] = {text_of(a, k, op)};
-  const std::string derivation = io::derivation_id(lattice_library_row(name), inputs, parameters, name + " 1");
+  const std::string derivation = io::derivation_id(library_row(name), inputs, parameters, name + " 1");
   Json made = Json::object();
-  for (const auto& role : lattice_roles(name, a)) made[role] = io::made_id(derivation, role);
+  for (const auto& role : roles_of(name, a)) made[role] = io::made_id(derivation, role);
   return made;
 }
 
@@ -159,9 +165,9 @@ Json fourier_parameters(const Json& a) {
 }
 bool fourier_reads_finer(const Json& a) { return a.value("direction", std::string()) == "inverse" && a.contains("read_shape") && a["read_shape"].is_array(); }
 
-Made fourier_make(const Object& object, const Json& a) {
+Made fourier_run(const Object& object, const Json& a) {
   const Json parameters = fourier_parameters(a);
-  const Json ids = lattice_ids(kFourier, a);
+  const Json ids = ids_of(kFourier, a);
   Made made;
   if (parameters["direction"] == "forward") {
     const auto field = field_of(object(text_of(a, "field", kFourier)), kFourier, "field");
@@ -304,9 +310,9 @@ std::shared_ptr<cl::Field> level_field(const std::shared_ptr<cl::Manifold>& on, 
   return cl::Field::made(on, cl::memory_source(std::move(values), {voxels, levels}), name, "scalar", unit, id);
 }
 
-Made bank_make(const Object& object, const Json& a) {
+Made bank_run(const Object& object, const Json& a) {
   const Json parameters = bank_parameters(a);
-  const Json ids = lattice_ids(kBank, a);
+  const Json ids = ids_of(kBank, a);
   const auto spectrum = field_of(object(text_of(a, "spectrum", kBank)), kBank, "spectrum");
   const Lattice source = lattice_of(object(text_of(a, "volume", kBank)), kBank, "volume");
   const auto values = spectrum->array("values");
@@ -339,7 +345,7 @@ Made bank_make(const Object& object, const Json& a) {
   return made;
 }
 
-// the fields on one volume that a pointwise make reads, [voxels x levels] each
+// the fields on one volume that a pointwise operation reads, [voxels x levels] each
 struct Levels {
   std::shared_ptr<cl::Manifold> on;
   std::int64_t voxels = 0, levels = 0;
@@ -365,8 +371,8 @@ std::vector<double> read_levels(const Object& object, const Json& a, const char*
   return reals_of(*values);
 }
 
-Made eigen_make(const Object& object, const Json& a) {
-  const Json ids = lattice_ids(kEigen, a);
+Made eigen_run(const Object& object, const Json& a) {
+  const Json ids = ids_of(kEigen, a);
   Levels shape;
   std::array<std::vector<double>, 6> h;
   for (std::size_t c = 0; c < 6; ++c) h[c] = read_levels(object, a, kHessianRoles[c], kEigen, shape);
@@ -397,9 +403,9 @@ Json argmax_parameters(const Json& a) {
   return Json{{"level_values", values}, {"logarithmic", a["logarithmic"].get<bool>()}};
 }
 
-Made argmax_make(const Object& object, const Json& a) {
+Made argmax_run(const Object& object, const Json& a) {
   const Json parameters = argmax_parameters(a);
-  const Json ids = lattice_ids(kArgmax, a);
+  const Json ids = ids_of(kArgmax, a);
   Levels shape;
   const std::vector<double> score = read_levels(object, a, "score", kArgmax, shape);
   const std::vector<double> values = parameters["level_values"].get<std::vector<double>>();
@@ -417,8 +423,8 @@ Made argmax_make(const Object& object, const Json& a) {
   return made;
 }
 
-Made monogenic_make(const Object& object, const Json& a) {
-  const Json ids = lattice_ids(kMonogenic, a);
+Made monogenic_run(const Object& object, const Json& a) {
+  const Json ids = ids_of(kMonogenic, a);
   Levels shape;
   const std::vector<double> even = read_levels(object, a, "even", kMonogenic, shape);
   std::array<std::vector<double>, 3> odd;
@@ -443,9 +449,9 @@ double number_of(const Json& a, const char* key, const char* operation, const ch
 
 Json clip_parameters(const Json& a) { return Json{{"level", number_of(a, "level", kClip, "the value above which the field is cut (the grey-matter level)")}}; }
 
-Made clip_make(const Object& object, const Json& a) {
+Made clip_run(const Object& object, const Json& a) {
   const Json parameters = clip_parameters(a);
-  const Json ids = lattice_ids(kClip, a);
+  const Json ids = ids_of(kClip, a);
   Levels shape;
   const std::vector<double> values = read_levels(object, a, "field", kClip, shape);
   return {level_field(shape.on, lsh::clip(values, parameters["level"].get<double>()), shape.voxels, shape.levels, "clipped", shape.unit, ids["clipped"].get<std::string>())};
@@ -462,9 +468,9 @@ Json position_parameters(const Json& a) {
   return p;
 }
 
-Made position_make(const Object& object, const Json& a) {
+Made position_run(const Object& object, const Json& a) {
   const Json parameters = position_parameters(a);
-  const Json ids = lattice_ids(kPosition, a);
+  const Json ids = ids_of(kPosition, a);
   Levels shape;
   const std::vector<double> even = read_levels(object, a, "even", kPosition, shape);
   std::array<std::vector<double>, 3> odd;
@@ -507,9 +513,9 @@ Json width_parameters(const Json& a) {
   return p;
 }
 
-Made width_make(const Object& object, const Json& a) {
+Made width_run(const Object& object, const Json& a) {
   const Json parameters = width_parameters(a);
-  const Json ids = lattice_ids(kWidth, a);
+  const Json ids = ids_of(kWidth, a);
   Levels shape;
   const std::vector<double> position = read_levels(object, a, "position", kWidth, shape);
   std::array<std::vector<double>, 3> normal;
@@ -569,7 +575,7 @@ lcd::Lattice complex_of(const Lattice& l, const char* operation) {
   }
   return g;
 }
-std::vector<std::string> ids_of(const Json& a, const char* key, const char* operation) {
+std::vector<std::string> id_list_of(const Json& a, const char* key, const char* operation) {
   if (!a.contains(key) || !a[key].is_array() || a[key].empty()) refuse(operation, std::string("`") + key + "` is a list of object ids");
   std::vector<std::string> out;
   for (const auto& x : a[key]) {
@@ -643,9 +649,9 @@ Json gain_parameters(const Json& a) {
   }
   return Json{{"factors", out}};
 }
-Made gain_make(const Object& object, const Json& a) {
+Made gain_run(const Object& object, const Json& a) {
   const Json parameters = gain_parameters(a);
-  const Json ids = lattice_ids(kGain, a);
+  const Json ids = ids_of(kGain, a);
   const auto spectrum = field_of(object(text_of(a, "spectrum", kGain)), kGain, "spectrum");
   const Lattice source = lattice_of(object(text_of(a, "volume", kGain)), kGain, "volume");
   const auto values = spectrum->array("values");
@@ -683,14 +689,14 @@ Json fill_parameters(const Json& a) {
   return Json{{"supersampling", static_cast<std::int64_t>(s)}};
 }
 Json conduction_parameters(const Json& a) {
-  const auto inside = ids_of(a, "inside", kConduction);
+  const auto inside = id_list_of(a, "inside", kConduction);
   const std::string mixing = choice_of(a, "mixing", kConduction, {"arithmetic", "harmonic", "cut_cell"});
   Json cut = Json::object();   // cut_cell reads the surfaces themselves (the sub-points' regions, not the cubes' fractions): their sampling is stated with it
   if (mixing == "cut_cell") {
     const double s = number_of(a, "supersampling", kConduction, "mixing cut_cell: the sub-points along each axis of a cube, an even whole number of at least 2");
     if (s < 2 || s != std::floor(s) || std::fmod(s, 2.0) != 0) refuse(kConduction, "`supersampling` is an even whole number of at least 2");
     cut["supersampling"] = static_cast<std::int64_t>(s);
-    if (ids_of(a, "surfaces", kConduction).size() != inside.size()) refuse(kConduction, "mixing cut_cell: `surfaces` are the same surfaces as `inside`, one each");
+    if (id_list_of(a, "surfaces", kConduction).size() != inside.size()) refuse(kConduction, "mixing cut_cell: `surfaces` are the same surfaces as `inside`, one each");
   }
   Json out{{"conductivity", numbers_of(a, "conductivity", kConduction, inside.size() + 1, "S/m of each region, inside the first surface first, the outside last")},
               {"dipole_position", numbers_of(a, "dipole_position", kConduction, 3, "the dipole's position, mm")},
@@ -712,20 +718,20 @@ Json streamlines_parameters(const Json& a) {
 Json derived_lists(const std::string& name, const Json& a, const std::vector<const char*>& single, const std::vector<const char*>& lists, const Json& parameters) {
   io::Inputs inputs;
   for (const char* k : single) inputs[k] = {text_of(a, k, name)};
-  for (const char* k : lists) inputs[k] = ids_of(a, k, name.c_str());
-  const std::string derivation = io::derivation_id(lattice_library_row(name), inputs, parameters, name + " 1");
+  for (const char* k : lists) inputs[k] = id_list_of(a, k, name.c_str());
+  const std::string derivation = io::derivation_id(library_row(name), inputs, parameters, name + " 1");
   Json made = Json::object();
-  for (const auto& role : lattice_roles(name, a)) made[role] = io::made_id(derivation, role);
+  for (const auto& role : roles_of(name, a)) made[role] = io::made_id(derivation, role);
   return made;
 }
 
-Made fill_make(const Object& object, const Json& a) {
+Made fill_run(const Object& object, const Json& a) {
   const Json parameters = fill_parameters(a);
-  const Json ids = lattice_ids(kFill, a);
+  const Json ids = ids_of(kFill, a);
   const Lattice volume = lattice_of(object(text_of(a, "volume", kFill)), kFill, "volume");
   const lcd::Lattice g = complex_of(volume, kFill);
   Made made;
-  const auto surfaces = ids_of(a, "surfaces", kFill);
+  const auto surfaces = id_list_of(a, "surfaces", kFill);
   for (std::size_t s = 0; s < surfaces.size(); ++s) {
     const auto surface = std::dynamic_pointer_cast<cl::Manifold>(object(surfaces[s]));
     if (!surface || !surface->array("positions") || !surface->array("faces")) refuse(kFill, "`surfaces` are surfaces of triangles (positions and faces)");
@@ -744,12 +750,12 @@ Made fill_make(const Object& object, const Json& a) {
   return made;
 }
 
-Made conduction_make(const Object& object, const Json& a) {
+Made conduction_run(const Object& object, const Json& a) {
   const Json parameters = conduction_parameters(a);
-  const Json ids = lattice_ids(kConduction, a);
+  const Json ids = ids_of(kConduction, a);
   const Lattice volume = lattice_of(object(text_of(a, "volume", kConduction)), kConduction, "volume");
   const lcd::Lattice g = complex_of(volume, kConduction);
-  const auto inside_ids = ids_of(a, "inside", kConduction);
+  const auto inside_ids = id_list_of(a, "inside", kConduction);
   const std::int64_t S = static_cast<std::int64_t>(inside_ids.size()), cubes = lcd::cubes(g);
   std::vector<double> inside(static_cast<std::size_t>(cubes * S));
   for (std::int64_t s = 0; s < S; ++s) {
@@ -767,7 +773,7 @@ Made conduction_make(const Object& object, const Json& a) {
     sigma = lcd::insideToConductivity(inside, S, conductivity, parameters["mixing"] == "harmonic" ? lcd::Mixing::Harmonic : lcd::Mixing::Arithmetic);   // cut_cell: shown as the cubes' arithmetic mean
     if (cut_cell) {
       std::vector<geometry::lattice_fill::Mesh> meshes;
-      for (const auto& id : ids_of(a, "surfaces", kConduction)) {
+      for (const auto& id : id_list_of(a, "surfaces", kConduction)) {
         const auto surface = std::dynamic_pointer_cast<cl::Manifold>(object(id));
         if (!surface || !surface->array("positions") || !surface->array("faces")) refuse(kConduction, "`surfaces` are surfaces of triangles (positions and faces)");
         geometry::lattice_fill::Mesh mesh;
@@ -809,9 +815,9 @@ Made conduction_make(const Object& object, const Json& a) {
   return made;
 }
 
-Made biot_savart_make(const Object& object, const Json& a) {
+Made biot_savart_run(const Object& object, const Json& a) {
   const Json parameters = biot_savart_parameters(a);
-  const Json ids = lattice_ids(kBiotSavart, a);
+  const Json ids = ids_of(kBiotSavart, a);
   const LatticeValues j = lattice_values(object, a, "current", kBiotSavart);
   const lcd::Lattice g = complex_of(j.lattice, kBiotSavart);
   if (static_cast<std::int64_t>(j.values.size()) != lcd::edges(g)) refuse(kBiotSavart, "`current` is one value an edge of the volume (a flux through each dual face)");
@@ -828,9 +834,9 @@ Made biot_savart_make(const Object& object, const Json& a) {
   return made;
 }
 
-Made read_points_make(const Object& object, const Json& a) {
+Made read_points_run(const Object& object, const Json& a) {
   read_points_parameters(a);
-  const Json ids = lattice_ids(kReadPoints, a);
+  const Json ids = ids_of(kReadPoints, a);
   const lcd::Measure m = measure_of(a, kReadPoints, true);
   const LatticeValues f = lattice_values(object, a, "field", kReadPoints);
   const lcd::Lattice g = complex_of(f.lattice, kReadPoints);
@@ -849,9 +855,9 @@ Made read_points_make(const Object& object, const Json& a) {
   return {cl::Field::made(target, cl::memory_source(std::move(values), {n, 3}), f.field->name() + " at points", "vector3", density, ids["values"].get<std::string>())};
 }
 
-Made streamlines_make(const Object& object, const Json& a) {
+Made streamlines_run(const Object& object, const Json& a) {
   const Json parameters = streamlines_parameters(a);
-  const Json ids = lattice_ids(kStreamlines, a);
+  const Json ids = ids_of(kStreamlines, a);
   const lcd::Measure m = measure_of(a, kStreamlines, false);
   const LatticeValues f = lattice_values(object, a, "field", kStreamlines);
   const lcd::Lattice g = complex_of(f.lattice, kStreamlines);
@@ -882,20 +888,20 @@ Json tetrahedra_parameters(const Json& a) {
   if (!(snap >= 0 && snap < 0.5)) refuse(kTetrahedra, "`snap` is a fraction of the spacing in [0, 0.5)");
   Json p{{"snap", snap}, {"outside", choice_of(a, "outside", kTetrahedra, {"keep", "drop"})}};
   if (a.contains("region_names")) {
-    const std::size_t S = ids_of(a, "surfaces", kTetrahedra).size();
+    const std::size_t S = id_list_of(a, "surfaces", kTetrahedra).size();
     if (!a["region_names"].is_array() || a["region_names"].size() != S + 1) refuse(kTetrahedra, "`region_names` names each region, inside the first surface first and the outside last (" + std::to_string(S + 1) + " names)");
     for (const auto& n : a["region_names"]) if (!n.is_string()) refuse(kTetrahedra, "`region_names` are names");
     p["region_names"] = a["region_names"];
   }
   return p;
 }
-Made tetrahedra_make(const Object& object, const Json& a) {
+Made tetrahedra_run(const Object& object, const Json& a) {
   const Json parameters = tetrahedra_parameters(a);
-  const Json ids = lattice_ids(kTetrahedra, a);
+  const Json ids = ids_of(kTetrahedra, a);
   const Lattice volume = lattice_of(object(text_of(a, "volume", kTetrahedra)), kTetrahedra, "volume");
   const lcd::Lattice g = complex_of(volume, kTetrahedra);
   std::vector<geometry::lattice_fill::Mesh> meshes;
-  for (const auto& id : ids_of(a, "surfaces", kTetrahedra)) {
+  for (const auto& id : id_list_of(a, "surfaces", kTetrahedra)) {
     const auto surface = std::dynamic_pointer_cast<cl::Manifold>(object(id));
     if (!surface || !surface->array("positions") || !surface->array("faces")) refuse(kTetrahedra, "`surfaces` are surfaces of triangles (positions and faces)");
     geometry::lattice_fill::Mesh mesh;
@@ -931,10 +937,7 @@ Made tetrahedra_make(const Object& object, const Json& a) {
 
 }  // namespace
 
-bool is_lattice_make(const std::string& name) { return name == kFourier || name == kBank || name == kEigen || name == kArgmax || name == kMonogenic || name == kClip || name == kPosition || name == kWidth || name == kFill || name == kConduction ||
-                                                    name == kBiotSavart || name == kReadPoints || name == kStreamlines || name == kGain || name == kTetrahedra; }
-
-std::string lattice_library_row(const std::string& name) {
+std::string library_row(const std::string& name) {
   if (name == kFourier) return "L-B01";
   if (name == kBank) return "L-F02";
   if (name == kEigen) return "L-P12";
@@ -950,25 +953,24 @@ std::string lattice_library_row(const std::string& name) {
   if (name == kReadPoints) return "L-M25";
   if (name == kStreamlines) return "L-DR04";
   if (name == kTetrahedra) return "L-M45";
-  throw std::invalid_argument(name + " is no lattice make");
+  throw std::invalid_argument(name + " is no lattice operation");
 }
 
-std::vector<std::string> lattice_make_names() { return {kFourier, kBank, kEigen, kArgmax, kMonogenic, kClip, kPosition, kWidth, kFill, kConduction, kBiotSavart, kReadPoints, kStreamlines, kGain, kTetrahedra}; }
 
 namespace {
-std::vector<std::string> lattice_roles_of(const std::string& name, const Json& a);
+std::vector<std::string> roles_unchecked(const std::string& name, const Json& a);
 }
 
-std::vector<std::string> lattice_roles(const std::string& name, const Json& a) {
+std::vector<std::string> roles_of(const std::string& name, const Json& a) {
   try {
-    return lattice_roles_of(name, a);
+    return roles_unchecked(name, a);
   } catch (const std::invalid_argument&) {
-    return {};   // arguments that do not fit: the make refuses them when it is applied, with the reason
+    return {};   // arguments that do not fit: the operation refuses them when it is applied, with the reason
   }
 }
 
 namespace {
-std::vector<std::string> lattice_roles_of(const std::string& name, const Json& a) {
+std::vector<std::string> roles_unchecked(const std::string& name, const Json& a) {
   if (name == kFourier) {
     if (a.value("direction", std::string()) == "inverse") return fourier_reads_finer(a) ? std::vector<std::string>{"lattice", "values"} : std::vector<std::string>{"values"};
     return {"frequencies", "spectrum", "radius"};
@@ -990,7 +992,7 @@ std::vector<std::string> lattice_roles_of(const std::string& name, const Json& a
   if (name == kGain) return {"spectrum"};
   if (name == kFill) {
     std::vector<std::string> roles;
-    for (std::size_t s = 0; s < ids_of(a, "surfaces", kFill).size(); ++s) roles.push_back("inside_" + std::to_string(s));
+    for (std::size_t s = 0; s < id_list_of(a, "surfaces", kFill).size(); ++s) roles.push_back("inside_" + std::to_string(s));
     return roles;
   }
   if (name == kConduction) return {"conductivity", "primary", "source_density", "potential", "electric", "volume_current", "current"};
@@ -1025,11 +1027,11 @@ Json derived_ids(const std::string& name, const Json& a) {
   if (name == kReadPoints) return derived(name, a, {"field", "points"}, read_points_parameters(a));
   if (name == kStreamlines) return derived(name, a, {"field", "seeds"}, streamlines_parameters(a));
   if (name == kTetrahedra) return derived_lists(name, a, {"volume"}, {"surfaces"}, tetrahedra_parameters(a));
-  throw std::invalid_argument(name + " is no lattice make");
+  throw std::invalid_argument(name + " is no lattice operation");
 }
 }  // namespace
 
-Json lattice_ids(const std::string& name, const Json& a) {
+Json ids_of(const std::string& name, const Json& a) {
   const Json derived_from_inputs = derived_ids(name, a);
   // a pipeline names the made objects' ids itself (its node's outputs, derived from the node's inputs and parameters): they are used as given when `made` holds every role
   if (a.contains("made") && a["made"].is_object()) {
@@ -1040,23 +1042,34 @@ Json lattice_ids(const std::string& name, const Json& a) {
   return derived_from_inputs;
 }
 
-Made lattice_make(const std::string& name, const Object& object, const Json& a) {
-  if (name == kFourier) return fourier_make(object, a);
-  if (name == kBank) return bank_make(object, a);
-  if (name == kEigen) return eigen_make(object, a);
-  if (name == kArgmax) return argmax_make(object, a);
-  if (name == kMonogenic) return monogenic_make(object, a);
-  if (name == kClip) return clip_make(object, a);
-  if (name == kPosition) return position_make(object, a);
-  if (name == kWidth) return width_make(object, a);
-  if (name == kGain) return gain_make(object, a);
-  if (name == kFill) return fill_make(object, a);
-  if (name == kConduction) return conduction_make(object, a);
-  if (name == kBiotSavart) return biot_savart_make(object, a);
-  if (name == kReadPoints) return read_points_make(object, a);
-  if (name == kStreamlines) return streamlines_make(object, a);
-  if (name == kTetrahedra) return tetrahedra_make(object, a);
-  throw std::invalid_argument(name + " is no lattice make");
+Made call(const std::string& name, const Object& object, const Json& a) {
+  if (name == kFourier) return fourier_run(object, a);
+  if (name == kBank) return bank_run(object, a);
+  if (name == kEigen) return eigen_run(object, a);
+  if (name == kArgmax) return argmax_run(object, a);
+  if (name == kMonogenic) return monogenic_run(object, a);
+  if (name == kClip) return clip_run(object, a);
+  if (name == kPosition) return position_run(object, a);
+  if (name == kWidth) return width_run(object, a);
+  if (name == kGain) return gain_run(object, a);
+  if (name == kFill) return fill_run(object, a);
+  if (name == kConduction) return conduction_run(object, a);
+  if (name == kBiotSavart) return biot_savart_run(object, a);
+  if (name == kReadPoints) return read_points_run(object, a);
+  if (name == kStreamlines) return streamlines_run(object, a);
+  if (name == kTetrahedra) return tetrahedra_run(object, a);
+  throw std::invalid_argument(name + " is no lattice operation");
 }
 
-}  // namespace nxr::session::makes
+void bind_implementations() {
+  for (const char* function : {kFourier, kBank, kEigen, kArgmax, kMonogenic, kClip, kPosition, kWidth, kFill, kConduction, kBiotSavart, kReadPoints, kStreamlines, kGain, kTetrahedra}) {
+    const std::string name = function;
+    ObjectCallable callable;
+    callable.roles = [name](const Json& a) { return roles_of(name, a); };
+    callable.ids = [name](const Json& a) { return ids_of(name, a); };
+    callable.call = [name](const Object& object, const Json& a) { return call(name, object, a); };
+    bind_object_callable(library_row(name), name, std::move(callable));
+  }
+}
+
+}  // namespace nxr::session::lattice_operations

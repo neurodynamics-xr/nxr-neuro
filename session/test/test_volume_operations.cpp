@@ -1,4 +1,4 @@
-// THE MAKES OF A VOLUME CELL COMPLEX (session/src/makes_volume.h; L-M43, L-D13, L-H04) and the made tetrahedral mesh (io's Manifold::tetrahedral). Synthetic only:
+// THE OPERATIONS ON A VOLUME CELL COMPLEX (session/src/volume_operations.h; L-M43, L-D13, L-H04) and the made tetrahedral mesh (io's Manifold::tetrahedral). Synthetic only:
 // the unit cube cut into Kuhn tetrahedra (2 x 2 x 2 cubes, six tetrahedra each).
 //   the mesh         its kind (volume, topology simplicial, not a lattice) and counts by rank from its rows, its tetrahedra read back as `volumes`; its Betti numbers (homology) (1, 0, 0, 0)
 //   volume_calculus  d0, d1, d2 typed from cells k to k + 1, d1 d0 = 0 and d2 d1 = 0; the metric of each named choice (circumcentric, barycentric, whitney), from
@@ -137,5 +137,5 @@ int main() {
   CHECK(!session.run("volume_calculus", {{"manifold", mesh->id()}}).applied());
   CHECK(!session.run("volume_calculus", {{"manifold", mesh->id()}, {"metric", "voronoi"}}).applied());
   CHECK(!session.run("volume_calculus", {{"manifold", "no such object"}, {"metric", "whitney"}}).applied());
-  return failures ? (std::printf("FAIL test_make_volume (%d)\n", failures), 1) : (std::printf("PASS test_make_volume\n"), 0);
+  return failures ? (std::printf("FAIL test_volume_operations (%d)\n", failures), 1) : (std::printf("PASS test_volume_operations\n"), 0);
 }

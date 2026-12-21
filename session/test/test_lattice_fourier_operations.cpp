@@ -1,9 +1,9 @@
-// THE MAKE `lattice_fourier` (L-B01 on a lattice's axes, nxr::geometry::lattice_spectrum; session/src/makes_lattice.h): the Fourier transform of a field on a volume, forward and inverse.
+// THE OPERATION `lattice_fourier` (L-B01 on a lattice's axes, nxr::geometry::lattice_spectrum; session/src/lattice_operations.h): the Fourier transform of a field on a volume, forward and inverse.
 // Synthetic only: a few plane waves on a 12 x 10 x 8 lattice of 0.5 mm voxels.
 //   forward   the frequencies (a points manifold of the half spectrum's bins, positions the signed frequencies in cycles per mm), the complex spectrum and the frequency radius |k|:
 //             the wave's bin holds its amplitude, the radius is the length of the frequency
 //   inverse   the field back to rounding; read at a lattice twice as fine (`read_shape`) it equals the waves at the finer points, on a made volume whose steps are half
-//   ids       derived from the inputs and the options: the same make again is held and has the same ids, another read shape another id
+//   ids       derived from the inputs and the options: the same operation again is held and has the same ids, another read shape another id
 //   refusals  a direction not stated, a spectrum of another lattice, a read lattice with fewer points, a field on no volume
 #include <algorithm>
 #include <cmath>
@@ -150,6 +150,6 @@ int main() {
     CHECK(!session.run("lattice_gain", {{"spectrum", made["spectrum"]}, {"volume", volume->id()}, {"factors", Json::array({Json{{"kind", "twist"}}})}}).applied());
   }
 
-  if (failures == 0) std::printf("PASS test_make_lattice_fourier\n");
+  if (failures == 0) std::printf("PASS test_lattice_fourier_operations\n");
   return failures == 0 ? 0 : 1;
 }

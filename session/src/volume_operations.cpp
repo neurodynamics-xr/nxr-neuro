@@ -1,5 +1,6 @@
-// nxr::session — the makes of a volume cell complex (makes_volume.h).
-#include "makes_volume.h"
+// nxr::session — the operations on a volume cell complex (volume_operations.h).
+#include "volume_operations.h"
+#include "operation_callables.h"
 
 #include <algorithm>
 #include <array>
@@ -16,11 +17,13 @@
 #include "nxr/io/classes/made_objects.h"
 #include "nxr/io/identity.h"
 
-namespace nxr::session::makes {
+namespace nxr::session::volume_operations {
+
+using Made = Objects;
 
 namespace cl = io::classes;
 namespace vc = geometry::volume;
-using Object = std::function<std::shared_ptr<cl::Instance>(const std::string&)>;
+using Object = ObjectFinder;
 
 namespace {
 
@@ -67,11 +70,11 @@ const char* kBiotSavart = "volume_biot_savart";
 namespace vcd = geometry::volume_conduction;
 namespace vfl = geometry::volume_field_lines;
 const char* kStreamlines = "volume_streamlines";
-// the magnetic lines' lattice (volume_streamlines field grid): its spacing and padding, mm, by default (see the make's test for the accuracy at each spacing)
+// the magnetic lines' lattice (volume_streamlines field grid): its spacing and padding, mm, by default (see the operation's test for the accuracy at each spacing)
 constexpr double kGridSpacing = 3, kGridPadding = 20;
 // the direct sum takes a tetrahedron in closed form when its centroid is within this many of its longest edges of the point (its point element beyond)
 constexpr double kExactWithin = 5;
-constexpr double kGridExactWithin = 0;   // lattice spacings: the grid's near-field correction (#464) off by default; its cost and accuracy a radius in test_make_volume_lines
+constexpr double kGridExactWithin = 0;   // lattice spacings: the grid's near-field correction (#464) off by default; its cost and accuracy a radius in test_volume_lines_operations
 const char* kSeeds = "volume_seeds";
 
 std::vector<double> numbers_of(const Json& a, const char* key, const std::string& operation, std::size_t count, const char* meaning) {
@@ -188,7 +191,7 @@ Json biot_savart_parameters(const Json& a) {
   return p;
 }
 
-Made expand_make(const Object& object, const Json& a, const Json& ids) {
+Made expand_run(const Object& object, const Json& a, const Json& ids) {
   const Json p = expand_parameters(a);
   const auto labelling = field_of(object, a, "labelling", kExpand);
   const auto on = manifold_under(labelling);
@@ -217,7 +220,7 @@ std::vector<double> conductivity_of(const Object& object, const Json& a, const s
   return sigma;
 }
 
-Made conduction_make(const Object& object, const Json& a, const Json& ids) {
+Made conduction_run(const Object& object, const Json& a, const Json& ids) {
   const Json p = conduction_parameters(a);
   const Tetrahedra mesh = tetrahedra_of(object(text_of(a, "manifold", kConduction)), kConduction, "manifold");
   const std::vector<double> sigma = conductivity_of(object, a, kConduction, mesh);
@@ -281,7 +284,7 @@ std::vector<double> positions_of(const std::shared_ptr<cl::Instance>& object, co
   return doubles(*m->array("positions"));
 }
 
-Made read_points_make(const Object& object, const Json& a, const Json& ids) {
+Made read_points_run(const Object& object, const Json& a, const Json& ids) {
   const auto field = field_of(object, a, "field", kReadPoints);
   const Tetrahedra mesh = tetrahedra_of(manifold_under(field), kReadPoints, "field's manifold");
   if (rank_of(field) != 0) refuse(kReadPoints, "`field` lies on the mesh's vertices (a 0-form)");
@@ -391,7 +394,7 @@ struct Magnetic {
     return B;
   }
 };
-// the reader of the magnetic field from the arguments of volume_biot_savart (`current`, `permeability`, the dipole and `conductivity` when given); `operation` names the make
+// the reader of the magnetic field from the arguments of volume_biot_savart (`current`, `permeability`, the dipole and `conductivity` when given); `operation` names the operation
 Magnetic magnetic_of(const Object& object, const Json& a, const std::string& operation, const Tetrahedra& mesh, const std::vector<double>& current) {
   const Json p = biot_savart_parameters(a);
   Magnetic m;
@@ -425,9 +428,9 @@ Magnetic magnetic_of(const Object& object, const Json& a, const std::string& ope
 }
 
 // HOW B IS SUMMED over the current's elements (`field`): grid (B once on a lattice of `grid_spacing` mm, `grid_padding` mm round the current and the points, by
-// the FFT, then read at each point: O(1) a point, within the bound of the make's test) or direct (the sum over every element at every point: O(E) a point; the
+// the FFT, then read at each point: O(1) a point, within the bound of the operation's test) or direct (the sum over every element at every point: O(E) a point; the
 // tetrahedra whose centroid is within `exact_within` of their longest edges of the point, 5 by default, in closed form, the others as point elements);
-// `fallback` is the make's default, stated in its derivation
+// `fallback` is the operation's default, stated in its derivation
 Json sum_parameters(const Json& a, const char* operation, const char* fallback) {
   if (a.contains("field") && !(a["field"] == "grid" || a["field"] == "direct"))
     refuse(operation, "`field` is grid (B once on a lattice of `grid_spacing` mm by the FFT, read at the points) or direct (the sum over every element at every point)");
@@ -446,7 +449,7 @@ Json sum_parameters(const Json& a, const char* operation, const char* fallback) 
   return p;
 }
 
-Made biot_savart_make(const Object& object, const Json& a, const Json& ids) {
+Made biot_savart_run(const Object& object, const Json& a, const Json& ids) {
   const auto current = field_of(object, a, "current", kBiotSavart);
   const Tetrahedra mesh = tetrahedra_of(manifold_under(current), kBiotSavart, "current's manifold");
   const std::vector<double> values = doubles(*current->array("values"));
@@ -538,7 +541,7 @@ std::shared_ptr<cl::Manifold> seeds_manifold(const std::shared_ptr<cl::Instance>
   return m;
 }
 
-Made streamlines_make(const Object& object, const Json& a, const Json& ids) {
+Made streamlines_run(const Object& object, const Json& a, const Json& ids) {
   const Json p = streamlines_parameters(a);
   const std::string kind = p["kind"].get<std::string>();
   const auto field = field_of(object, a, kind == "current" ? "field" : "current", kStreamlines);
@@ -584,7 +587,7 @@ Made streamlines_make(const Object& object, const Json& a, const Json& ids) {
   return made;
 }
 
-Made seeds_make(const Object& object, const Json& a, const Json& ids) {
+Made seeds_run(const Object& object, const Json& a, const Json& ids) {
   const Json p = seeds_parameters(a);
   const auto position = p["dipole_position"].get<std::vector<double>>();
   const std::array<double, 3> centre{position[0], position[1], position[2]};
@@ -616,21 +619,17 @@ Made seeds_make(const Object& object, const Json& a, const Json& ids) {
 }
 }  // namespace
 
-bool is_volume_make(const std::string& name) { return name == kCalculus || name == kExpand || name == kConduction || name == kReadPoints || name == kBiotSavart || name == kStreamlines || name == kSeeds; }
-
-std::vector<std::string> volume_make_names() { return {kCalculus, kExpand, kConduction, kReadPoints, kBiotSavart, kStreamlines, kSeeds}; }
-
-std::string volume_library_row(const std::string& name) {
+std::string library_row(const std::string& name) {
   if (name == kCalculus) return "L-H04";
   if (name == kExpand) return "L-M15";
   if (name == kConduction) return "L-E09";
   if (name == kReadPoints) return "L-M25";
   if (name == kBiotSavart) return "L-M33";
   if (name == kStreamlines || name == kSeeds) return "L-DR04";
-  throw std::invalid_argument(name + " is no volume make");
+  throw std::invalid_argument(name + " is no volume operation");
 }
 
-std::vector<std::string> volume_roles(const std::string& name, const Json& a) {
+std::vector<std::string> roles_of(const std::string& name, const Json& a) {
   if (name == kCalculus) return {"d0", "d1", "d2", "metric0", "metric1", "metric2", "metric3"};
   if (name == kExpand) return {"values"};
   if (name == kReadPoints) return {"values", "inside"};
@@ -644,8 +643,8 @@ std::vector<std::string> volume_roles(const std::string& name, const Json& a) {
   return {};
 }
 
-Json volume_ids(const std::string& name, const Json& a) {
-  if (!is_volume_make(name)) throw std::invalid_argument(name + " is no volume make");
+Json ids_of(const std::string& name, const Json& a) {
+  (void)library_row(name);   // an operation that is not this file's is refused
   io::Inputs inputs;
   Json parameters = Json::object();
   auto input = [&](const char* key) { inputs[key] = {text_of(a, key, name)}; };
@@ -685,9 +684,9 @@ Json volume_ids(const std::string& name, const Json& a) {
     parameters = biot_savart_parameters(a);
     parameters.update(sum_parameters(a, kBiotSavart, "direct"));
   }
-  const std::string derivation = io::derivation_id(volume_library_row(name), inputs, parameters, name + " 1");
+  const std::string derivation = io::derivation_id(library_row(name), inputs, parameters, name + " 1");
   Json made = Json::object();
-  for (const auto& role : volume_roles(name, a)) made[role] = io::made_id(derivation, role);
+  for (const auto& role : roles_of(name, a)) made[role] = io::made_id(derivation, role);
   if (a.contains("made") && a["made"].is_object()) {   // a pipeline names the ids itself
     bool every = true;
     for (const auto& [role, id] : made.items()) every = every && a["made"].contains(role) && a["made"][role].is_string();
@@ -696,14 +695,14 @@ Json volume_ids(const std::string& name, const Json& a) {
   return made;
 }
 
-Made volume_make(const std::string& name, const Object& object, const Json& a) {
-  const Json ids = volume_ids(name, a);
-  if (name == kExpand) return expand_make(object, a, ids);
-  if (name == kConduction) return conduction_make(object, a, ids);
-  if (name == kReadPoints) return read_points_make(object, a, ids);
-  if (name == kBiotSavart) return biot_savart_make(object, a, ids);
-  if (name == kStreamlines) return streamlines_make(object, a, ids);
-  if (name == kSeeds) return seeds_make(object, a, ids);
+Made call(const std::string& name, const Object& object, const Json& a) {
+  const Json ids = ids_of(name, a);
+  if (name == kExpand) return expand_run(object, a, ids);
+  if (name == kConduction) return conduction_run(object, a, ids);
+  if (name == kReadPoints) return read_points_run(object, a, ids);
+  if (name == kBiotSavart) return biot_savart_run(object, a, ids);
+  if (name == kStreamlines) return streamlines_run(object, a, ids);
+  if (name == kSeeds) return seeds_run(object, a, ids);
   const std::string metric = metric_of(a);
   const auto mesh = std::dynamic_pointer_cast<cl::Manifold>(object(text_of(a, "manifold", name)));
   if (!mesh || mesh->kind() != std::optional<std::string>("volume") || mesh->property("topology_kind") != Json("simplicial"))
@@ -760,4 +759,15 @@ Made volume_make(const std::string& name, const Object& object, const Json& a) {
   return made;
 }
 
-}  // namespace nxr::session::makes
+void bind_implementations() {
+  for (const char* function : {kCalculus, kExpand, kConduction, kReadPoints, kBiotSavart, kStreamlines, kSeeds}) {
+    const std::string name = function;
+    ObjectCallable callable;
+    callable.roles = [name](const Json& a) { return roles_of(name, a); };
+    callable.ids = [name](const Json& a) { return ids_of(name, a); };
+    callable.call = [name](const Object& object, const Json& a) { return call(name, object, a); };
+    bind_object_callable(library_row(name), name, std::move(callable));
+  }
+}
+
+}  // namespace nxr::session::volume_operations

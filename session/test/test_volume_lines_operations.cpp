@@ -1,4 +1,4 @@
-// THE LINES OF A FIELD ON A TETRAHEDRAL MESH, AND THE READS AROUND THEM, as session makes (synthetic only): volume_seeds and volume_streamlines (L-DR04), the sensor's
+// THE LINES OF A FIELD ON A TETRAHEDRAL MESH, AND THE READS AROUND THEM, as session operations (synthetic only): volume_seeds and volume_streamlines (L-DR04), the sensor's
 // component of volume_biot_savart (L-M33), volume_read_points (L-M25) outside the mesh. One homogeneous sphere (40 mm, 0.33 S/m) cut at 2.5 mm, a current dipole at its
 // centre along z. The references are analytic:
 //  - the current's lines. In a sphere of radius R with an insulating boundary the dipole's potential is phi = Q cos(theta) / (4 pi sigma) (1 / r^2 + 2 r / R^3), whose lines

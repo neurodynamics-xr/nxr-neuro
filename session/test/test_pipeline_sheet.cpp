@@ -1,4 +1,4 @@
-// THE SHEET DETECTOR RUN BY THE SESSION (pipelines/definitions/sheet_detection.yaml, nodes realised in session/src/pipeline.cpp, makes in session/src/makes_lattice.cpp). Synthetic: a 24^3 volume of 1 mm voxels
+// THE SHEET DETECTOR RUN BY THE SESSION (pipelines/definitions/sheet_detection.yaml, nodes realised in session/src/pipeline.cpp, operations in session/src/lattice_operations.cpp). Synthetic: a 24^3 volume of 1 mm voxels
 // holding a curved dark sheet 1 mm wide, stored as a subject's volume and field (the phantom of compute/test/golden/gen_sheet_detector.py).
 //   1. run by the session: the positions are the golden's exactly (the gap-width study's formulas in numpy), the congruency and width agree (1e-8, 1e-6); the mean width at the ridge is near the sheet's;
 //   2. run again: every node found by its derivation, nothing computed;

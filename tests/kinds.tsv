@@ -433,9 +433,9 @@ test_pipeline_session	integration
 test_add_volume	integration
 test_store_volume	integration
 test_lattice_spectrum	unit
-test_make_lattice_fourier	unit
+test_lattice_fourier_operations	unit
 test_lattice_pointwise	unit
-test_make_lattice_bank	unit
+test_lattice_bank_operations	unit
 test_lattice_sheets	unit
 test_pipeline_sheet	unit
 test_model_package	unit
@@ -445,15 +445,15 @@ test_view_fields	unit
 test_restrict_to_mesh	unit
 test_stored_forward_forms	unit
 test_lattice_conduction	unit
-test_make_lattice_conduction	unit	slow
-test_make_volume_conduction	unit	slow
-test_make_volume_lines	unit	slow
+test_lattice_conduction_operations	unit	slow
+test_volume_conduction_operations	unit	slow
+test_volume_lines_operations	unit	slow
 test_product_complex	unit
 test_product_fields	unit
 test_volume_complex	unit
 test_lattice_tetrahedra	unit
 test_product_operations	unit
-test_make_volume	unit
+test_volume_operations	unit
 test_pipeline_surface_fit	unit
 test_nonuniform_fourier	golden
 test_surface_fit	unit
