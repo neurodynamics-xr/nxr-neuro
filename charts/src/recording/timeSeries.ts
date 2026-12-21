@@ -3,7 +3,7 @@
      lanes        the rows picked (a row map over the chunk's buffer), one amplitude scale, each lane labelled with its channel's name; x absolute time
      onSurface    the chunk re-laid time-major for a surface whose vertices are channels ([samples × vertices], vertex v reading row rowOfVertex[v]): a
                   surface reads slice `sample - first` (setTimepoint), so the playhead colours it with a uniform write
-   Ported from the notebook's recording view (nxr-hosts jupyter/page/src/recordingView.ts: drawSeries' lanes, toTimeMajor); the chunk, the window and
+   Ported from the notebook's recording view (the notebook's recording view: drawSeries' lanes, toTimeMajor); the chunk, the window and
    the playhead are the caller's (a session's clock and its served chunk). */
 import { rowIndexBuffer } from '../Traces'
 

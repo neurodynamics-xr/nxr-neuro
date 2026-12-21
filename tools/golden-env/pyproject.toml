@@ -1,0 +1,22 @@
+[project]
+name = "nxr-neuro-golden-env"
+version = "0.1.0"
+description = "The pinned Python environment of nxr-neuro's golden generators: external references only (numpy, SciPy, MNE-Python, NiBabel). Nothing here imports nxr-neuro."
+requires-python = ">=3.12"
+dependencies = [
+  "numpy==2.5.4",
+  "scipy==1.18.1",
+  "mne==1.13.2",
+  "nibabel==5.4.2",
+  "pandas==3.1.1",
+]
+
+[project.optional-dependencies]
+# Heavier or less common references; select with `--extra <name>`.
+torch = ["torch==2.15.0"]
+plot = ["matplotlib==3.11.2"]
+bids = ["mne-bids"]                # not pinned yet: pin when its first generator is re-run
+connectivity = ["mne-connectivity"]  # not pinned yet: pin when its first generator is re-run
+
+[tool.uv]
+package = false

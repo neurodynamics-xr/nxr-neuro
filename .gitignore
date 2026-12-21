@@ -68,6 +68,10 @@ bindings/dist/
 
 # superpowers designs and plans: working notes, never published
 /docs/superpowers/
+/docs/private/
+
+# Python virtual environments (the golden environment, tools/golden-env)
+.venv/
 
 # charts (TypeScript package)
 charts/node_modules/
