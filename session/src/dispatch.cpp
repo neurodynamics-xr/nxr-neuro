@@ -137,7 +137,7 @@ void run_operation(const Json& entry, std::map<std::string, std::shared_ptr<cl::
   };
   // a made object's record, from the arrays the implementation gave ("key=array", "key{a,b,c[3]}=array"); an array not given leaves its key out
   const auto record_of = [&](const Json& made) {
-    Json record;
+    Json record = Json::object();
     for (const auto& entry_text : made.value("record", Json::array())) {
       const std::string text = entry_text.get<std::string>();
       const auto eq = text.find('='), brace = text.find('{');
@@ -305,7 +305,7 @@ struct FaceName {
   std::string name;
   std::vector<std::pair<std::string, std::string>> reads;
   std::string selector;                                                    // an argument whose one key picks the row (empty: one row)
-  std::map<std::string, std::pair<std::string, std::string>> rows;         // the selector's key ("" when none) -> (library id, implementation)
+  std::vector<std::pair<std::string, std::pair<std::string, std::string>>> rows;   // the selector's key ("" when none) -> (library id, implementation)
 };
 
 const std::vector<FaceName>& face_names() {
@@ -357,11 +357,11 @@ Step face_step(const std::string& name, const Json& arguments) {
     if (!selected.is_object() || selected.size() != 1)
       throw std::invalid_argument(name + ": `" + face->selector + "` is one of " + keys + ", as {\"<key>\": {its parameters}}");
     key = selected.begin().key();
-    if (!face->rows.count(key)) throw std::invalid_argument(name + ": `" + face->selector + "` is " + keys + ", not '" + key + "'");
+    if (std::none_of(face->rows.begin(), face->rows.end(), [&](const auto& r) { return r.first == key; })) throw std::invalid_argument(name + ": `" + face->selector + "` is " + keys + ", not '" + key + "'");
     if (!selected.begin().value().is_object()) throw std::invalid_argument(name + ": the " + face->selector + " '" + key + "' takes its parameters as an object");
     for (const auto& [k, v] : selected.begin().value().items()) params[k] = v;
   }
-  const auto& row = face->rows.at(key);
+  const auto& row = std::find_if(face->rows.begin(), face->rows.end(), [&](const auto& r) { return r.first == key; })->second;
   step.operation = row.first;
   step.function = row.second;
   step.params = params;

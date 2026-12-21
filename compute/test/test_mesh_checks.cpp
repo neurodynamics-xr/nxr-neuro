@@ -1,5 +1,6 @@
 // wound_outward, mesh_defects, distinct_edges, face_connected_pieces, round_sphere and separate_coincident_vertices (geometry/mesh_checks.h) on small synthetic meshes with exact answers.
 #include <array>
+#include <cmath>
 #include <iostream>
 #include <vector>
 
@@ -46,7 +47,8 @@ int main() {
     }
   std::vector<std::int32_t> eight = {0, 2, 4, 2, 1, 4, 1, 3, 4, 3, 0, 4, 2, 0, 5, 1, 2, 5, 3, 1, 5, 0, 3, 5};
   const auto sphere = round_sphere(octahedron, eight);
-  EXPECT(sphere && (*sphere == std::array<double, 4>{2, 1, 2, 3}), "an outward octahedron: radius 2 about (1, 2, 3)");
+  const auto near = [](double a, double b) { return std::abs(a - b) < 1e-12; };
+  EXPECT(sphere && near((*sphere)[0], 2) && near((*sphere)[1], 1) && near((*sphere)[2], 2) && near((*sphere)[3], 3), "an outward octahedron: radius 2 about (1, 2, 3)");
   std::swap(eight[1], eight[2]);
   EXPECT(!round_sphere(octahedron, eight), "one face reversed: no round sphere");
   EXPECT(!round_sphere(std::vector<double>(positions.begin(), positions.begin() + 12), outward), "a tetrahedron (its corners at unequal distances from their mean): none");

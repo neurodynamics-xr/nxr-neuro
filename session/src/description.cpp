@@ -56,7 +56,7 @@ std::int64_t cells_on(const Json& m, int rank, const Json& bidegree = Json()) {
     if (rank != 0) throw std::invalid_argument("a lattice's cells are its voxels (rank 0), not cells of rank " + std::to_string(rank));
     return product(m.at("shape"));
   }
-  if (rank == 0) return m.at("count").get<std::int64_t>();
+  if (rank == 0 && m.contains("count") && m["count"].is_number_integer()) return m["count"].get<std::int64_t>();
   const Json n = m.contains("cells") && m["cells"].is_array() && static_cast<int>(m["cells"].size()) > rank ? m["cells"][static_cast<std::size_t>(rank)] : Json();
   if (!n.is_number_integer()) throw std::invalid_argument("the manifold '" + m.value("id", std::string()) + "' does not record its count of cells of rank " + std::to_string(rank));
   return n.get<std::int64_t>();
@@ -884,7 +884,11 @@ Json bytes_of(const Written& w, const Json& fields) {
   std::map<std::string, std::int64_t> size, last;
   std::map<std::string, bool> is_held, made_here;
   for (const auto& h : w.held) is_held[h.get<std::string>()] = true;
-  for (const auto& f : fields) size[f.at("id").get<std::string>()] = size_of(f) * bytes_per_value(f.at("data_type").get<std::string>());   // bytes
+  for (const auto& f : fields) {   // bytes; a field whose count of cells only the run knows (a parameter not stated) counts none here, as an array of no shape
+    std::int64_t values = 0;
+    try { values = size_of(f); } catch (const std::invalid_argument&) {}
+    size[f.at("id").get<std::string>()] = values * bytes_per_value(f.at("data_type").get<std::string>());
+  }
   for (const auto& n : w.operators) made_here[n.at("output").get<std::string>()] = true;
   std::int64_t arrays = 0, inputs = 0, held = 0;
   for (const auto& a : w.arrays)
@@ -1072,8 +1076,12 @@ Json stated(const nxr::operators::OperationParameter& d, const Json& params, con
     for (const auto& [k, e] : v.items()) fits = fits && e.is_number();
   }
   if (!fits) throw std::invalid_argument(where + "the parameter `" + d.name + "` is " + kind + ", not " + v.dump());
-  if (d.count > 0 && v.size() != static_cast<std::size_t>(d.count))
-    throw std::invalid_argument(where + "the parameter `" + d.name + "` (" + d.meaning + ") is " + std::to_string(d.count) + " entries, not " + std::to_string(v.size()));
+  if (d.count > 0 && v.size() != static_cast<std::size_t>(d.count)) {
+    static const char* words[] = {"no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"};
+    const std::string many = d.count < 10 ? words[d.count] : std::to_string(d.count);
+    const std::string of = d.kind == "flags" ? "booleans" : d.kind == "numbers" ? "numbers" : "texts";
+    throw std::invalid_argument(where + "the parameter `" + d.name + "` (" + d.meaning + ") is " + many + " " + of + ", not " + v.dump());
+  }
   if (d.kind == "whole") v = static_cast<std::int64_t>(v.get<double>());
   if (d.kind == "frame" && v.is_string()) v = v.get<std::string>().empty() ? Json() : Json{{"name", v}};
   if (d.kind == "formulas")
