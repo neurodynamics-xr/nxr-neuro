@@ -1,6 +1,7 @@
 #include "nxr/spectral_geometry/intrinsic_forms.h"
 #include "nxr/signal/shapes.h"
 #include "nxr/exterior_calculus/dec.h"
+#include "nxr/geometry/frames.h"
 #include "nxr/spectral_geometry/dirac.h"
 #include "geometrycentral/surface/intrinsic_geometry_interface.h"
 
@@ -72,15 +73,13 @@ void attachEmbedding(IntrinsicComplex& c, const double* positions, const std::in
 void attachEmbedding(IntrinsicComplex& c, nxr::geometry::IntrinsicSurface& surface) {
     namespace gcs = geometrycentral::surface;
     auto& E = surface.embedded();
-    E.requireVertexNormals();
     E.requireVertexPositions();
     c.positions = MatrixXd(c.nV, 3);
-    c.normals = MatrixXd(c.nV, 3);
     for (gcs::Vertex v : surface.inputMesh().vertices()) {
         const auto i = static_cast<Eigen::Index>(v.getIndex());
         c.positions.row(i) << E.vertexPositions[v].x, E.vertexPositions[v].y, E.vertexPositions[v].z;
-        c.normals.row(i) << E.vertexNormals[v].x, E.vertexNormals[v].y, E.vertexNormals[v].z;
     }
+    c.normals = nxr::geometry::vertexNormals(surface);   // the one vertex-normal operation (geometry/frames.h)
     const std::vector<double> ang = surface.inputSignpostAngles();
     c.fans.assign(static_cast<std::size_t>(c.nV), {});
     for (gcs::Halfedge he : surface.inputMesh().halfedges()) {
