@@ -666,6 +666,11 @@ std::shared_ptr<const ArraySource> memory_source(std::shared_ptr<const void> own
   return std::make_shared<const MemorySource>(std::move(owner), data, std::move(dtype), std::move(shape));
 }
 
+std::shared_ptr<const ArraySource> factored_source(std::shared_ptr<const ArraySource> draws, std::shared_ptr<const ArraySource> right_draws, std::shared_ptr<const ArraySource> weights) {
+  if (!draws) throw Error(code::invalid_argument, "a factored layout without its draws");
+  return factored_values(std::move(draws), std::move(right_draws), std::move(weights));
+}
+
 std::shared_ptr<const ArraySource> device_source(DeviceBuffer buffer, std::string dtype, std::vector<std::int64_t> shape) {
   (void)dtype_from_string(dtype);   // refused: a dtype the store does not name
   if (buffer.device.empty()) throw Error(code::invalid_argument, "a device source names its device (\"webgpu\", \"cuda:0\", \"mps\")");
