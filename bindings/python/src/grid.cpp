@@ -244,7 +244,7 @@ void bind_grid(nb::module_& m) {
       "The grid's structure from the rows alone, as JSON text (levels with their grid cells, sizes and scales; the measure; lambda_max; where each came from).");
 
   // Manifold.filterbank(): the existing banks (graph, time, joint) on the manifold's own domain, their edges from its grid's structure (nxr/session/grid_of.h)
-  namespace mf = nxr::session;
+  namespace mf = nxr::spectral::domainfilterbank;   // compute's filterbank on stated domains; the manifold's own is nxr::session::filterbank_of
   nb::class_<mf::Filterbank>(m, "Filterbank",
                              "A manifold's filterbank: one filter per grid level of a mode on each factor's domain (the graph or time filterbank's Meyer frame); a "
                              "product's, the joint filterbank of its factors' (an atom a filter of each factor).")

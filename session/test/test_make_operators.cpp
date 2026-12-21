@@ -221,7 +221,7 @@ int main() {
       CHECK(bank_op.applied());
       if (!bank_op.applied()) std::printf("  %s\n", bank_op.result.c_str());
       const auto bank = nxr::session::filterbank_of(time, {}, 1.0 / 3.0);
-      const Eigen::MatrixXd G = nxr::session::filterbank_gains(bank, {Eigen::VectorXd::LinSpaced(257, 0, 125)});
+      const Eigen::MatrixXd G = nxr::spectral::domainfilterbank::filterbank_gains(bank, {Eigen::VectorXd::LinSpaced(257, 0, 125)});
       CHECK(bank_op.arguments["made"].size() == static_cast<std::size_t>(bank.size()) && bank.size() > 1);
       double worst = 0;
       for (std::int64_t m = 0; m < bank.size(); ++m) {
@@ -242,7 +242,7 @@ int main() {
       const auto lam = values_of<double>(*lambda->array("values"));
       CHECK(on && on->id() == bank_op.arguments["made"]["on"] && on->cells(0) == static_cast<std::int64_t>(lam.size()) * 257);
       const auto bank = nxr::session::filterbank_of(joint, {}, 1.0 / 3.0);
-      const Eigen::MatrixXd G = nxr::session::filterbank_gains(bank, {Eigen::Map<const Eigen::VectorXd>(lam.data(), static_cast<Eigen::Index>(lam.size())),
+      const Eigen::MatrixXd G = nxr::spectral::domainfilterbank::filterbank_gains(bank, {Eigen::Map<const Eigen::VectorXd>(lam.data(), static_cast<Eigen::Index>(lam.size())),
                                                                       Eigen::VectorXd::LinSpaced(257, 0, 125)}, std::vector<std::int64_t>{0, 3});
       double worst = 0;
       for (int j = 0; j < 2; ++j) {

@@ -246,14 +246,14 @@ Made eigensolve(const std::shared_ptr<cl::Manifold>& surface, const std::shared_
 
 Made filterbank_design(const std::shared_ptr<cl::Manifold>& manifold, const std::vector<std::shared_ptr<cl::Instance>>& lines, const Json& a) {
   if (!manifold) throw std::invalid_argument("filterbank_design: `manifold` is a manifold");
-  const Filterbank bank = filterbank_of(manifold, mode_of(a), half_width_of(a));
+  const spectral::domainfilterbank::Filterbank bank = filterbank_of(manifold, mode_of(a), half_width_of(a));
   if (lines.size() != bank.domains.size())
     throw std::invalid_argument("filterbank_design: `lines` names one spectral line a factor of the bank (" + std::to_string(bank.domains.size()) + "), not " + std::to_string(lines.size()));
   // each factor's spectral points: an eigenvalue factor's eigenvalues (lambda, a field on its line), a frequency factor's line (closed form)
   std::vector<Eigen::VectorXd> coordinates;
   std::vector<std::shared_ptr<cl::Manifold>> on;
   for (std::size_t i = 0; i < lines.size(); ++i) {
-    const FilterDomain& d = bank.domains[i];
+    const spectral::domainfilterbank::FilterDomain& d = bank.domains[i];
     if (d.coordinate == "eigenvalue") {
       const auto f = std::dynamic_pointer_cast<cl::Field>(lines[i]);
       if (!f) throw std::invalid_argument("filterbank_design: factor " + std::to_string(i) + " is an eigenvalue domain: name its eigenvalues field (lambda on its eigenvalue line)");
@@ -271,7 +271,7 @@ Made filterbank_design(const std::shared_ptr<cl::Manifold>& manifold, const std:
     }
   }
   const std::vector<std::int64_t> members = members_of(a, bank.size());
-  const Eigen::MatrixXd G = filterbank_gains(bank, coordinates, members);   // [points x members], the first factor fastest
+  const Eigen::MatrixXd G = spectral::domainfilterbank::filterbank_gains(bank, coordinates, members);   // [points x members], the first factor fastest
   Made made;
   std::shared_ptr<cl::Manifold> points = on.front();
   if (on.size() > 1) {   // the product of the spectral lines: a stored one when it is stored, else made under the operation's id

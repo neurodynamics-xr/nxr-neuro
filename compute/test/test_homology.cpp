@@ -8,6 +8,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <stdexcept>
+#include <set>
+#include <string>
 #include <vector>
 
 namespace hom = nxr::geometry::homology;
@@ -205,6 +207,62 @@ void voxel_sets() {
   CHECK(cut.betti() == (Betti{1, 0, 1}));
 }
 
+// bettiOfTopology: the method chosen by the manifold's kind, from the arrays its caller read
+void by_kind() {
+  const Mesh sphere = icosphere(2), torus_mesh = torus(8, 6, 3, 1);
+  hom::TopologyArrays t;
+  t.kind = "surface";
+  t.nVertices = sphere.nV();
+  t.faces = std::vector<std::int32_t>(sphere.F.begin(), sphere.F.end());
+  CHECK(hom::bettiOfTopology(t, "homology: 'sphere'") == (Betti{1, 0, 1}));
+  t.nVertices = torus_mesh.nV();
+  t.faces = std::vector<std::int32_t>(torus_mesh.F.begin(), torus_mesh.F.end());
+  CHECK(hom::bettiOfTopology(t, "homology: 'torus'") == (Betti{1, 2, 1}));
+  // stored edges that are the faces' own: accepted; edges that are not, with no `intrinsic`: refused
+  std::set<std::pair<std::int32_t, std::int32_t>> pairs;
+  for (std::size_t c = 0; c + 2 < t.faces->size(); c += 3)
+    for (int k = 0; k < 3; ++k) { const auto a = (*t.faces)[c + k], b = (*t.faces)[c + (k + 1) % 3]; pairs.insert({std::min(a, b), std::max(a, b)}); }
+  std::vector<std::int32_t> own;
+  for (const auto& [a, b] : pairs) { own.push_back(a); own.push_back(b); }
+  t.edges = own;
+  CHECK(hom::bettiOfTopology(t, "homology: 'torus'") == (Betti{1, 2, 1}));
+  t.edges = std::vector<std::int32_t>{0, 1, 1, 2};
+  bool refused = false;
+  try { hom::bettiOfTopology(t, "homology: 'torus'"); } catch (const std::invalid_argument&) { refused = true; }
+  CHECK(refused);
+  // points, a line, a lattice of paths, a graph (a triangle: one piece, one cycle), a tetrahedral mesh (one tetrahedron: a ball)
+  hom::TopologyArrays p;
+  p.kind = "points";
+  p.nVertices = 4;
+  CHECK(hom::bettiOfTopology(p, "homology: 'p'") == (Betti{4}));
+  p.kind = "line";
+  CHECK(hom::bettiOfTopology(p, "homology: 'p'") == (Betti{1, 0}));
+  p.kind = "volume";
+  p.regularLattice = true;
+  CHECK(hom::bettiOfTopology(p, "homology: 'p'") == (Betti{1, 0, 0, 0}));
+  p.kind = "graph";
+  p.regularLattice = false;
+  p.nVertices = 3;
+  p.edges = std::vector<std::int32_t>{0, 1, 1, 2, 2, 0};
+  CHECK(hom::bettiOfTopology(p, "homology: 'p'") == (Betti{1, 1}));
+  p.kind = "volume";
+  p.nVertices = 4;
+  p.edges.reset();
+  p.volumes = std::vector<std::int32_t>{0, 1, 2, 3};
+  CHECK(hom::bettiOfTopology(p, "homology: 'p'") == (Betti{1, 0, 0, 0}));
+  // a kind not covered, and a missing array, are refused with the manifold's name
+  p.kind = "curve";
+  refused = false;
+  try { hom::bettiOfTopology(p, "homology: 'c'"); } catch (const std::invalid_argument& e) { refused = std::string(e.what()).find("'c'") != std::string::npos; }
+  CHECK(refused);
+  // the mask above a threshold, appended slab by slab: the voxels 2 and 3 of {0, 1, 5, 7} above 3
+  std::vector<std::uint8_t> mask;
+  const double slab_a[2] = {0, 1}, slab_b[2] = {5, 7};
+  hom::appendMaskAbove(slab_a, 2, 3.0, mask);
+  hom::appendMaskAbove(slab_b, 2, 3.0, mask);
+  CHECK((mask == std::vector<std::uint8_t>{0, 0, 1, 1}));
+}
+
 }  // namespace
 
 int main() {
@@ -217,5 +275,6 @@ int main() {
   bad_input_is_refused();
   named_edges();
   voxel_sets();
+  by_kind();
   return nxrtest::finish("test_homology");
 }

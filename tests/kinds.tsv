@@ -186,7 +186,7 @@ test_kernel_gains	unit
 test_linear_operator	unit
 test_resolution	unit
 test_operation_library	guard
-test_filterbank_of	unit
+test_domain_filterbank	unit
 test_analytic_route	unit
 test_description	unit
 test_form_channel_map	golden
@@ -490,3 +490,4 @@ test_disjoint_sets	unit
 test_kd_tree	unit
 test_face_basis	unit
 test_pcg_matrix_free	unit
+test_distance_ball	unit

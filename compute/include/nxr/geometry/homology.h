@@ -19,6 +19,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -85,6 +86,35 @@ Betti bettiOfVoxelMask(const std::vector<std::uint8_t>& mask, std::array<std::in
 
 /** the vertices of [0, nVertices) in no face (each one a point of its own: it counts in b0), ascending. Throws std::invalid_argument for a vertex out of range. */
 std::vector<std::int32_t> verticesInNoFace(const std::vector<std::int32_t>& faces, std::int64_t nVertices);
+
+/** A MANIFOLD'S TOPOLOGY AS ITS ARRAYS STATE IT (L-ME19, L-M30): what a caller that holds a stored manifold reads from it (its kind and counts, and the arrays its kind
+ *  stores), handed to bettiOfTopology, which chooses the method by the kind. No array is read here: the caller reads only the arrays its kind needs (a surface's
+ *  faces, and its edges when it stores any; a tetrahedral mesh's volumes; a graph's edges; the boundary operator of an intrinsic triangulation). */
+struct TopologyArrays {
+  struct Boundary {                                   // the operator of cells 1 to 2 of a surface of named edges, a sparse matrix over faces
+    std::vector<std::int64_t> pointer;                // [faces + 1]
+    std::vector<std::int32_t> indices;                // the edges of each face
+    std::int64_t rows = 0, columns = 0;               // the operator's stated size: faces x edges
+  };
+  std::string kind;                                   // points | line | volume | surface | graph (a kind with no homology here is refused)
+  std::int64_t nVertices = 0;
+  bool regularLattice = false;                        // a volume that is a regular lattice: a lattice of paths, one piece when it holds a vertex
+  bool intrinsic = false;                             // a surface whose edges are named (two may join one pair of vertices, so its faces cannot say them)
+  std::int64_t faceCount = -1;                        // a surface's cells of rank 2, as it states them (-1: not stated)
+  std::optional<std::vector<std::int32_t>> faces;     // surface [F x 3]
+  std::optional<std::vector<std::int32_t>> edges;     // a surface's named edges, or a graph's [E x 2]
+  std::optional<std::vector<std::int32_t>> volumes;   // a tetrahedral mesh [V x 4]
+  std::optional<Boundary> boundary;
+};
+/** the Betti numbers of a manifold from its arrays, the method chosen by its kind: points, a path (a line), a lattice of paths, a triangle mesh (the fast path), a
+ *  surface of named edges with its boundary operator (a surface whose stored edges are not exactly its faces' own and that is not stated intrinsic is refused, never
+ *  guessed to be intrinsic), a tetrahedral mesh (the general route) and a graph. `who` names the manifold in every refusal ("homology: 'name'"). std::invalid_argument
+ *  with the reason: a kind not covered, an array missing, an operator that does not fit, faces that are no simplicial complex. */
+Betti bettiOfTopology(const TopologyArrays& topology, const std::string& who);
+
+/** THE MASK OF A SCALAR FIELD ON A LATTICE: voxel k is in when values[k] > threshold (a value that is not a number is never above it); appended to `mask` (one byte a
+ *  voxel), so a field read in slabs holds one byte a voxel and nothing more. */
+void appendMaskAbove(const double* values, std::int64_t count, double threshold, std::vector<std::uint8_t>& mask);
 
 /** chi = b0 - b1 + b2 - ... */
 std::int64_t eulerCharacteristicOf(const Betti& betti);

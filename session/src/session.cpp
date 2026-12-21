@@ -22,7 +22,7 @@
 #include "nxr/io/task/commands.h"
 #include "nxr/io/task/handle.h"
 #include "nxr/io/uuid.h"
-#include "distance_selection.h"
+#include "nxr/io/selection_distance.h"
 #include "nxr/geometry/geodesics.h"
 #include "nxr/geometry/surface_arrays.h"
 #include "nxr/expression/type_json.h"
@@ -940,8 +940,8 @@ bool Session::dispatch(const Operation& op, State& s) {
     const std::string id = text_of(a, "id");
     if (s.objects.count(id) || values_.count(id)) throw Refused("id " + id + " is in use");
     const auto m = manifold(text_of(a, "manifold"), s);
-    if (a.contains("distance") && !arrays_.count(id)) {   // a distance ball: its elements by the manifold's own metric (distance_selection.h), in every copy alike
-      try { arrays_[id] = distance_elements(*m, a["distance"], [this](const std::string& o) { return object(o); }); }
+    if (a.contains("distance") && !arrays_.count(id)) {   // a distance ball: its elements by the manifold's own metric (io's selection_distance.h calling compute's resolve_distance), in every copy alike
+      try { arrays_[id] = io::selection::distance_elements(*m, a["distance"], [this](const std::string& o) { return object(o); }); }
       catch (const std::invalid_argument& e) { throw Refused(e.what()); }
     }
     const auto cells = arrays_.find(id);
