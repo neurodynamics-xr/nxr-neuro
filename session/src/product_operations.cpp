@@ -386,7 +386,7 @@ std::int64_t standing_count(const Json& a) {
 
 Json ids_of(const std::string& name, const Json& a) {
   Json from_inputs;
-  else if (name == kNear) from_inputs = derived(name, a, {"spectrum"}, Json{{"rings", rings_of(a)}});
+  if (name == kNear) from_inputs = derived(name, a, {"spectrum"}, Json{{"rings", rings_of(a)}});
   else if (name == kBand && a.contains("coefficients")) {
     const Json parameters = band_cell_parameters(a);
     from_inputs = a.contains("events") ? derived(name, a, {"coefficients", "events"}, parameters) : derived(name, a, {"coefficients"}, parameters);
