@@ -13,11 +13,14 @@ else()
   target_compile_options(nxr-neuro PRIVATE -Wall -Wextra)
 endif()
 
-# the man pages and the shell completion, made from the command table (cli/command_table.cpp) and installed with the command
-add_custom_target(nxr-neuro-docs ALL
+# the man pages and the shell completion, made from the command table (cli/command_table.cpp) and installed with the command; made again only when the command
+# changes (a stamp states the step's output, so a build leaves nothing out of date)
+add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/share/nxr-neuro-docs.stamp
   COMMAND nxr-neuro __man ${CMAKE_BINARY_DIR}/share/man/man1
   COMMAND nxr-neuro __completions ${CMAKE_BINARY_DIR}/share/completions
+  COMMAND ${CMAKE_COMMAND} -E touch ${CMAKE_BINARY_DIR}/share/nxr-neuro-docs.stamp
   DEPENDS nxr-neuro COMMENT "nxr-neuro: man pages and shell completion")
+add_custom_target(nxr-neuro-docs ALL DEPENDS ${CMAKE_BINARY_DIR}/share/nxr-neuro-docs.stamp)
 install(TARGETS nxr-neuro RUNTIME DESTINATION bin)
 install(DIRECTORY ${CMAKE_BINARY_DIR}/share/man/ DESTINATION share/man)
 install(FILES ${CMAKE_BINARY_DIR}/share/completions/nxr-neuro.bash DESTINATION share/bash-completion/completions RENAME nxr-neuro)
