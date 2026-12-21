@@ -35,6 +35,7 @@ target_sources(nxr_compute PRIVATE
   src/geometry/point_set_mesh.cpp
   src/geometry/point_transform.cpp
   src/geometry/polylines.cpp
+  src/geometry/rigid_frames.cpp
   src/geometry/space_time_views.cpp
   src/geometry/query_measure.cpp
   src/geometry/regions.cpp
@@ -166,6 +167,9 @@ if(NOT EMSCRIPTEN AND NXR_COMPUTE_BUILD_TESTS)
   add_executable(test_polylines test/test_polylines.cpp)   # points at equal arc length along polylines; the ones with no length left out
   target_link_libraries(test_polylines PRIVATE nxr_compute)
   add_test(NAME test_polylines COMMAND test_polylines)
+  add_executable(test_rigid_frames test/test_rigid_frames.cpp)   # a quarter turn and its inverse, a rigid fit recovering a known transform, the two landmark frames by hand
+  target_link_libraries(test_rigid_frames PRIVATE nxr_compute)
+  add_test(NAME test_rigid_frames COMMAND test_rigid_frames)
   add_executable(test_point_transform test/test_point_transform.cpp)
   target_link_libraries(test_point_transform PRIVATE nxr_compute)
   add_test(NAME test_point_transform COMMAND test_point_transform)

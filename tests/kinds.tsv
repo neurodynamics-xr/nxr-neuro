@@ -229,6 +229,7 @@ test_measure_declarations	unit
 test_measures	unit
 test_meeg_pipelines	integration
 test_polylines	unit
+test_rigid_frames	unit
 test_projection	unit
 test_projector_choice	integration
 test_channels_by_name	integration

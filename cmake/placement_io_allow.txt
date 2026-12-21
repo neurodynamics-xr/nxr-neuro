@@ -4,7 +4,6 @@ io/formats/include/nxr/formats/fif_write.h
 io/formats/src/brainvision.cpp
 io/formats/src/fif_raw.cpp
 io/formats/src/fif_write.cpp
-io/formats/src/geometry.cpp
 io/formats/src/kit.cpp
 io/include/nxr/bst/session.h
 io/include/nxr/io/eigen.h

@@ -49,7 +49,7 @@ endif()
 target_include_directories(nxr_io_formats PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 # errors.h is the one nxr/io header a pure format sees: the io include folder, for that header only (the layering check holds the line)
 target_include_directories(nxr_io_formats PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/../include)
-target_link_libraries(nxr_io_formats PUBLIC nlohmann_json PRIVATE matio)   # the JSON sidecars; matio reads the MATLAB files of EEGLAB
+target_link_libraries(nxr_io_formats PUBLIC nlohmann_json PRIVATE matio nxr_compute)   # the readers' coordinate geometry is compute's (geometry/rigid_frames.h)   # the JSON sidecars; matio reads the MATLAB files of EEGLAB
 if(MSVC)
   target_compile_options(nxr_io_formats PRIVATE /W4)
 else()
