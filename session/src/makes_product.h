@@ -19,11 +19,12 @@ namespace nxr::session::makes {
 class FactoredSource : public io::classes::ArraySource {
  public:
   explicit FactoredSource(geometry::product::ProductField field);
-  std::vector<std::int64_t> shape() const override { return {n_ * m_}; }
+  std::vector<std::int64_t> shape() const override { return {n_ * m_ * field_.rest}; }
   std::string dtype() const override { return "complex128"; }
   std::vector<std::uint8_t> read(const std::vector<std::int64_t>& start, const std::vector<std::int64_t>& stop) const override;
   bool in_memory() const override { return false; }
-  /** THE FACTORED LAYOUT it is kept as (held factored): `draws` [D x n] (n fastest), `right_draws` [D x m] when not Hermitian, `weights` [D] when not 1 each;
+  /** THE FACTORED LAYOUT it is kept as (held factored): `draws` [D x n] (n fastest), `right_draws` [D x m] when not Hermitian, `weights` [D] when not 1 each, `members` [D] (int64,
+   *  each draw's member) when it holds several members (a field on M x M x members, the members slowest: cross_spectrum_band's `events`);
    *  empty for dense values (kept as they are) */
   std::vector<std::pair<std::string, std::shared_ptr<const io::classes::ArraySource>>> parts() const override;
   const geometry::product::ProductField& field() const { return field_; }

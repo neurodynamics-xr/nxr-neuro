@@ -30,6 +30,9 @@ std::vector<std::string> runtime_roles(const std::string& name, const Json& argu
 Json runtime_ids(const std::string& name, const Json& arguments);
 /** the make: `object` finds an object by id (the session's); std::invalid_argument with the reason */
 Made runtime_make(const std::string& name, const std::function<std::shared_ptr<io::classes::Instance>(const std::string& id)>& object, const Json& arguments);
+/** the chunking a recording's spectrum (recording_spectrum's values) was made with (samples_a_chunk, overlap_samples, transform_samples, chunks, samples, rate, origin); null for
+ *  any other array source */
+const Json* recording_chunking(const io::classes::ArraySource& values);
 /** the library row a runtime make is */
 std::string runtime_library_row(const std::string& name);
 

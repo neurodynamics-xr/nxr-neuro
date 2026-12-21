@@ -327,9 +327,11 @@ export declare class Session {
   flow_split(current: Field | string, surface: Manifold | string, eigenvalues: Field | string, kinds: Field | string, eigenvectors: Operator | string,
              options?: { mollify?: number; flip_eps?: number; star1_floor?: number }): Applied;
   /** THE STANDING PART OF A CROSS-SPECTRUM, split from the travelling part and analysed apart (L-M04, the eigensolve of a cross-spectrum): `spectrum` a Hermitian cross-spectrum of one
-   *  cell of the rest (a bin or a band), `count` the number of leading patterns (no default). The standing part is Re C, the travelling part Im C. `arguments.made`: patterns ([n x count] on the
+   *  cell of the rest (a bin or a band) or one a member (cross_spectrum_band's `events`), `count` the number of leading patterns (no default). The standing part is Re C, the travelling part Im C. `arguments.made`: patterns ([n x count] on the
    *  spectrum's factor: the leading eigenvectors of Re C, unit norm, largest entry positive), pattern_numbers (a line of count points), eigenvalues and shares (of tr Re C) on it, parts (a line
-   *  of two points: standing, travelling), energies (||Re C||_F^2 over the off-diagonal pairs, ||Im C||_F^2) and balance (their shares) on it */
+   *  of two points: standing, travelling), energies (||Re C||_F^2 over the off-diagonal pairs, ||Im C||_F^2) and balance (their shares) on it; the event-resolved split: events (a line
+   *  of the members: the events of cross_spectrum_band's `events`, or the whole run), event_energies and event_balance on parts x events (each member's, the parts fastest), sums (a
+   *  line of two points: summed, net) and travelling_energies on it (sum_e ||Im C_e||_F^2 and ||Im sum_e C_e||_F^2). Patterns and parts are of the members' sum */
   standing_patterns(spectrum: Field | string, count: number): Applied;
   /** the pairs of cells within `rings` edges of each other and the spectrum there (L-M42); `arguments.made`: pairs, values */
   near_diagonal(spectrum: Field | string, rings: number): Applied;
@@ -340,8 +342,11 @@ export declare class Session {
   /** the product complex of points, line and surface manifolds, assembled for small products (L-M40); `arguments.made`: degrees, cells, betti, residual */
   product_complex(factors: Array<Manifold | string>): Applied;
   /** a bin or a band of a cross-spectrum on M x M x F, sum_f g(f)^2 C(f), read from its draws (L-E15, a weighting of the bins): exactly one of `bin`, `gains` (one a bin) or
-   *  `shape` with `parameters` (a shape of the gain library at each bin's frequency); `arguments.made`: band */
-  cross_spectrum_band(spectrum: Field | string, band: { bin: number } | { gains: number[] } | { shape: string; parameters?: Record<string, number> }): Applied;
+   *  `shape` with `parameters` (a shape of the gain library at each bin's frequency); `arguments.made`: band. With `events` (a selection of spans on the recording's time line, each
+   *  span an event) and `event_chunks` (which chunks an event holds: centre, overlapping or inside; no default), one member an event: C_e = the sum over the event's chunks of the
+   *  band, on M x M x members, and `arguments.made` adds members (the line of the events) */
+  cross_spectrum_band(spectrum: Field | string, band: ({ bin: number } | { gains: number[] } | { shape: string; parameters?: Record<string, number> }) &
+                      { events?: string; event_chunks?: 'centre' | 'overlapping' | 'inside' }): Applied;
   /** THE POWER OF A CROSS-SPECTRUM ON A SURFACE'S MODES (L-ME06, the spatial spectrum): p_k = (A C A^H)_kk, A = R T composed once [K' x n], T `interpolation` (a dense operator from the
    *  spectrum's factor to the surface: interpolate_sensors makes one), R the analysis rows of the constant and the exact modes of the surface's solve at unit mass norm (`mass`: the vertex
    *  mass); with every mode kept, sum_k p_k = tr(T C T^H M). `arguments.made`: modes (a line of the kept modes, mu: the constant at 0, then the exact modes), eigenvalues, power */

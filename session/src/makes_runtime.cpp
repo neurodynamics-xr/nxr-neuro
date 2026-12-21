@@ -520,4 +520,9 @@ Made runtime_make(const std::string& name, const Object& object, const Json& a) 
   throw std::invalid_argument(name + " is no runtime make");
 }
 
+const Json* recording_chunking(const cl::ArraySource& values) {
+  const auto* spectra = dynamic_cast<const ChunkSpectra*>(&values);
+  return spectra ? &spectra->chunking() : nullptr;
+}
+
 }  // namespace nxr::session::makes

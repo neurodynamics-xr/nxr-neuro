@@ -508,6 +508,40 @@ test("standing_patterns: the standing part Re C analysed apart (L-M04): a patter
   assert.match(JSON.stringify(refused), /count/);
 });
 
+test("the event-resolved split (cross_spectrum_band's events, read by standing_patterns): a dipole turning one way, then the other: each event travels, the travelling energy cancels between them", { skip }, async (context) => {
+  const { nxr } = await load();
+  const s = new nxr.Session();
+  const S = 16, T = 1024, rate = 128, f = 16, positions = new Float64Array(S * 3);
+  for (let i = 0; i < S; ++i) {
+    const z = 0.1 + 0.9 * (i + 0.5) / S, r = Math.sqrt(1 - z * z), phi = i * 2.399963229728653;
+    positions.set([r * Math.cos(phi), r * Math.sin(phi), z], 3 * i);
+  }
+  const sensors = nxr.Manifold.points(nxr.array(positions, [S, 3]), 'sensors', { name: 'head', unit: 'm' });
+  const time = nxr.Manifold.line(T, 1 / rate, 's', 0, 'time', 'time');
+  s.put_made(sensors); s.put_made(time);
+  const values = new Float64Array(T * S);
+  for (let t = 0; t < T; ++t) {
+    const x = t / rate, c = Math.cos(2 * Math.PI * f * x), sn = Math.sin(2 * Math.PI * f * x), one = Math.exp(-((x - 2) ** 2) / 0.125), two = Math.exp(-((x - 6) ** 2) / 0.125);
+    for (let i = 0; i < S; ++i) values[t * S + i] = one * (c * positions[3 * i] + sn * positions[3 * i + 1]) + two * (c * positions[3 * i] - sn * positions[3 * i + 1]);
+  }
+  const recording = nxr.Field.made(nxr.product(sensors, time), nxr.array(values, [T * S]), 'reversing', 'scalar', 'fT');
+  s.put_made(recording);
+  const spectrum = s.run('recording_spectrum', { field: recording.id, samples_a_chunk: 128, overlap_samples: 64, transform_samples: 256 }).arguments.made.spectrum;
+  const events = nxr.Selection.spans(time, nxr.array(new Float64Array([1, 3, 5, 7]), [2, 2]), [], 'bursts');
+  s.put_made(events);
+  const banded = s.cross_spectrum_band(spectrum, { shape: 'morlet_band', parameters: { lo: 12, hi: 20 }, events: events.id, event_chunks: 'centre' });
+  assert.equal(banded.result, 'applied');
+  const split = s.standing_patterns(banded.arguments.made.band, 2);
+  assert.equal(split.result, 'applied');
+  const read = (id) => { const o = s.object(id); return Array.from(o.values.data ?? o.values); };
+  const balance = read(split.arguments.made.event_balance), sums = read(split.arguments.made.travelling_energies), energies = read(split.arguments.made.event_energies);
+  context.diagnostic(`event shares ${balance}; travelling energy summed ${sums[0]}, net ${sums[1]}; one event's ${energies[1]}`);
+  assert.ok(Math.abs(balance[1] - balance[3]) < 1e-6 && balance[1] > 0.3, `shares ${balance}`);
+  assert.ok(Math.abs(sums[0] - 2 * energies[1]) < 1e-6 * sums[0] && sums[1] < 1e-9 * sums[0], `sums ${sums}`);
+  // no default for which chunks an event holds
+  assert.match(JSON.stringify(s.cross_spectrum_band(spectrum, { shape: 'morlet_band', parameters: { lo: 12, hi: 20 }, events: events.id })), /no default/);
+});
+
 test("flow_split: a field whose phase turns round the pole of a spherical cap (z = x - i y on the sensors) carried to the cap is a rotational current (L-D12 through T, L-E10)", { skip }, async (context) => {
   const { nxr } = await load();
   const s = new nxr.Session();
