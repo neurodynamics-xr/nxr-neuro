@@ -89,5 +89,16 @@ Eigen::MatrixXcd wtFromBins(const timefilterbank::TimeFilterbank& bank, int memb
  *  W(mD) = (1/nfft) Σ_k X_k g_k e^{2πi k m D / nfft}. The member's support (its bins whose gain is above 1e-16 of its peak) must fit in nfft/D bins, and D must divide nfft (std::invalid_argument otherwise).
  *  Returns [C x nfft/D]. MEMORY: C x nfft/D complex. */
 Eigen::MatrixXcd wtDecimated(const timefilterbank::TimeFilterbank& bank, int member, const Eigen::MatrixXcd& spectrum, int decimation);
+/** ONE MEMBER'S BINS, prepared once for every record (chunk) it is applied to: its support (the bins whose gain is above 1e-16 of its peak, DC and Nyquist dropped) from `first`, and
+ *  the gains there. `wtDecimated` with it reads no gain again; `bins()` is the count a decimated grid must hold (nfft / D at least). An empty support has no gains. */
+struct MemberBins {
+  std::int64_t first = 0;
+  Eigen::VectorXd gains;
+  std::size_t nfft = 0;
+  std::int64_t bins() const { return gains.size(); }
+};
+MemberBins memberBins(const timefilterbank::TimeFilterbank& bank, int member);
+/** wtDecimated on a member's prepared bins (the same values as with the bank) */
+Eigen::MatrixXcd wtDecimated(const MemberBins& member, const Eigen::MatrixXcd& spectrum, int decimation);
 
 }  // namespace nxr::spectral

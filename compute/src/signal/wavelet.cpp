@@ -221,13 +221,10 @@ BlockTransform wtBlock(const tb::TimeFilterbank& bank, const Eigen::MatrixXd& bl
   return r;
 }
 
-MatrixXcd wtDecimated(const tb::TimeFilterbank& b, int member, const MatrixXcd& X, int D) {
+MemberBins memberBins(const tb::TimeFilterbank& b, int member) {
     requireSides(b, tb::Sides::Analytic, "wtDecimated");
     if (member < 0 || member >= b.size()) throw std::invalid_argument("wtDecimated: no member " + std::to_string(member));
-    if (D < 1 || b.nfft % static_cast<std::size_t>(D) != 0) throw std::invalid_argument("wtDecimated: the decimation " + std::to_string(D) + " does not divide the bank's grid (" + std::to_string(b.nfft) + ")");
     const i64 nb = static_cast<i64>(b.nfft / 2 + 1);
-    if (X.rows() != nb) throw std::invalid_argument("wtDecimated: the spectrum has " + std::to_string(X.rows()) + " bins, the bank's grid " + std::to_string(nb));
-    const i64 M = static_cast<i64>(b.nfft) / D, C = X.cols();
     const tb::Gain1& gain = b.members[static_cast<std::size_t>(member)].gain;      // this member's gain alone (the bank's other members are not evaluated)
     VectorXd g(nb);
     for (i64 k = 0; k < nb; ++k) g(k) = gain(static_cast<double>(k) * b.fs / static_cast<double>(b.nfft));
@@ -238,14 +235,27 @@ MatrixXcd wtDecimated(const tb::TimeFilterbank& b, int member, const MatrixXcd& 
     if (b.nfft % 2 == 0) k1 = nb - 2;
     while (k0 <= k1 && std::abs(g(k0)) <= cut) ++k0;
     while (k1 >= k0 && std::abs(g(k1)) <= cut) --k1;
-    if (k1 < k0) return MatrixXcd::Zero(C, M);
-    const i64 J = k1 - k0 + 1;
+    MemberBins out;
+    out.nfft = b.nfft;
+    out.first = k0;
+    if (k1 >= k0) out.gains = g.segment(k0, k1 - k0 + 1);
+    return out;
+}
+
+MatrixXcd wtDecimated(const tb::TimeFilterbank& b, int member, const MatrixXcd& X, int D) { return wtDecimated(memberBins(b, member), X, D); }
+
+MatrixXcd wtDecimated(const MemberBins& bins, const MatrixXcd& X, int D) {
+    if (D < 1 || bins.nfft % static_cast<std::size_t>(D) != 0) throw std::invalid_argument("wtDecimated: the decimation " + std::to_string(D) + " does not divide the bank's grid (" + std::to_string(bins.nfft) + ")");
+    const i64 nb = static_cast<i64>(bins.nfft / 2 + 1);
+    if (X.rows() != nb) throw std::invalid_argument("wtDecimated: the spectrum has " + std::to_string(X.rows()) + " bins, the bank's grid " + std::to_string(nb));
+    const i64 M = static_cast<i64>(bins.nfft) / D, C = X.cols(), J = bins.bins(), k0 = bins.first;
+    if (J == 0) return MatrixXcd::Zero(C, M);
     if (J > M) throw std::invalid_argument("wtDecimated: the member spans " + std::to_string(J) + " bins, more than the " + std::to_string(M) + " of the decimated grid (decimate less)");
     MatrixXcd Y = MatrixXcd::Zero(M, C);
-    for (i64 c = 0; c < C; ++c) for (i64 j = 0; j < J; ++j) Y(j, c) = X(k0 + j, c) * g(k0 + j);
+    Y.topRows(J) = bins.gains.asDiagonal() * X.middleRows(k0, J);
     const MatrixXcd y = ifft(Y);                                                   // (1/M) Σ_j Y_j e^{2πi j m / M}
     MatrixXcd out(C, M);
-    const double scale = static_cast<double>(M) / static_cast<double>(b.nfft);
+    const double scale = static_cast<double>(M) / static_cast<double>(bins.nfft);
     for (i64 m = 0; m < M; ++m) {
         const cd ph = std::polar(scale, 2 * kPi * static_cast<double>((k0 * m) % M) / static_cast<double>(M));
         for (i64 c = 0; c < C; ++c) out(c, m) = ph * y(m, c);

@@ -536,6 +536,24 @@ int main() {
         for (std::int64_t i = 0; i < S; ++i) for (int b = 0; b < 2; ++b) largest = std::max(largest, std::abs(za[(i * C) * 2 + b] - z[i * 2 + b]));
         CHECK(static_cast<std::int64_t>(za.size()) == S * C * 2 && largest < 1e-12);
         CHECK(std::abs(std::abs(za[((S / 2) * C + 1) * 2 + 1]) - 1) < 0.05);   // the second sensor's 40 Hz in the second band
+        // "fit": the largest power of two keeping the widest member's 231 bins in the decimated transform (512 / 2 = 256, not 512 / 4 = 128) is D = 2, stated by the grid's spacing;
+        // the same coefficients as D = 2 given
+        Json fit = bank;
+        fit["decimation"] = "fit";
+        const Operation fitted = s.run("filterbank_analysis", fit);
+        CHECK(fitted.applied());
+        if (fitted.applied()) {
+          const auto coefficients = std::dynamic_pointer_cast<cl::Field>(s.object(fitted.arguments["made"]["coefficients"]));
+          const auto grid = cl::factor(std::dynamic_pointer_cast<cl::Manifold>(std::get<std::shared_ptr<cl::Manifold>>(coefficients->relation("manifold"))))[1];
+          const auto zf = values_of<std::complex<double>>(*coefficients->array("values"));
+          double worst = 0;
+          for (std::size_t i = 0; i < zf.size() && i < za.size(); ++i) worst = std::max(worst, std::abs(zf[i] - za[i]));
+          std::printf("filterbank_analysis decimation fit: a cell every %.6g s (D = 2 is %.6g s); largest difference from D = 2 given %.2e\n", grid->property("spacing").get<double>(), D / rate, worst);
+          CHECK(std::abs(grid->property("spacing").get<double>() - D / rate) < 1e-12 && zf.size() == za.size() && worst == 0);
+        }
+        Json word = bank;
+        word["decimation"] = "widest";
+        CHECK(refused(s, "filterbank_analysis", word, "\"fit\""));
       }
       // THE CROSS-SPECTRUM OF A BAND of the same spectrum: the bins of 8 to 12 Hz; its diagonal is the sensors' power there, the first sensor's far above the second's
       Json gains = Json::array();

@@ -122,7 +122,8 @@ Json spectrum_parameters(const Json& a) {
   return p;
 }
 
-// filterbank_analysis: the bank (bands [lo, hi] in Hz and a band shape of the gain library, no default), the decimation of the time grid (no default), the channel (optional: every channel)
+// filterbank_analysis: the bank (bands [lo, hi] in Hz and a band shape of the gain library, no default), the decimation of the time grid (no default: a whole number, or "fit": the
+// largest power of two at which every member's bins fit the decimated transform and that divides the chunk, the overlap and the transform), the channel (optional: every channel)
 Json analysis_parameters(const Json& a) {
   if (!a.contains("bands") || !a["bands"].is_array() || a["bands"].empty()) refuse(kAnalysis, "`bands` is a list of at least one [lo, hi] in Hz (it has no default)");
   Json bands = Json::array();
@@ -135,8 +136,11 @@ Json analysis_parameters(const Json& a) {
   if (!a.contains("shape") || !a["shape"].is_string()) refuse(kAnalysis, "`shape` is morlet or power_partition (it has no default)");
   const std::string shape = a["shape"].get<std::string>();
   try { (void)nxr::spectral::timefilterbank::bandFamilyOf(shape); } catch (const std::invalid_argument& e) { refuse(kAnalysis, e.what()); }
-  Json p{{"bands", bands}, {"shape", shape}, {"decimation", whole_of(a, "decimation", kAnalysis, 0, true)}};
-  if (p["decimation"].get<std::int64_t>() < 1) refuse(kAnalysis, "`decimation` is at least 1");
+  const bool fit = a.contains("decimation") && a["decimation"] == "fit";
+  if (!a.contains("decimation") || a["decimation"].is_string() && !fit)
+    refuse(kAnalysis, "`decimation` is a whole number of at least 1, or \"fit\" (the largest power of two at which every member's bins fit the decimated transform); it has no default");
+  Json p{{"bands", bands}, {"shape", shape}, {"decimation", fit ? Json("fit") : Json(whole_of(a, "decimation", kAnalysis, 0, true))}};
+  if (!fit && p["decimation"].get<std::int64_t>() < 1) refuse(kAnalysis, "`decimation` is a whole number of at least 1, or \"fit\"");
   if (a.contains("channel") && !a["channel"].is_null()) p["channel"] = whole_of(a, "channel", kAnalysis, 0, true);
   return p;
 }
@@ -401,7 +405,9 @@ Made analysis_make(const Object& object, const Json& a) {
   const Json& ch = source->chunking();
   const std::int64_t chunk = ch["samples_a_chunk"], overlap = ch["overlap_samples"], transform = ch["transform_samples"], chunks = ch["chunks"], T = ch["samples"];
   const double rate = ch["rate"], origin = ch["origin"];
-  const std::int64_t C = sensors->property("n_vertices").get<std::int64_t>(), bins = transform / 2 + 1, D = p["decimation"].get<std::int64_t>();
+  const std::int64_t C = sensors->property("n_vertices").get<std::int64_t>(), bins = transform / 2 + 1;
+  std::int64_t D = p["decimation"].is_number() ? p["decimation"].get<std::int64_t>() : 0;
+  if (D == 0) D = 1;   // "fit": set after the bank is made (below), from its members' bins
   if (chunk % D || overlap % D || transform % D) refuse(kAnalysis, "the decimation " + std::to_string(D) + " does not divide the chunk (" + std::to_string(chunk) + "), the overlap (" + std::to_string(overlap) + ") and the transform (" + std::to_string(transform) + ")");
   const bool one = p.contains("channel");
   const std::int64_t channel = one ? p["channel"].get<std::int64_t>() : 0, K = one ? 1 : C;
@@ -419,6 +425,17 @@ Made analysis_make(const Object& object, const Json& a) {
   try { bank = tb::timeBank(design, static_cast<std::size_t>(transform), rate); } catch (const std::invalid_argument& e) { refuse(kAnalysis, e.what()); }
   const std::int64_t B = bank.size();
   if (B != static_cast<std::int64_t>(bands.size())) refuse(kAnalysis, "the bank made " + std::to_string(B) + " members for " + std::to_string(bands.size()) + " bands");
+  // each member's bins and gains, prepared once for every chunk
+  std::vector<nxr::spectral::MemberBins> members;
+  std::int64_t widest = 0;
+  for (std::int64_t m = 0; m < B; ++m) {
+    try { members.push_back(nxr::spectral::memberBins(bank, static_cast<int>(m))); } catch (const std::invalid_argument& e) { refuse(kAnalysis, e.what()); }
+    widest = std::max(widest, members.back().bins());
+  }
+  if (p["decimation"] == "fit") {   // the largest power of two that divides the chunking and keeps every member's bins in the decimated transform
+    D = 1;
+    while (chunk % (2 * D) == 0 && overlap % (2 * D) == 0 && transform % (2 * D) == 0 && transform / (2 * D) >= widest) D *= 2;
+  }
   const std::int64_t S = (T + D - 1) / D;
   std::vector<std::complex<double>> out(static_cast<std::size_t>(S * K * B));   // [S K x B], the bands fastest
   std::int64_t s0 = 0;
@@ -435,7 +452,7 @@ Made analysis_make(const Object& object, const Json& a) {
     const std::int64_t own = std::min(chunk, T - t * chunk), kept = (own + D - 1) / D, first = overlap / D;
     for (std::int64_t m = 0; m < B; ++m) {
       Eigen::MatrixXcd W;   // [K x transform / D]
-      try { W = nxr::spectral::wtDecimated(bank, static_cast<int>(m), X, static_cast<int>(D)); } catch (const std::invalid_argument& e) { refuse(kAnalysis, e.what()); }
+      try { W = nxr::spectral::wtDecimated(members[static_cast<std::size_t>(m)], X, static_cast<int>(D)); } catch (const std::invalid_argument& e) { refuse(kAnalysis, e.what()); }
       for (std::int64_t i = 0; i < kept; ++i)
         for (std::int64_t k = 0; k < K; ++k) out[static_cast<std::size_t>(((s0 + i) * K + k) * B + m)] = W(k, first + i);
     }
