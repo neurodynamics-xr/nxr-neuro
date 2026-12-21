@@ -9,11 +9,14 @@
 #include <string>
 #include <vector>
 
+#include <Eigen/Dense>
+
 #include "nxr/core/operation.h"
 #include "nxr/geometry/cell_domains.h"
 #include "nxr/geometry/homology.h"
 #include "nxr/geometry/lattice_spectrum.h"
 #include "nxr/geometry/mesh_checks.h"
+#include "nxr/optimisation/sphere_fit.h"
 
 namespace nxr::geometry {
 
@@ -109,6 +112,29 @@ ops::OperationArrays latticeInverse(const ops::OperationArrays& reads, const ops
   return out;
 }
 
+// L-M23 sphereThroughPoints: THE SPHERE THE POINTS LIE ON (optimisation/sphere_fit.h, fitSphere): `points` [n x 3], at least 4; the cost geometric (the distances
+// to the sphere) or algebraic (closed form). Gives no object: its answer is the radius, the centre and the root mean square distance of the points to the sphere,
+// in the points' unit. Cost: O(n) a cost evaluation.
+ops::OperationArrays sphereThroughPoints(const ops::OperationArrays& reads, const ops::OperationParameters& parameters) {
+  const std::string op = "sphere through points: ";
+  const std::string& cost = ops::textOf(parameters, "cost");
+  if (cost != "geometric" && cost != "algebraic") throw std::invalid_argument(op + "`cost` is \"geometric\" (the distances to the sphere) or \"algebraic\" (closed form), not \"" + cost + "\"");
+  const std::vector<double> p = ops::realsOf(reads.at("points/positions"), "the points' positions");
+  if (p.size() % 3 != 0) throw std::invalid_argument(op + "positions are [n x 3]");
+  const auto n = static_cast<Eigen::Index>(p.size() / 3);
+  if (n < 4) throw std::invalid_argument(op + "the points are " + std::to_string(n) + ": a sphere is fitted to at least 4");
+  const Eigen::MatrixXd x = Eigen::Map<const Eigen::Matrix<double, Eigen::Dynamic, 3, Eigen::RowMajor>>(p.data(), n, 3);
+  optimisation::SphereFitOptions options;
+  options.cost = cost == "algebraic" ? optimisation::SphereCost::Algebraic : optimisation::SphereCost::Geometric;
+  const optimisation::Sphere sphere = optimisation::fitSphere(x, Eigen::VectorXd(), options);
+  const double rms = std::sqrt(((x.rowwise() - sphere.centre.transpose()).rowwise().norm().array() - sphere.radius).square().mean());
+  ops::OperationArrays out;
+  out["answer/radius"] = ops::OperationArray::of(std::vector<double>{sphere.radius}, {1});
+  out["answer/centre"] = ops::OperationArray::of(std::vector<double>{sphere.centre[0], sphere.centre[1], sphere.centre[2]}, {3});
+  out["answer/rms_distance"] = ops::OperationArray::of(std::vector<double>{rms}, {1});
+  return out;
+}
+
 void bindOne(const char* id, const char* function, ops::OperationArrays (*call)(const ops::OperationArrays&, const ops::OperationParameters&)) {
   auto callable = std::make_shared<ops::ArrayCallable>();
   callable->call = call;
@@ -124,6 +150,7 @@ void bindGeometryImplementations() {
     bindOne("L-M27", "icosahedral_subdivision", icosahedralSubdivision);
     bindOne("L-B01", "forward", latticeForward);
     bindOne("L-B01", "inverse", latticeInverse);
+    bindOne("L-M23", "sphereThroughPoints", sphereThroughPoints);
   });
 }
 

@@ -2,6 +2,7 @@
 // (surface_arrays.h, dec.h) between the arrays its signature declares.
 #include "nxr/exterior_calculus/operation_implementations.h"
 
+#include <cmath>
 #include <complex>
 #include <mutex>
 #include <stdexcept>
@@ -12,7 +13,10 @@
 
 #include "nxr/core/operation.h"
 #include "nxr/exterior_calculus/dec.h"
+#include "nxr/exterior_calculus/lattice_conduction.h"
 #include "nxr/exterior_calculus/product_fields.h"
+#include "nxr/exterior_calculus/volume_complex.h"
+#include "nxr/geometry/lattice_fill.h"
 #include "nxr/geometry/surface_arrays.h"
 
 namespace nxr::geometry {
@@ -275,6 +279,102 @@ ops::OperationArrays productLaplacian(const ops::OperationArrays& reads, const o
   });
 }
 
+
+// L-E09 conductionOnLattice: THE CONDUCTION OF A CURRENT DIPOLE ON A LATTICE (lattice_conduction.h, conduct): the cubes' conductivity mixed from the inside
+// fractions of S nested surfaces (the list `inside`, one value a cube each, innermost first; insideToConductivity, arithmetic or harmonic), or, mixing cut_cell,
+// each edge's conductance from the sub-points of its dual face (lattice_fill.h cutCellEdgeStar; the list `surfaces`, the same surfaces, read as positions and
+// faces); then the potential and every current of the dipole. The lattice is the read volume's own (its voxel-to-mm axis-aligned: spacing on the diagonal, the
+// origin in the last column). Gives the conductivity (3-cells), the primary current, the electric field, the volume and total currents (1-cells), the source
+// density and the potential (0-cells); the solve's iterations, relative residual and conductor points as its answer. Cost: one conjugate-gradient solve.
+ops::OperationArrays conductionOnLattice(const ops::OperationArrays& reads, const ops::OperationParameters& parameters) {
+  namespace lcd = nxr::geometry::lattice_conduction;
+  const std::string op = "conduction on a lattice: ";
+  const std::vector<double>& shape = ops::numbersOf(parameters, "volume_shape");
+  const std::vector<double>& transform = ops::numbersOf(parameters, "volume_voxel_to_mm");
+  if (shape.size() != 3 || transform.size() != 16) throw std::invalid_argument(op + "`volume` is a lattice of three axes with its voxel-to-mm transform");
+  lcd::Lattice g;
+  for (int a = 0; a < 3; ++a) {
+    for (int c = 0; c < 3; ++c)
+      if (a != c && transform[static_cast<std::size_t>(4 * a + c)] != 0) throw std::invalid_argument(op + "the volume is not axis-aligned (its voxel-to-mm has off-diagonal terms)");
+    if (!(transform[static_cast<std::size_t>(5 * a)] > 0)) throw std::invalid_argument(op + "the volume's voxel-to-mm has a diagonal term not above 0");
+    g.counts[static_cast<std::size_t>(a)] = static_cast<std::int64_t>(shape[static_cast<std::size_t>(a)]);
+    g.spacing[static_cast<std::size_t>(a)] = transform[static_cast<std::size_t>(5 * a)];
+    g.origin[static_cast<std::size_t>(a)] = transform[static_cast<std::size_t>(4 * a + 3)];
+  }
+  const auto surfaces = static_cast<std::int64_t>(ops::numberOf(parameters, "inside_count"));
+  const std::int64_t cubes = lcd::cubes(g);
+  std::vector<double> inside(static_cast<std::size_t>(cubes * surfaces));   // [cubes x S], the surface fastest
+  for (std::int64_t k = 0; k < surfaces; ++k) {
+    const std::vector<double> values = ops::realsOf(reads.at("inside_" + std::to_string(k) + "/values"), "an inside fraction");
+    if (static_cast<std::int64_t>(values.size()) != cubes) throw std::invalid_argument(op + "an inside fraction has " + std::to_string(values.size()) + " values, the volume " + std::to_string(cubes) + " cubes");
+    for (std::int64_t c = 0; c < cubes; ++c) inside[static_cast<std::size_t>(c * surfaces + k)] = values[static_cast<std::size_t>(c)];
+  }
+  const std::vector<double>& conductivity = ops::numbersOf(parameters, "conductivity");
+  if (static_cast<std::int64_t>(conductivity.size()) != surfaces + 1) throw std::invalid_argument(op + "`conductivity` is one number a region: inside the first surface first, the outside last (" + std::to_string(surfaces + 1) + ")");
+  const std::vector<double>& position = ops::numbersOf(parameters, "dipole_position");
+  const std::vector<double>& moment = ops::numbersOf(parameters, "dipole_moment");
+  const std::string& mixing = ops::textOf(parameters, "mixing");
+  if (mixing != "arithmetic" && mixing != "harmonic" && mixing != "cut_cell") throw std::invalid_argument(op + "`mixing` is arithmetic, harmonic or cut_cell, not " + mixing);
+  std::vector<double> sigma = lcd::insideToConductivity(inside, surfaces, conductivity, mixing == "harmonic" ? lcd::Mixing::Harmonic : lcd::Mixing::Arithmetic);   // cut_cell: shown as the cubes' arithmetic mean
+  std::vector<double> star;
+  if (mixing == "cut_cell") {
+    if (!ops::hasParameter(parameters, "supersampling")) throw std::invalid_argument(op + "mixing cut_cell: `supersampling` is an even whole number of at least 2");
+    const double sub = ops::numberOf(parameters, "supersampling");
+    if (sub < 2 || std::fmod(sub, 2.0) != 0) throw std::invalid_argument(op + "`supersampling` is an even whole number of at least 2");
+    if (!ops::hasParameter(parameters, "surfaces_count") || static_cast<std::int64_t>(ops::numberOf(parameters, "surfaces_count")) != surfaces)
+      throw std::invalid_argument(op + "mixing cut_cell: `surfaces` are the same surfaces as `inside`, one each");
+    std::vector<lattice_fill::Mesh> meshes(static_cast<std::size_t>(surfaces));
+    for (std::int64_t k = 0; k < surfaces; ++k) {
+      const std::string role = "surfaces_" + std::to_string(k);
+      meshes[static_cast<std::size_t>(k)].positions = ops::realsOf(reads.at(role + "/positions"), "a surface's positions");
+      const std::vector<std::int64_t> faces = ops::integersOf(reads.at(role + "/faces"), "a surface's faces");
+      meshes[static_cast<std::size_t>(k)].faces.assign(faces.begin(), faces.end());
+    }
+    star = lattice_fill::cutCellEdgeStar(g.counts, g.origin, g.spacing, meshes, conductivity, static_cast<int>(sub));
+  } else {
+    star = lcd::edgeStar(g, sigma);
+  }
+  lcd::Conduction solved = lcd::conduct(g, star, {position.at(0), position.at(1), position.at(2)}, {moment.at(0), moment.at(1), moment.at(2)}, ops::numberOf(parameters, "tolerance"),
+                                        static_cast<int>(ops::numberOf(parameters, "max_iterations")));
+  const std::int64_t edges = lcd::edges(g), points = lcd::points(g);
+  ops::OperationArrays out;
+  out["conductivity/values"] = ops::OperationArray::of(std::move(sigma), {cubes});
+  out["primary/values"] = ops::OperationArray::of(std::move(solved.primary), {edges});
+  out["source_density/values"] = ops::OperationArray::of(std::move(solved.sourceDensity), {points});
+  out["potential/values"] = ops::OperationArray::of(std::move(solved.potential), {points});
+  out["electric/values"] = ops::OperationArray::of(std::move(solved.electric), {edges});
+  out["volume_current/values"] = ops::OperationArray::of(std::move(solved.volumeCurrent), {edges});
+  out["current/values"] = ops::OperationArray::of(std::move(solved.current), {edges});
+  out["answer/solve"] = ops::OperationArray::of(std::vector<double>{static_cast<double>(solved.iterations), solved.relativeResidual, static_cast<double>(solved.conductorPoints)}, {3});
+  return out;
+}
+
+// L-H04 calculusOfTetrahedra: THE CALCULUS OF A TETRAHEDRAL MESH (volume_complex.h, tetrahedralCalculus): the signed derivatives d0, d1, d2 and the metrics of the
+// named dual (circumcentric, barycentric: diagonal stars; whitney: the Whitney masses), each a CSR matrix. Cost: one pass over the tetrahedra a matrix.
+ops::OperationArrays calculusOfTetrahedra(const ops::OperationArrays& reads, const ops::OperationParameters& parameters) {
+  namespace vol = nxr::geometry::volume;
+  const std::vector<double> positions = ops::realsOf(reads.at("manifold/positions"), "the mesh's positions");
+  const std::vector<std::int64_t> cells = ops::integersOf(reads.at("manifold/volumes"), "the mesh's tetrahedra");
+  if (positions.size() % 3 != 0 || cells.size() % 4 != 0) throw std::invalid_argument("calculus of tetrahedra: positions are [n x 3] and tetrahedra [m x 4]");
+  const vol::Positions at = Eigen::Map<const vol::Positions>(positions.data(), static_cast<Eigen::Index>(positions.size() / 3), 3);
+  const vol::TetrahedralCalculus calculus = vol::tetrahedralCalculus(at, std::vector<std::int32_t>(cells.begin(), cells.end()), ops::textOf(parameters, "metric"));
+  ops::OperationArrays out;
+  const auto give = [&](const vol::Sparse& matrix, const std::string& role) {
+    vol::CompressedRows rows = vol::compressedRows(matrix);
+    out[role + "/data"] = ops::OperationArray::of(std::move(rows.data), {static_cast<std::int64_t>(matrix.nonZeros())});
+    out[role + "/indices"] = ops::OperationArray::of(std::move(rows.indices), {static_cast<std::int64_t>(matrix.nonZeros())});
+    out[role + "/indptr"] = ops::OperationArray::of(std::move(rows.indptr), {static_cast<std::int64_t>(matrix.rows()) + 1});
+  };
+  for (int k = 0; k < 3; ++k) give(calculus.derivatives[static_cast<std::size_t>(k)], "d" + std::to_string(k));
+  for (int k = 0; k < 4; ++k) give(calculus.metrics[static_cast<std::size_t>(k)], "metric" + std::to_string(k));
+  return out;
+}
+
+}  // namespace
+
+pr::ProductField productFieldOfParts(const ops::OperationArrays& reads, const std::string& role) { return productFieldOf(reads, role); }
+
+namespace {
 }  // namespace
 
 void bindExteriorCalculusImplementations() {
@@ -292,6 +392,8 @@ void bindExteriorCalculusImplementations() {
     bind("L-D12", "phase_current", phaseCurrent);
     bind("L-E15", "product_gain", productGain);
     bind("L-E13", "product_laplacian", productLaplacian);
+    bind("L-E09", "conductionOnLattice", conductionOnLattice);
+    bind("L-H04", "calculusOfTetrahedra", calculusOfTetrahedra);
   });
 }
 

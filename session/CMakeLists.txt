@@ -27,6 +27,9 @@ if(NXR_NEURO_BUILD_TESTS)
   add_executable(test_end_to_end test/test_end_to_end.cpp)   # one composition of library operations by id: a sphere, its calculus, its modes, a heat gain; a lattice's Fourier transform
   target_link_libraries(test_end_to_end PRIVATE nxr_session)
   add_test(NAME test_end_to_end COMMAND test_end_to_end)
+  add_executable(test_generic_route test/test_generic_route.cpp)   # the generic route: a list role on a lattice, a tetrahedral mesh, a made line counted at run, an answer
+  target_link_libraries(test_generic_route PRIVATE nxr_session)
+  add_test(NAME test_generic_route COMMAND test_generic_route)
   add_executable(test_open_object_files test/test_open_object_files.cpp)
   target_include_directories(test_open_object_files PRIVATE ${CMAKE_SOURCE_DIR}/compute/test)
   target_link_libraries(test_open_object_files PRIVATE nxr_session nxr_pipelines)
