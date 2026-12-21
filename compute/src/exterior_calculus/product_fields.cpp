@@ -251,7 +251,7 @@ Eigen::MatrixXd transverseDerivative(const ProductField& f, const std::vector<st
   return pairs(f, tipTail).imag();
 }
 
-BandPairReads readPairs(const ProductField& f, const std::vector<Eigen::MatrixXd>& readouts, int components, const std::vector<std::int32_t>& pairs, bool vertexReads) {
+BandPairReads readPairs(const ProductField& f, const std::vector<Eigen::MatrixXd>& readouts, int components, const std::vector<std::int32_t>& pairs, bool vertexReads, unsigned reads) {
   if (!f.hermitian() || f.rest != 1 || f.leftBasis.size() != 0) refuse("readPairs: a Hermitian factored field of one rest cell, on the coefficients (no basis)");
   if (readouts.empty() || components < 1 || readouts.front().rows() % components != 0) refuse("readPairs: at least one readout [components V x K]");
   if (pairs.size() % 2 != 0) refuse("readPairs: pairs are [P x 2] flat (tail, tip)");
@@ -259,50 +259,79 @@ BandPairReads readPairs(const ProductField& f, const std::vector<Eigen::MatrixXd
   const Eigen::Index P = static_cast<Eigen::Index>(pairs.size() / 2);
   for (const auto& u : readouts) if (u.rows() != components * V || u.cols() != K) refuse("readPairs: every readout is [components V x K], K the field's coefficients");
   for (const auto v : pairs) if (v < 0 || v >= V) refuse("readPairs: a pair names a vertex outside the readout's vertices");
+  const bool power = reads & kPowerRead, pairReal = (reads & kPairRealRead) && P > 0, current = ((reads & kCurrentRead) && P > 0) || vertexReads;
+  const bool real = power || pairReal, imaginary = current;
   BandPairReads out;
-  out.power = Eigen::MatrixXd::Zero(V, R * R);
-  out.current = Eigen::MatrixXd::Zero(P, R * R);
-  out.pairReal = Eigen::MatrixXd::Zero(P, R * R);
+  if (power) out.power = Eigen::MatrixXd::Zero(V, R * R);
+  if (reads & kCurrentRead) out.current = Eigen::MatrixXd::Zero(P, R * R);
+  if (reads & kPairRealRead) out.pairReal = Eigen::MatrixXd::Zero(P, R * R);
   if (vertexReads) {
+    out.current = Eigen::MatrixXd::Zero(P, R * R);
     out.diagonalImaginary = Eigen::MatrixXd::Zero(V, R * R);
     out.reverseCurrent = Eigen::MatrixXd::Zero(P, R * R);
   }
-  if (D == 0) return out;
-  const bool factored = 2 * D < K;
-  const Eigen::VectorXcd w = f.weights.cast<cd>();
-  std::vector<MatrixXcd> left, right;   // factored: z_q [cV x D] and its weighted copy; dense: U_p as complex [cV x K] and (conj(C) U_q^T)^T [cV x K]
+  if (D == 0 || !(real || imaginary)) return out;
+  // THE ORDER OF FEWER MULTIPLICATIONS (real ones). Draws: each readout on the draws' real and imaginary parts side by side, R cV K 2D, then 2D a read a part. Dense: each needed part
+  // of C formed once, 2 K^2 D, and read through each readout, R cV K^2, then K a read a part.
+  const double parts = double(real) + double(imaginary), entries = double(R) * double(R) * components * double(V + P);
+  const double onDraws = double(R) * components * V * K * 2.0 * D + entries * 2.0 * D * parts;
+  const double onDense = parts * (2.0 * K * K * D + double(R) * components * V * K * K) + entries * K * parts;
+  const bool factored = onDraws <= onDense;
+  const Eigen::VectorXd& w = f.weights;
+  // the blocks a read multiplies, a readout each: factored, z = U L as zr | zi [cV x 2D] (left) and its weighted copy (right); dense, U [cV x K] (left) and U Re(C)^T, -U Im(C)^T (right),
+  // so that every read is a row reduction of real products: Re M(a, b) = sum zr zr' + zi zi' (dense: U(a) . (U Re C^T)(b)), Im M(a, b) = sum zr zi' - zi zr' (dense: U(a) . (-U Im C^T)(b))
+  std::vector<Eigen::MatrixXd> left, rightReal, rightImaginary;
   if (factored) {
-    for (const auto& u : readouts) { left.push_back(u.cast<cd>() * f.left); right.push_back(left.back() * w.asDiagonal()); }
+    Eigen::MatrixXd parted(K, 2 * D);
+    parted << f.left.real(), f.left.imag();
+    for (const auto& u : readouts) {
+      left.push_back(u * parted);
+      Eigen::MatrixXd weighted = left.back();
+      weighted.leftCols(D) = weighted.leftCols(D) * w.asDiagonal();
+      weighted.rightCols(D) = weighted.rightCols(D) * w.asDiagonal();
+      rightReal.push_back(std::move(weighted));
+    }
   } else {
-    const MatrixXcd C = f.left * w.asDiagonal() * f.left.adjoint();   // [K x K]
-    const MatrixXcd conjC = C.conjugate();
-    for (const auto& u : readouts) { left.push_back(u.cast<cd>()); right.push_back((u.cast<cd>() * conjC.transpose()).eval()); }
+    const Eigen::MatrixXd lr = f.left.real(), li = f.left.imag(), lrw = lr * w.asDiagonal(), liw = li * w.asDiagonal();
+    Eigen::MatrixXd cr, ci;
+    if (real) cr = lrw * lr.transpose() + liw * li.transpose();       // Re C
+    if (imaginary) ci = liw * lr.transpose() - lrw * li.transpose();  // Im C
+    for (const auto& u : readouts) {
+      left.push_back(u);
+      if (real) rightReal.push_back(u * cr.transpose());
+      if (imaginary) rightImaginary.push_back(-(u * ci.transpose()));
+    }
   }
-  // entries sum over the coefficients' draws of conj(z_p(a)) z_q(b) (dense: U_p(a) . (conj(C) U_q^T)^T(b), no conjugate), a and b rows of the component-major readout, read as
-  // BATCHED ROW REDUCTIONS: every vertex at once (the elementwise product of the two blocks, summed along each row), every pair at once (the tail rows and the tip rows gathered
-  // once into [P x D] blocks). Only the readouts (R, few) and the components (1 or 3) are looped.
   Eigen::VectorXi tails(P), tips(P);
   for (Eigen::Index e = 0; e < P; ++e) { tails(e) = pairs[static_cast<std::size_t>(2 * e)]; tips(e) = pairs[static_cast<std::size_t>(2 * e + 1)]; }
-  const auto reduce = [factored](const auto& a, const auto& b) -> Eigen::VectorXcd {
-    if (factored) return a.conjugate().cwiseProduct(b).rowwise().sum();
+  // the real and imaginary parts of M(a, b) for rows a of `a` and b of `b` (the same count of rows), as row reductions
+  const auto realPart = [&](const Eigen::MatrixXd& a, const Eigen::MatrixXd& b) -> Eigen::VectorXd {
+    if (factored) return (a.leftCols(D).cwiseProduct(b.leftCols(D)) + a.rightCols(D).cwiseProduct(b.rightCols(D))).rowwise().sum();
+    return a.cwiseProduct(b).rowwise().sum();
+  };
+  const auto imaginaryPart = [&](const Eigen::MatrixXd& a, const Eigen::MatrixXd& b) -> Eigen::VectorXd {
+    if (factored) return (a.leftCols(D).cwiseProduct(b.rightCols(D)) - a.rightCols(D).cwiseProduct(b.leftCols(D))).rowwise().sum();
     return a.cwiseProduct(b).rowwise().sum();
   };
   for (Eigen::Index p = 0; p < R; ++p)
     for (Eigen::Index q = 0; q < R; ++q) {
       const Eigen::Index col = p * R + q;
-      const MatrixXcd& a = left[static_cast<std::size_t>(p)];
-      const MatrixXcd& b = right[static_cast<std::size_t>(q)];
       for (int c = 0; c < components; ++c) {
-        const auto blockA = a.middleRows(c * V, V), blockB = b.middleRows(c * V, V);
-        const Eigen::VectorXcd diagonal = reduce(blockA, blockB);
-        out.power.col(col) += diagonal.real();
-        if (vertexReads) out.diagonalImaginary.col(col) += diagonal.imag();
-        if (P == 0) continue;
-        const MatrixXcd tailA = blockA(tails, Eigen::all), tipB = blockB(tips, Eigen::all);
-        const Eigen::VectorXcd forward = reduce(tailA, tipB);
-        out.pairReal.col(col) += forward.real();
-        out.current.col(col) += forward.imag();
-        if (vertexReads) out.reverseCurrent.col(col) += reduce(MatrixXcd(blockA(tips, Eigen::all)), MatrixXcd(blockB(tails, Eigen::all))).imag();
+        const Eigen::MatrixXd blockA = left[static_cast<std::size_t>(p)].middleRows(c * V, V);
+        const Eigen::MatrixXd tailA = P ? Eigen::MatrixXd(blockA(tails, Eigen::all)) : Eigen::MatrixXd();
+        if (real) {
+          const Eigen::MatrixXd blockB = rightReal[static_cast<std::size_t>(q)].middleRows(c * V, V);
+          if (power) out.power.col(col) += realPart(blockA, blockB);
+          if (pairReal) out.pairReal.col(col) += realPart(tailA, Eigen::MatrixXd(blockB(tips, Eigen::all)));
+        }
+        if (imaginary) {
+          const Eigen::MatrixXd blockB = (factored ? rightReal : rightImaginary)[static_cast<std::size_t>(q)].middleRows(c * V, V);
+          if (vertexReads) out.diagonalImaginary.col(col) += imaginaryPart(blockA, blockB);
+          if (P > 0) {
+            out.current.col(col) += imaginaryPart(tailA, Eigen::MatrixXd(blockB(tips, Eigen::all)));
+            if (vertexReads) out.reverseCurrent.col(col) += imaginaryPart(Eigen::MatrixXd(blockA(tips, Eigen::all)), Eigen::MatrixXd(blockB(tails, Eigen::all)));
+          }
+        }
       }
     }
   return out;

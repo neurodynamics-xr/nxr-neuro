@@ -543,7 +543,7 @@ Made current_make(const Object& object, const Json& a) {
     using RowMajor = Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
     const Eigen::MatrixXd T = Eigen::Map<const RowMajor>(map.data(), V, n);
     if (c.hermitian() && c.rest == 1 && c.leftBasis.size() == 0) {
-      try { j = pr::readPairs(c, {T}, 1, edges, false).current.col(0); } catch (const std::invalid_argument& e) { refuse(kCurrent, e.what()); }
+      try { j = pr::readPairs(c, {T}, 1, edges, false, pr::kCurrentRead).current.col(0); } catch (const std::invalid_argument& e) { refuse(kCurrent, e.what()); }
     } else if (c.storage == pr::ProductField::Storage::dense && c.values.size() == 1 && c.leftBasis.size() == 0) {   // read back from a store: the dense values once
       const Eigen::Index E = static_cast<Eigen::Index>(edges.size() / 2);
       Eigen::VectorXi tails(E), tips(E);
@@ -959,7 +959,7 @@ Made mode_power_make(const Object& object, const Json& a) {
   const Eigen::Index K = A.rows();
   Eigen::VectorXd power(K);
   if (c.hermitian() && c.rest == 1 && c.leftBasis.size() == 0) {
-    try { power = pr::readPairs(c, {A}, 1, {}, false).power.col(0); } catch (const std::invalid_argument& e) { refuse(kModePower, e.what()); }
+    try { power = pr::readPairs(c, {A}, 1, {}, false, pr::kPowerRead).power.col(0); } catch (const std::invalid_argument& e) { refuse(kModePower, e.what()); }
   } else if (c.storage == pr::ProductField::Storage::dense && c.values.size() == 1 && c.leftBasis.size() == 0) {   // read back from a store: the dense values once
     power = nxr::spectral::modePower(A, {c.values[0].real()}).col(0);   // A real, C Hermitian: diag(A C A^T) = diag(A Re(C) A^T)
   } else {

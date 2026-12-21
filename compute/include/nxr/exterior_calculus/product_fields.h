@@ -95,8 +95,12 @@ struct BandPairReads {
  *  factor and U_p on the second, summed over the components, on the diagonal (power, diagonalImaginary) and at the listed `pairs` [P x 2] flat (tail, tip): current = Im and pairReal =
  *  Re of C_pq(tip, tail), reverseCurrent = Im C_pq(tail, tip). Column p Q + q. `vertexReads` false leaves diagonalImaginary and reverseCurrent empty. ORDER (compose first): each readout
  *  applied to the draws, O(R c V K D) then O((V + P) c D) a pair, when D < K / 2; else the coefficients' dense cross-spectrum formed once, O(K^2 D), and each pair read through the
- *  readouts, O(R K^2 c V) then O((V + P) c K) a pair. */
-BandPairReads readPairs(const ProductField& field, const std::vector<Eigen::MatrixXd>& readouts, int components, const std::vector<std::int32_t>& pairs, bool vertexReads);
+ *  readouts, O(R K^2 c V) then O((V + P) c K) a pair: the order of fewer multiplications is taken. The readouts are real, so every product is real arithmetic (the draws' real and
+ *  imaginary parts side by side; the dense form's real part Re C and imaginary part Im C apart), and only the parts the reads need are formed: `reads` names them (power and pairReal
+ *  read the real part, current and the vertex reads the imaginary part); the reads not named are left empty. */
+enum PairRead : unsigned { kPowerRead = 1, kCurrentRead = 2, kPairRealRead = 4, kEveryPairRead = 7 };
+BandPairReads readPairs(const ProductField& field, const std::vector<Eigen::MatrixXd>& readouts, int components, const std::vector<std::int32_t>& pairs, bool vertexReads,
+                        unsigned reads = kEveryPairRead);
 BandPairReads bandPairs(const ProductField& field, const Eigen::MatrixXd& gains, const std::vector<std::int32_t>& edges);
 /** THE PHASE CURRENT AT THE VERTICES of every pair from its reads and the sharp operator `sharpWeights` [3n x E] (each edge's weights on a vertex's three components; a vertex reads
  *  only its own edges): sum over edges of sharp(v, e) (Im C(v, tip_e) - Im C(v, tail_e)), which at a vertex that is the tail is Im C(tail, tip) - Im C(tail, tail) and at the tip
