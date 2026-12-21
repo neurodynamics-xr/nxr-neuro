@@ -3,9 +3,20 @@
 nxr-neuro is a set of libraries for spatiotemporal dynamics and flow: a general scientific analysis toolbox first, with an attached neuro toolbox
 (neuroimaging, primarily MEG/EEG). What makes it distinct, and what every change preserves, is listed in `README.md` (*What makes it distinct*).
 
+## The design in eight sentences (read first; every other sentence in this repository yields to these)
+
+1. **The core is a general, domain-agnostic mathematics engine.** It has no word of any application (no brain, cortex, sensor, burst, sleep). Domains are separate optional toolboxes built on top; the core never depends on one and builds alone. Nothing domain-specific is built or moved until the core runs a composition end to end.
+2. **Four classes are everything that exists:** Manifold (a space, a graph or cell complex), Field (values on its cells), Operator (a map of fields to fields), Selection (a choice of cells). Each carries its properties; no array is read to learn what an object is.
+3. **Every operation is an Operator**, without exception: a stored matrix or a written function (an FFT, a gain, an eigensolve, a triangulation, a convolution, a peak), linear or not. All carry the same attributes (ends, value type, unit, linear or not, family, forms, implementation per engine). Engines differ in which forms they implement; that is an implementation gap, never a class of function that is not an Operator. Internal helpers (a factorisation, a k-d tree) are not operations and are never exposed.
+4. **The operations library is the catalogue** of operations (id, family, home toolbox, ends, linearity, forms, realisations). It holds no mathematics. Each library (mathematics, each toolbox) declares its own operations beside its code.
+5. **The session is the one place a computation happens:** it checks a composition on attributes (`check_fits`), composes the linear steps, describes it (`describe`), hands it to an engine, and records how each result was made. Engines only execute.
+6. **io stores, finds and reads the four classes and computes nothing; charts and faces (command line, Python, WebAssembly, MATLAB) hold no maths, SQL or logic.**
+7. **Retired words: "make", "node", "pipeline runner", "expression checker".** There is no such mathematical thing as a make: building an object by computation (an eigensolve, a triangulation) is an operation like any other. New code, comments, names and docs never use these words for new work; existing uses are removed (the audit's roadmap), never extended.
+8. **A recipe is a composition definition:** Operators applied to Fields by id, run by the session. If something seems to need a node, a make or a second route, stop and ask.
+
 Before changing anything, read:
 
-- `ARCHITECTURE.md`: the architecture every change follows (layers, the dependency rule, reductions belong to the selection system, pipelines as graphs of pure nodes, the chunk service). It is never broken; if a change seems to need breaking it, stop and ask.
+- `ARCHITECTURE.md`: the architecture every change follows (layers, the dependency rule, reductions belong to the selection system, the session as the one way to compute, the chunk service). It is never broken; if a change seems to need breaking it, stop and ask.
 - `CONTRIBUTING.md`: the method rule, how to add a verb, building and testing (scoped tests through `tools/tests.py`), code style, git workflow.
 - `docs/reference.md`: every verb and method; `docs/specs/`: the designs behind them.
 - `docs/vocabulary.md`: one meaning per word (manifold, cell, rank, level, the four classes, reduction and expansion); the target vocabulary every change adopts.
@@ -103,9 +114,9 @@ cheap and suited to a GPU, so the same expression runs on a CPU or a GPU, in nxr
 - NO WASTE in builds and tests (CONTRIBUTING.md, *No waste*): build only the targets you changed; `tools/tests.py status` and `run REGEX` never build (`tools/tests.py build REGEX`, asked for first, is the only command that compiles); `run` runs only
   the named tests and never reruns a green one; edit, build once, test once; the full build and suite only with `--suite`, at the end of a round.
 - io, orchestration and compute are separate. Only io writes SQL or touches the database; pipelines and the command line use io's task API.
-- Every pipeline is a YAML definition of registered nodes. Never write or extend a hand-wired C++ pipeline.
+- **Deprecated, never built on or extended:** registered nodes and the node registry, the pipeline runner and `pipelines/expression`, hand-wired C++ pipelines, "makes", `Operator.apply`, the bare-function layer of the bindings. A new computation is an operation declared in the library, realised as an Operator form, run by the session. Sentences elsewhere in this repository that teach the old path (nodes, pipelines of nodes, makes) are legacy and yield to the design above.
 - The one way to compute is the session's description: Operators applied to Fields, `check_fits`, `describe`, an engine runs the description (`ARCHITECTURE.md`, "Decided structure (2026-12-16): one way to compute"). The expression checker and executor (`pipelines/expression`) are deprecated for new work.
-- `compute` = a node or an expression on data handed to it; `run` = a pipeline on a subject (find, stream, store). The same verbs in the command line,
+- `compute` = an Operator on data handed to it; `run` = a composition on a subject (find, stream, store) (legacy: the old runner still answers these verbs until the session replaces it). The same verbs in the command line,
   Python and MATLAB. Bindings are faces: no maths, SQL or logic.
 - Reductions are measurements over partitions. Recordings are streamed one chunk at a time; the time range is always the caller's.
 - Native file formats in `io/formats/`; references only generate goldens; no GPL code.
