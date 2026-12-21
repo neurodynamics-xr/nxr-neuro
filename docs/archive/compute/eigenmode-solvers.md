@@ -29,7 +29,7 @@ Added 2026-10-23: eigenmode solvers for the Hodge–Dirac, the extrinsic spin-tr
 
 ## Parity (cortical-flow exports; `test_cf_parity`, `NXR_CF_CORTEX=1` adds the cortex)
 
-| | bunny-closed (14 290 V) | glued sub-0002 cortex (19 692 V, 10 678 flips) |
+| | bunny-closed (14 290 V) | glued cortex of one subject (19 692 V, 10 678 flips) |
 |---|---|---|
 | diracD / diracIntrinsicD matrix | 7e-16 / pass | 6e-17 (intrinsic) |
 | diracD spectrum (lowest 8 nonzero μ) | 1e-11 | — |
