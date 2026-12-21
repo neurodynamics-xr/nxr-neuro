@@ -75,10 +75,50 @@ static bool isEdgeBin(const tb::TimeFilterbank& b, Eigen::Index k) {
     return b.sides == tb::Sides::Analytic && (k == 0 || (b.nfft % 2 == 0 && static_cast<std::size_t>(k) == b.nfft / 2));
 }
 
+// ONE member's gains on the bins of a `transform`-sample grid at the bank's rate: the continuous design masked to the member's support (its interval in Hz on the bank's grid),
+// trimmed to the bins where the gain is above 1e-16 of its peak (a Meyer band's nominal support runs to Nyquist). lo > hi: the member has no bin there.
+struct MemberGain { i64 lo = 0, hi = -1; VectorXd g; };
+static MemberGain memberGain(const tb::TimeFilterbank& b, int member, i64 transform, const char* who) {
+    requireSides(b, tb::Sides::Analytic, who);
+    if (member < 0 || member >= b.size()) throw std::invalid_argument(std::string(who) + ": no member " + std::to_string(member));
+    if (transform < 2) throw std::invalid_argument(std::string(who) + ": the transform has " + std::to_string(transform) + " samples");
+    const i64 N = transform;
+    const double df = b.fs / static_cast<double>(N), nf = static_cast<double>(N) / static_cast<double>(b.nfft);
+    i64 lo = static_cast<i64>(std::ceil(static_cast<double>(b.support[static_cast<std::size_t>(member)].first) * nf - 1e-9));
+    i64 hi = static_cast<i64>(std::floor(static_cast<double>(b.support[static_cast<std::size_t>(member)].second) * nf + 1e-9));
+    hi = std::min<i64>(hi, N / 2); if (hi < lo) lo = hi = std::min<i64>(lo, N / 2);
+    const tb::Gain1& gain = b.members[static_cast<std::size_t>(member)].gain;      // this member's gain alone, on its support's bins (the bank's other members are not evaluated)
+    VectorXd g(hi - lo + 1);
+    for (i64 k = lo; k <= hi; ++k) g(k - lo) = gain(static_cast<double>(k) * df);
+    const double gcut = 1e-16 * g.cwiseAbs().maxCoeff();
+    i64 k0 = 0, k1 = hi - lo; while (k0 <= k1 && std::abs(g(k0)) <= gcut) ++k0; while (k1 >= k0 && std::abs(g(k1)) <= gcut) --k1;
+    MemberGain m;
+    if (k1 < k0) return m;
+    m.lo = lo + k0; m.hi = lo + k1; m.g = g.segment(k0, k1 - k0 + 1);
+    return m;
+}
+
+// every member's coefficients at full rate: an analytic bank multiplies only each member's support (its gains evaluated there alone; DC and Nyquist as tb::gains
+// weighs them) and runs one inverse transform per member over every channel at once; a two-sided bank weighs every bin. Memory: the members' [nfft x C] blocks, the output
 static tb::Coefficients analyse(const tb::TimeFilterbank& b, const MatrixXcd& X) {
-    const MatrixXd G = tb::gains(b);
     tb::Coefficients W;
-    for (int m = 0; m < b.size(); ++m) W.push_back(tb::filterSpectrum(b, G.col(m), X));
+    W.reserve(static_cast<std::size_t>(b.size()));
+    if (b.sides != tb::Sides::Analytic) {
+        const MatrixXd G = tb::gains(b);
+        for (int m = 0; m < b.size(); ++m) W.push_back(tb::filterSpectrum(b, G.col(m), X));
+        return W;
+    }
+    const double edge = b.edgeBins == tb::EdgeBins::Drop ? 0.0 : 1.0 / std::sqrt(2.0);
+    for (int m = 0; m < b.size(); ++m) {
+        MemberGain g = memberGain(b, m, static_cast<i64>(b.nfft), "wt");
+        MatrixXcd Y = MatrixXcd::Zero(static_cast<Eigen::Index>(b.nfft), X.cols());
+        if (g.hi >= g.lo) {
+            if (isEdgeBin(b, g.lo)) g.g(0) *= edge;
+            if (g.hi > g.lo && isEdgeBin(b, g.hi)) g.g(g.g.size() - 1) *= edge;
+            Y.middleRows(g.lo, g.g.size()) = g.g.asDiagonal() * X.middleRows(g.lo, g.g.size());
+        }
+        W.push_back(ifft(Y));
+    }
     return W;
 }
 
@@ -135,28 +175,6 @@ MatrixXd iwt(const tb::TimeFilterbank& b, const tb::Coefficients& W, std::size_t
 MatrixXcd iwtComplex(const tb::TimeFilterbank& b, const tb::Coefficients& W, std::size_t n, spectral::graphfilterbank::Synthesis mode) {
     requireSides(b, tb::Sides::TwoSided, "iwtComplex");
     return tb::inverseComplex(b, combine(b, W, mode), n);
-}
-
-// ONE member's gains on the bins of a `transform`-sample grid at the bank's rate: the continuous design masked to the member's support (its interval in Hz on the bank's grid),
-// trimmed to the bins where the gain is above 1e-16 of its peak (a Meyer band's nominal support runs to Nyquist). lo > hi: the member has no bin there.
-struct MemberGain { i64 lo = 0, hi = -1; VectorXd g; };
-static MemberGain memberGain(const tb::TimeFilterbank& b, int member, i64 transform, const char* who) {
-    requireSides(b, tb::Sides::Analytic, who);
-    if (member < 0 || member >= b.size()) throw std::invalid_argument(std::string(who) + ": no member " + std::to_string(member));
-    if (transform < 2) throw std::invalid_argument(std::string(who) + ": the transform has " + std::to_string(transform) + " samples");
-    const i64 N = transform;
-    const double df = b.fs / static_cast<double>(N), nf = static_cast<double>(N) / static_cast<double>(b.nfft);
-    i64 lo = static_cast<i64>(std::ceil(static_cast<double>(b.support[static_cast<std::size_t>(member)].first) * nf - 1e-9));
-    i64 hi = static_cast<i64>(std::floor(static_cast<double>(b.support[static_cast<std::size_t>(member)].second) * nf + 1e-9));
-    hi = std::min<i64>(hi, N / 2); if (hi < lo) lo = hi = std::min<i64>(lo, N / 2);
-    const VectorXd f = VectorXd::LinSpaced(static_cast<Eigen::Index>(hi - lo + 1), static_cast<double>(lo), static_cast<double>(hi)) * df;
-    const VectorXd g = tb::gains(b, f).col(member);
-    const double gcut = 1e-16 * g.cwiseAbs().maxCoeff();
-    i64 k0 = 0, k1 = hi - lo; while (k0 <= k1 && std::abs(g(k0)) <= gcut) ++k0; while (k1 >= k0 && std::abs(g(k1)) <= gcut) --k1;
-    MemberGain m;
-    if (k1 < k0) return m;
-    m.lo = lo + k0; m.hi = lo + k1; m.g = g.segment(k0, k1 - k0 + 1);
-    return m;
 }
 
 // a(t_j) = (1/N) sum_b X_b g_b e^{2 pi i b t_j / N} over the member's bins; X [bins x C] holds bin `firstBin` first and every bin of the member
@@ -222,23 +240,13 @@ BlockTransform wtBlock(const tb::TimeFilterbank& bank, const Eigen::MatrixXd& bl
 }
 
 MemberBins memberBins(const tb::TimeFilterbank& b, int member) {
-    requireSides(b, tb::Sides::Analytic, "wtDecimated");
-    if (member < 0 || member >= b.size()) throw std::invalid_argument("wtDecimated: no member " + std::to_string(member));
-    const i64 nb = static_cast<i64>(b.nfft / 2 + 1);
-    const tb::Gain1& gain = b.members[static_cast<std::size_t>(member)].gain;      // this member's gain alone (the bank's other members are not evaluated)
-    VectorXd g(nb);
-    for (i64 k = 0; k < nb; ++k) g(k) = gain(static_cast<double>(k) * b.fs / static_cast<double>(b.nfft));
-    double peak = 0;
-    for (i64 k = 1; k < nb; ++k) peak = std::max(peak, std::abs(g(k)));
-    const double cut = 1e-16 * peak;
-    i64 k0 = 1, k1 = nb - 1;                                                       // DC and Nyquist dropped (the analytic member's real, unmirrored bins)
-    if (b.nfft % 2 == 0) k1 = nb - 2;
-    while (k0 <= k1 && std::abs(g(k0)) <= cut) ++k0;
-    while (k1 >= k0 && std::abs(g(k1)) <= cut) --k1;
+    MemberGain m = memberGain(b, member, static_cast<i64>(b.nfft), "wtDecimated");
+    const i64 top = static_cast<i64>(b.nfft % 2 == 0 ? b.nfft / 2 - 1 : b.nfft / 2);   // DC and Nyquist dropped (the analytic member's real, unmirrored bins)
+    const i64 k0 = std::max<i64>(m.lo, 1), k1 = std::min<i64>(m.hi, top);
     MemberBins out;
     out.nfft = b.nfft;
     out.first = k0;
-    if (k1 >= k0) out.gains = g.segment(k0, k1 - k0 + 1);
+    if (k1 >= k0) out.gains = m.g.segment(k0 - m.lo, k1 - k0 + 1);
     return out;
 }
 
