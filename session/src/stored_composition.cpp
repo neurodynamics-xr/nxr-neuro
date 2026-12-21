@@ -89,7 +89,8 @@ std::shared_ptr<cl::Field> detached_field(const std::shared_ptr<cl::Field>& fiel
   std::vector<std::string> axes;
   for (const auto& a : volume->property("axes")) axes.push_back(a.get<std::string>());
   const Json frame = volume->property("coordinate_system");
-  const auto lattice = cl::Manifold::volume(shape, to_mm, axes, volume->name(), frame.is_object() && (frame.value("unit", std::string()) == "m" || frame.value("unit", std::string()) == "mm") ? frame : Json());
+  const auto lattice = cl::Manifold::volume(shape, to_mm, axes, volume->name(), frame.is_object() && (frame.value("unit", std::string()) == "m" || frame.value("unit", std::string()) == "mm") ? frame : Json(),
+                                         volume->id());   // the same lattice, read from its attributes and no longer held: it keeps the stored lattice's id, so the same recipe makes the same objects (#486)
   return cl::Field::made(lattice, field->array("values"), field->name(), field->property("value_type").get<std::string>(), "");
 }
 
