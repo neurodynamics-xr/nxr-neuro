@@ -57,6 +57,7 @@ struct TraceOptions {
   double step = 1;          // mm of arc a step
   double maxLength = 100;   // mm of arc a way from the seed
   bool closing = true;      // forward ways that return to their seed end there, the line closed
+  double stopFraction = 0;  // a way ends where |field| falls to this fraction of its seed's or below (0: only where the field is 0 or undefined)
 };
 struct Lines {
   std::vector<double> positions;       // [N x 3] mm: each line's points in turn, the backward way's farthest point first, the seed, the forward way's (a closed line ends on its seed)
