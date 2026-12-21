@@ -61,17 +61,50 @@ std::int64_t cells_on(const Json& m, int rank, const Json& bidegree = Json()) {
   return n.get<std::int64_t>();
 }
 
+// a field's rank: -1 for a field on STACKED cells of several ranks (a mixed form: its `ranks`, the blocks in that order)
 int rank_of(const Json& field) { return field.value("rank", 0); }
 
-std::int64_t cells_of(const Json& field) { return cells_on(field.at("manifold"), rank_of(field), field.value("bidegree", Json())); }
+// the ranks of the primal cells a field lies on: its one rank, or its stacked ranks in the order of their blocks
+Json ranks_of(const Json& field) { return field.contains("ranks") ? field["ranks"] : Json::array({rank_of(field)}); }
 
-// the rank of the cells a cell key names ({key, parts: [{rank, dual}], stacked}, as an object's `cells`, `from_cells`, `to_cells` give it): one part of primal cells
-int rank_in(const Json& cells, const std::string& whose) {
-  if (!cells.is_object()) return 0;
+// a manifold's count of the cells of each of `ranks` together (stacked cells: the blocks' counts added)
+std::int64_t cells_on_ranks(const Json& m, const Json& ranks) {
+  std::int64_t n = 0;
+  for (const auto& r : ranks) n += cells_on(m, r.get<int>());
+  return n;
+}
+
+std::int64_t cells_of(const Json& field) {
+  if (field.contains("ranks")) return cells_on_ranks(field.at("manifold"), field["ranks"]);
+  return cells_on(field.at("manifold"), rank_of(field), field.value("bidegree", Json()));
+}
+
+// a field document's cells: one rank, or stacked ranks (rank -1 and the ranks in the order of their blocks)
+void set_cells(Json& doc, const Json& ranks) {
+  if (ranks.size() == 1) {
+    doc["rank"] = ranks[0];
+    doc.erase("ranks");
+  } else {
+    doc["rank"] = -1;
+    doc["ranks"] = ranks;
+  }
+}
+
+// the ranks of the primal cells a cell key names ({key, parts: [{rank, dual}], stacked}, as an object's `cells`, `from_cells`, `to_cells` give it): one rank, or
+// the ranks of a STACKED key ("0+1+2": every cell of those ranks, the blocks in that order); dual cells are refused (a product's bidegree is read by bidegree_in)
+Json ranks_in(const Json& cells, const std::string& whose) {
+  if (!cells.is_object()) return Json::array({0});
   const Json& parts = cells.value("parts", Json::array());
-  if (cells.value("stacked", false) || parts.size() != 1 || parts[0].value("dual", false))
-    throw std::invalid_argument(whose + " lies on the cells '" + cells.value("key", std::string()) + "': a description holds values on one rank of primal cells");
-  return parts[0].value("rank", 0);
+  if (parts.empty()) return Json::array({0});
+  if (!cells.value("stacked", false) && parts.size() != 1)
+    throw std::invalid_argument(whose + " lies on the cells '" + cells.value("key", std::string()) + "' of a product: name them by their bidegree");
+  Json ranks = Json::array();
+  for (const auto& part : parts) {
+    if (part.value("dual", false))
+      throw std::invalid_argument(whose + " lies on the cells '" + cells.value("key", std::string()) + "': a description holds values on primal cells");
+    ranks.push_back(part.value("rank", 0));
+  }
+  return ranks;
 }
 
 // the ranks, one a factor, of the primal cells a cell key names when it names a product's bidegree ("3,1": more than one part), else empty
@@ -137,12 +170,16 @@ Json field_doc(const cl::Field& f) {
   std::int64_t channels = 1;
   for (std::size_t k = 1; k < shape.size(); ++k) channels *= shape[k];
   const Json bidegree = bidegree_in(f.property("cells"));   // a product's cells of one bidegree: the rank is their sum (above 3 possible)
-  int rank = 0;
-  if (bidegree.empty()) rank = rank_in(f.property("cells"), "the field '" + f.name() + "'");
-  else for (const auto& r : bidegree) rank += r.get<int>();
-  Json doc{{"id", f.id()}, {"name", f.name()}, {"manifold", manifold_doc(*m)}, {"rank", rank},
+  Json doc{{"id", f.id()}, {"name", f.name()}, {"manifold", manifold_doc(*m)}, {"rank", 0},
            {"channels", channels}, {"components", channels}, {"value_type", f.property("value_type")}, {"data_type", f.array("values")->dtype()}};
-  if (!bidegree.empty()) doc["bidegree"] = bidegree;
+  if (bidegree.empty()) {
+    set_cells(doc, ranks_in(f.property("cells"), "the field '" + f.name() + "'"));
+  } else {
+    int rank = 0;
+    for (const auto& r : bidegree) rank += r.get<int>();
+    doc["rank"] = rank;
+    doc["bidegree"] = bidegree;
+  }
   if (shape.empty() || shape[0] != cells_of(doc))
     throw std::invalid_argument("the field '" + f.name() + "' (" + f.id() + ") does not hold one row of values a cell of its manifold");
   return doc;
@@ -185,6 +222,12 @@ Json value_type_for(std::int64_t channels, const Json& value_type) {
 Json made_field(const std::string& id, const std::string& name, Json manifold, std::int64_t channels, const Json& value_type, int rank = 0) {
   return Json{{"id", id}, {"name", name.empty() ? id : name}, {"manifold", std::move(manifold)}, {"rank", rank}, {"channels", channels}, {"components", channels},
               {"value_type", value_type_for(channels, value_type)}};
+}
+// a made field on the cells of `ranks` (one rank, or stacked ranks)
+Json made_field_on(const std::string& id, const std::string& name, Json manifold, std::int64_t channels, const Json& value_type, const Json& ranks) {
+  Json doc = made_field(id, name, std::move(manifold), channels, value_type);
+  set_cells(doc, ranks);
+  return doc;
 }
 
 // the count of a manifold's cells of rank 0, which a formula is evaluated at (a volume's voxels)
@@ -721,14 +764,14 @@ Json check(const Written& w) {
     } else if (form == "dense" || form == "sparse") {   // over the cells, from one manifold to another (rows and columns from the operator's row)
       const cl::Operator& op = *w.ops[i];
       const std::int64_t rows = op.row().value("n_rows", std::int64_t{0}), cols = op.row().value("n_cols", std::int64_t{0});
-      // its two ends' cells (d0: vertices to edges; d1: edges to faces): the field must lie on its from cells; the result lies on its to cells
-      const int from_rank = rank_in(op.property("from_cells"), "operator '" + op.name() + "'"), to_rank = rank_in(op.property("to_cells"), "operator '" + op.name() + "'");
-      if (from_rank != rank_of(main))
-        fail("it reads values on cells of rank " + std::to_string(from_rank) + "; the field lies on cells of rank " + std::to_string(rank_of(main)));
+      // its two ends' cells (d0: vertices to edges; d1: edges to faces; a stored basis: a line of modes to the stacked cells 0+1+2): the field must lie on its from
+      // cells; the result lies on its to cells
+      const Json from_ranks = ranks_in(op.property("from_cells"), "operator '" + op.name() + "'"), to_ranks = ranks_in(op.property("to_cells"), "operator '" + op.name() + "'");
+      if (from_ranks != ranks_of(main)) fail("it reads values on cells of rank " + from_ranks.dump() + "; the field lies on cells of rank " + ranks_of(main).dump());
       if (cols != cells_of(main)) fail("its " + std::to_string(cols) + " columns are not the field's " + std::to_string(cells_of(main)) + " cells");
-      const std::int64_t to_cells = cells_on(to, to_rank);
-      if (to_cells == 0 || rows % to_cells != 0) fail("its " + std::to_string(rows) + " rows are not a whole count a cell of its to manifold (" + std::to_string(to_cells) + " cells of rank " + std::to_string(to_rank) + ")");
-      result = made_field(output, n.at("output_name"), to, main["channels"].get<std::int64_t>() * (rows / to_cells), op.row().value("to_value_type", std::string("scalar")), to_rank);
+      const std::int64_t to_cells = cells_on_ranks(to, to_ranks);
+      if (to_cells == 0 || rows % to_cells != 0) fail("its " + std::to_string(rows) + " rows are not a whole count a cell of its to manifold (" + std::to_string(to_cells) + " cells of rank " + to_ranks.dump() + ")");
+      result = made_field_on(output, n.at("output_name"), to, main["channels"].get<std::int64_t>() * (rows / to_cells), op.row().value("to_value_type", std::string("scalar")), to_ranks);
     } else {   // add, multiply, maximum: with a field of x's shape, an array broadcast over channels, cells or every value, or a constant
       const Json& x = main;
       if (inputs.contains("y")) {
@@ -759,6 +802,11 @@ Json check(const Written& w) {
     }
     // a result that stays on the input's own cells (a gain, a threshold, a sum with a neighbour: same manifold, same rank) keeps the input's bidegree
     if (main.contains("bidegree") && result["manifold"] == main["manifold"] && rank_of(result) == rank_of(main) && !result.contains("bidegree")) result["bidegree"] = main["bidegree"];
+    // and a result made with the input's rank -1 lies on its stacked cells
+    if (rank_of(result) == -1 && !result.contains("ranks")) {
+      if (!main.contains("ranks") || result["manifold"] != main["manifold"]) fail("makes a field on stacked cells it does not name");
+      result["ranks"] = main["ranks"];
+    }
     if (result["manifold"] != to) fail("makes a field on " + result["manifold"].dump() + ", its to manifold is " + to.dump());
     fields[output] = result;
     out.push_back(result);

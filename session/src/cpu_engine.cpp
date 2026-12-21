@@ -133,8 +133,15 @@ std::int64_t cells_of(const Json& manifold, int rank = 0, const Json& bidegree =
   if (rank == 0) return manifold.at("count").get<std::int64_t>();
   return manifold.at("cells").at(static_cast<std::size_t>(rank)).get<std::int64_t>();   // checked by check_fits: recorded
 }
-// a field's count of cells: its manifold's cells of the field's rank
-std::int64_t cells_of_field(const Json& field) { return cells_of(field.at("manifold"), field.value("rank", 0), field.value("bidegree", Json())); }
+// a field's count of cells: its manifold's cells of the field's rank, or of each of its stacked ranks together
+std::int64_t cells_of_field(const Json& field) {
+  if (field.contains("ranks")) {
+    std::int64_t n = 0;
+    for (const auto& r : field["ranks"]) n += cells_of(field.at("manifold"), r.get<int>());
+    return n;
+  }
+  return cells_of(field.at("manifold"), field.value("rank", 0), field.value("bidegree", Json()));
+}
 
 // a variable of an expression that names a field its step reads (an input that is no array of the document's positions), not a coordinate
 bool is_field_variable(const Json& inputs, const std::string& variable) { return variable != "positions" && inputs.contains(variable); }
@@ -1069,6 +1076,11 @@ std::map<std::string, std::shared_ptr<cl::Instance>> run(const Composition& comp
     };
     const std::string data_type = f.value("data_type", std::string(std::is_same_v<T, float> ? "float32" : "float64"));
     if (data_type != "float32" && data_type != "float64") throw std::invalid_argument("the held field '" + name + "': the C++ engine holds float32 or float64 values, not " + data_type);
+    if (f.contains("ranks")) {   // on stacked cells of several ranks (a mixed form), the blocks in the order of its ranks
+      held[id] = cl::Field::stacked(on, data_type == "float32" ? held_in(float{}) : held_in(double{}), f["ranks"].get<std::vector<int>>(), name, f.value("value_type", std::string("scalar")),
+                                    f.value("unit", std::string()), id);
+      continue;
+    }
     held[id] = cl::Field::made(on, data_type == "float32" ? held_in(float{}) : held_in(double{}), name, f.value("value_type", std::string("scalar")), f.value("unit", std::string()), id,
                                bidegree.empty() ? f.value("rank", 0) : 0, bidegree);
   }
