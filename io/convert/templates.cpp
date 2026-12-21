@@ -1,6 +1,7 @@
 // The template importers of io/convert: the source manifest, FreeSurfer (fsaverage), Brainstorm's default anatomy (ICBM152), DSI Studio streamlines (HCP-1065), and
 // `build_template`, which makes a template package from them with an origin record on every item. See nxr/convert/templates.h.
 #include "nxr/convert/templates.h"
+#include "nxr/geometry/polylines.h"
 
 #include <algorithm>
 #include <cmath>
@@ -469,7 +470,7 @@ Json import_hcp(SubjectWriter& sub, const HcpSource& h, SourceChecker& sc) {
     sub.operator_(std::move(op));
   }
   std::vector<std::int64_t> kept;
-  const std::vector<float> res = resample_streamlines(t, h.points, &kept);
+  const std::vector<float> res = nxr::geometry::equal_arc_points(t.points, t.offsets, h.points, &kept);
   const std::int64_t nf = static_cast<std::int64_t>(kept.size()), np = h.points, nfp = nf * np;
   if (nf == 0) refuse("hcp1065: the .trk holds no streamline");
   // MNI mm -> the anatomy's metres, in place

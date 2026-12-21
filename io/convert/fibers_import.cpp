@@ -1,12 +1,12 @@
 // Import of a TrackVis (.trk) fiber bundle into a package (nxr/convert/fibers.h).
 #include "nxr/convert/fibers.h"
+#include "nxr/geometry/polylines.h"
 
 #include <cmath>
 
 #include "nxr/convert/templates.h"
 #include "nxr/formats/trx.h"
 #include "nxr/io/errors.h"
-
 namespace nxr::convert {
 
 namespace code = nxr::io::code;
@@ -20,7 +20,7 @@ namespace {
 nxr::io::Json store_tractogram(nxr::io::SubjectWriter& sub, const Tractogram& t, const std::string& what, const std::string& file_name, const std::string& name,
                                const std::array<double, 12>& a, int points, const nxr::io::Json& origin, const std::string& comment, const std::string& read_step) {
   std::vector<std::int64_t> kept;
-  const std::vector<float> res = resample_streamlines(t, points, &kept);
+  const std::vector<float> res = nxr::geometry::equal_arc_points(t.points, t.offsets, points, &kept);
   const std::int64_t nf = static_cast<std::int64_t>(kept.size());
   if (nf == 0) refuse(what + ": " + file_name + " holds no usable streamline");
   nxr::io::fibers::Bundle<float> b;

@@ -1,4 +1,4 @@
-// TrackVis (.trk) reader and the streamline resampler of the HCP-1065 importer (io/convert).
+// TrackVis (.trk) reader of the HCP-1065 importer (io/convert). Streamlines are resampled by compute (geometry/polylines.h, equal_arc_points).
 //
 // The reader follows the format's published header (TrackVis version 2: 1000 bytes) and reads the points into RAS+ mm the way nibabel's `nibabel.streamlines` does
 // (written here from that behaviour, not ported): voxel-mm -> voxel (divide by the voxel size), the half-voxel corner shift, the change of orientation between the
@@ -11,7 +11,6 @@
 #include "nxr/convert/templates.h"
 #include "nxr/io/errors.h"
 
-#include "nxr/geometry/polylines.h"
 
 namespace nxr::convert {
 
@@ -144,11 +143,6 @@ Tractogram read_trk(const fs::path& path) {
     t.offsets.push_back(static_cast<std::int64_t>(t.points.size() / 3));
   }
   return t;
-}
-
-std::vector<float> resample_streamlines(const Tractogram& t, int n_points, std::vector<std::int64_t>* kept) {
-  if (n_points < 2) refuse("a streamline is resampled to at least 2 points");
-  return nxr::geometry::equal_arc_points(t.points, t.offsets, n_points, kept);   // compute's (geometry/polylines.h, library L-M23)
 }
 
 }  // namespace nxr::convert

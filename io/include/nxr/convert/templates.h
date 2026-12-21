@@ -59,9 +59,6 @@ struct Tractogram {
 // nibabel does (scale to voxels, the half-voxel corner shift, the orientation of the header's voxel order against the matrix's, then the matrix). Refused: another
 // version, an all-zero matrix, a scalar or property count it does not carry, a truncated file.
 Tractogram read_trk(const std::filesystem::path& path);
-// Every streamline resampled to `n_points` at equal arc length (linear along the polyline); a streamline of fewer than two distinct points is dropped. Returns [n x n_points x 3]
-// float32 and the indices (into the tractogram) of the streamlines kept.
-std::vector<float> resample_streamlines(const Tractogram& t, int n_points, std::vector<std::int64_t>* kept = nullptr);
 
 // ── the scalp and the landmarks ─────────────────────────────────────────────────────────────────────────────────
 // The landmarks of a template's head, in metres in the template's coordinate system: from Brainstorm's subjectimage_T1.mat (SCS.NAS, LPA, RPA through its SCS frame), or from MNE's

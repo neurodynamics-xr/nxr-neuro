@@ -17,7 +17,6 @@ extern "C" {
 #include "nxr/formats/fif_write.h"
 #include "nxr/io/array_reader.h"
 #include "nxr/io/templates.h"
-
 using namespace nxr::io;
 using namespace nxr::convert;
 namespace fs = std::filesystem;
@@ -464,14 +463,6 @@ int main() {
     CHECK(has(what_of([&] { read_trk(root / "zero.trk"); }), "all zero"));
     { std::ofstream o(root / "junk.trk", std::ios::binary); o << std::string(1000, 'x'); }
     CHECK(has(what_of([&] { read_trk(root / "junk.trk"); }), "not a TrackVis file"));
-    // the resampler keeps both ends exactly and spaces the points equally along the line; a streamline of one point is dropped
-    Tractogram t;
-    t.points = {0, 0, 0, 1, 0, 0, 3, 0, 0, 5, 5, 5};
-    t.offsets = {0, 3, 4};
-    std::vector<std::int64_t> kept;
-    const std::vector<float> r = resample_streamlines(t, 4, &kept);
-    CHECK(kept == (std::vector<std::int64_t>{0}) && r.size() == 12);
-    CHECK(near(r[0], 0) && near(r[3], 1) && near(r[6], 2) && near(r[9], 3) && near(r[10], 0));
   }
 
   // ── HCP-1065: the streamlines in the anatomy, their ends, the gate, the origin ──
