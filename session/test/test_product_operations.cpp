@@ -283,7 +283,8 @@ int main() {
     CHECK(bare_cross.applied());
     if (bare_cross.applied()) {
       const Operation refused = session.run("phase_current", {{"spectrum", field_in(session, bare_cross.arguments["made"], "spectrum")->id()}});
-      CHECK(!refused.applied() && refused.result.find("names no edges") != std::string::npos);
+      // planned before anything runs: the current lies on the factor's edges, and a manifold that names none records no count of them
+      CHECK(!refused.applied() && refused.result.find("count of cells of rank 1") != std::string::npos);
     }
   }
   CHECK(!session.run("diagonal_pullback", {{"spectrum", draws->id()}}).applied());   // a field on M, not on M x M
