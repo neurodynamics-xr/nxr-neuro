@@ -374,6 +374,16 @@ std::string band_event_chunks(const Json& a) {
                   "(a chunk whose own samples lie wholly in it); it has no default");
   return rule;
 }
+// cross_spectrum_band on THE BAND'S OWN TIME CELLS: `coefficients` (a filterbank analysis's coefficients on sensors x its time grid) and `member` (which band of its bank, no
+// default) in place of `spectrum` and a band of bins; `events` (optional) selects the cells whose time lies in each span, so `event_chunks` (a chunk rule) is not read
+Json band_cell_parameters(const Json& a) {
+  for (const char* other : {"spectrum", "bin", "gains", "shape", "parameters", "event_chunks"})
+    if (a.contains(other)) refuse(kBand, std::string("`") + other + "` is not read with `coefficients`: the band is a member of the analysis's bank (`member`) and an event holds the time cells in its span");
+  if (!a.contains("member") || !a["member"].is_number_integer() || a["member"].get<std::int64_t>() < 0)
+    refuse(kBand, "`member` is the band of the analysis's bank to read, a whole number of at least 0 (it has no default)");
+  if (a.contains("events") && !a["events"].is_string()) refuse(kBand, "`events` is the id of a selection of spans on the recording's time line (each span an event)");
+  return Json{{"member", a["member"].get<std::int64_t>()}};
+}
 // standing_patterns: how many leading patterns (no default: the caller states it)
 std::int64_t standing_count(const Json& a) {
   if (!a.contains("count") || !a["count"].is_number_integer() || a["count"].get<std::int64_t>() < 1)
@@ -397,6 +407,10 @@ Json product_ids(const std::string& name, const Json& a) {
   else if (name == kNear) from_inputs = derived(name, a, {"spectrum"}, Json{{"rings", rings_of(a)}});
   else if (name == kGain) from_inputs = derived(name, a, {"spectrum", "left_gain", "right_gain"});
   else if (name == kLaplacian) from_inputs = derived(name, a, {"spectrum", "eigenvalues"});
+  else if (name == kBand && a.contains("coefficients")) {
+    const Json parameters = band_cell_parameters(a);
+    from_inputs = a.contains("events") ? derived(name, a, {"coefficients", "events"}, parameters) : derived(name, a, {"coefficients"}, parameters);
+  }
   else if (name == kBand) {
     Json parameters = band_parameters(a);
     if (a.contains("events")) {
@@ -687,7 +701,81 @@ static std::atomic<std::int64_t> band_bytes_read{0};
 
 std::int64_t cross_spectrum_band_bytes_read() { return band_bytes_read.load(); }
 
+// THE BAND'S OWN TIME CELLS (L-ME04 summed over a time selection, on L-B02's grid): `coefficients` z_m(x, tau) of a filterbank analysis (a field on sensors x its time grid, [cells
+// x bands] with the time slowest, as filterbank_analysis makes it), the band `member` m. C = sum over the cells tau of dtau z(tau) z(tau)^H, dtau the grid's spacing; with `events`, C_e
+// sums the cells whose time lies in the span e, so an event is resolved at the band's own time cells, whatever the chunks of the transform were. Each event's cells are one run of the
+// sorted grid, found from its span by arithmetic (no events x cells comparison or gain matrix); the member's column is read by region and the event's cells are gathered once
+// into the draws of a factored field on M x M x members (the sums are formed where it is read, one product a member). A cell in no event is not kept; an event holding no cell is refused.
+Made band_cells_make(const Object& object, const Json& a) {
+  const Json ids = product_ids(kBand, a);
+  const std::int64_t m = a["member"].get<std::int64_t>();
+  const auto coefficients = field_of(object(text_of(a, "coefficients", kBand)), kBand, "coefficients");
+  const auto on = manifold_under(coefficients);
+  const auto factors = on && on->made_by() ? cl::factor(on) : std::vector<std::shared_ptr<cl::Manifold>>{};
+  if (factors.size() != 2 || !factors[1]->property("spacing").is_number())
+    refuse(kBand, "`coefficients` (" + coefficients->name() + ") is not on sensors x a time grid (filterbank_analysis over every channel makes one)");
+  const auto& sensors = factors[0];
+  const auto& grid = factors[1];
+  const std::int64_t K = sensors->property("n_vertices").get<std::int64_t>(), S = grid->property("n_vertices").get<std::int64_t>();
+  const double dtau = grid->property("spacing").get<double>(), origin = grid->property("origin").is_number() ? grid->property("origin").get<double>() : 0.0;
+  const auto values = coefficients->array("values");
+  if (!values || values->dtype() != "complex128" || values->shape().size() != 2 || values->shape()[0] != S * K)
+    refuse(kBand, "the values of `coefficients` are complex [time cells x sensors, bands] (filterbank_analysis's coefficients)");
+  const std::int64_t B = values->shape()[1];
+  if (m >= B) refuse(kBand, "`member` " + std::to_string(m) + " is outside the " + std::to_string(B) + " bands of the analysis");
+  // the cells each member keeps: the whole grid, or each event's run [first, stop) of cells whose time lies in its span
+  std::vector<std::pair<std::int64_t, std::int64_t>> runs;
+  std::shared_ptr<cl::Selection> events;
+  std::vector<double> spans;
+  if (a.contains("events")) {
+    events = std::dynamic_pointer_cast<cl::Selection>(object(text_of(a, "events", kBand)));
+    if (!events || events->row().value("type", std::string()) != "spans") refuse(kBand, "`events` is a selection of spans on the recording's time line (each span an event)");
+    spans = doubles_of(*events->array("values"));
+    if (spans.size() < 2) refuse(kBand, "`events` (" + events->name() + ") holds no span");
+    const auto cell_at = [&](double time) { return std::clamp<std::int64_t>(static_cast<std::int64_t>(std::ceil((time - origin) / dtau - 1e-9)), 0, S); };   // the first cell at or after a time
+    for (std::size_t e = 0; 2 * e + 1 < spans.size(); ++e) {
+      runs.emplace_back(cell_at(spans[2 * e]), cell_at(spans[2 * e + 1]));
+      if (runs.back().second <= runs.back().first)
+        refuse(kBand, "the event " + std::to_string(e) + " of `events` (" + events->name() + ", " + std::to_string(spans[2 * e]) + " to " + std::to_string(spans[2 * e + 1]) +
+                          ") holds no time cell of the analysis (its cells are " + std::to_string(dtau) + " s apart)");
+    }
+  } else runs.emplace_back(0, S);
+  std::int64_t first = S, stop = 0, kept = 0;
+  for (const auto& [f0, f1] : runs) { first = std::min(first, f0); stop = std::max(stop, f1); kept += f1 - f0; }
+  // the member's column over the cells the events span, read by region (time slowest, then the sensor)
+  const auto bytes = values->read({first * K, m}, {stop * K, m + 1});
+  band_bytes_read += static_cast<std::int64_t>(bytes.size());
+  const Eigen::Map<const MatrixXcd> read(reinterpret_cast<const std::complex<double>*>(bytes.data()), K, stop - first);   // [sensors x cells]
+  MatrixXcd left(K, kept);
+  std::vector<std::int64_t> rest_of(static_cast<std::size_t>(kept));
+  std::int64_t at = 0;
+  for (std::size_t e = 0; e < runs.size(); ++e) {
+    const auto [f0, f1] = runs[e];
+    left.middleCols(at, f1 - f0) = read.middleCols(f0 - first, f1 - f0);
+    std::fill(rest_of.begin() + at, rest_of.begin() + at + (f1 - f0), static_cast<std::int64_t>(e));
+    at += f1 - f0;
+  }
+  pr::ProductField out;
+  try {
+    out = pr::factoredField(std::move(left), MatrixXcd(), Eigen::VectorXd::Constant(kept, dtau), std::move(rest_of), static_cast<std::int64_t>(runs.size()));
+  } catch (const std::invalid_argument& e) { refuse(kBand, e.what()); }
+  const std::string unit = coefficients->property("unit").is_string() ? coefficients->property("unit").get<std::string>() : std::string();
+  Made made;
+  std::shared_ptr<cl::Manifold> members;
+  if (events) {
+    std::vector<double> index(runs.size());
+    for (std::size_t e = 0; e < runs.size(); ++e) index[e] = static_cast<double>(e);
+    members = cl::Manifold::points(cl::memory_source(std::move(index), {static_cast<std::int64_t>(runs.size())}), coefficients->name() + " band " + std::to_string(m) + ": the events of " + events->name(),
+                                   Json{{"name", "cross_spectrum_band members"}}, ids["members"].get<std::string>());
+    made.push_back(members);
+  }
+  made.push_back(spectrum_field(sensors, std::move(out), coefficients->name() + " band " + std::to_string(m) + (events ? ", one member an event of " + events->name() : std::string()),
+                                unit.empty() ? std::string("s") : unit + "^2 s", ids["band"].get<std::string>(), members));
+  return made;
+}
+
 Made band_make(const Object& object, const Json& a) {
+  if (a.contains("coefficients")) return band_cells_make(object, a);
   const Json ids = product_ids(kBand, a), parameters = band_parameters(a);
   const auto spectrum = field_of(object(text_of(a, "spectrum", kBand)), kBand, "spectrum");
   const auto on = manifold_under(spectrum);

@@ -344,9 +344,12 @@ export declare class Session {
   /** a bin or a band of a cross-spectrum on M x M x F, sum_f g(f)^2 C(f), read from its draws (L-E15, a weighting of the bins): exactly one of `bin`, `gains` (one a bin) or
    *  `shape` with `parameters` (a shape of the gain library at each bin's frequency); `arguments.made`: band. With `events` (a selection of spans on the recording's time line, each
    *  span an event) and `event_chunks` (which chunks an event holds: centre, overlapping or inside; no default), one member an event: C_e = the sum over the event's chunks of the
-   *  band, on M x M x members, and `arguments.made` adds members (the line of the events) */
+   *  band, on M x M x members, and `arguments.made` adds members (the line of the events). THE BAND'S OWN TIME CELLS: with `member` (a band of a filterbank analysis's bank) the first
+   *  argument is that analysis's coefficients (on sensors x its time grid): C = sum over the time cells of dtau z z^H, and with `events` each event sums the cells whose time lies in
+   *  its span, at the grid's resolution whatever the chunks were */
   cross_spectrum_band(spectrum: Field | string, band: ({ bin: number } | { gains: number[] } | { shape: string; parameters?: Record<string, number> }) &
                       { events?: string; event_chunks?: 'centre' | 'overlapping' | 'inside' }): Applied;
+  cross_spectrum_band(coefficients: Field | string, band: { member: number; events?: string }): Applied;
   /** THE POWER OF A CROSS-SPECTRUM ON A SURFACE'S MODES (L-ME06, the spatial spectrum): p_k = (A C A^H)_kk, A = R T composed once [K' x n], T `interpolation` (a dense operator from the
    *  spectrum's factor to the surface: interpolate_sensors makes one), R the analysis rows of the constant and the exact modes of the surface's solve at unit mass norm (`mass`: the vertex
    *  mass); with every mode kept, sum_k p_k = tr(T C T^H M). `arguments.made`: modes (a line of the kept modes, mu: the constant at 0, then the exact modes), eigenvalues, power */

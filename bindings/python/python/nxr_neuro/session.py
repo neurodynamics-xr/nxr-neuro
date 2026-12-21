@@ -419,11 +419,21 @@ class Session:
         return self.do("product_complex", factors=[_id(f) for f in factors])
 
     def cross_spectrum_band(self, spectrum, *, bin: int | None = None, gains=None, shape: str | None = None, parameters: dict | None = None, events=None,
-                            event_chunks: str | None = None) -> dict:
+                            event_chunks: str | None = None, member: int | None = None) -> dict:
         """A BIN OR A BAND OF A CROSS-SPECTRUM ON M x M x F (L-E15, a weighting of the bins), held as its draws: sum_f g(f)^2 C(f), a cross-spectrum on M x M, still held as draws.
         The band is exactly one of `bin` (a bin's index), `gains` (g(f), one a bin) or `shape` with `parameters` (a shape of the gain library at each bin's frequency); no default.
         Only the band's bins are read from the draws. `made`: `band`. With `events` (a selection of spans on the recording's time line) and `event_chunks` (centre, overlapping
-        or inside: which chunks an event holds; no default), one member an event (the sum over its chunks), and `made` adds `members`."""
+        or inside: which chunks an event holds; no default), one member an event (the sum over its chunks), and `made` adds `members`.
+        THE BAND'S OWN TIME CELLS: with `member` (a band of a filterbank analysis's bank), `spectrum` is that analysis's `coefficients` (on sensors x its time grid) and the band is
+        its member: C = sum over the time cells of dtau z z^H; with `events`, each event sums the cells whose time lies in its span, at the grid's resolution whatever the chunks were
+        (`event_chunks` is not read)."""
+        if member is not None:
+            if bin is not None or gains is not None or shape is not None or event_chunks is not None:
+                raise ValueError("cross_spectrum_band: with `member` the band is the analysis's member; `bin`, `gains`, `shape` and `event_chunks` are not read")
+            arguments = {"coefficients": _id(spectrum), "member": int(member)}
+            if events is not None:
+                arguments["events"] = _id(events)
+            return self.do("cross_spectrum_band", **arguments)
         given = [k for k, v in (("bin", bin), ("gains", gains), ("shape", shape)) if v is not None]
         if len(given) != 1:
             raise ValueError("cross_spectrum_band: the band is exactly one of `bin`, `gains` or `shape`")

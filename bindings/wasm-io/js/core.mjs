@@ -594,7 +594,8 @@ export function coreApi(M, NxrError) {
     /** the product complex of points, line and surface manifolds (L-M40); arguments.made: degrees, cells, betti, residual */
     product_complex(factors) { return this.run('product_complex', { factors: factors.map(idOf) }); }
     /** a bin or a band of a cross-spectrum on M x M x F, read from its draws (L-E15): band = { bin } | { gains } | { shape, parameters }; arguments.made: band */
-    cross_spectrum_band(spectrum, band) { return this.run('cross_spectrum_band', { spectrum: idOf(spectrum), ...band }); }
+    // with `member` the first argument is a filterbank analysis's coefficients (the band's own time cells), else a recording's spectrum (its bins)
+    cross_spectrum_band(spectrum, band) { return this.run('cross_spectrum_band', { [band.member !== undefined ? 'coefficients' : 'spectrum']: idOf(spectrum), ...band }); }
     mode_power(spectrum, interpolation, eigenvalues, kinds, eigenvectors, mass) { return this.run('mode_power', { spectrum: idOf(spectrum), interpolation: idOf(interpolation), eigenvalues: idOf(eigenvalues), kinds: idOf(kinds), eigenvectors: idOf(eigenvectors), mass: idOf(mass) }); }
     sheet_position(even, odd_0, odd_1, odd_2, noise_volume, members, numbers) { return this.run('sheet_position', { even: idOf(even), odd_0: idOf(odd_0), odd_1: idOf(odd_1), odd_2: idOf(odd_2), noise_volume: idOf(noise_volume), members, ...numbers }); }
     sheet_width(position, normal_0, normal_1, normal_2, largest, lowpass, numbers) { return this.run('sheet_width', { position: idOf(position), normal_0: idOf(normal_0), normal_1: idOf(normal_1), normal_2: idOf(normal_2), largest: idOf(largest), lowpass: idOf(lowpass), ...numbers }); }

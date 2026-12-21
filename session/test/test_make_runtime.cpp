@@ -686,6 +686,71 @@ int main() {
     CHECK(refused(s, "cross_spectrum_band", with(band, {{"events", empty->id()}, {"event_chunks", "centre"}}), "holds no chunk"));
   }
 
+  // ── events at the band's own time cells (cross_spectrum_band with `coefficients`, #484): two short bursts of one dipole pattern, turning one way at 2.25 s and the other at
+  // 2.75 s, inside ONE chunk of 1 s (16 Hz at 128 Hz). By chunks the events [2, 2.5) and [2.5, 3) cannot be separated (the first holds no chunk's centre); on the analysis's grid
+  // (decimation 2: a cell every 1/64 s) each event is the sum of its 32 cells. PREDICTION: z(tau) = A(tau) (u - i w) e^{i omega tau} in the first burst and its conjugate pattern in the
+  // second, so each event has the turning source's travelling share (from u and w alone), the summed travelling energy is twice one event's and the net is near 0 (the bursts are
+  // placed symmetrically about the boundary, a whole number of cycles apart).
+  {
+    const std::int64_t n = 12, T = 1024;
+    const double rate = 128, f = 16;
+    std::vector<double> at(static_cast<std::size_t>(n * 3)), u(static_cast<std::size_t>(n)), w(static_cast<std::size_t>(n));
+    for (std::int64_t i = 0; i < n; ++i) {
+      at[3 * i] = std::cos(0.5 * i); at[3 * i + 1] = std::sin(0.5 * i); at[3 * i + 2] = 0.1 * i;
+      u[i] = std::sin(0.7 * i + 0.3) + 0.2; w[i] = std::cos(1.3 * i);
+    }
+    const auto sensors = cl::Manifold::points(cl::memory_source(std::move(at), {n, 3}), "twelve sensors (cell events)");
+    const auto time = cl::Manifold::line(T, 1.0 / rate, "s", 0.0, "time (cell events)", "time");
+    s.put_made(sensors); s.put_made(time);
+    std::vector<double> values(static_cast<std::size_t>(T * n));
+    for (std::int64_t t = 0; t < T; ++t) {
+      const double x = t / rate, c = std::cos(2 * M_PI * f * x), sn = std::sin(2 * M_PI * f * x);
+      const double one = std::exp(-(x - 2.25) * (x - 2.25) / 0.005), two = std::exp(-(x - 2.75) * (x - 2.75) / 0.005);
+      for (std::int64_t i = 0; i < n; ++i) values[static_cast<std::size_t>(t * n + i)] = one * (c * u[i] + sn * w[i]) + two * (c * u[i] - sn * w[i]);
+    }
+    const auto recording = cl::Field::made(cl::product({sensors, time}), cl::memory_source(std::move(values), {T * n}), "two short reversing bursts", "scalar", "fT");
+    s.put_made(recording);
+    const Operation spec = s.run("recording_spectrum", {{"field", recording->id()}, {"samples_a_chunk", 128}, {"overlap_samples", 64}, {"transform_samples", 256}});
+    CHECK(spec.applied());
+    const auto events = cl::Selection::spans(time, cl::memory_source(std::vector<double>{2, 2.5, 2.5, 3}, {2, 2}), {}, "two short bursts");
+    s.put_made(events);
+    // by chunks: the first event holds no chunk
+    CHECK(refused(s, "cross_spectrum_band", {{"spectrum", spec.arguments["made"]["spectrum"]}, {"shape", "morlet_band"}, {"parameters", {{"lo", 12}, {"hi", 20}}},
+                                             {"events", events->id()}, {"event_chunks", "centre"}}, "holds no chunk"));
+    const Operation analysis = s.run("filterbank_analysis", {{"spectrum", spec.arguments["made"]["spectrum"]}, {"bands", Json::array({Json::array({12, 20})})}, {"shape", "morlet"}, {"decimation", 2}});
+    CHECK(analysis.applied());
+    if (analysis.applied()) {
+      const std::string coefficients = analysis.arguments["made"]["coefficients"];
+      const Operation banded = s.run("cross_spectrum_band", {{"coefficients", coefficients}, {"member", 0}, {"events", events->id()}});
+      CHECK(banded.applied());
+      if (banded.applied()) {
+        const Operation split = s.run("standing_patterns", {{"spectrum", banded.arguments["made"]["band"]}, {"count", 2}});
+        CHECK(split.applied());
+        if (split.applied()) {
+          const auto member = field_values(s, split.arguments["made"]["event_balance"]);
+          const auto energies = field_values(s, split.arguments["made"]["event_energies"]);
+          const auto sums = field_values(s, split.arguments["made"]["travelling_energies"]);
+          double re = 0, im = 0;
+          for (std::int64_t i = 0; i < n; ++i) for (std::int64_t j = 0; j < n; ++j) if (i != j) {
+            const std::complex<double> c = std::complex<double>(u[i], -w[i]) * std::conj(std::complex<double>(u[j], -w[j]));
+            re += c.real() * c.real(); im += c.imag() * c.imag();
+          }
+          std::printf("events at the band's time cells (one chunk holds both): travelling shares %.6f | %.6f (predicted %.6f); travelling energy summed %.6g, net %.6g (net / summed %.2e)\n",
+                      member[1], member[3], im / (re + im), sums[0], sums[1], sums[1] / sums[0]);
+          CHECK(member.size() == 4 && sums.size() == 2);
+          CHECK(std::abs(member[1] - im / (re + im)) < 1e-2 && std::abs(member[3] - im / (re + im)) < 1e-2);
+          CHECK(std::abs(sums[0] - 2 * energies[1]) < 1e-2 * sums[0] && sums[1] < 1e-2 * sums[0]);
+        } else std::printf("  %s\n", split.result.c_str());
+      } else std::printf("  %s\n", banded.result.c_str());
+      CHECK(refused(s, "cross_spectrum_band", {{"coefficients", coefficients}, {"events", events->id()}}, "`member`"));
+      CHECK(refused(s, "cross_spectrum_band", {{"coefficients", coefficients}, {"member", 0}, {"events", events->id()}, {"event_chunks", "centre"}}, "not read"));
+      CHECK(refused(s, "cross_spectrum_band", {{"coefficients", coefficients}, {"member", 1}}, "outside"));
+      const auto between = cl::Selection::spans(time, cl::memory_source(std::vector<double>{2.501, 2.51}, {1, 2}), {}, "between two cells");
+      s.put_made(between);
+      CHECK(refused(s, "cross_spectrum_band", {{"coefficients", coefficients}, {"member", 0}, {"events", between->id()}}, "holds no time cell"));
+    } else std::printf("  %s\n", analysis.result.c_str());
+  }
+
   std::printf(failures ? "FAILED: %d\n" : "all ok\n", failures);
   return failures ? 1 : 0;
 }
