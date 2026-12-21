@@ -153,4 +153,8 @@ struct ProductOperators {
 };
 ProductOperators productOperators(const ProductLevel& p);
 
+/** a value for each cell from the code of the part it lies in (L-M15 from a partition's parts to its cells): cell c takes values[codes[c]]; a negative code (in no part)
+ *  takes NaN. std::invalid_argument when a code is not below values.size() (naming the code). */
+std::vector<double> expandByCode(const std::vector<double>& codes, const std::vector<double>& values);
+
 }  // namespace nxr::grid

@@ -314,6 +314,26 @@ Lattice latticeAround(const Triple& low, const Triple& high, double spacing, dou
   return g;
 }
 
+Conduction conduct(const Lattice& g, const std::vector<double>& star, const Triple& position, const Triple& moment, double tolerance, int maxIterations) {
+  Conduction out;
+  out.primary = dipoleCurrent(g, position, moment);
+  out.sourceDensity = coboundary0(g, out.primary);
+  ConductionSolution solved = solveConduction(g, star, out.sourceDensity, tolerance, maxIterations);
+  out.electric = d0(g, solved.potential);
+  for (auto& v : out.electric) v = -v;
+  out.volumeCurrent.resize(out.electric.size());
+  out.current.resize(out.electric.size());
+  for (std::size_t e = 0; e < out.electric.size(); ++e) {
+    out.volumeCurrent[e] = star[e] * out.electric[e];
+    out.current[e] = out.primary[e] + out.volumeCurrent[e];
+  }
+  out.potential = std::move(solved.potential);
+  out.iterations = solved.iterations;
+  out.relativeResidual = solved.relativeResidual;
+  out.conductorPoints = solved.conductorPoints;
+  return out;
+}
+
 ConductionSolution solveConduction(const Lattice& g, const std::vector<double>& star, const std::vector<double>& rhs, double tolerance, int maxIterations) {
   check(g, "solveConduction");
   checkSize(star.size(), edges(g), "solveConduction", "star");

@@ -117,6 +117,16 @@ std::vector<double> frequencyRadius(const Counts& counts, const Spacing& spacing
   return out;
 }
 
+std::vector<double> frequencyPositions(const Counts& counts, const Spacing& spacing) {
+  const auto kx = frequencyAxes(counts, spacing, 0), ky = frequencyAxes(counts, spacing, 1), kz = frequencyAxes(counts, spacing, 2);
+  std::vector<double> out;
+  out.reserve(static_cast<std::size_t>(3 * bins(counts)));
+  for (const double x : kx)
+    for (const double y : ky)
+      for (const double z : kz) out.insert(out.end(), {x, y, z});
+  return out;
+}
+
 namespace {
 namespace sh = nxr::spectral::shapes;
 

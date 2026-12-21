@@ -122,6 +122,12 @@ int main() {
   }
   std::printf("  conservation: max |d0^T J| %.2e against max |d0^T J_p| %.2e\n", leakMax, sourceMax);
   CHECK(leakMax < 1e-8 * sourceMax);
+  // conduct gives every form of that solve in one call: the same primary current, source density, potential and total current, the total conserved, J = J_p + star E
+  const lc::Conduction whole = lc::conduct(g, star, at, moment, 1e-10, 5000);
+  CHECK(whole.primary == primary && whole.sourceDensity == rhs && whole.potential == solved.potential && whole.iterations == solved.iterations);
+  for (std::size_t e = 0; e < total.size(); ++e) CHECK(std::abs(whole.current[e] - total[e]) <= 1e-12 * (std::abs(total[e]) + 1e-30));   // the same sum (a fused multiply-add may differ in the last bit)
+  for (std::size_t e = 0; e < field.size(); ++e) CHECK(whole.electric[e] == -field[e] && whole.current[e] == whole.primary[e] + whole.volumeCurrent[e]);
+  CHECK(whole.relativeResidual < 1e-10 && whole.conductorPoints == solved.conductorPoints);
 
   // 4. Biot-Savart of the primary current alone: B0 at points 16 and 24 mm from the dipole, inside the lattice
   const double mu0 = 1.2566370614359173e-6;

@@ -23,6 +23,7 @@ target_sources(nxr_compute PRIVATE
   src/exterior_calculus/volume_conduction.cpp
   src/exterior_calculus/volume_field_lines.cpp
   src/exterior_calculus/volume_heat_distance.cpp
+  src/exterior_calculus/volume_magnetic.cpp
   src/exterior_calculus/weak_forms.cpp
 )
 
@@ -58,6 +59,9 @@ if(NOT EMSCRIPTEN AND NXR_COMPUTE_BUILD_TESTS)
   add_executable(test_volume_complex test/test_volume_complex.cpp)
   target_link_libraries(test_volume_complex PRIVATE nxr_compute)
   add_test(NAME test_volume_complex COMMAND test_volume_complex)
+  add_executable(test_volume_conduction test/test_volume_conduction.cpp)
+  target_link_libraries(test_volume_conduction PRIVATE nxr_compute)
+  add_test(NAME test_volume_conduction COMMAND test_volume_conduction)
   add_executable(test_lattice_tetrahedra test/test_lattice_tetrahedra.cpp)
   target_link_libraries(test_lattice_tetrahedra PRIVATE nxr_compute)
   add_test(NAME test_lattice_tetrahedra COMMAND test_lattice_tetrahedra)

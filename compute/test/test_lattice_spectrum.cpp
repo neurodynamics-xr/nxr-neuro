@@ -59,6 +59,19 @@ void the_radius_is_the_length_of_the_signed_frequency() {
   CHECK(kx[0] == 0.0 && std::abs(kx[2] - (-2.0 / (4 * 0.5))) < 1e-14 && std::abs(kx[3] - (-1.0 / (4 * 0.5))) < 1e-14);   // an even axis: 0, 1, -2, -1
 }
 
+void the_positions_are_the_signed_frequencies_and_their_length_is_the_radius() {
+  const ls::Counts n{4, 6, 5};
+  const ls::Spacing d{0.5, 2.0, 1.0};
+  const auto positions = ls::frequencyPositions(n, d);
+  const auto radius = ls::frequencyRadius(n, d);
+  const std::int64_t h = n[2] / 2 + 1;
+  CHECK_EQ(static_cast<std::int64_t>(positions.size()), 3 * ls::bins(n));
+  const std::size_t at = static_cast<std::size_t>((1 * n[1] + 5) * h + 2);   // index (1, 5, 2): 0.5, -1/12, 0.4
+  CHECK(std::abs(positions[3 * at] - 0.5) < 1e-14 && std::abs(positions[3 * at + 1] + 1.0 / 12) < 1e-14 && std::abs(positions[3 * at + 2] - 0.4) < 1e-14);
+  for (std::size_t b = 0; b < radius.size(); ++b)
+    CHECK(std::abs(std::sqrt(positions[3 * b] * positions[3 * b] + positions[3 * b + 1] * positions[3 * b + 1] + positions[3 * b + 2] * positions[3 * b + 2]) - radius[b]) < 1e-14);
+}
+
 // a field of a few plane waves whose frequencies are inside the source lattice's band (and not at its Nyquist) read at a lattice twice as fine
 void a_band_limited_field_is_read_at_finer_points() {
   const ls::Counts n{12, 10, 8}, fine{24, 20, 16};
@@ -211,6 +224,7 @@ int main() {
   forward_is_the_dft_sum();
   inverse_returns_the_field_on_even_and_odd_axes();
   the_radius_is_the_length_of_the_signed_frequency();
+  the_positions_are_the_signed_frequencies_and_their_length_is_the_radius();
   a_band_limited_field_is_read_at_finer_points();
   refusals();
   a_bank_reads_a_plane_wave();

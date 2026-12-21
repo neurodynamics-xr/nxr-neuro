@@ -459,6 +459,7 @@ test_volume_lines_operations	unit	slow
 test_product_complex	unit
 test_product_fields	unit
 test_volume_complex	unit
+test_volume_conduction	unit
 test_lattice_tetrahedra	unit
 test_product_operations	unit
 test_volume_operations	unit

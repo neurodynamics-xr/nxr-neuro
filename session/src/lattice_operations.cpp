@@ -25,7 +25,6 @@ namespace nxr::session::lattice_operations {
 
 using Made = Objects;
 using nxr::session::doubles_of;
-using nxr::session::ints_of;
 
 namespace cl = io::classes;
 namespace ls = geometry::lattice_spectrum;
@@ -81,26 +80,6 @@ Lattice lattice_of(const std::shared_ptr<cl::Instance>& object, const std::strin
   return out;
 }
 
-// a field on a manifold of `n` cells: its values as doubles, [n x channels] row-major (a complex value as real and imaginary parts when `complex_out`)
-std::vector<double> reals_of(const cl::ArraySource& a) {
-  const auto bytes = a.read();
-  const std::string dt = a.dtype();
-  std::size_t n = 0;
-  if (dt == "float64") n = bytes.size() / 8;
-  else if (dt == "float32" || dt == "int32") n = bytes.size() / 4;
-  else if (dt == "int64") n = bytes.size() / 8;
-  else if (dt == "uint8") n = bytes.size();
-  else throw std::invalid_argument("values of dtype " + dt + " where a real field is read");
-  std::vector<double> out(n);
-  for (std::size_t k = 0; k < n; ++k) {
-    if (dt == "float64") std::memcpy(&out[k], bytes.data() + 8 * k, 8);
-    else if (dt == "float32") { float f; std::memcpy(&f, bytes.data() + 4 * k, 4); out[k] = f; }
-    else if (dt == "int32") { std::int32_t i; std::memcpy(&i, bytes.data() + 4 * k, 4); out[k] = i; }
-    else if (dt == "int64") { std::int64_t i; std::memcpy(&i, bytes.data() + 8 * k, 8); out[k] = static_cast<double>(i); }
-    else out[k] = bytes[k];
-  }
-  return out;
-}
 std::vector<std::complex<double>> complexes_of(const cl::ArraySource& a) {
   const auto bytes = a.read();
   const std::string dt = a.dtype();
@@ -176,18 +155,9 @@ Made fourier_run(const Object& object, const Json& a) {
     const auto values = field->array("values");
     if (!values || values->size() != ls::voxels(lattice.counts))
       refuse(kFourier, "`field` (" + field->name() + ") has " + std::to_string(values ? values->size() : 0) + " values, one real channel on the " + std::to_string(ls::voxels(lattice.counts)) + " voxels is read");
-    const std::vector<ls::cd> spectrum = ls::forward(reals_of(*values), lattice.counts);
+    const std::vector<ls::cd> spectrum = ls::forward(doubles_of(*values), lattice.counts);
     const std::int64_t n = ls::bins(lattice.counts);
-    const auto kx = ls::frequencyAxes(lattice.counts, lattice.spacing, 0), ky = ls::frequencyAxes(lattice.counts, lattice.spacing, 1), kz = ls::frequencyAxes(lattice.counts, lattice.spacing, 2);
-    std::vector<double> positions, radius;
-    positions.reserve(static_cast<std::size_t>(3 * n));
-    radius.reserve(static_cast<std::size_t>(n));
-    for (const double x : kx)
-      for (const double y : ky)
-        for (const double z : kz) {
-          positions.insert(positions.end(), {x, y, z});
-          radius.push_back(std::sqrt(x * x + y * y + z * z));
-        }
+    std::vector<double> positions = ls::frequencyPositions(lattice.counts, lattice.spacing), radius = ls::frequencyRadius(lattice.counts, lattice.spacing);
     const std::string unit = field->property("unit").is_string() ? field->property("unit").get<std::string>() : std::string();
     const auto frequencies = cl::Manifold::points(cl::memory_source(std::move(positions), {n, 3}), on->name() + " frequencies", Json{{"name", "frequency"}}, ids["frequencies"].get<std::string>());
     made.push_back(frequencies);
@@ -368,7 +338,7 @@ std::vector<double> read_levels(const Object& object, const Json& a, const char*
     shape.levels = levels;
     shape.unit = field->property("unit").is_string() ? field->property("unit").get<std::string>() : std::string();
   }
-  return reals_of(*values);
+  return doubles_of(*values);
 }
 
 Made eigen_run(const Object& object, const Json& a) {
@@ -611,13 +581,24 @@ LatticeValues lattice_values(const Object& object, const Json& a, const char* ke
   out.lattice = lattice_of(manifold_under(out.field), operation, key);
   const auto values = out.field->array("values");
   if (!values) refuse(operation, "`" + std::string(key) + "` holds no values");
-  out.values = reals_of(*values);
+  out.values = doubles_of(*values);
   return out;
 }
 std::vector<double> positions_of(const std::shared_ptr<cl::Instance>& object, const char* operation, const char* role) {
   const auto m = std::dynamic_pointer_cast<cl::Manifold>(object);
   if (!m || !m->array("positions")) refuse(operation, std::string("`") + role + "` is a manifold with positions");
-  return reals_of(*m->array("positions"));
+  return doubles_of(*m->array("positions"));
+}
+
+// a surface of triangles (positions and faces) as compute's mesh of a lattice fill
+geometry::lattice_fill::Mesh mesh_of(const std::shared_ptr<cl::Instance>& object, const char* operation) {
+  const auto surface = std::dynamic_pointer_cast<cl::Manifold>(object);
+  if (!surface || !surface->array("positions") || !surface->array("faces")) refuse(operation, "`surfaces` are surfaces of triangles (positions and faces)");
+  geometry::lattice_fill::Mesh mesh;
+  mesh.positions = doubles_of(*surface->array("positions"));
+  const std::vector<double> face_values = doubles_of(*surface->array("faces"));
+  mesh.faces.assign(face_values.begin(), face_values.end());
+  return mesh;
 }
 
 // ── lattice_gain ({spectrum, volume, factors}; L-F02 on a lattice's spectrum): the spectrum times the product of the factors (lattice_spectrum.h, applyGain), each
@@ -668,7 +649,7 @@ Made gain_run(const Object& object, const Json& a) {
       const auto stored = field_of(object(f["gain"].get<std::string>()), kGain, "gain");
       const auto gv = stored->array("values");
       if (!gv) refuse(kGain, "a stored gain holds no values");
-      g.gain = gv->dtype().rfind("complex", 0) == 0 ? complexes_of(*gv) : [&] { std::vector<ls::cd> c; for (const double r : reals_of(*gv)) c.emplace_back(r, 0); return c; }();
+      g.gain = gv->dtype().rfind("complex", 0) == 0 ? complexes_of(*gv) : [&] { std::vector<ls::cd> c; for (const double r : doubles_of(*gv)) c.emplace_back(r, 0); return c; }();
     }
     factors.push_back(std::move(g));
   }
@@ -734,13 +715,10 @@ Made fill_run(const Object& object, const Json& a) {
   const auto surfaces = id_list_of(a, "surfaces", kFill);
   for (std::size_t s = 0; s < surfaces.size(); ++s) {
     const auto surface = std::dynamic_pointer_cast<cl::Manifold>(object(surfaces[s]));
-    if (!surface || !surface->array("positions") || !surface->array("faces")) refuse(kFill, "`surfaces` are surfaces of triangles (positions and faces)");
-    const std::vector<double> positions = reals_of(*surface->array("positions")), face_values = reals_of(*surface->array("faces"));
-    std::vector<std::int64_t> faces(face_values.size());
-    for (std::size_t k = 0; k < faces.size(); ++k) faces[k] = static_cast<std::int64_t>(face_values[k]);
+    const geometry::lattice_fill::Mesh mesh = mesh_of(surface, kFill);
     std::vector<double> inside;
     try {
-      inside = geometry::lattice_fill::insideFractions(g.counts, g.origin, g.spacing, positions, faces, parameters["supersampling"].get<int>());
+      inside = geometry::lattice_fill::insideFractions(g.counts, g.origin, g.spacing, mesh.positions, mesh.faces, parameters["supersampling"].get<int>());
     } catch (const std::invalid_argument& e) {
       refuse(kFill, e.what());
     }
@@ -760,44 +738,27 @@ Made conduction_run(const Object& object, const Json& a) {
   std::vector<double> inside(static_cast<std::size_t>(cubes * S));
   for (std::int64_t s = 0; s < S; ++s) {
     const auto f = field_of(object(inside_ids[static_cast<std::size_t>(s)]), kConduction, "inside");
-    const auto values = reals_of(*f->array("values"));
+    const auto values = doubles_of(*f->array("values"));
     if (static_cast<std::int64_t>(values.size()) != cubes) refuse(kConduction, "an inside fraction (" + f->name() + ") has " + std::to_string(values.size()) + " values, the volume " + std::to_string(cubes) + " cubes");
     for (std::int64_t c = 0; c < cubes; ++c) inside[static_cast<std::size_t>(c * S + s)] = values[static_cast<std::size_t>(c)];
   }
   const auto conductivity = parameters["conductivity"].get<std::vector<double>>();
   const auto position = parameters["dipole_position"].get<std::vector<double>>(), moment = parameters["dipole_moment"].get<std::vector<double>>();
-  std::vector<double> sigma, star, primary, rhs;
-  lcd::ConductionSolution solved;
+  std::vector<double> sigma, star;
+  lcd::Conduction solved;
   try {
     const bool cut_cell = parameters["mixing"] == "cut_cell";
     sigma = lcd::insideToConductivity(inside, S, conductivity, parameters["mixing"] == "harmonic" ? lcd::Mixing::Harmonic : lcd::Mixing::Arithmetic);   // cut_cell: shown as the cubes' arithmetic mean
     if (cut_cell) {
       std::vector<geometry::lattice_fill::Mesh> meshes;
-      for (const auto& id : id_list_of(a, "surfaces", kConduction)) {
-        const auto surface = std::dynamic_pointer_cast<cl::Manifold>(object(id));
-        if (!surface || !surface->array("positions") || !surface->array("faces")) refuse(kConduction, "`surfaces` are surfaces of triangles (positions and faces)");
-        geometry::lattice_fill::Mesh mesh;
-        mesh.positions = reals_of(*surface->array("positions"));
-        const std::vector<double> face_values = reals_of(*surface->array("faces"));
-        mesh.faces.assign(face_values.begin(), face_values.end());
-        meshes.push_back(std::move(mesh));
-      }
+      for (const auto& id : id_list_of(a, "surfaces", kConduction)) meshes.push_back(mesh_of(object(id), kConduction));
       star = geometry::lattice_fill::cutCellEdgeStar(g.counts, g.origin, g.spacing, meshes, conductivity, parameters["supersampling"].get<int>());
     } else {
       star = lcd::edgeStar(g, sigma);
     }
-    primary = lcd::dipoleCurrent(g, {position[0], position[1], position[2]}, {moment[0], moment[1], moment[2]});
-    rhs = lcd::coboundary0(g, primary);
-    solved = lcd::solveConduction(g, star, rhs, parameters["tolerance"].get<double>(), parameters["max_iterations"].get<int>());
+    solved = lcd::conduct(g, star, {position[0], position[1], position[2]}, {moment[0], moment[1], moment[2]}, parameters["tolerance"].get<double>(), parameters["max_iterations"].get<int>());
   } catch (const std::invalid_argument& e) {
     refuse(kConduction, e.what());
-  }
-  std::vector<double> electric = lcd::d0(g, solved.potential);
-  for (auto& v : electric) v = -v;
-  std::vector<double> volume_current(electric.size()), current(electric.size());
-  for (std::size_t e = 0; e < electric.size(); ++e) {
-    volume_current[e] = star[e] * electric[e];
-    current[e] = primary[e] + volume_current[e];
   }
   char solve[200];
   std::snprintf(solve, sizeof solve, "potential (conjugate gradients: %d iterations, relative residual %.2e, %lld conductor points)", solved.iterations, solved.relativeResidual,
@@ -806,12 +767,12 @@ Made conduction_run(const Object& object, const Json& a) {
   const std::int64_t ne = lcd::edges(g), np = lcd::points(g);
   Made made;
   made.push_back(cl::Field::made(on, cl::memory_source(std::move(sigma), {cubes}), "conductivity", "scalar", "S/m", ids["conductivity"].get<std::string>(), 3));
-  made.push_back(cl::Field::made(on, cl::memory_source(std::move(primary), {ne}), "primary current", "scalar", "A", ids["primary"].get<std::string>(), 1));
-  made.push_back(cl::Field::made(on, cl::memory_source(std::move(rhs), {np}), "source density", "scalar", "A", ids["source_density"].get<std::string>(), 0));
+  made.push_back(cl::Field::made(on, cl::memory_source(std::move(solved.primary), {ne}), "primary current", "scalar", "A", ids["primary"].get<std::string>(), 1));
+  made.push_back(cl::Field::made(on, cl::memory_source(std::move(solved.sourceDensity), {np}), "source density", "scalar", "A", ids["source_density"].get<std::string>(), 0));
   made.push_back(cl::Field::made(on, cl::memory_source(std::move(solved.potential), {np}), solve, "scalar", "V", ids["potential"].get<std::string>(), 0));
-  made.push_back(cl::Field::made(on, cl::memory_source(std::move(electric), {ne}), "electric field", "scalar", "V", ids["electric"].get<std::string>(), 1));
-  made.push_back(cl::Field::made(on, cl::memory_source(std::move(volume_current), {ne}), "volume current", "scalar", "A", ids["volume_current"].get<std::string>(), 1));
-  made.push_back(cl::Field::made(on, cl::memory_source(std::move(current), {ne}), "total current", "scalar", "A", ids["current"].get<std::string>(), 1));
+  made.push_back(cl::Field::made(on, cl::memory_source(std::move(solved.electric), {ne}), "electric field", "scalar", "V", ids["electric"].get<std::string>(), 1));
+  made.push_back(cl::Field::made(on, cl::memory_source(std::move(solved.volumeCurrent), {ne}), "volume current", "scalar", "A", ids["volume_current"].get<std::string>(), 1));
+  made.push_back(cl::Field::made(on, cl::memory_source(std::move(solved.current), {ne}), "total current", "scalar", "A", ids["current"].get<std::string>(), 1));
   return made;
 }
 
@@ -901,15 +862,7 @@ Made tetrahedra_run(const Object& object, const Json& a) {
   const Lattice volume = lattice_of(object(text_of(a, "volume", kTetrahedra)), kTetrahedra, "volume");
   const lcd::Lattice g = complex_of(volume, kTetrahedra);
   std::vector<geometry::lattice_fill::Mesh> meshes;
-  for (const auto& id : id_list_of(a, "surfaces", kTetrahedra)) {
-    const auto surface = std::dynamic_pointer_cast<cl::Manifold>(object(id));
-    if (!surface || !surface->array("positions") || !surface->array("faces")) refuse(kTetrahedra, "`surfaces` are surfaces of triangles (positions and faces)");
-    geometry::lattice_fill::Mesh mesh;
-    mesh.positions = reals_of(*surface->array("positions"));
-    const std::vector<double> face_values = reals_of(*surface->array("faces"));
-    mesh.faces.assign(face_values.begin(), face_values.end());
-    meshes.push_back(std::move(mesh));
-  }
+  for (const auto& id : id_list_of(a, "surfaces", kTetrahedra)) meshes.push_back(mesh_of(object(id), kTetrahedra));
   geometry::lattice_tetrahedra::CutMesh cut;
   try {
     cut = geometry::lattice_tetrahedra::cutLattice(g.counts, g.origin, g.spacing, meshes, parameters["snap"].get<double>(), parameters["outside"] == "keep");

@@ -726,4 +726,27 @@ Pencil laplacianPencil(const VolumeComplex& complex, int k, const std::vector<Sp
   return out;
 }
 
+TetrahedralCalculus tetrahedralCalculus(const Positions& positions, const std::vector<std::int32_t>& tetrahedra, const std::string& metric, const Conductivity& conductivity) {
+  if (metric != "circumcentric" && metric != "barycentric" && metric != "whitney") throw std::invalid_argument("metric is circumcentric, barycentric or whitney, not " + metric);
+  TetrahedralCalculus out{tetrahedralComplex(positions, tetrahedra), {}, {}};
+  for (int k = 0; k < 3; ++k) out.derivatives.push_back(out.complex.complex.d[static_cast<std::size_t>(k)]);
+  if (metric == "whitney") {
+    for (int k = 0; k <= 3; ++k) out.metrics.push_back(whitneyMass(out.complex, k, k == 1 ? conductivity : Conductivity::none()));
+  } else {
+    out.metrics = diagonalMasses(diagonalStars(out.complex, dualOf(metric), conductivity));
+  }
+  return out;
+}
+
+CompressedRows compressedRows(const Sparse& matrix) {
+  Eigen::SparseMatrix<double, Eigen::RowMajor> rows = matrix;   // [to cells x from cells], CSR
+  rows.makeCompressed();
+  const auto nonzeros = static_cast<std::int64_t>(rows.nonZeros());
+  CompressedRows out;
+  out.data.assign(rows.valuePtr(), rows.valuePtr() + nonzeros);
+  out.indices.assign(rows.innerIndexPtr(), rows.innerIndexPtr() + nonzeros);
+  out.indptr.assign(rows.outerIndexPtr(), rows.outerIndexPtr() + rows.rows() + 1);
+  return out;
+}
+
 }  // namespace nxr::geometry::volume

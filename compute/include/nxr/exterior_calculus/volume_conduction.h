@@ -142,6 +142,29 @@ ConductionSolution solveStiffness(const Eigen::SparseMatrix<double>& stiffness, 
 std::vector<double> cellCurrents(const std::vector<double>& positions, const std::vector<std::int32_t>& tetrahedra, const std::vector<double>& conductivity,
                                  const std::vector<double>& potential, const std::vector<double>& addedGradientIntegrals = {});
 
+/** THE CONDUCTION OF A CURRENT DIPOLE ON THE MESH, by a source model: the stiffness (conductivity one value a tetrahedron, S/m), the source density of the model, the
+ *  potential solving K phi = source (solveStiffness), the volume current of each tetrahedron (cellCurrents); for the subtraction the potential is the correction w plus the
+ *  unbounded dipole's u_inf on the conductor's vertices, `current` includes u_inf's gradient and `correction` is -sigma grad w alone (for MagneticField's unbounded currents).
+ *  std::invalid_argument for a point no tetrahedron holds, an option out of range, or sizes that disagree. */
+struct ConductionOptions {
+  Source source = Source::saint_venant;   // the most accurate of the four over the nested-sphere comparison
+  VenantOptions venant;                   // saint_venant and multipolar_venant
+  int boundaryQuadrature = 4;             // subtraction: Gauss points an axis on each boundary face
+  double tolerance = 1e-8;                // the conjugate gradients' relative residual
+  int maxIterations = 1000;
+};
+struct Conduction {
+  std::vector<double> sourceDensity;   // per vertex, A
+  std::vector<double> potential;       // per vertex, V (NaN off the conductor)
+  std::vector<double> current;         // [m x 3], A/m^2
+  std::vector<double> correction;      // [m x 3], A/m^2: the subtraction's -sigma grad w; empty for the other sources
+  int iterations = 0;
+  double relativeResidual = 0;
+  std::int64_t conductorVertices = 0;
+};
+Conduction conduct(const std::vector<double>& positions, const std::vector<std::int32_t>& tetrahedra, const std::vector<double>& conductivity, const Triple& position, const Triple& moment,
+                   const ConductionOptions& options);
+
 /** a 0-form's values read at points (mm, [P x 3]): linear in the tetrahedron holding each point (Locator::locate; tetrahedra with a NaN value at a vertex are
  *  not used). OUTSIDE THE MESH THE VALUE IS NaN: a point farther than `outsideDistance` (mm; 0: any point outside) from every usable tetrahedron is NaN, one within it is
  *  read at the nearest point of the nearest tetrahedron (a sensor on a faceted scalp). `inside` (optional, [P]) is set to 1 where a value was read, 0 where NaN. */
