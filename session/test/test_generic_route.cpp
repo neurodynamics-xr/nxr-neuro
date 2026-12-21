@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <cstring>
 #include <functional>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -24,6 +25,7 @@
 #include "nxr/exterior_calculus/lattice_conduction.h"
 #include "nxr/geometry/lattice_fill.h"
 #include "nxr/io/classes/classes.h"
+#include "nxr/io/classes/made_objects.h"
 #include "nxr/io/uuid.h"
 #include "nxr/session/describe.h"
 #include "nxr/session/session.h"
@@ -331,6 +333,50 @@ void made_parts() {
   CHECK(complex.size() == static_cast<std::size_t>(n) && worst_complex < 1e-12 && general->property("value_type") == "complex");
 }
 
+// (f) A PRODUCT OF MANIFOLDS MADE IN THE COMPOSITION, as a give: L-M40 cross_spectrum then L-M04 standing_patterns, whose members' energies lie on parts x events, two
+// manifolds the same step makes. One draw z = a v with v real and a = e^{0.3 i}: C = v v^T (real), its leading pattern v / |v| (largest entry positive), eigenvalue |v|^2, share 1;
+// the standing part's energy off the diagonal |v|^4 - sum v_x^4, the travelling part's 0; one member. The product's id is the one io derives from its factors' ids.
+void made_product() {
+  std::printf("(f) a product of made manifolds as a give\n");
+  const std::vector<double> v{1.0, -2.0, 0.5, 3.0, -1.5};
+  const auto n = static_cast<std::int64_t>(v.size());
+  const auto line = cl::Manifold::points(cl::memory_source(std::vector<double>{0, 1, 2, 3, 4}, {n}), "five");
+  auto held = std::make_shared<std::vector<std::complex<double>>>();
+  for (const double x : v) held->push_back(std::polar(1.0, 0.3) * x);
+  const auto draws = cl::Field::made(line, cl::memory_source(held, held->data(), "complex128", {n, 1}), "one draw", "complex", "", "", 0);
+  Step cross, standing;
+  cross.operation = "L-M40";
+  cross.function = "cross_spectrum";
+  cross.inputs = {{"draws", draws->id()}};
+  const std::string c = nxr::io::uuid7();
+  cross.outputs = {{"spectrum", c}};
+  standing.operation = "L-M04";
+  standing.function = "standing_patterns";
+  standing.inputs = {{"spectrum", c}};
+  standing.params = Json{{"count", 1}};
+  std::map<std::string, std::string> ids;
+  for (const char* role : {"patterns", "eigenvalues", "shares", "energies", "parts", "events", "event_energies"}) ids[role] = nxr::io::uuid7();
+  for (const auto& [role, id] : ids) standing.outputs[role] = id;
+  const auto out = execute(Composition{{draws}, {cross, standing}, {ids["patterns"], ids["eigenvalues"], ids["shares"], ids["energies"], ids["parts"], ids["events"], ids["event_energies"]}, {}});
+  double norm2 = 0, fourth = 0, largest = 0;
+  for (const double x : v) norm2 += x * x, fourth += x * x * x * x, largest = std::abs(x) > std::abs(largest) ? x : largest;
+  const auto pattern = values_of<double>(out.at(ids["patterns"]));
+  double worst = 0;
+  for (std::int64_t x = 0; x < n; ++x) worst = std::max(worst, std::abs(pattern[static_cast<std::size_t>(x)] - (largest < 0 ? -1 : 1) * v[static_cast<std::size_t>(x)] / std::sqrt(norm2)));
+  const double eigenvalue = values_of<double>(out.at(ids["eigenvalues"]))[0], share = values_of<double>(out.at(ids["shares"]))[0];
+  const auto energies = values_of<double>(out.at(ids["energies"])), by_member = values_of<double>(out.at(ids["event_energies"]));
+  const auto field = std::dynamic_pointer_cast<cl::Field>(out.at(ids["event_energies"]));
+  const cl::Related related = field->relation("manifold");
+  const auto on = std::get_if<std::shared_ptr<cl::Manifold>>(&related);
+  const std::string expected_id = cl::product_id({ids["parts"], ids["events"]});
+  std::printf("  pattern worst %.2e, eigenvalue %.12g (|v|^2 %.12g), share %.12g, energies %.12g %.3g (expected %.12g 0), member energies %zu, on the product %s\n", worst, eigenvalue, norm2,
+              share, energies[0], energies[1], norm2 * norm2 - fourth, by_member.size(), on && *on && (*on)->id() == expected_id ? "derived from its factors" : "OTHER");
+  CHECK(worst < 1e-12 && std::abs(eigenvalue - norm2) < 1e-12 * norm2 && std::abs(share - 1) < 1e-12);
+  CHECK(std::abs(energies[0] - (norm2 * norm2 - fourth)) < 1e-10 * norm2 * norm2 && std::abs(energies[1]) < 1e-12 * norm2 * norm2);
+  CHECK(by_member.size() == 2 && std::abs(by_member[0] - energies[0]) < 1e-10 * norm2 * norm2 && std::abs(by_member[1]) < 1e-12 * norm2 * norm2);
+  CHECK(on && *on && (*on)->id() == expected_id);
+}
+
 // the made ids: derived from the row, the reads and the stated parameters (the same step, the same ids; another parameter, other ids)
 void derived_ids() {
   std::printf("made ids derived\n");
@@ -355,6 +401,7 @@ int main() {
   mode_power();
   sphere_fit();
   made_parts();
+  made_product();
   derived_ids();
   if (failures == 0) std::printf("PASS test_generic_route\n");
   else std::printf("FAIL test_generic_route (%d)\n", failures);

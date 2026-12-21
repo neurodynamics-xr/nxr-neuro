@@ -3,9 +3,8 @@
 // diagonal (the power) and the phase current on the factor's named edges (compute's nxr/exterior_calculus/product_fields.h; library rows L-M40, L-E14, L-M41, L-D12).
 // Each is a C++ implementation of its library row, run by the session through the callable bound into that row's entry (operation_callables.h): it takes the objects it is
 // given (by id) and the options, and returns the computed objects with the ids the operation's proposal gave them (`arguments.made`, {role: id}). The functions:
-// near_diagonal L-M42, product_complex L-M40,
-// cross_spectrum_band L-ME04, mode_power L-ME06, standing_patterns L-M04 (cross_spectrum, product_swap, diagonal_pullback, phase_current, product_gain and product_laplacian
-// run as steps from compute's exterior calculus toolbox, flow_split from its spectral geometry toolbox).
+// cross_spectrum_band L-ME04 alone (cross_spectrum, product_swap, diagonal_pullback, phase_current, product_gain, product_laplacian, near_diagonal, product_complex and
+// standing_patterns run as steps from compute's exterior calculus toolbox; flow_split and mode_power from its spectral geometry toolbox).
 #pragma once
 #include <functional>
 #include <memory>
@@ -49,9 +48,8 @@ std::shared_ptr<const geometry::product::ProductField> factored_field_of(const i
  *  T x (its bins) x n values and the T weights, never the whole part */
 std::int64_t cross_spectrum_band_bytes_read();
 
-/** cross_spectrum_band (the sum of the cross-spectrum over a cell, L-ME04) is the one operation here whose library row the operations library does not declare yet (its row exists
- *  only in io/schema/operations.csv, whose ends are prose, not a manifold, rank and value type): it is not bound to a library entry and the session still runs it by name through
- *  these three, until the row is declared */
+/** cross_spectrum_band (the sum of the cross-spectrum over a cell, L-ME04, declared in the library) is run by name through these three: it reads a region of the stored draws
+ *  and a recording's private chunk partition, which the generic route does not read yet (product_operations.cpp, STOPPED) */
 bool is_unlisted_operation(const std::string& name);
 std::vector<std::string> unlisted_operation_names();
 std::vector<std::shared_ptr<io::classes::Instance>> unlisted_call(const std::string& name, const std::function<std::shared_ptr<io::classes::Instance>(const std::string& id)>& object, const Json& arguments);

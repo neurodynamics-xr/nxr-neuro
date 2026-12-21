@@ -909,7 +909,7 @@ std::vector<OperationDeclaration> kLibrary = {
     {"C++", "hermitianFactor", "compute/include/nxr/linear_algebra/algebra.h"},
     {"C++", "symmetricSquareRoot", "compute/include/nxr/linear_algebra/algebra.h"},
     {"C++", "skewFactor", "compute/include/nxr/linear_algebra/algebra.h"},
-    {"C++", "standing_patterns", "session/src/product_operations.cpp"},
+    {"C++", "standing_patterns", "compute/src/exterior_calculus/operation_implementations.cpp"},
     {"TS CPU", "hermitianLeading / hermitianLeadingBy", ""},
     {"TS CPU", "patterns", ""},
     {"TS CPU", "leadingPattern / standingTravelling", ""},
@@ -1451,6 +1451,14 @@ std::vector<OperationDeclaration> kLibrary = {
     {"WebGPU", "DensityGpu (+ fixed.ts)", ""},
     {"WebGPU", "ColumnHistogram / ColumnTiles / ColumnCells", ""},
     {"torch", "measure.densities.* (histogram, joint, waveform_time, head_sphere, lambert, cell_tilt, mask_mean_tangent, source_pair, principal, ...)", ""}}},
+  {"L-ME04", "cross-spectrum summed over a cell (constant-Q joint cells; coarser reads are sums): a band of bins, an event's chunks or time cells", "measure", 0, "signal processing",
+   {"flow", "time-frequency"},
+   {"product", "0", "complex"}, {"product", "0", "complex"}, true, "",
+   {{"cells", "exact: the sums of the stored draws over the cell (a band's bins weighted by g^2, an event's chunks or the time cells of an analysis), read by region; never a dense cross-spectrum a bin",
+     {{"reduceRest", "compute/include/nxr/exterior_calculus/product_fields.h"}, {"factoredField", "compute/include/nxr/exterior_calculus/product_fields.h"}}}},
+   {{"C++", "cross_spectrum_band", "session/src/product_operations.cpp"},
+    {"C++", "reduceRest", "compute/include/nxr/exterior_calculus/product_fields.h"},
+    {"C++", "factoredField", "compute/include/nxr/exterior_calculus/product_fields.h"}}},
   {"L-ME06", "band power over a cell (diagonal of L-ME04) and power per mode / spatial spectrum", "measure", 0, "signal processing",
    {"flow", "time-frequency"},
    {"product", "0", "complex"}, {"product", "0", "real"}, false, "",
@@ -1462,7 +1470,6 @@ std::vector<OperationDeclaration> kLibrary = {
     {"C++", "scaleEnergy", "compute/include/nxr/signal/band_energy.h"},
     {"C++", "memberEnergy", "compute/include/nxr/signal/band_energy.h"},
     {"C++", "modePower", "compute/include/nxr/signal/mode_power.h"},
-    {"C++", "mode_power", "session/src/product_operations.cpp"},
     {"C++", "powerOnModes", "compute/src/spectral_geometry/operation_implementations.cpp"},
     {"C++", "bandMoments", "compute/include/nxr/signal/band_energy.h"},
     {"C++", "bandPower", "compute/include/nxr/signal/band_energy.h"},
@@ -2029,7 +2036,7 @@ std::vector<OperationDeclaration> kLibrary = {
    {"any", "any", "manifold"}, {"product", "any", "manifold"}, false, "",
    {{"cells", "exact: counts by the product of the factors' f-vectors (any rank), d by the Leibniz rule (d d = 0), the Betti numbers multiply (Kunneth over a field); assembled only for small products, else block by block",
      {{"productCells", "compute/include/nxr/exterior_calculus/product_complex.h"}, {"productComplex", "compute/include/nxr/exterior_calculus/product_complex.h"}}}},
-   {{"C++", "product_complex", "session/src/product_operations.cpp"},
+   {{"C++", "product_complex", "compute/src/exterior_calculus/operation_implementations.cpp"},
     {"C++", "cross_spectrum", "compute/src/exterior_calculus/operation_implementations.cpp"},
     {"C++", "factored_cross_spectrum_cells", "compute/include/nxr/signal/factored_cross_spectrum.h"},
     {"C++", "productCells", "compute/include/nxr/exterior_calculus/product_complex.h"},
@@ -2092,7 +2099,7 @@ std::vector<OperationDeclaration> kLibrary = {
    {"product", "0,0", "complex"}, {"product", "0,0", "complex"}, true, "L-M14",
    {{"cells", "exact: the pairs found by a breadth-first search of r rings, read from the draws (O(n K D + P D)) or the modes (O(n K^2 + P K))",
      {{"nearDiagonalPairs", "compute/include/nxr/exterior_calculus/product_fields.h"}, {"pairs", "compute/include/nxr/exterior_calculus/product_fields.h"}}}},
-   {{"C++", "near_diagonal", "session/src/product_operations.cpp"},
+   {{"C++", "near_diagonal", "compute/src/exterior_calculus/operation_implementations.cpp"},
     {"C++", "nearDiagonalPairs", "compute/include/nxr/exterior_calculus/product_fields.h"},
     {"C++", "pairs", "compute/include/nxr/exterior_calculus/product_fields.h"}}},
   {"L-E15", "gain on pairs of eigenvalues (lambda_a, lambda_b): a spatial band on the pairs of a product M x N (proposal 2026-12-18)", "endomorphism", 1, "spectral geometry",
@@ -2409,6 +2416,74 @@ const std::vector<std::pair<std::string, OperationSignature>>& signatureTable() 
       t.back().second.faces = {{"product_gain", "", {}}};
       t.push_back({"L-E13", OperationSignature{"product_laplacian", {}, {spectrum(), reads("eigenvalues", "field", {"values"}, "spectrum.on.0")}, {product("laplacian")}}});
       t.back().second.faces = {{"product_laplacian", "", {}}};
+      // L-M42: the pairs within `rings` edges of each other on the factor's named edges (their count known when the step runs) and C there
+      {
+        OperationObject factor = reads("factor", "manifold", {"edges?"});
+        factor.on = "spectrum.on.0";   // derived: the factor of the product
+        OperationObject pairs = givesManifold("pairs", "points", {"positions"}, {}, "");
+        pairs.name = "{factor} near-diagonal pairs";
+        OperationObject values = givesField("values", "pairs", "0", "complex");
+        values.name = "{spectrum} near the diagonal";
+        values.unit = "{spectrum.unit}";
+        t.push_back({"L-M42", OperationSignature{"near_diagonal",
+                                                 {{"rings", "whole", "", "the pairs within this many edges of each other (both orders, the diagonal included)"}},
+                                                 {spectrum(), factor},
+                                                 {pairs, values}}});
+        t.back().second.faces = {{"near_diagonal", "", {}}};
+      }
+      // L-M04: the standing part Re C of a cross-spectrum (of one member, or one a member: the part `members`) analysed apart: its leading patterns, the standing
+      // and travelling parts' energies off the diagonal, per member and summed against net
+      {
+        OperationObject read = reads("spectrum", "field", {"draws", "right_draws?", "weights?", "members?"});
+        OperationObject patterns = givesField("patterns", "spectrum.on.0", "0", "scalar");
+        patterns.channels = "count";
+        patterns.name = "{spectrum}: standing patterns";
+        const auto line = [](const std::string& role, const std::vector<std::string>& cells, const std::string& frame, const std::string& name) {
+          OperationObject o = givesManifold(role, "points", {"positions"}, cells, frame);
+          o.name = name;
+          return o;
+        };
+        const auto on = [](const std::string& role, const std::string& manifold, const std::string& name, const std::string& unit) {
+          OperationObject o = givesField(role, manifold, "0", "scalar");
+          o.name = name;
+          o.unit = unit;
+          return o;
+        };
+        t.push_back({"L-M04", OperationSignature{"standing_patterns",
+                                                 {{"count", "whole", "", "how many leading patterns of the standing part, at least 1 and at most the factor's cells"}},
+                                                 {read},
+                                                 {patterns,
+                                                  line("pattern_numbers", {"count"}, "=standing_patterns patterns", "{spectrum}: standing pattern numbers"),
+                                                  on("eigenvalues", "pattern_numbers", "{spectrum}: standing pattern eigenvalues", "{spectrum.unit}"),
+                                                  on("shares", "pattern_numbers", "{spectrum}: standing pattern shares of the trace", ""),
+                                                  line("parts", {"2"}, "=standing_patterns parts", "{spectrum}: parts (standing, travelling)"),
+                                                  on("energies", "parts", "{spectrum}: off-diagonal energies of the standing and travelling parts", "({spectrum.unit})^2"),
+                                                  on("balance", "parts", "{spectrum}: shares of the standing and travelling parts", ""),
+                                                  line("events", {}, "=standing_patterns members", "{spectrum}: members (events, or the whole run)"),
+                                                  on("event_energies", "parts*events", "{spectrum}: each member's off-diagonal energies of the standing and travelling parts", "({spectrum.unit})^2"),
+                                                  on("event_balance", "parts*events", "{spectrum}: each member's shares of the standing and travelling parts", ""),
+                                                  line("sums", {"2"}, "=standing_patterns sums", "{spectrum}: travelling energy (summed over the members, net of their sum)"),
+                                                  on("travelling_energies", "sums", "{spectrum}: the travelling part's energy summed over the members and net (of the members' sum)", "({spectrum.unit})^2")}}});
+        t.back().second.faces = {{"standing_patterns", "", {}}};
+      }
+    }
+    // L-M40: the product complex of a LIST of manifolds (points, lines as paths, surfaces), assembled for small products: counts, Betti numbers and d d by degree
+    {
+      OperationObject factors = reads("factors", "manifold", {"positions?", "faces?"});
+      factors.count = "*";
+      OperationObject degrees = givesManifold("degrees", "points", {"positions"}, {}, "");
+      degrees.name = "degrees of the product complex";
+      const auto integers = [](const std::string& role, const std::string& name) {
+        OperationObject o = givesField(role, "degrees", "0", "integer");
+        o.dtype = "int64";
+        o.name = name;
+        return o;
+      };
+      OperationObject residual = givesField("residual", "degrees", "0", "scalar");
+      residual.name = "largest d d entry of the product complex";
+      t.push_back({"L-M40", OperationSignature{"product_complex", {}, {factors},
+                                               {degrees, integers("cells", "cells of the product complex"), integers("betti", "Betti numbers of the product complex"), residual}}});
+      t.back().second.faces = {{"product_complex", "", {}}};
     }
     // L-E10: the Hodge split of an edge current on a surface's stored modes, the part beyond the kept modes by the two Poisson solves
     {
@@ -2506,6 +2581,8 @@ const std::vector<std::pair<std::string, OperationSignature>>& signatureTable() 
       s.gives[1].unit = "{eigenvalues.unit}";
       s.gives[2].name = "{spectrum} power per mode";
       s.gives[2].unit = "{spectrum.unit}";
+      s.reads[1].on = "spectrum.on.0";   // the interpolation maps from the spectrum's factor
+      s.faces = {{"mode_power", "", {}}};
       t.push_back({"L-ME06", s});
     }
     // L-M23: the sphere a manifold's points lie on: an answer (radius, centre, rms distance), no object

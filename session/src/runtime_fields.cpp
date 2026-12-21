@@ -1,8 +1,6 @@
 // nxr::session — the runtime fields (runtime_fields.h).
 #include "runtime_fields.h"
 
-#include <list>
-#include <mutex>
 
 #include <algorithm>
 #include <cmath>
@@ -18,7 +16,6 @@
 #include "nxr/signal/chunk_transform.h"
 #include "nxr/signal/timefilterbank.h"
 #include "nxr/signal/wavelet.h"
-#include "nxr/spectral_geometry/mode_spectrum.h"
 #include "array_values.h"
 #include "operation_callables.h"
 
@@ -105,68 +102,6 @@ std::string name_of(const Json& a, const std::string& fallback) {
 }
 
 }  // namespace
-
-// THE STORED MODES OF A SURFACE as a scalar field's coordinates (L-B05), read from a solve's `eigenvalues`, `kinds` and `eigenvectors` and the vertex `mass` (read by
-// mode_power): the exact modes normalised to unit mass norm and the constant added (spectral::modeAnalysis, exact_and_constant, unit_mass).
-std::shared_ptr<const void> kept_binding(const std::string& key, const std::function<std::shared_ptr<const void>()>& make) {
-  static std::mutex lock;
-  static std::list<std::pair<std::string, std::shared_ptr<const void>>> kept;   // the most recent first
-  {
-    const std::lock_guard<std::mutex> hold(lock);
-    for (auto it = kept.begin(); it != kept.end(); ++it)
-      if (it->first == key) { kept.splice(kept.begin(), kept, it); return kept.front().second; }
-  }
-  std::shared_ptr<const void> made = make();   // outside the lock: a binding may take a while (a factorisation)
-  const std::lock_guard<std::mutex> hold(lock);
-  kept.emplace_front(key, made);
-  while (kept.size() > 8) kept.pop_back();
-  return made;
-}
-
-std::shared_ptr<const SurfaceModes> surface_modes(const std::function<std::shared_ptr<io::classes::Instance>(const std::string& id)>& object, const Json& a, const std::string& operation) {
-  for (const char* k : {"eigenvalues", "kinds", "eigenvectors", "mass"})
-    if (!a.contains(k) || !a[k].is_string()) refuse(operation, std::string("`") + k + "` is the id of an object");
-  const std::string key = "surface_modes " + a["eigenvalues"].get<std::string>() + " " + a["kinds"].get<std::string>() + " " + a["eigenvectors"].get<std::string>() + " " + a["mass"].get<std::string>();
-  return std::static_pointer_cast<const SurfaceModes>(kept_binding(key, [&]() -> std::shared_ptr<const void> {
-  const auto eigenvalues = held<cl::Field>(object, a, "eigenvalues", operation, "the eigenvalues field of a solve");
-  const auto kinds = held<cl::Field>(object, a, "kinds", operation, "the kinds labelling of a solve");
-  const auto eigenvectors = held<cl::Operator>(object, a, "eigenvectors", operation, "the eigenvectors operator of a solve");
-  const auto mass = held<cl::Operator>(object, a, "mass", operation, "the vertex mass (a diagonal operator of cells 0 to 0)");
-  SurfaceModes out;
-  out.line = manifold_under(eigenvalues);
-  // the sizes, from the attributes
-  const auto mass_rows = mass->row().value("n_rows", std::int64_t{0});
-  const std::int64_t V = mass_rows;
-  const auto modes = eigenvectors->array("values");
-  if (!modes || modes->shape().size() != 2 || modes->shape()[0] < V) refuse(operation, "`eigenvectors` (" + eigenvectors->name() + ") is [(V + E + F) x K] mixed forms with V = " + std::to_string(V));
-  const std::int64_t K = modes->shape()[1];
-  out.lambda = doubles_of(*eigenvalues->array("values"));
-  const std::vector<double> kind_values = doubles_of(*kinds->array("values"));
-  if (static_cast<std::int64_t>(out.lambda.size()) != K || static_cast<std::int64_t>(kind_values.size()) != K) refuse(operation, "the eigenvalues and the kinds are one value a mode (" + std::to_string(K) + " modes)");
-  // the vertex mass: the diagonal of the operator
-  const auto data = doubles_of(*mass->array("data"));
-  const auto indices = doubles_of(*mass->array("indices"));
-  const auto pointer = doubles_of(*mass->array("indptr"));
-  if (static_cast<std::int64_t>(pointer.size()) != V + 1 || static_cast<std::int64_t>(data.size()) != V) refuse(operation, "`mass` (" + mass->name() + ") is not diagonal: one entry a vertex");
-  Eigen::VectorXd vertex_mass(V);
-  for (std::int64_t v = 0; v < V; ++v) {
-    if (pointer[static_cast<std::size_t>(v)] != static_cast<double>(v) || indices[static_cast<std::size_t>(v)] != static_cast<double>(v)) refuse(operation, "`mass` (" + mass->name() + ") is not diagonal: one entry a vertex");
-    vertex_mass[v] = data[static_cast<std::size_t>(v)];
-  }
-  // the 0-form parts [V x K] (the first V rows of the stored mixed forms, row-major)
-  const std::vector<double> stacked = doubles_of(*modes);
-  using RowMajor = Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
-  const Eigen::Map<const RowMajor> zero_forms(stacked.data(), V, K);
-  std::vector<int> kind(static_cast<std::size_t>(K));
-  for (std::int64_t k = 0; k < K; ++k) kind[static_cast<std::size_t>(k)] = static_cast<int>(kind_values[static_cast<std::size_t>(k)]);
-  try {
-    out.analysis = nxr::spectral::modeAnalysis(Eigen::MatrixXd(zero_forms), vertex_mass, kind, nxr::spectral::ModeKinds::exact_and_constant, nxr::spectral::ModeNormalisation::unit_mass);
-  } catch (const std::invalid_argument& e) { refuse(operation, e.what()); }
-  out.vertices = V;
-  out.eigenvalues_unit = eigenvalues->property("unit").is_string() ? eigenvalues->property("unit").get<std::string>() : std::string();
-  return std::make_shared<const SurfaceModes>(std::move(out));
-  }));
-}
 
 namespace {
 

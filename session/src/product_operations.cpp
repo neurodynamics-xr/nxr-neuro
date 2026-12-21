@@ -10,21 +10,14 @@
 #include <cstring>
 #include <stdexcept>
 
-#include "nxr/exterior_calculus/dec.h"
-#include "nxr/exterior_calculus/product_complex.h"
-#include "nxr/geometry/surface_arrays.h"
 #include "nxr/io/classes/made_objects.h"
 #include "nxr/io/identity.h"
-#include "nxr/linear_algebra/crossspectral_decomposition.h"
-#include "nxr/signal/mode_power.h"
 #include "nxr/signal/shapes.h"
 
 namespace nxr::session::product_operations {
 
-// the stored modes, the kept bindings and a recording spectrum's chunking, shared with the runtime fields (runtime_fields.h)
+// a recording spectrum's chunking, read from the runtime fields (runtime_fields.h)
 using runtime_fields::recording_chunking;
-using runtime_fields::surface_modes;
-using runtime_fields::SurfaceModes;
 
 namespace cl = io::classes;
 namespace pr = geometry::product;
@@ -34,11 +27,7 @@ using Eigen::MatrixXcd;
 
 namespace {
 
-const char* kNear = "near_diagonal";
-const char* kComplex = "product_complex";
 const char* kBand = "cross_spectrum_band";
-const char* kModePower = "mode_power";
-const char* kStanding = "standing_patterns";
 
 [[noreturn]] void refuse(const std::string& operation, const std::string& why) { throw std::invalid_argument(operation + ": " + why); }
 
@@ -46,7 +35,6 @@ std::string text_of(const Json& a, const char* key, const std::string& operation
   if (!a.contains(key) || !a[key].is_string()) refuse(operation, std::string("`") + key + "` is the id of an object");
   return a[key].get<std::string>();
 }
-bool has(const Json& a, const char* key) { return a.contains(key) && a[key].is_string(); }
 
 std::shared_ptr<cl::Field> field_of(const std::shared_ptr<cl::Instance>& object, const std::string& operation, const char* role) {
   const auto f = std::dynamic_pointer_cast<cl::Field>(object);
@@ -59,107 +47,19 @@ std::shared_ptr<cl::Manifold> manifold_under(const std::shared_ptr<cl::Field>& f
   return on ? *on : nullptr;
 }
 
-// the draws of a field on M: complex values [n x D] (or [n]: one draw), as a matrix
-MatrixXcd draws_of(const std::shared_ptr<cl::Field>& field, const std::string& operation, const char* role) {
-  const auto values = field->array("values");
-  if (!values || (values->dtype() != "complex128" && values->dtype() != "complex64")) refuse(operation, std::string("`") + role + "` (" + field->name() + ") holds complex values");
-  const auto shape = values->shape();
-  if (shape.empty() || shape.size() > 2) refuse(operation, std::string("`") + role + "` is [cells x draws] or [cells]");
-  const std::int64_t n = shape[0], d = shape.size() == 2 ? shape[1] : 1;
-  const auto bytes = values->read();
-  const bool wide = values->dtype() == "complex128";
-  MatrixXcd out(n, d);
-  for (std::int64_t x = 0; x < n; ++x)
-    for (std::int64_t k = 0; k < d; ++k) {
-      const std::size_t at = static_cast<std::size_t>(x * d + k);
-      if (wide) { std::complex<double> c; std::memcpy(&c, bytes.data() + 16 * at, 16); out(x, k) = c; }
-      else { std::complex<float> c; std::memcpy(&c, bytes.data() + 8 * at, 8); out(x, k) = std::complex<double>(c); }
-    }
-  return out;
-}
 
-// the product field behind a field on a product: the draws it was made from (held factored, in this session), or, read back from the store, its stored values [n n] as a dense field
-// (the draws are not stored: the values are, as the first run wrote them; every operation reads either). The values are read whole: the field is stored whole.
-std::shared_ptr<const pr::ProductField> product_field_of(const std::shared_ptr<cl::Field>& field, const std::shared_ptr<cl::Manifold>& factor, const std::string& operation, const char* role) {
-  const auto values = field->array("values");
-  if (const auto source = std::dynamic_pointer_cast<const FactoredSource>(values)) return std::shared_ptr<const pr::ProductField>(source, &source->field());
-  if (values) {
-    // READ BACK (a store, an object file) AS ITS FACTORED LAYOUT (its draws, right draws, weights): the factored field again, no dense values read
-    std::shared_ptr<const pr::ProductField> factored;
-    try { factored = factored_field_of(*values); } catch (const std::invalid_argument& e) { refuse(operation, std::string("`") + role + "` (" + field->name() + "): " + e.what()); }
-    if (factored) {
-      if (factored->rest != 1)
-        refuse(operation, std::string("`") + role + "` (" + field->name() + ") holds one cross-spectrum a frequency bin (" + std::to_string(factored->rest) +
-                              "): this operation reads one; a bin or a band of them is read first");
-      return factored;
-    }
-  }
-  const Json cells = factor->property("n_vertices");
-  const std::int64_t n = cells.is_number_integer() ? cells.get<std::int64_t>() : 0;
-  std::int64_t count = 1;
-  if (values)
-    for (const auto extent : values->shape()) count *= extent;
-  // a stored complex field's values are complex numbers, or their parts (real, imaginary) as io stores them: the same bytes
-  const std::string dtype = values ? values->dtype() : std::string();
-  const bool wide = dtype == "complex128" || dtype == "float64", parts = dtype == "float32" || dtype == "float64";
-  if (!values || !(wide || dtype == "complex64" || dtype == "float32") || n <= 0 || count != (parts ? 2 : 1) * n * n)
-    refuse(operation, std::string("`") + role + "` (" + field->name() + ") is not a cross-spectrum: complex values, one a pair of cells of its factor (cross_spectrum makes one)");
-  const auto bytes = values->read();
-  MatrixXcd dense(n, n);   // the product's cells in the first factor's fastest order: C(x, y) at x + n y
-  for (std::int64_t k = 0; k < n * n; ++k) {
-    if (wide) std::memcpy(&dense.data()[k], bytes.data() + 16 * static_cast<std::size_t>(k), 16);
-    else { std::complex<float> c; std::memcpy(&c, bytes.data() + 8 * static_cast<std::size_t>(k), 8); dense.data()[k] = std::complex<double>(c); }
-  }
-  return std::make_shared<const pr::ProductField>(pr::denseField({std::move(dense)}));
-}
+// the made objects' roles: the band, and with `events` the members' line
+std::vector<std::string> roles_of(const Json& a) { return a.contains("events") ? std::vector<std::string>{"band", "members"} : std::vector<std::string>{"band"}; }
 
-std::shared_ptr<cl::Field> on_product(const std::shared_ptr<cl::Field>& spectrum, const std::string& operation, std::shared_ptr<cl::Manifold>* factor) {
-  const auto on = manifold_under(spectrum);
-  if (!on || !on->made_by()) refuse(operation, "`spectrum` (" + spectrum->name() + ") is not a field on a product");
-  const auto factors = cl::factor(on);
-  if (factors.size() == 3 && factors[0]->id() == factors[1]->id())
-    refuse(operation, "`spectrum` (" + spectrum->name() + ") is on M x M x " + factors[2]->name() + ", one cross-spectrum a frequency bin: this operation reads one on M x M; a bin or a band of them is read first");
-  if (factors.size() != 2 || factors[0]->id() != factors[1]->id()) refuse(operation, "`spectrum` lies on a product of two different manifolds: a cross-spectrum is on M x M");
-  *factor = factors[0];
-  return spectrum;
-}
-
-Json derived(const std::string& name, const Json& a, const std::vector<const char*>& input_keys, const Json& parameters = Json::object()) {
+Json derived(const Json& a, const std::vector<const char*>& input_keys, const Json& parameters) {
   io::Inputs inputs;
-  for (const char* k : input_keys) inputs[k] = {text_of(a, k, name)};
-  const std::string derivation = io::derivation_id(library_row(name), inputs, parameters, name + " 1");
+  for (const char* k : input_keys) inputs[k] = {text_of(a, k, kBand)};
+  const std::string derivation = io::derivation_id("L-ME04", inputs, parameters, std::string(kBand) + " 1");
   Json made = Json::object();
-  for (const auto& role : roles_of(name, a)) made[role] = io::made_id(derivation, role);
+  for (const auto& role : roles_of(a)) made[role] = io::made_id(derivation, role);
   return made;
 }
 
-// the named edges [E x 2] (tail, tip) of the factor of a product: the orientation the manifold states, never a choice made here
-std::vector<std::int32_t> edges_of(const std::shared_ptr<cl::Manifold>& factor, const std::string& operation) {
-  std::shared_ptr<const cl::ArraySource> named;
-  try { named = factor->array("edges"); } catch (const std::exception&) {}
-  if (!named || named->shape().size() != 2 || named->shape()[1] != 2) refuse(operation, "the manifold '" + factor->name() + "' names no edges [E x 2] (tail, tip)");
-  const auto bytes = named->read();
-  std::vector<std::int32_t> edges(static_cast<std::size_t>(2 * named->shape()[0]));
-  const std::string dt = named->dtype();
-  for (std::size_t k = 0; k < edges.size(); ++k) {
-    if (dt == "int32") std::memcpy(&edges[k], bytes.data() + 4 * k, 4);
-    else if (dt == "int64") { std::int64_t v; std::memcpy(&v, bytes.data() + 8 * k, 8); edges[k] = static_cast<std::int32_t>(v); }
-    else refuse(operation, "the edges of '" + factor->name() + "' are integers, not " + dt);
-  }
-  return edges;
-}
-
-// a real field on the factor: one value a cell
-Eigen::VectorXd real_values_of(const std::shared_ptr<cl::Field>& field, const std::shared_ptr<cl::Manifold>& factor, const std::string& operation, const char* role) {
-  const auto on = manifold_under(field);
-  if (!on || on->id() != factor->id()) refuse(operation, std::string("`") + role + "` lies on another manifold than the factors of the spectrum");
-  const auto values = field->array("values");
-  if (!values || values->dtype() != "float64") refuse(operation, std::string("`") + role + "` holds float64 values, one a cell");
-  const auto bytes = values->read();
-  Eigen::VectorXd out(static_cast<Eigen::Index>(bytes.size() / 8));
-  std::memcpy(out.data(), bytes.data(), bytes.size());
-  return out;
-}
 
 std::shared_ptr<cl::Field> spectrum_field(const std::shared_ptr<cl::Manifold>& on_m, pr::ProductField field, const std::string& name, const std::string& unit, const std::string& id,
                                           const std::shared_ptr<cl::Manifold>& members = nullptr) {
@@ -291,39 +191,7 @@ std::vector<std::pair<std::string, std::shared_ptr<const io::classes::ArraySourc
   return out;
 }
 
-std::string library_row(const std::string& name) {
-  if (name == kNear) return "L-M42";
-  if (name == kComplex) return "L-M40";
-  if (name == kModePower) return "L-ME06";   // power per mode (the spatial spectrum): the diagonal of A C A^H (L-M18), A the analysis (L-B05) composed with a map (L-O02)
-  if (name == kStanding) return "L-M04";   // the leading eigenvectors of the standing part Re C of a cross-spectrum (its eigensolve), with the standing and travelling parts' energies
-  if (name == kBand) return "L-ME04";   // a cross-spectrum summed over a cell (a band is a cell in frequency): coarser reads are sums of the stored draws
-  throw std::invalid_argument(name + " is no product operation");
-}
-
-std::vector<std::string> roles_of(const std::string& name, const Json& a) {
-  if (name == kNear) return {"pairs", "values"};
-  if (name == kComplex) return {"degrees", "cells", "betti", "residual"};
-  if (name == kBand) return a.contains("events") ? std::vector<std::string>{"band", "members"} : std::vector<std::string>{"band"};
-  if (name == kModePower) return {"modes", "eigenvalues", "power"};
-  if (name == kStanding) return {"patterns", "pattern_numbers", "eigenvalues", "shares", "parts", "energies", "balance", "events", "event_energies", "event_balance", "sums",
-                                 "travelling_energies"};
-  return {};
-}
-
 namespace {
-std::int64_t rings_of(const Json& a) {
-  if (!a.contains("rings") || !a["rings"].is_number_integer() || a["rings"].get<std::int64_t>() < 0) refuse(kNear, "`rings` is a whole number of at least 0 (it has no default)");
-  return a["rings"].get<std::int64_t>();
-}
-std::vector<std::string> factor_ids_of(const Json& a) {
-  if (!a.contains("factors") || !a["factors"].is_array() || a["factors"].empty()) refuse(kComplex, "`factors` is a list of manifold ids");
-  std::vector<std::string> ids;
-  for (const auto& f : a["factors"]) {
-    if (!f.is_string()) refuse(kComplex, "`factors` holds ids of manifolds");
-    ids.push_back(f.get<std::string>());
-  }
-  return ids;
-}
 // cross_spectrum_band: the band as stated, exactly one of `bin` (a whole number), `gains` (one number a bin) or `shape` (with its `parameters`), stated back
 Json band_parameters(const Json& a) {
   const int given = int(a.contains("bin")) + int(a.contains("gains")) + int(a.contains("shape"));
@@ -376,38 +244,21 @@ Json band_cell_parameters(const Json& a) {
   if (a.contains("events") && !a["events"].is_string()) refuse(kBand, "`events` is the id of a selection of spans on the recording's time line (each span an event)");
   return Json{{"member", a["member"].get<std::int64_t>()}};
 }
-// standing_patterns: how many leading patterns (no default: the caller states it)
-std::int64_t standing_count(const Json& a) {
-  if (!a.contains("count") || !a["count"].is_number_integer() || a["count"].get<std::int64_t>() < 1)
-    refuse(kStanding, "`count` is the number of leading patterns to give, an integer of at least 1 (no default)");
-  return a["count"].get<std::int64_t>();
-}
 }  // namespace
 
-Json ids_of(const std::string& name, const Json& a) {
+// the ids the derivation gives the roles (the inputs' ids, the band and the event rule as stated, the library row); a proposal naming every role's id keeps its own
+Json ids_of(const Json& a) {
   Json from_inputs;
-  if (name == kNear) from_inputs = derived(name, a, {"spectrum"}, Json{{"rings", rings_of(a)}});
-  else if (name == kBand && a.contains("coefficients")) {
+  if (a.contains("coefficients")) {
     const Json parameters = band_cell_parameters(a);
-    from_inputs = a.contains("events") ? derived(name, a, {"coefficients", "events"}, parameters) : derived(name, a, {"coefficients"}, parameters);
-  }
-  else if (name == kBand) {
+    from_inputs = a.contains("events") ? derived(a, {"coefficients", "events"}, parameters) : derived(a, {"coefficients"}, parameters);
+  } else {
     Json parameters = band_parameters(a);
     if (a.contains("events")) {
       parameters["event_chunks"] = band_event_chunks(a);
-      from_inputs = derived(name, a, {"spectrum", "events"}, parameters);
-    } else from_inputs = derived(name, a, {"spectrum"}, parameters);
+      from_inputs = derived(a, {"spectrum", "events"}, parameters);
+    } else from_inputs = derived(a, {"spectrum"}, parameters);
   }
-  else if (name == kModePower) from_inputs = derived(name, a, {"spectrum", "interpolation", "eigenvalues", "kinds", "eigenvectors", "mass"});
-  else if (name == kStanding) from_inputs = derived(name, a, {"spectrum"}, Json{{"count", standing_count(a)}});
-  else if (name == kComplex) {
-    io::Inputs inputs;
-    inputs["factors"] = factor_ids_of(a);
-    const std::string derivation = io::derivation_id(library_row(name), inputs, Json::object(), name + " 1");
-    from_inputs = Json::object();
-    for (const auto& role : roles_of(name, a)) from_inputs[role] = io::made_id(derivation, role);
-  }
-  else throw std::invalid_argument(name + " is no product operation");
   if (a.contains("made") && a["made"].is_object()) {   // a pipeline names the ids itself
     bool every = true;
     for (const auto& [role, id] : from_inputs.items()) every = every && a["made"].contains(role) && a["made"][role].is_string();
@@ -416,104 +267,6 @@ Json ids_of(const std::string& name, const Json& a) {
   return from_inputs;
 }
 
-// ── near_diagonal (L-M42) ──────────────────────────────────────────────────────────────────────────────────────────────────────
-// the pairs (x, y) within `rings` edges of each other (both orders, the diagonal included; the factor's named edges): `pairs` a points manifold of them (positions (x, y, 0): the two
-// cells' indices) and `values` the cross-spectrum's complex values there, read from the draws for those pairs alone
-Made near_fields(const Object& object, const Json& a) {
-  const Json ids = ids_of(kNear, a);
-  const auto spectrum = field_of(object(text_of(a, "spectrum", kNear)), kNear, "spectrum");
-  std::shared_ptr<cl::Manifold> factor;
-  on_product(spectrum, kNear, &factor);
-  const std::vector<std::int32_t> edges = edges_of(factor, kNear);
-  const auto held = product_field_of(spectrum, factor, kNear, "spectrum");
-  const pr::ProductField& c = *held;
-  std::vector<std::int32_t> list;
-  try {
-    list = pr::nearDiagonalPairs(c.leftCells(), edges, static_cast<int>(rings_of(a)));
-  } catch (const std::invalid_argument& e) { refuse(kNear, e.what()); }
-  const std::int64_t p = static_cast<std::int64_t>(list.size() / 2);
-  const MatrixXcd v = pr::pairs(c, list);   // [P x 1]
-  std::vector<double> positions(static_cast<std::size_t>(3 * p), 0.0);
-  auto buffer = std::make_shared<std::vector<std::complex<double>>>(static_cast<std::size_t>(p));
-  for (std::int64_t k = 0; k < p; ++k) {
-    positions[static_cast<std::size_t>(3 * k)] = list[static_cast<std::size_t>(2 * k)];
-    positions[static_cast<std::size_t>(3 * k + 1)] = list[static_cast<std::size_t>(2 * k + 1)];
-    (*buffer)[static_cast<std::size_t>(k)] = v(k, 0);
-  }
-  const auto pairs = cl::Manifold::points(cl::memory_source(std::move(positions), {p, 3}), factor->name() + " near-diagonal pairs", Json(), ids["pairs"].get<std::string>());
-  const void* data = buffer->data();
-  Made made;
-  made.push_back(pairs);
-  made.push_back(cl::Field::made(pairs, cl::memory_source(std::shared_ptr<const void>(buffer, data), data, "complex128", {p}), spectrum->name() + " near the diagonal", "complex",
-                                 spectrum->property("unit").is_string() ? spectrum->property("unit").get<std::string>() : std::string(), ids["values"].get<std::string>()));
-  return made;
-}
-
-// ── product_complex (L-M40): the cells, the Betti numbers and the residual of d d of the PRODUCT of the `factors` (points, lines as paths, surfaces), assembled: small products only
-// `degrees` (a points manifold, one a degree), and on it `cells` and `betti` (integers) and `residual` (the largest |d_(k+1) d_k|, 0 above the second to last degree)
-pr::CellComplex complex_of(const std::shared_ptr<cl::Manifold>& m) {
-  const auto kind = m->kind();
-  if (kind == std::optional<std::string>("points")) return pr::pointsComplex(m->property("n_vertices").get<std::int64_t>());
-  if (kind == std::optional<std::string>("line")) return pr::lineComplex(m->property("n_vertices").get<std::int64_t>(), m->property("spacing").get<double>());
-  if (kind == std::optional<std::string>("surface")) {
-    const auto positions = m->array("positions");
-    const auto faces = m->array("faces");
-    const auto pb = positions->read(), fb = faces->read();
-    const std::int64_t n = positions->shape()[0], nf = faces->shape()[0];
-    std::vector<double> p(static_cast<std::size_t>(3 * n));
-    for (std::size_t k = 0; k < p.size(); ++k) {
-      if (positions->dtype() == "float64") std::memcpy(&p[k], pb.data() + 8 * k, 8);
-      else { float f; std::memcpy(&f, pb.data() + 4 * k, 4); p[k] = f; }
-    }
-    std::vector<std::int32_t> f(static_cast<std::size_t>(3 * nf));
-    for (std::size_t k = 0; k < f.size(); ++k) {
-      if (faces->dtype() == "int32") std::memcpy(&f[k], fb.data() + 4 * k, 4);
-      else { std::int64_t v; std::memcpy(&v, fb.data() + 8 * k, 8); f[k] = static_cast<std::int32_t>(v); }
-    }
-    return pr::surfaceComplex(geometry::embeddedDEC(geometry::surfaceArrays(p.data(), static_cast<int>(n), f.data(), static_cast<int>(nf))));
-  }
-  refuse(kComplex, "'" + m->name() + "' is a points, line or surface manifold: the factors of a product complex");
-}
-
-Made complex_fields(const Object& object, const Json& a) {
-  const Json ids = ids_of(kComplex, a);
-  std::vector<pr::CellComplex> factors;
-  for (const auto& id : factor_ids_of(a)) {
-    const auto m = std::dynamic_pointer_cast<cl::Manifold>(object(id));
-    if (!m) refuse(kComplex, "`factors` holds manifolds");
-    factors.push_back(complex_of(m));
-  }
-  std::int64_t cells = 1;
-  for (const auto& f : factors) {
-    std::int64_t total = 0;
-    for (const auto c : f.counts) total += c;
-    cells *= std::max<std::int64_t>(total, 1);
-  }
-  if (cells > 2000000) refuse(kComplex, "the product has about " + std::to_string(cells) + " cells: it is assembled for small products only (the factors' own rows carry its Betti numbers by Kuenneth)");
-  const pr::CellComplex product = pr::productComplex(factors);
-  const geometry::homology::Betti betti = pr::bettiOf(product);
-  const std::int64_t r = product.rank() + 1;
-  std::vector<std::int64_t> counts(product.counts.begin(), product.counts.end()), b(betti.begin(), betti.end());
-  std::vector<double> residual(static_cast<std::size_t>(r), 0.0), degrees(static_cast<std::size_t>(r));
-  for (std::int64_t k = 0; k < r; ++k) {
-    degrees[static_cast<std::size_t>(k)] = static_cast<double>(k);
-    if (k + 1 < static_cast<std::int64_t>(product.d.size())) {
-      const Eigen::SparseMatrix<double> dd = product.d[static_cast<std::size_t>(k + 1)] * product.d[static_cast<std::size_t>(k)];
-      double worst = 0;
-      for (int c = 0; c < dd.outerSize(); ++c)
-        for (Eigen::SparseMatrix<double>::InnerIterator it(dd, c); it; ++it) worst = std::max(worst, std::abs(it.value()));
-      residual[static_cast<std::size_t>(k)] = worst;
-    }
-  }
-  b.resize(static_cast<std::size_t>(r), 0);
-  const auto on = cl::Manifold::points(cl::memory_source(std::move(degrees), {r}), "degrees of the product complex", Json(), ids["degrees"].get<std::string>());
-  Made made;
-  made.push_back(on);
-  made.push_back(cl::Field::made(on, cl::memory_source(std::move(counts), {r}), "cells of the product complex", "integer", "", ids["cells"].get<std::string>()));
-  made.push_back(cl::Field::made(on, cl::memory_source(std::move(b), {r}), "Betti numbers of the product complex", "integer", "", ids["betti"].get<std::string>()));
-  made.push_back(cl::Field::made(on, cl::memory_source(std::move(residual), {r}), "largest d d entry of the product complex", "scalar", "", ids["residual"].get<std::string>()));
-  return made;
-}
 
 // ── cross_spectrum_band (L-ME04: a cross-spectrum summed over a cell, here a band of frequency bins): a bin or a band of a cross-spectrum on M x M x F (one a frequency bin, held as its draws [T x F x n]), a cross-spectrum on
 // M x M: C_g(x, y) = sum_f g(f)^2 C(x, y, f) = sum_t sum_f w_t g(f)^2 z_t(x, f) conj z_t(y, f). Only the band's bins are read from the draws, by region (one region a run of bins with a
@@ -532,7 +285,7 @@ std::int64_t cross_spectrum_band_bytes_read() { return band_bytes_read.load(); }
 // sorted grid, found from its span by arithmetic (no events x cells comparison or gain matrix); the member's column is read by region and the event's cells are gathered once
 // into the draws of a factored field on M x M x members (the sums are formed where it is read, one product a member). A cell in no event is not kept; an event holding no cell is refused.
 Made band_cells_fields(const Object& object, const Json& a) {
-  const Json ids = ids_of(kBand, a);
+  const Json ids = ids_of(a);
   const std::int64_t m = a["member"].get<std::int64_t>();
   const auto coefficients = field_of(object(text_of(a, "coefficients", kBand)), kBand, "coefficients");
   const auto on = manifold_under(coefficients);
@@ -601,7 +354,7 @@ Made band_cells_fields(const Object& object, const Json& a) {
 
 Made band_fields(const Object& object, const Json& a) {
   if (a.contains("coefficients")) return band_cells_fields(object, a);
-  const Json ids = ids_of(kBand, a), parameters = band_parameters(a);
+  const Json ids = ids_of(a), parameters = band_parameters(a);
   const auto spectrum = field_of(object(text_of(a, "spectrum", kBand)), kBand, "spectrum");
   const auto on = manifold_under(spectrum);
   if (!on || !on->made_by()) refuse(kBand, "`spectrum` (" + spectrum->name() + ") is not a field on a product");
@@ -752,202 +505,30 @@ Made band_fields(const Object& object, const Json& a) {
   return made;
 }
 
-// ── mode_power ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
-// THE POWER OF A CROSS-SPECTRUM ON THE MODES OF A SURFACE (L-ME06, the spatial spectrum): p_k = (A C A^H)_kk, A = R T. `spectrum`: a cross-spectrum C on M x M (one cell of the rest:
-// a bin or a band); `interpolation`: a dense operator T [V x n] from M to the surface (interpolate_sensors makes one); `eigenvalues`, `kinds`, `eigenvectors`: the surface's solve; `mass`: its
-// vertex mass. R [K' x V] are the analysis rows of the constant and the exact modes at unit mass norm (surface_modes, as eigenmode_gain reads them), so with every mode kept
-// sum_k p_k = tr(T C T^H M) (Parseval) and with fewer it is at most that (Bessel). A scalar field has no coexact 0-form part: the coexact modes are not read.
-// COMPOSE FIRST: A = R T is formed once at its smallest size [K' x n] (O(K' V n)); C is read through it on the diagonal only (geometry::product::readPairs: A on the draws, O(K' n D), or the
-// dense C once when the draws outnumber half the cells; a spectrum read back dense: spectral::modePower); C never reaches the vertices, and no [V x V] array is formed. Made: `modes`, a line of the K' kept modes (its coordinate mu: the
-// constant at 0 first, then the exact modes' mu = sqrt(lambda)), `eigenvalues` (lambda on it, the solve's unit) and `power` (p on it, the spectrum's unit).
-Made mode_power_fields(const Object& object, const Json& a) {
-  const Json ids = ids_of(kModePower, a);
-  const auto spectrum = field_of(object(text_of(a, "spectrum", kModePower)), kModePower, "spectrum");
-  std::shared_ptr<cl::Manifold> factor;
-  on_product(spectrum, kModePower, &factor);
-  const auto interpolation = std::dynamic_pointer_cast<cl::Operator>(object(text_of(a, "interpolation", kModePower)));
-  if (!interpolation) refuse(kModePower, "`interpolation` is an operator from the spectrum's factor to the surface (interpolate_sensors makes one)");
-  if (interpolation->row().value("from_manifold_id", std::string()) != factor->id())
-    refuse(kModePower, "`interpolation` (" + interpolation->name() + ") maps from another manifold than the spectrum's factor '" + factor->name() + "'");
-  const auto surface_held = surface_modes(object, a, kModePower);
-  const SurfaceModes& surface = *surface_held;
-  const std::int64_t V = surface.vertices;
-  const auto map_values = interpolation->array("values");
-  const auto held = product_field_of(spectrum, factor, kModePower, "spectrum");
-  const std::int64_t n = held->leftCells();
-  if (!map_values || map_values->shape() != std::vector<std::int64_t>{V, n})
-    refuse(kModePower, "`interpolation` (" + interpolation->name() + ") is a dense [" + std::to_string(V) + " x " + std::to_string(n) + "] matrix: one row a vertex of the mass's triangulation, one column a cell of the spectrum's factor");
-  const std::vector<double> map = doubles_of(*map_values);
-  using RowMajor = Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
-  const Eigen::MatrixXd A = surface.analysis.rows * Eigen::Map<const RowMajor>(map.data(), V, n);   // [K' x n], once
-  const pr::ProductField& c = *held;
-  const Eigen::Index K = A.rows();
-  Eigen::VectorXd power(K);
-  if (c.hermitian() && c.rest == 1 && c.leftBasis.size() == 0) {
-    try { power = pr::readPairs(c, {A}, 1, {}, false, pr::kPowerRead).power.col(0); } catch (const std::invalid_argument& e) { refuse(kModePower, e.what()); }
-  } else if (c.storage == pr::ProductField::Storage::dense && c.values.size() == 1 && c.leftBasis.size() == 0) {   // read back from a store: the dense values once
-    power = nxr::spectral::modePower(A, {c.values[0].real()}).col(0);   // A real, C Hermitian: diag(A C A^T) = diag(A Re(C) A^T)
-  } else {
-    refuse(kModePower, "`spectrum` (" + spectrum->name() + ") is not a Hermitian cross-spectrum of one cell of the rest on the cells of its factor (cross_spectrum and cross_spectrum_band make one)");
-  }
-  // the kept modes' line: mu 0 for the constant, sqrt(lambda) for each exact mode
-  std::vector<double> mu(static_cast<std::size_t>(K)), lambda(static_cast<std::size_t>(K));
-  for (Eigen::Index i = 0; i < K; ++i) {
-    const std::int64_t m = surface.analysis.modes[static_cast<std::size_t>(i)];
-    const double l = m < 0 ? 0.0 : surface.lambda[static_cast<std::size_t>(m)];
-    lambda[static_cast<std::size_t>(i)] = l;
-    mu[static_cast<std::size_t>(i)] = std::sqrt(std::max(l, 0.0));
-  }
-  Json frame = surface.line ? surface.line->property("coordinate_system") : Json();
-  if (!frame.is_object() || !frame.contains("name")) frame = Json{{"name", "eigenvalue:mode_power"}};
-  const std::string unit = spectrum->property("unit").is_string() ? spectrum->property("unit").get<std::string>() : std::string();
-  Made made;
-  auto line = cl::Manifold::points(cl::memory_source(std::move(mu), {K}), spectrum->name() + " modes", frame, ids["modes"].get<std::string>());
-  made.push_back(line);
-  made.push_back(cl::Field::made(line, cl::memory_source(std::move(lambda), {K}), spectrum->name() + " eigenvalues", "scalar", surface.eigenvalues_unit, ids["eigenvalues"].get<std::string>()));
-  made.push_back(cl::Field::made(line, cl::memory_source(std::vector<double>(power.data(), power.data() + K), {K}), spectrum->name() + " power per mode", "scalar", unit,
-                                 ids["power"].get<std::string>()));
-  return made;
-}
 
-// ── standing_patterns ────────────────────────────────────────────────────────────────────────────────────────────────────────
-// THE STANDING PART OF A CROSS-SPECTRUM, SPLIT FROM THE TRAVELLING PART AND ANALYSED APART (L-M04: the eigensolve of a cross-spectrum). `spectrum`: a Hermitian cross-spectrum C on
-// M x M of one cell of the rest (a bin or a band); `count`: how many leading patterns (no default). The standing part is Re C (symmetric, the in-phase coupling), the travelling part
-// Im C (antisymmetric, the quadrature coupling the phase current reads). C is made dense ONCE on M's cells (factored: one product L diag(w) L^H, O(n^2 D); a small factor such as the
-// sensors, the caller's choice), then: the leading `count` eigenvectors of Re C (spectral::leading, one dense symmetric eigensolve, O(n^3)), each real at unit norm with its largest
-// entry positive, and its eigenvalue's share of tr Re C (= tr C: the diagonal is the power and is real); and the two parts' energies over the off-diagonal pairs,
-// ||Re C||_F^2 - sum_x C(x, x)^2 and ||Im C||_F^2 (Im C has no diagonal), and their shares. Nothing else reaches the host: the outputs are [n x count] + 2 count + 4 numbers.
-// Made: `patterns` on M ([n x count], column i the pattern i + 1); `pattern_numbers` a line of count points (1, 2, ...) with `eigenvalues` (the spectrum's unit) and `shares` on it;
-// `parts` a line of two points (standing, travelling) with `energies` (the unit squared) and `balance` (their shares, summing to 1) on it.
-// THE EVENT-RESOLVED SPLIT (the whole-run C keeps only the net quadrature: motion that cancels between events appears standing). `spectrum` may hold one cross-spectrum a member on
-// M x M x members (cross_spectrum_band's `events`: C_e the sum of the event's chunks); the patterns and `parts` are then of C = sum_e C_e, and per member: `events` (a line of the
-// members) with `event_energies` and `event_balance` on parts x events; `sums` (a line: summed, net) with `travelling_energies` sum_e ||Im C_e||_F^2 and ||Im C||_F^2. With one member
-// (the whole run) summed = net.
-Made standing_fields(const Object& object, const Json& a) {
-  const Json ids = ids_of(kStanding, a);
-  const std::int64_t count = standing_count(a);
-  const auto spectrum = field_of(object(text_of(a, "spectrum", kStanding)), kStanding, "spectrum");
-  std::shared_ptr<cl::Manifold> factor;
-  {   // a cross-spectrum on M x M, or one a member on M x M x members (cross_spectrum_band's `events`)
-    const auto under = manifold_under(spectrum);
-    const auto factors = under && under->made_by() ? cl::factor(under) : std::vector<std::shared_ptr<cl::Manifold>>{};
-    const auto by_draws = std::dynamic_pointer_cast<const FactoredSource>(spectrum->array("values"));
-    const bool by_member = factors.size() == 3 && factors[0]->id() == factors[1]->id() && by_draws && by_draws->field().rest > 1;
-    if (by_member) factor = factors[0];
-    else on_product(spectrum, kStanding, &factor);
-  }
-  const auto held = product_field_of(spectrum, factor, kStanding, "spectrum");
-  const pr::ProductField& c = *held;
-  // THE MEMBERS C_e (one a cell of the rest: the whole run, or the events of cross_spectrum_band's `events`), each the sum of its stored draws: denseValues' one GEMM a member
-  // (draws grouped by member, geometry::product::coefficientsOf), stacked as the columns of ONE [n^2 x E] array; every reduction below is over that array at once (column norms, a
-  // row sum), no loop over the members doing arithmetic. Alive: the E slices and the stack, 2 x 16 n^2 E bytes (n = 102 sensors: 0.33 MB a member).
-  const std::vector<MatrixXcd> members = pr::denseValues(c);
-  const std::int64_t E = static_cast<std::int64_t>(members.size());
-  const std::int64_t n = members[0].rows();
-  if (members[0].cols() != n) refuse(kStanding, "`spectrum` (" + spectrum->name() + ") is a cross-spectrum of a manifold with itself");
-  MatrixXcd stack(n * n, E);
-  for (std::int64_t e = 0; e < E; ++e) stack.col(e) = Eigen::Map<const Eigen::VectorXcd>(members[static_cast<std::size_t>(e)].data(), n * n);   // placement (a copy a member)
-  const Eigen::VectorXcd summed = stack.rowwise().sum();                       // C = sum over the members of C_e
-  const MatrixXcd C = Eigen::Map<const MatrixXcd>(summed.data(), n, n);
-  // per member: the standing part's energy off the diagonal ||Re C_e||^2 - sum_x Re C_e(x, x)^2, the travelling part's ||Im C_e||^2 (column norms of the stack; the diagonal
-  // rows x (n + 1) of the stack picked by one strided map)
-  const Eigen::MatrixXd re = stack.real(), im = stack.imag();
-  const Eigen::Map<const Eigen::MatrixXd, 0, Eigen::Stride<Eigen::Dynamic, Eigen::Dynamic>> diagonal_rows(re.data(), n, E, Eigen::Stride<Eigen::Dynamic, Eigen::Dynamic>(re.rows(), n + 1));
-  const Eigen::RowVectorXd member_standing = re.colwise().squaredNorm() - diagonal_rows.colwise().squaredNorm(), member_travelling = im.colwise().squaredNorm();
-  if (count > n) refuse(kStanding, "`count` (" + std::to_string(count) + ") is at most the cells of the spectrum's factor (" + std::to_string(n) + ")");
-  const Eigen::MatrixXd standing = 0.5 * (C.real() + C.real().transpose()), travelling = 0.5 * (C.imag() - C.imag().transpose());
-  nxr::spectral::Leading lead;
-  try { lead = nxr::spectral::leading(standing.cast<std::complex<double>>(), static_cast<int>(count)); } catch (const std::exception& e) { refuse(kStanding, e.what()); }
-  Eigen::MatrixXd patterns = lead.vectors.real();   // real up to rounding: the eigenvectors of a real symmetric matrix after their free phase is fixed
-  const Eigen::RowVectorXd norms = patterns.colwise().norm();
-  Eigen::RowVectorXd sign(count);
-  for (std::int64_t i = 0; i < count; ++i) {   // the sign convention a pattern (count numbers): its largest entry positive
-    Eigen::Index at = 0;
-    patterns.col(i).cwiseAbs().maxCoeff(&at);
-    sign(i) = (patterns(at, i) < 0 ? -1.0 : 1.0) / std::max(norms(i), 1e-300);
-  }
-  patterns = patterns * sign.asDiagonal();
-  const double trace = standing.trace();
-  const Eigen::VectorXd shares = lead.values / (trace > 0 ? trace : 1.0);
-  const double standing_energy = standing.squaredNorm() - standing.diagonal().squaredNorm(), travelling_energy = travelling.squaredNorm();
-  const double total = standing_energy + travelling_energy;
-  const std::string unit = spectrum->property("unit").is_string() ? spectrum->property("unit").get<std::string>() : std::string();
-  const std::string stem = spectrum->name();
-  using RowMajor = Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
-  const RowMajor rows = patterns;
-  std::vector<double> numbers(static_cast<std::size_t>(count));
-  for (std::int64_t i = 0; i < count; ++i) numbers[static_cast<std::size_t>(i)] = static_cast<double>(i + 1);
-  Made made;
-  made.push_back(cl::Field::made(factor, cl::memory_source(std::vector<double>(rows.data(), rows.data() + rows.size()), {n, count}), stem + ": standing patterns", "scalar", "",
-                                 ids["patterns"].get<std::string>()));
-  auto line = cl::Manifold::points(cl::memory_source(std::move(numbers), {count}), stem + ": standing pattern numbers", Json{{"name", "standing_patterns patterns"}},
-                                   ids["pattern_numbers"].get<std::string>());
-  made.push_back(line);
-  made.push_back(cl::Field::made(line, cl::memory_source(std::vector<double>(lead.values.data(), lead.values.data() + count), {count}), stem + ": standing pattern eigenvalues", "scalar", unit,
-                                 ids["eigenvalues"].get<std::string>()));
-  made.push_back(cl::Field::made(line, cl::memory_source(std::vector<double>(shares.data(), shares.data() + count), {count}), stem + ": standing pattern shares of the trace", "scalar", "",
-                                 ids["shares"].get<std::string>()));
-  auto parts = cl::Manifold::points(cl::memory_source(std::vector<double>{0, 1}, {2}), stem + ": parts (standing, travelling)", Json{{"name", "standing_patterns parts"}},
-                                    ids["parts"].get<std::string>());
-  made.push_back(parts);
-  made.push_back(cl::Field::made(parts, cl::memory_source(std::vector<double>{standing_energy, travelling_energy}, {2}), stem + ": off-diagonal energies of the standing and travelling parts",
-                                 "scalar", unit.empty() ? std::string() : "(" + unit + ")^2", ids["energies"].get<std::string>()));
-  made.push_back(cl::Field::made(parts, cl::memory_source(std::vector<double>{total > 0 ? standing_energy / total : 0.0, total > 0 ? travelling_energy / total : 0.0}, {2}),
-                                 stem + ": shares of the standing and travelling parts", "scalar", "", ids["balance"].get<std::string>()));
-  // THE EVENT-RESOLVED SPLIT: per member [E x 2] (standing, travelling) energies and shares; and the travelling energy that cancels between members: summed = sum_e ||Im C_e||^2
-  // against net = ||Im sum_e C_e||^2 (both off the diagonal: Im C has none). With one member (the whole run) the two are equal.
-  std::vector<double> event_numbers(static_cast<std::size_t>(E)), event_energies(static_cast<std::size_t>(2 * E)), event_balance(static_cast<std::size_t>(2 * E));
-  const Eigen::RowVectorXd member_total = member_standing + member_travelling;
-  for (std::int64_t e = 0; e < E; ++e) {   // placement into [E x 2] row-major (E numbers each), no arithmetic beyond the share's one division
-    const auto k = static_cast<std::size_t>(e);
-    event_numbers[k] = static_cast<double>(e);
-    event_energies[2 * k] = member_standing(e); event_energies[2 * k + 1] = member_travelling(e);
-    event_balance[2 * k] = member_total(e) > 0 ? member_standing(e) / member_total(e) : 0.0;
-    event_balance[2 * k + 1] = member_total(e) > 0 ? member_travelling(e) / member_total(e) : 0.0;
-  }
-  auto event_line = cl::Manifold::points(cl::memory_source(std::move(event_numbers), {E}), stem + ": members (events, or the whole run)", Json{{"name", "standing_patterns members"}},
-                                         ids["events"].get<std::string>());
-  made.push_back(event_line);
-  // on members x parts (the parts fastest: [E x 2] row-major), the four classes' way of a table of numbers
-  const auto by_member = cl::product({parts, event_line});
-  made.push_back(cl::Field::made(by_member, cl::memory_source(std::move(event_energies), {2 * E}), stem + ": each member's off-diagonal energies of the standing and travelling parts",
-                                 "scalar", unit.empty() ? std::string() : "(" + unit + ")^2", ids["event_energies"].get<std::string>()));
-  made.push_back(cl::Field::made(by_member, cl::memory_source(std::move(event_balance), {2 * E}), stem + ": each member's shares of the standing and travelling parts", "scalar", "",
-                                 ids["event_balance"].get<std::string>()));
-  auto sums = cl::Manifold::points(cl::memory_source(std::vector<double>{0, 1}, {2}), stem + ": travelling energy (summed over the members, net of their sum)",
-                                   Json{{"name", "standing_patterns sums"}}, ids["sums"].get<std::string>());
-  made.push_back(sums);
-  made.push_back(cl::Field::made(sums, cl::memory_source(std::vector<double>{member_travelling.sum(), travelling_energy}, {2}),
-                                 stem + ": the travelling part's energy summed over the members and net (of the members' sum)", "scalar", unit.empty() ? std::string() : "(" + unit + ")^2",
-                                 ids["travelling_energies"].get<std::string>()));
-  return made;
-}
-
-Made product_call(const std::string& name, const Object& object, const Json& a) {
-  if (name == kNear) return near_fields(object, a);
-  if (name == kComplex) return complex_fields(object, a);
-  if (name == kBand) return band_fields(object, a);
-  if (name == kModePower) return mode_power_fields(object, a);
-  if (name == kStanding) return standing_fields(object, a);
+std::string library_row(const std::string& name) {
+  if (name == kBand) return "L-ME04";   // a cross-spectrum summed over a cell (a band is a cell in frequency): coarser reads are sums of the stored draws
   throw std::invalid_argument(name + " is no product operation");
+}
+std::vector<std::string> roles_of(const std::string& name, const Json& a) {
+  if (name != kBand) throw std::invalid_argument(name + " is no product operation");
+  return roles_of(a);
+}
+Json ids_of(const std::string& name, const Json& a) {
+  if (name != kBand) throw std::invalid_argument(name + " is no product operation");
+  return ids_of(a);
 }
 
 bool is_unlisted_operation(const std::string& name) { return name == kBand; }
 std::vector<std::string> unlisted_operation_names() { return {kBand}; }
 Made unlisted_call(const std::string& name, const Object& object, const Json& a) {
   if (!is_unlisted_operation(name)) throw std::invalid_argument(name + " is not run by this route");
-  return product_call(name, object, a);
+  return band_fields(object, a);
 }
 
-void bind_implementations() {
-  for (const char* function : {kNear, kComplex, kModePower, kStanding}) {   // kBand: no library row declares it yet
-    const std::string name = function;
-    ObjectCallable callable;
-    callable.roles = [name](const Json& a) { return roles_of(name, a); };
-    callable.ids = [name](const Json& a) { return ids_of(name, a); };
-    callable.call = [name](const Object& object, const Json& a) { return product_call(name, object, a); };
-    bind_object_callable(library_row(name), name, std::move(callable));
-  }
-}
+// STOPPED HERE (issues #491/#492): cross_spectrum_band is declared (L-ME04) but stays on this route, not the generic one: the route reads an array whole, while the band reads
+// only its bins' region of the stored draws (cross_spectrum_band_bytes_read), the events variant reads the PRIVATE chunk partition of the recording spectrum
+// (recording_chunking) and the cell variant reads the analysis's time grid. It moves when the route reads a region of an array named by a Selection of a grid.
+void bind_implementations() {}
 
 }  // namespace nxr::session::product_operations
