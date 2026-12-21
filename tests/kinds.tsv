@@ -219,10 +219,12 @@ test_magnetic	golden
 test_mass_variants	unit
 test_measure_pipeline	integration
 test_measurement	golden
+test_mesh_checks	unit
 test_measurement_query	unit
 test_measure_declarations	unit
 test_measures	unit
 test_meeg_pipelines	integration
+test_polylines	unit
 test_projection	unit
 test_projector_choice	integration
 test_channels_by_name	integration

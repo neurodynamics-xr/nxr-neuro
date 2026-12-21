@@ -11,54 +11,12 @@
 #include "nxr/io/surface.h"
 #include "nxr/io/selection_store.h"
 
+#include "nxr/geometry/mesh_checks.h"
+
 namespace nxr::io {
 
-namespace {
-using V3 = std::array<double, 3>;
-V3 vert(const std::vector<double>& v, std::int64_t i) { return {v[3 * i], v[3 * i + 1], v[3 * i + 2]}; }
-V3 sub3(const V3& a, const V3& b) { return {a[0] - b[0], a[1] - b[1], a[2] - b[2]}; }
-V3 cross(const V3& a, const V3& b) { return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]}; }
-double dot(const V3& a, const V3& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
-
-struct Dsu {
-  std::vector<std::int64_t> p;
-  explicit Dsu(std::int64_t n) : p(static_cast<std::size_t>(n)) { std::iota(p.begin(), p.end(), 0); }
-  std::int64_t find(std::int64_t x) { while (p[x] != x) { p[x] = p[p[x]]; x = p[x]; } return x; }
-  void join(std::int64_t a, std::int64_t b) { a = find(a); b = find(b); if (a != b) p[a] = b; }
-};
-}  // namespace
-
 std::vector<std::int32_t> canonicalize_winding(const std::vector<double>& v, const std::vector<std::int32_t>& faces, std::vector<std::int64_t>* flipped) {
-  std::vector<std::int32_t> f = faces;
-  const std::int64_t nv = static_cast<std::int64_t>(v.size() / 3), nf = static_cast<std::int64_t>(f.size() / 3);
-  Dsu d(nv);
-  for (std::int64_t i = 0; i < nf; ++i) { d.join(f[3 * i], f[3 * i + 1]); d.join(f[3 * i + 1], f[3 * i + 2]); }
-  // component labels in order of first appearance by vertex index, as scipy's connected_components numbers them
-  std::vector<std::int64_t> label(static_cast<std::size_t>(nv), -1);
-  std::int64_t next = 0;
-  std::vector<std::int64_t> comp(static_cast<std::size_t>(nv));
-  for (std::int64_t i = 0; i < nv; ++i) {
-    const std::int64_t r = d.find(i);
-    if (label[r] < 0) label[r] = next++;
-    comp[i] = label[r];
-  }
-  std::vector<double> vol(static_cast<std::size_t>(next), 0.0);
-  std::vector<std::vector<std::int64_t>> of(static_cast<std::size_t>(next));
-  for (std::int64_t i = 0; i < nf; ++i) {
-    const std::int64_t c = comp[f[3 * i]];
-    of[c].push_back(i);
-    vol[c] += dot(vert(v, f[3 * i]), cross(vert(v, f[3 * i + 1]), vert(v, f[3 * i + 2])));
-  }
-  for (std::int64_t c = 0; c < next; ++c) {
-    if (of[c].empty()) continue;
-    const double volume = vol[c] / 6.0;
-    if (std::fabs(volume) < 1.1920928955078125e-07) continue;  // open / non-watertight: no orientation fact to act on
-    if (volume < 0) {
-      for (auto i : of[c]) std::swap(f[3 * i + 1], f[3 * i + 2]);
-      if (flipped) flipped->push_back(c);
-    }
-  }
-  return f;
+  return nxr::geometry::wound_outward(v, faces, flipped);   // compute's (geometry/mesh_checks.h, library L-M46)
 }
 
 bool MeshHealth::fatal() const {
@@ -85,62 +43,22 @@ std::string MeshHealth::summary() const {
 }
 
 MeshHealth check_mesh(const std::vector<double>& v, const std::vector<std::int32_t>& f) {
+  const nxr::geometry::MeshDefects d = nxr::geometry::mesh_defects(v, f);   // compute's (geometry/mesh_checks.h, library L-M46)
   MeshHealth h;
-  const std::int64_t nv = static_cast<std::int64_t>(v.size() / 3), nf = static_cast<std::int64_t>(f.size() / 3);
-  h.n_vertices = nv;
-  h.n_faces = nf;
-  using T3 = std::array<std::int32_t, 3>;
-  std::vector<T3> sorted;
-  for (std::int64_t i = 0; i < nf; ++i) { T3 t{f[3 * i], f[3 * i + 1], f[3 * i + 2]}; std::sort(t.begin(), t.end()); sorted.push_back(t); }
-  std::sort(sorted.begin(), sorted.end());
-  for (std::size_t i = 1; i < sorted.size(); ++i) if (sorted[i] == sorted[i - 1]) ++h.duplicate_faces;  // sum(counts - 1)
-  for (std::int64_t i = 0; i < nf; ++i) {
-    const V3 a = sub3(vert(v, f[3 * i + 1]), vert(v, f[3 * i])), b = sub3(vert(v, f[3 * i + 2]), vert(v, f[3 * i]));
-    const V3 c = cross(a, b);
-    if (0.5 * std::sqrt(dot(c, c)) <= 1e-14) ++h.degenerate_faces;
-  }
-  using E = std::array<std::int32_t, 2>;
-  std::vector<E> und, dir;
-  for (std::int64_t i = 0; i < nf; ++i)
-    for (int k = 0; k < 3; ++k) {
-      const std::int32_t a = f[3 * i + k], b = f[3 * i + (k + 1) % 3];
-      dir.push_back({a, b});
-      und.push_back({std::min(a, b), std::max(a, b)});
-    }
-  std::sort(und.begin(), und.end());
-  for (std::size_t i = 0; i < und.size();) {
-    std::size_t j = i;
-    while (j < und.size() && und[j] == und[i]) ++j;
-    if (j - i > 2) ++h.non_manifold_edges;
-    if (j - i == 1) ++h.boundary_edges;
-    i = j;
-  }
-  std::sort(dir.begin(), dir.end());
-  for (std::size_t i = 0; i < dir.size();) {
-    std::size_t j = i;
-    while (j < dir.size() && dir[j] == dir[i]) ++j;
-    if (j - i > 1) ++h.inconsistent_winding_edges;
-    i = j;
-  }
-  std::vector<bool> used(static_cast<std::size_t>(nv), false);
-  for (auto i : f) used[i] = true;
-  for (bool u : used) if (!u) ++h.isolated_vertices;
+  h.n_vertices = d.vertices;
+  h.n_faces = d.faces;
+  h.non_manifold_edges = d.non_manifold_edges;
+  h.duplicate_faces = d.duplicate_faces;
+  h.degenerate_faces = d.degenerate_faces;
+  h.isolated_vertices = d.isolated_vertices;
+  h.boundary_edges = d.boundary_edges;
+  h.inconsistent_winding_edges = d.inconsistent_winding_edges;
   return h;
 }
 
 namespace {
-// the face-connected pieces of a mesh (a vertex in no face is no piece)
-int face_pieces(const std::vector<std::int32_t>& f, std::int64_t nv) {
-  std::vector<std::int32_t> parent(static_cast<std::size_t>(nv));
-  for (std::int64_t i = 0; i < nv; ++i) parent[static_cast<std::size_t>(i)] = static_cast<std::int32_t>(i);
-  auto find = [&](std::int32_t x) { while (parent[x] != x) x = parent[x] = parent[parent[x]]; return x; };
-  for (std::size_t i = 0; i + 2 < f.size(); i += 3) { parent[find(f[i])] = find(f[i + 1]); parent[find(f[i + 1])] = find(f[i + 2]); }
-  std::vector<bool> used(static_cast<std::size_t>(nv), false), root(static_cast<std::size_t>(nv), false);
-  for (const auto i : f) used[i] = true;
-  int n = 0;
-  for (std::int64_t i = 0; i < nv; ++i) if (used[i] && !root[find(static_cast<std::int32_t>(i))]) { root[find(static_cast<std::int32_t>(i))] = true; ++n; }
-  return n;
-}
+// the face-connected pieces of a mesh (a vertex in no face is no piece): compute's
+int face_pieces(const std::vector<std::int32_t>& f, std::int64_t nv) { return nxr::geometry::face_connected_pieces(f, nv); }
 bool has_primary(SubjectWriter& sub) {
   return integer(*sub.db().one("SELECT count(*) AS n FROM manifold WHERE subject_id = ? AND type = 'surface' AND is_primary = 1", {sub.id()}), "n") > 0;
 }
@@ -167,21 +85,7 @@ namespace {
 // THE SURFACE'S EDGES [E x 2] (tail, tip): the distinct vertex pairs its faces span, each from its lower vertex to its higher, in lexicographic order (the one rule
 // of the repository's own tables: nxr::geometry's frames, levels, glue). Stored with the faces as the surface's rank-1 cells, as a complex's are, so a step that reads
 // the manifold's named edges reads them (#426); its count is the f-vector's `n_edges`.
-std::vector<std::int32_t> surface_edges(const std::vector<std::int32_t>& faces) {
-  std::vector<std::pair<std::int32_t, std::int32_t>> e;
-  e.reserve(faces.size());
-  for (std::size_t i = 0; i + 2 < faces.size(); i += 3)
-    for (int k = 0; k < 3; ++k) {
-      const std::int32_t a = faces[i + static_cast<std::size_t>(k)], b = faces[i + static_cast<std::size_t>((k + 1) % 3)];
-      e.emplace_back(std::min(a, b), std::max(a, b));
-    }
-  std::sort(e.begin(), e.end());
-  e.erase(std::unique(e.begin(), e.end()), e.end());
-  std::vector<std::int32_t> flat;
-  flat.reserve(2 * e.size());
-  for (const auto& [tail, tip] : e) { flat.push_back(tail); flat.push_back(tip); }
-  return flat;
-}
+std::vector<std::int32_t> surface_edges(const std::vector<std::int32_t>& faces) { return nxr::geometry::distinct_edges(faces); }   // compute's (geometry/mesh_checks.h)
 }  // namespace
 
 SurfaceInfo add_surface(SubjectWriter& sub, const SurfaceOptions& opt, const std::vector<double>& vertices, const std::vector<std::int32_t>& faces_in) {

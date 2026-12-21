@@ -11,6 +11,8 @@
 #include "nxr/convert/templates.h"
 #include "nxr/io/errors.h"
 
+#include "nxr/geometry/polylines.h"
+
 namespace nxr::convert {
 
 namespace code = nxr::io::code;
@@ -146,33 +148,7 @@ Tractogram read_trk(const fs::path& path) {
 
 std::vector<float> resample_streamlines(const Tractogram& t, int n_points, std::vector<std::int64_t>* kept) {
   if (n_points < 2) refuse("a streamline is resampled to at least 2 points");
-  std::vector<float> out;
-  if (kept) kept->clear();
-  const std::size_t np = static_cast<std::size_t>(n_points);
-  for (std::int64_t s = 0; s < t.n_streamlines(); ++s) {
-    const std::int64_t a = t.offsets[static_cast<std::size_t>(s)], b = t.offsets[static_cast<std::size_t>(s) + 1];
-    const std::int64_t n = b - a;
-    if (n < 2) continue;
-    auto P = [&](std::int64_t i, int k) { return static_cast<double>(t.points[static_cast<std::size_t>(3 * (a + i) + k)]); };
-    std::vector<double> cum(static_cast<std::size_t>(n), 0.0);
-    for (std::int64_t i = 1; i < n; ++i) {
-      double d = 0;
-      for (int k = 0; k < 3; ++k) d += (P(i, k) - P(i - 1, k)) * (P(i, k) - P(i - 1, k));
-      cum[static_cast<std::size_t>(i)] = cum[static_cast<std::size_t>(i) - 1] + std::sqrt(d);
-    }
-    const double total = cum.back();
-    if (!(total > 0)) continue;   // every point the same: no direction
-    if (kept) kept->push_back(s);
-    std::int64_t seg = 0;
-    for (std::size_t j = 0; j < np; ++j) {
-      const double target = total * static_cast<double>(j) / static_cast<double>(np - 1);
-      while (seg + 2 < n && cum[static_cast<std::size_t>(seg) + 1] < target) ++seg;
-      const double c0 = cum[static_cast<std::size_t>(seg)], c1 = cum[static_cast<std::size_t>(seg) + 1];
-      const double u = c1 > c0 ? std::min(1.0, std::max(0.0, (target - c0) / (c1 - c0))) : 0.0;
-      for (int k = 0; k < 3; ++k) out.push_back(static_cast<float>(P(seg, k) + u * (P(seg + 1, k) - P(seg, k))));
-    }
-  }
-  return out;
+  return nxr::geometry::equal_arc_points(t.points, t.offsets, n_points, kept);   // compute's (geometry/polylines.h, library L-M23)
 }
 
 }  // namespace nxr::convert

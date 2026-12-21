@@ -10,35 +10,14 @@
 #include "nxr/convert/templates.h"
 #include "nxr/io/surface.h"
 
+#include "nxr/geometry/mesh_checks.h"
+
 namespace nxr::io {
 
 namespace fs = std::filesystem;
 
 std::vector<std::int64_t> separate_coincident(std::vector<double>& p, const std::vector<std::int32_t>& f) {
-  const std::size_t n = p.size() / 3;
-  std::map<std::array<double, 3>, std::size_t> first;
-  std::vector<std::int64_t> dup;
-  for (std::size_t v = 0; v < n; ++v) {
-    const std::array<double, 3> key = {p[3 * v], p[3 * v + 1], p[3 * v + 2]};
-    if (!first.emplace(key, v).second) dup.push_back(static_cast<std::int64_t>(v));
-  }
-  const std::vector<double> orig = p;
-  for (const std::int64_t v : dup) {
-    std::set<std::int32_t> nb;
-    for (std::size_t i = 0; i < f.size() / 3; ++i)
-      if (f[3 * i] == v || f[3 * i + 1] == v || f[3 * i + 2] == v)
-        for (int k = 0; k < 3; ++k) nb.insert(f[3 * i + static_cast<std::size_t>(k)]);
-    std::array<double, 3> c = {0, 0, 0};
-    std::size_t m = 0;
-    for (const std::int32_t u : nb) {
-      const auto U = static_cast<std::size_t>(u), Vv = static_cast<std::size_t>(v);
-      if (u == v || (orig[3 * U] == orig[3 * Vv] && orig[3 * U + 1] == orig[3 * Vv + 1] && orig[3 * U + 2] == orig[3 * Vv + 2])) continue;
-      for (int k = 0; k < 3; ++k) c[static_cast<std::size_t>(k)] += orig[3 * U + static_cast<std::size_t>(k)];
-      ++m;
-    }
-    if (m) for (int k = 0; k < 3; ++k) p[3 * static_cast<std::size_t>(v) + static_cast<std::size_t>(k)] = c[static_cast<std::size_t>(k)] / static_cast<double>(m);
-  }
-  return dup;
+  return nxr::geometry::separate_coincident_vertices(p, f);   // compute's (geometry/mesh_checks.h, library L-M46)
 }
 
 Json create_default_subject(DatasetWriter& ds, const DefaultSubjectOptions& opt, const std::string& created_by) {

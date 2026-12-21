@@ -15,7 +15,6 @@ io/include/nxr/bst/subject.h
 io/include/nxr/convert/fibers.h
 io/include/nxr/convert/templates.h
 io/include/nxr/io/eigen.h
-io/include/nxr/io/migrate_frame.h
 io/include/nxr/io/task/commands.h
 io/src/bst_events.cpp
 io/src/bst_recording.cpp
@@ -24,4 +23,3 @@ io/src/bst_subject.cpp
 io/src/bst_templates.cpp
 io/src/classes.cpp
 io/src/commands_import.cpp
-io/src/migrate_frame.cpp
