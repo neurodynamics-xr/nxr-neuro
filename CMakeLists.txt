@@ -21,6 +21,10 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 list(APPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/cmake)
+# nlohmann::json's own checks (JSON_ASSERT) throw in every build instead of compiling out: reading a missing key through a const object's operator[] is then an error
+# with the reading function's name, not undefined behaviour (it read past the end of the map; #367). Defined once for every target, as the library's inline functions
+# must be the same everywhere. A compiler flag, as CMake's compile definitions drop a macro with arguments; written without spaces or quotes, so it passes as one argument.
+add_compile_options([[-DJSON_ASSERT(x)=((x)?void(0):throw(std::out_of_range{__func__}))]])
 
 option(NXR_NEURO_BUILD_COMPUTE   "Build the nxr_compute library (compute/)" ON)
 option(NXR_NEURO_BUILD_IO        "Build the nxr_io library (io/)" ON)
