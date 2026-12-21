@@ -241,26 +241,47 @@ Eigen::MatrixXd gains(const GraphFilterbank& bank, const Eigen::VectorXd& lambda
     return H;
 }
 
-Eigen::MatrixXd dualGains(const GraphFilterbank& bank, const Eigen::VectorXd& lambda) {
-    Eigen::MatrixXd H = gains(bank, lambda);
-    Eigen::VectorXd S = H.array().square().rowwise().sum();
-    const double smax = S.size() ? std::max(S.maxCoeff(), std::numeric_limits<double>::min()) : 0.0;
+double dualFloor(const Eigen::MatrixXd& S) { return 1e-12 * (S.size() ? S.maxCoeff() : 0.0); }
+
+Eigen::MatrixXd dualOfGains(const Eigen::MatrixXd& G) {
+    const Eigen::VectorXd S = G.array().square().rowwise().sum();
+    const double floor = dualFloor(S);
+    Eigen::MatrixXd D = G;
     for (Eigen::Index i = 0; i < S.size(); ++i) {
-        const bool bad = S(i) <= 1e-12 * smax;
-        H.row(i) *= bad ? 0.0 : 1.0 / S(i);
+        if (S(i) <= floor) D.row(i).setZero(); else D.row(i) /= S(i);
     }
-    return H;
+    return D;
 }
 
-Bounds framebounds(const GraphFilterbank& bank, const Eigen::VectorXd& lambda) {
-    const Eigen::MatrixXd H = gains(bank, lambda);
-    const Eigen::VectorXd S = H.array().square().rowwise().sum();
+Eigen::MatrixXd dualGains(const GraphFilterbank& bank, const Eigen::VectorXd& lambda) { return dualOfGains(gains(bank, lambda)); }
+
+Bounds boundsOfFrameOperator(const Eigen::MatrixXd& S, const Eigen::Array<bool, Eigen::Dynamic, Eigen::Dynamic>& counted, double uncoveredAbsolute, double uncoveredRelative) {
+    if (counted.size() != 0 && (counted.rows() != S.rows() || counted.cols() != S.cols())) throw std::invalid_argument("boundsOfFrameOperator: `counted` has the shape of the frame operator, or is empty");
+    double A = std::numeric_limits<double>::infinity(), B = 0;
+    Eigen::Index count = 0;
+    for (Eigen::Index j = 0; j < S.cols(); ++j)
+        for (Eigen::Index i = 0; i < S.rows(); ++i) {
+            if (counted.size() != 0 && !counted(i, j)) continue;
+            A = std::min(A, S(i, j)); B = std::max(B, S(i, j)); ++count;
+        }
+    const double threshold = uncoveredAbsolute + uncoveredRelative * std::max(B, std::numeric_limits<double>::min());
+    Eigen::Index uncovered = 0;
+    for (Eigen::Index j = 0; j < S.cols(); ++j)
+        for (Eigen::Index i = 0; i < S.rows(); ++i) {
+            if (counted.size() != 0 && !counted(i, j)) continue;
+            if (S(i, j) <= threshold) ++uncovered;
+        }
     Bounds b;
-    b.A = S.minCoeff(); b.B = S.maxCoeff();
-    b.tightness = b.B / std::max(b.A, kEps);
-    const double thr = kEps * std::max(b.B, std::numeric_limits<double>::min());
-    b.uncovered = (S.array() <= thr).cast<double>().mean();
+    b.A = A; b.B = B; b.tightness = B / std::max(A, kEps);
+    b.uncovered = count > 0 ? static_cast<double>(uncovered) / static_cast<double>(count) : 0.0;
     return b;
+}
+
+bool isTight(const Bounds& bounds, double tolerance) { return std::abs(bounds.B / std::max(bounds.A, kEps) - 1) <= tolerance; }
+
+Bounds framebounds(const GraphFilterbank& bank, const Eigen::VectorXd& lambda) {
+    const Eigen::MatrixXd S = gains(bank, lambda).array().square().rowwise().sum().matrix();
+    return boundsOfFrameOperator(S, {}, 0.0, kEps);
 }
 
 Bounds framebounds(const GraphFilterbank& bank) {
@@ -269,7 +290,7 @@ Bounds framebounds(const GraphFilterbank& bank) {
     return framebounds(bank, Eigen::VectorXd::LinSpaced(512, 0.0, bank.lmax));
 }
 
-bool isframetight(const GraphFilterbank& bank, double tol) { return std::abs(framebounds(bank).tightness - 1) <= tol; }
+bool isframetight(const GraphFilterbank& bank, double tol) { return isTight(framebounds(bank), tol); }
 
 Eigen::VectorXd scales(const GraphFilterbank& bank) {
     Eigen::VectorXd t(bank.size());

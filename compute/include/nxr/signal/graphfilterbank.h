@@ -143,6 +143,17 @@ Bounds framebounds(const GraphFilterbank& bank);
 /** |B/A − 1| ≤ tol (Rheome's isframetight, tol 1e-6). */
 bool isframetight(const GraphFilterbank& bank, double tol = 1e-6);
 
+// ── the frame arithmetic every bank shares (graph, time, joint, domain): a bank's member gains on a grid of points, one row a point, one column a member ───────
+/** The canonical dual's gains g_m / S, S(row) = Σ_m g_m(row)²; the rows where S ≤ 1e-12 · (the largest S) are uncovered and take 0. THE one dual: the graph, time and domain banks call it. */
+Eigen::MatrixXd dualOfGains(const Eigen::MatrixXd& gainsOnPoints);
+/** The floor of the dual on a frame operator laid out as any array: a point whose S is above it is covered, 1e-12 · max S. THE one floor (the joint bank's plane uses it, point by point). */
+double dualFloor(const Eigen::MatrixXd& frameOperatorOnPoints);
+/** The frame bounds of a frame operator S laid out as an array: A = min S, B = max S over the points `counted` (all when `counted` is empty; an array of S's shape otherwise), tightness B / max(A, eps),
+ *  and the fraction of those points with S ≤ `uncoveredAbsolute` + `uncoveredRelative` · B. THE one bounds arithmetic: the graph, time and joint banks give it their S and the points that do not count. */
+Bounds boundsOfFrameOperator(const Eigen::MatrixXd& frameOperatorOnPoints, const Eigen::Array<bool, Eigen::Dynamic, Eigen::Dynamic>& counted, double uncoveredAbsolute, double uncoveredRelative);
+/** |B/A − 1| ≤ tol on a bank's bounds (the test of isframetight, one place for every bank). */
+bool isTight(const Bounds& bounds, double tolerance);
+
 /** Member descriptors (Rheome: scales, widths = √(2t), centerWavenumbers, MassLost, Usable). NaN where a family has none. */
 Eigen::VectorXd scales(const GraphFilterbank& bank);
 Eigen::VectorXd widths(const GraphFilterbank& bank);

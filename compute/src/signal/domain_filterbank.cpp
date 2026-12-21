@@ -1,5 +1,6 @@
 // A filterbank on given domains (nxr/signal/domain_filterbank.h).
 #include "nxr/signal/domain_filterbank.h"
+#include "nxr/signal/graphfilterbank.h"
 
 #include <algorithm>
 #include <cmath>
@@ -175,14 +176,12 @@ std::vector<Eigen::MatrixXcd> filterbank_analysis(const Filterbank& bank, const 
 Eigen::MatrixXcd filterbank_synthesis(const Filterbank& bank, const std::vector<Eigen::VectorXd>& coordinates, const std::vector<Eigen::MatrixXcd>& blocks) {
   const Eigen::MatrixXd G = filterbank_gains(bank, coordinates);
   if (static_cast<Eigen::Index>(blocks.size()) != G.cols()) throw std::invalid_argument("filterbank synthesis: one block a filter (" + std::to_string(G.cols()) + " filters, " + std::to_string(blocks.size()) + " blocks)");
-  const Eigen::VectorXd S = G.rowwise().squaredNorm();                 // the frame operator at each point
-  const double floor = 1e-12 * (S.size() ? S.maxCoeff() : 0.0);
+  const Eigen::MatrixXd dual = graphfilterbank::dualOfGains(G);          // g / S where the frame operator S covers the point, else 0
   Eigen::MatrixXcd C = Eigen::MatrixXcd::Zero(G.rows(), blocks.empty() ? 0 : blocks[0].cols());
   for (Eigen::Index m = 0; m < G.cols(); ++m) {
     const Eigen::MatrixXcd& w = blocks[static_cast<std::size_t>(m)];
     if (w.rows() != C.rows() || w.cols() != C.cols()) throw std::invalid_argument("filterbank synthesis: every block is [points x columns]");
-    const Eigen::VectorXd dual = (S.array() > floor).select(G.col(m).array() / S.array(), 0.0);
-    C += Eigen::VectorXcd(dual.cast<std::complex<double>>()).asDiagonal() * w;
+    C += Eigen::VectorXcd(dual.col(m).cast<std::complex<double>>()).asDiagonal() * w;
   }
   return C;
 }

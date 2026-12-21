@@ -1,6 +1,7 @@
 // xwt and wcoherence: Grinsted et al. (2004) wtc.m / smoothwavelet.m, in C++.
 #include "nxr/signal/wavelet_cross.h"
 #include "nxr/signal/fourier.h"
+#include "nxr/signal/shapes.h"
 
 #include <algorithm>
 #include <cmath>
@@ -22,7 +23,7 @@ Eigen::MatrixXcd smooth(const Eigen::MatrixXcd& W, const WaveletCoherenceOptions
   Eigen::MatrixXcd F = fft(padded, 0);   // along time (down the rows of the transposed layout)
   for (Index s = 0; s < S; ++s) {
     // Grinsted's snorm = scale / dt with k in rad per sample; here k is in rad/s, so exp(-0.5 (scale k)^2): the same Gaussian
-    for (Index j = 0; j < npad; ++j) F(j, s) *= std::exp(-0.5 * (o.scale(s) * k(j)) * (o.scale(s) * k(j)));
+    for (Index j = 0; j < npad; ++j) F(j, s) *= shapes::gaussian(k(j), 0.0, 1.0 / o.scale(s));   // the gain library's Gaussian of width 1/scale: exp(-0.5 (scale k)^2)
   }
   const Eigen::MatrixXcd back = ifft(F, 0);
   Eigen::MatrixXcd out(S, n);
