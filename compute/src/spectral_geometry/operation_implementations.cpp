@@ -11,6 +11,7 @@
 #include <Eigen/Dense>
 
 #include "nxr/core/operation.h"
+#include "nxr/geometry/mesh_checks.h"
 #include "nxr/geometry/surface_arrays.h"
 #include "nxr/spectral_geometry/dirac.h"
 #include "nxr/spectral_geometry/eigen.h"
@@ -29,45 +30,82 @@ std::vector<std::int32_t> indicesOf(const ops::OperationArray& a, const std::str
   return out;
 }
 
-// L-M01: the surface's intrinsic triangulation (the one construction, with the stated mollify and flip_eps), checked to be the triangulation named (its faces and
-// edges, so the modes' rows are its cells), the Hodge-Dirac pencil on it, the split solve asked for `count` modes, the lowest `modes` kept. Cost: the two
-// ladders' sparse eigensolves; the modes [N x K] are the one large array, written once.
+// L-M01: the surface's intrinsic triangulation (the one construction, with the stated mollify and flip_eps; checked to be the triangulation read, when one is,
+// so the modes' rows are its cells), the Hodge-Dirac pencil on it, the split solve asked for `modes` (the reference method; shift, sigma, slice, normalize and
+// dense_limit its named options), every mode under the one eigenvalue cut kept, or the lowest `keep`. Cost: the two ladders' sparse eigensolves (or the dense
+// solve of a small mesh); the modes [N x K] are the one large array, written once in the stated precision.
 ops::OperationArrays hodgeDiracModes(const ops::OperationArrays& reads, const ops::OperationParameters& parameters) {
-  const int count = static_cast<int>(ops::numberOf(parameters, "count")), modes = static_cast<int>(ops::numberOf(parameters, "modes"));
-  if (modes < 1 || count < modes) throw std::invalid_argument("hodgeDiracEigensolve: modes is at least 1 and count at least modes");
+  const std::string where = "hodgeDiracEigensolve: ";
+  const int count = static_cast<int>(ops::numberOf(parameters, "modes"));
+  if (count < 2) throw std::invalid_argument(where + "modes must be at least 2");
+  const int keep = ops::hasParameter(parameters, "keep") ? static_cast<int>(ops::numberOf(parameters, "keep")) : 0;
+  if (ops::hasParameter(parameters, "keep") && keep < 1) throw std::invalid_argument(where + "keep is at least 1");
+  const std::string& precision = ops::textOf(parameters, "precision");
+  if (precision != "float32" && precision != "float64") throw std::invalid_argument(where + "precision is float32 or float64, not " + precision);
+  geometry::HodgeSolveOptions options;
+  const std::string& shift = ops::textOf(parameters, "shift");
+  if (shift != "absolute" && shift != "relative") throw std::invalid_argument(where + "shift is absolute or relative, not " + shift);
+  options.shift = shift == "absolute" ? geometry::HodgeShift::Absolute : geometry::HodgeShift::RelativeLadder;
+  if (ops::hasParameter(parameters, "sigma")) options.sigma = ops::numberOf(parameters, "sigma");
+  options.slice = static_cast<int>(ops::numberOf(parameters, "slice"));
+  options.normalize = ops::flagOf(parameters, "normalize");
+  const double dense = ops::numberOf(parameters, "dense_limit");
+  if (dense < 0) throw std::invalid_argument(where + "dense_limit is a whole number of vertices and faces (0: never the dense solve)");
+  options.denseLimit = static_cast<int>(dense);
+  options.limit = keep;
   geometry::DelaunayOptions delaunay;
   delaunay.mollify = ops::numberOf(parameters, "mollify");
   delaunay.flipEps = ops::numberOf(parameters, "flip_eps");
+  if (delaunay.mollify < 0 || delaunay.flipEps < 0) throw std::invalid_argument(where + "mollify and flip_eps are >= 0");
+  const double floor = ops::numberOf(parameters, "star1_floor");
   const std::vector<double> positions = ops::realsOf(reads.at("surface/positions"), "the surface's positions");
   const std::vector<std::int32_t> faces = indicesOf(reads.at("surface/faces"), "the surface's faces");
+  const int pieces = geometry::face_connected_pieces(faces, static_cast<std::int64_t>(positions.size() / 3));
+  if (pieces != 1)
+    throw std::invalid_argument(where + "the surface is " + std::to_string(pieces) +
+                                " pieces: the Hodge-Dirac eigensolve takes a surface of one closed piece (glue a cortex's two hemispheres first)");
   const geometry::SurfaceArrays arrays =
       geometry::surfaceArrays(positions.data(), static_cast<int>(positions.size() / 3), faces.data(), static_cast<int>(faces.size() / 3), geometry::intrinsicOptions(true, delaunay));
-  const geometry::hodgedirac::HodgeDirac pencil = geometry::hodgedirac::assemble(arrays, ops::numberOf(parameters, "star1_floor"), delaunay.mollify, delaunay.flipEps);
-  if (indicesOf(reads.at("triangulation/faces"), "the triangulation's faces") != pencil.complex.faces ||
-      indicesOf(reads.at("triangulation/edges"), "the triangulation's edges") != pencil.complex.edges)
-    throw std::invalid_argument("hodgeDiracEigensolve: the triangulation is not the intrinsic triangulation of the surface with mollify " + std::to_string(delaunay.mollify) +
+  const geometry::hodgedirac::HodgeDirac pencil = geometry::hodgedirac::assemble(arrays, floor > 0 ? floor : 0.0, delaunay.mollify, delaunay.flipEps);
+  if (reads.count("triangulation/faces") &&
+      (indicesOf(reads.at("triangulation/faces"), "the triangulation's faces") != pencil.complex.faces ||
+       indicesOf(reads.at("triangulation/edges"), "the triangulation's edges") != pencil.complex.edges))
+    throw std::invalid_argument(where + "the triangulation is not the intrinsic triangulation of the surface with mollify " + std::to_string(delaunay.mollify) +
                                 " and flip_eps " + std::to_string(delaunay.flipEps) + " (the triangulation L-M06 gives from the same surface with the same options)");
-  geometry::HodgeSolveOptions options;
-  options.limit = modes;
   const geometry::EigenResult solved = geometry::hodgeDiracEigensolve(pencil, count, false, options);
-  if (solved.k < modes)
-    throw std::invalid_argument("hodgeDiracEigensolve: the solve asked for " + std::to_string(count) + " modes gave " + std::to_string(solved.k) + " under its eigenvalue cut, fewer than the " +
-                                std::to_string(modes) + " kept: ask for more");
-  const auto kept = static_cast<std::int64_t>(modes), cells = static_cast<std::int64_t>(solved.eigenvectors.rows());
-  std::vector<double> mu(static_cast<std::size_t>(kept)), lambda(static_cast<std::size_t>(kept)), eigenvectors(static_cast<std::size_t>(cells * kept));
+  if (keep > 0 && solved.k < keep)
+    throw std::invalid_argument(where + "the solve asked for " + std::to_string(count) + " modes gave " + std::to_string(solved.k) + " under its eigenvalue cut, fewer than the " +
+                                std::to_string(keep) + " kept: ask for more");
+  const auto kept = static_cast<std::int64_t>(solved.k), cells = static_cast<std::int64_t>(solved.eigenvectors.rows());
+  std::vector<double> mu(static_cast<std::size_t>(kept)), lambda(static_cast<std::size_t>(kept));
   std::vector<std::int32_t> kinds(static_cast<std::size_t>(kept));
+  double smallest = 0, largest = 0;
   for (std::int64_t k = 0; k < kept; ++k) {
-    mu[static_cast<std::size_t>(k)] = solved.eigenvalues(k);
-    lambda[static_cast<std::size_t>(k)] = solved.eigenvalues(k) * solved.eigenvalues(k);
+    const double m = solved.eigenvalues(k);
+    mu[static_cast<std::size_t>(k)] = m;
+    lambda[static_cast<std::size_t>(k)] = m * m;
     kinds[static_cast<std::size_t>(k)] = solved.kind(k);
+    if (k == 0 || std::abs(m) < std::abs(smallest)) smallest = m;
+    if (k == 0 || std::abs(m) > std::abs(largest)) largest = m;
   }
-  Eigen::Map<RowMajor>(eigenvectors.data(), cells, kept) = solved.eigenvectors.leftCols(kept);
   ops::OperationArrays out;
+  if (precision == "float64") {
+    std::vector<double> values(static_cast<std::size_t>(cells * kept));
+    Eigen::Map<RowMajor>(values.data(), cells, kept) = solved.eigenvectors.leftCols(kept);
+    out["eigenvectors/values"] = ops::OperationArray::of(std::move(values), {cells, kept});
+  } else {
+    std::vector<float> values(static_cast<std::size_t>(cells * kept));
+    Eigen::Map<Eigen::Matrix<float, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>>(values.data(), cells, kept) = solved.eigenvectors.leftCols(kept).cast<float>();
+    out["eigenvectors/values"] = ops::OperationArray::of(std::move(values), {cells, kept});
+  }
+  if (kept > 0) out["eigenvectors/eigenvalue_range"] = ops::OperationArray::of(std::vector<double>{smallest * smallest, largest * largest}, {2});
   out["line/positions"] = ops::OperationArray::of(std::move(mu), {kept});
   out["eigenvalues/values"] = ops::OperationArray::of(std::move(lambda), {kept});
   out["kinds/values"] = ops::OperationArray::of(std::move(kinds), {kept});
   out["stars/values"] = ops::OperationArray::of(std::vector<double>(pencil.M.data(), pencil.M.data() + pencil.M.size()), {static_cast<std::int64_t>(pencil.M.size())});
-  out["eigenvectors/values"] = ops::OperationArray::of(std::move(eigenvectors), {cells, kept});
+  const auto edges = static_cast<std::int64_t>(pencil.complex.edges.size() / 2), triangles = static_cast<std::int64_t>(pencil.complex.faces.size() / 3);
+  out["triangulation/faces"] = ops::OperationArray::of(pencil.complex.faces, {triangles, 3});
+  out["triangulation/edges"] = ops::OperationArray::of(pencil.complex.edges, {edges, 2});
   return out;
 }
 

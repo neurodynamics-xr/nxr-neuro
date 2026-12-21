@@ -79,12 +79,14 @@ struct OperationRealisation {
 /** A PARAMETER an implementation run as a step reads (the step's `params`): its name, its kind (number, whole, flag, text, texts, numbers, named: names to
  *  numbers; flags: a list of flags; formulas: texts, each a formula, stated in its canonical text; frame: a coordinate system, its name or {name, unit};
  *  label: a text that names what is made, never part of how it is made), its fallback as JSON text ("": none, the step states it; "null": not stated, the
- *  implementation's own rule, and a count of cells in it known only when the step runs) and its meaning. The session states every parameter in the description. */
+ *  implementation's own rule, and a count of cells in it known only when the step runs), its meaning, and for a list the number of entries it holds (0: any).
+ *  The session states every parameter in the description. */
 struct OperationParameter {
   std::string name;
   std::string kind;
   std::string fallback;
   std::string meaning;
+  int count = 0;
 };
 
 /** AN OBJECT an implementation run as a step reads or makes, by its role, with the attributes the session knows before anything runs.
