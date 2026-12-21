@@ -14,6 +14,10 @@ nxr-neuro is a set of libraries for spatiotemporal dynamics and flow: a general 
 7. **Retired words: "make", "node", "pipeline runner", "expression checker".** There is no such mathematical thing as a make: building an object by computation (an eigensolve, a triangulation) is an operation like any other. New code, comments, names and docs never use these words for new work; existing uses are removed (the audit's roadmap), never extended.
 8. **A recipe is a composition definition:** Operators applied to Fields by id, run by the session. If something seems to need a node, a make or a second route, stop and ask.
 
+The full system page follows, imported so it is in context at the start of every session:
+
+@docs/system.md
+
 Before changing anything, read:
 
 - `ARCHITECTURE.md`: the architecture every change follows (layers, the dependency rule, reductions belong to the selection system, the session as the one way to compute, the chunk service). It is never broken; if a change seems to need breaking it, stop and ask.
