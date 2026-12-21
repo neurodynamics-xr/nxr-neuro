@@ -19,6 +19,7 @@ target_sources(nxr_compute PRIVATE
   src/signal/istft.cpp
   src/signal/jointfilterbank.cpp
   src/signal/kernels.cpp
+  src/signal/operation_implementations.cpp
   src/signal/polarisation.cpp
   src/signal/shapes.cpp
   src/signal/spectral.cpp

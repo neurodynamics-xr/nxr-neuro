@@ -12,6 +12,7 @@ target_sources(nxr_compute PRIVATE
   src/exterior_calculus/isolines.cpp
   src/exterior_calculus/lattice_conduction.cpp
   src/exterior_calculus/mesh_operators.cpp
+  src/exterior_calculus/operation_implementations.cpp
   src/exterior_calculus/product_complex.cpp
   src/exterior_calculus/product_fields.cpp
   src/exterior_calculus/streamlines.cpp

@@ -25,9 +25,14 @@
 // session binds its C++ implementations at start-up, by library id, engine and function). This library knows only that a callable is there: its kind
 // (what it takes and gives) is the binding layer's, derived from OperationCallable and checked by that layer when it calls. So the library stays the one
 // place that says which function implements an operation, and compute depends on no layer above it.
+#include <complex>
+#include <cstdint>
+#include <functional>
+#include <map>
 #include <memory>
 #include <string>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 namespace nxr::operators {
@@ -71,6 +76,57 @@ struct OperationRealisation {
   std::shared_ptr<const OperationCallable> callable;
 };
 
+/** A PARAMETER an implementation run as a step reads (the step's `params`): its name, its kind (number, whole, flag, text, texts, numbers, named: names to
+ *  numbers), its fallback as JSON text ("": none, the step states it) and its meaning. The session states every parameter in the description. */
+struct OperationParameter {
+  std::string name;
+  std::string kind;
+  std::string fallback;
+  std::string meaning;
+};
+
+/** AN OBJECT an implementation run as a step reads or makes, by its role, with the attributes the session knows before anything runs.
+ *    role, object     the role ("surface", "x", "eigenvectors") and the class: manifold, field or operator
+ *    arrays           a read object: the arrays the implementation reads ("positions", "values"); a made object: the arrays the implementation gives it, or
+ *                     "name=role/array" for an array it holds of a read object (the same array, no copy)
+ *    on, cell         a read field or operator: the manifold it must lie on (or act from) and its cells, when constrained; a made field: its manifold and cells;
+ *                     a made operator: its `from` manifold and cells. A manifold is named by a role, or "role.from", "role.to" (an operator's ends) or
+ *                     "role.on" (a field's manifold); a cell key may hold "{parameter}" (a whole parameter's value: "{rank}")
+ *    to, to_cell      an operator's `to` manifold and cells
+ *    value            a made field's or operator's value type (scalar, complex; labelling: integer codes named by `labels`)
+ *    layout           a made operator's: dense (`values` [rows x columns]) or csr (`data`, `indices`, `indptr`)
+ *    kind, cells      a made manifold's kind (surface, points) and its counts of cells of rank 0, 1, 2, ...: formulas in the step's number parameters and its
+ *                     inputs' counts ("10 * 4 ^ subdivisions + 2", "surface_cells1"; a read object R offers R_cells0.., R_shape0.., R_channels, R_rows,
+ *                     R_columns)
+ *    frame            a made manifold's coordinate system: a read role's ("surface"), a name ("=eigenvalue") or a text parameter's ("@coordinate_system")
+ *    intrinsic        a made surface: "parameter=value" when it is an intrinsic triangulation for that value */
+struct OperationObject {
+  std::string role;
+  std::string object;
+  std::vector<std::string> arrays;
+  std::string on;
+  std::string cell;
+  std::string to;
+  std::string to_cell;
+  std::string value = "scalar";
+  std::string layout;
+  std::string kind;
+  std::vector<std::string> cells;
+  std::string frame;
+  std::string intrinsic;
+  std::vector<std::string> labels;
+  bool optional = false;
+};
+
+/** AN IMPLEMENTATION RUN AS A STEP of a composition: the function (one of the entry's C++ implementations, whose callable is an ArrayCallable), the objects it
+ *  reads and makes, its parameters. The session checks a step on these alone (check_fits) and hands the implementation its arrays (session/src/dispatch.cpp). */
+struct OperationSignature {
+  std::string function;
+  std::vector<OperationParameter> parameters;
+  std::vector<OperationObject> reads;
+  std::vector<OperationObject> gives;
+};
+
 struct OperationDeclaration {
   std::string id;
   std::string name;
@@ -84,7 +140,43 @@ struct OperationDeclaration {
   std::string part_of;
   std::vector<OperationForm> forms;
   std::vector<OperationRealisation> realisations;
+  std::vector<OperationSignature> signatures;   // the implementations run as steps (OperationSignature), by function
 };
+
+/** AN ARRAY an implementation reads or gives: its dtype (float64, float32, int32, int64, complex128), its shape and its values in C order, read in place
+ *  (`owner` keeps `data` alive: no copy in or out) */
+struct OperationArray {
+  std::string dtype;
+  std::vector<std::int64_t> shape;
+  std::shared_ptr<const void> owner;
+  const void* data = nullptr;
+  std::int64_t size() const;
+  /** an array owning `values` (moved in): double, float, std::int32_t, std::int64_t or std::complex<double> */
+  template <class T>
+  static OperationArray of(std::vector<T> values, std::vector<std::int64_t> shape);
+};
+using OperationArrays = std::map<std::string, OperationArray>;   // by "role/array"
+/** a parameter's value: a number (number, whole), a flag, a text, texts, numbers, or numbers by name */
+using OperationValue = std::variant<double, bool, std::string, std::vector<double>, std::vector<std::string>, std::map<std::string, double>>;
+using OperationParameters = std::map<std::string, OperationValue>;
+
+/** THE CALLABLE OF AN IMPLEMENTATION RUN AS A STEP: arrays in ("role/array"), parameters (stated, with the read objects' attributes the signature needs), arrays
+ *  out ("role/array", one each the signature's `gives` names). std::invalid_argument with the reason for arrays or parameters that do not fit. Bound into the
+ *  library by the toolbox that holds the maths (each toolbox's bindOperationImplementations). */
+struct ArrayCallable final : OperationCallable {
+  std::function<OperationArrays(const OperationArrays& reads, const OperationParameters& parameters)> call;
+};
+/** the signature of the implementation `function` of the operation `id` run as a step, or null */
+const OperationSignature* findSignature(std::string_view id, std::string_view function);
+/** the values of an array as doubles (a real dtype; std::invalid_argument naming `what` otherwise), and as std::int64_t (an integer dtype) */
+std::vector<double> realsOf(const OperationArray& array, const std::string& what);
+std::vector<std::int64_t> integersOf(const OperationArray& array, const std::string& what);
+/** a parameter's value of one kind; std::invalid_argument naming it when it is absent or of another kind */
+double numberOf(const OperationParameters& parameters, const std::string& name);
+const std::string& textOf(const OperationParameters& parameters, const std::string& name);
+const std::vector<double>& numbersOf(const OperationParameters& parameters, const std::string& name);
+const std::vector<std::string>& textsOf(const OperationParameters& parameters, const std::string& name);
+const std::map<std::string, double>& namedOf(const OperationParameters& parameters, const std::string& name);
 
 /** every declared operation, in the library's order */
 const std::vector<OperationDeclaration>& operationLibrary();
