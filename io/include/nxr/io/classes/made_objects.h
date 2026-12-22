@@ -37,6 +37,8 @@ void keep_surface(const std::string& id, std::int64_t n_vertices, std::int64_t n
                   const std::optional<MadeArray>& edges, const Json& coordinate_system, const Json& extent, const std::optional<MadeArray>& grid_codes,
                   const Json& grid_record);
 void keep_points(const std::string& id, const MadeArray& positions, const Json& coordinate_system);
+// a graph: its vertices' positions and its edges (`cells_1`, [m x 2]); its Betti numbers not known here (its maker keeps them)
+void keep_graph(const std::string& id, std::int64_t n_vertices, const MadeArray& positions, const MadeArray& edges, const Json& coordinate_system);
 // a tetrahedral mesh: its counts by rank (n_0 .. n_3), its positions and its tetrahedra (`cells_3`)
 void keep_tetrahedral(const std::string& id, const std::array<std::int64_t, 4>& counts, const MadeArray& positions, const MadeArray& tetrahedra, const Json& coordinate_system);
 void keep_volume(const std::string& id, const std::vector<std::int64_t>& shape, const std::vector<double>& voxel_to_mm, const std::vector<std::string>& axes,

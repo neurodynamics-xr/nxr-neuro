@@ -345,6 +345,12 @@ class Manifold : public Node, public std::enable_shared_from_this<Manifold> {
   // Its coordinate system as a surface's (above).
   static std::shared_ptr<Manifold> points(std::shared_ptr<const ArraySource> positions, const std::string& name = "points", Json coordinate_system = Json(),
                                           const std::string& id = "");
+  // A GRAPH (a 1-complex: vertices and the edges between them) from its vertices' positions [n x 3] (float32 or float64) and its edges [m x 2] (tail, tip;
+  // int32 or int64, 0-based), held as memory sources: its kind `graph`, rank 1, its edges its array `edges` (kept as its cells of rank 1, as a stored graph's).
+  // Its coordinate system as a surface's. Its count of connected components and its Betti numbers are not known here (io computes nothing): its maker keeps them
+  // (keep_homology). Error(invalid_argument) for a vertex out of range or an edge from a vertex to itself.
+  static std::shared_ptr<Manifold> graph(std::shared_ptr<const ArraySource> positions, std::shared_ptr<const ArraySource> edges, const std::string& name = "graph",
+                                         Json coordinate_system = Json(), const std::string& id = "");
   // A TETRAHEDRAL MESH (a simplicial complex of rank 3, L-M43): positions [n x 3] (float32 or float64) and tetrahedra [m x 4] (int32 or int64, 0-based), held as
   // memory sources; its counts of edges and faces (each found once from the tetrahedra), its measure (volume) and bounding box are computed here. Its kind is
   // `volume`, its topology_kind `simplicial` (not a lattice: is_lattice_volume is false); its tetrahedra are its array `volumes` (stored `cells_3`). Coordinate system as a surface's. Error(invalid_argument) for a vertex out of range,
