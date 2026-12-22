@@ -822,6 +822,7 @@ const ops::OperationSignature* signature_named(const Step& step) {
   // SEVERAL IMPLEMENTATIONS AND NONE NAMED: the one whose every read that is neither optional nor derived the step names (a list by its first entry), when one alone does
   const ops::OperationSignature* found = nullptr;
   for (const auto& g : d->signatures) {
+    if (g.pieces.empty() != step.over.empty()) continue;   // lane route-products-2: one run over pieces fits a step naming a partition (`over`), another one not
     bool fits = true;
     for (const auto& r : g.reads) {
       if (r.optional || (r.object == "manifold" && !r.on.empty())) continue;

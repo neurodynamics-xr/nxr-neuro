@@ -142,7 +142,9 @@ struct OperationParameter {
  *  `<role>_voxel_to_mm` (its transform, sixteen numbers) as parameters; a read field on one states them under its own role.
  *  lane route-products-2: A LINE'S COORDINATES AS AN ARRAY: a manifold read (given, made before the step, or derived: `on` "role.on.N", the factor N of the
  *  product a read field lies on, e.g. a cross-spectrum's frequency line) may read the array "coordinates", float64 [n]: a closed-form line's origin + k spacing,
- *  or the positions of points of one coordinate. Refused when planned for any other manifold. */
+ *  or the positions of points of one coordinate. Refused when planned for any other manifold.
+ *  lane route-products-2: AN ENTRY WITH SEVERAL SIGNATURES, a step naming none: a signature run over pieces (`pieces`) fits only a step that names a partition
+ *  (`over`), any other only a step that names none. */
 struct OperationObject {
   std::string role;
   std::string object;
