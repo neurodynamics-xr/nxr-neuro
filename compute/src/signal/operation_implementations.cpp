@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "nxr/core/operation.h"
+#include "nxr/signal/aperiodic.h"
 #include "nxr/signal/cross_spectrum_row.h"
 #include "nxr/signal/shapes.h"
 
@@ -91,6 +92,36 @@ ops::OperationArrays seedRow(const ops::OperationArrays& reads, const ops::Opera
   return out;
 }
 
+// L-ME12 aperiodic_fit: the aperiodic background of each row's spectrum (specparam's model, with or without a knee). The power is a field on the frequencies
+// x rows product (the frequencies, its first factor, vary fastest); the frequencies are the line's positions
+ops::OperationArrays aperiodicFit(const ops::OperationArrays& reads, const ops::OperationParameters& parameters) {
+  const std::vector<double> frequencies = ops::realsOf(reads.at("frequencies/positions"), "the frequencies");
+  const std::vector<double> power = ops::realsOf(reads.at("power/values"), "the power");
+  const auto bins = static_cast<std::int64_t>(frequencies.size());
+  if (bins < 2 || power.size() % static_cast<std::size_t>(bins) != 0) throw std::invalid_argument("aperiodic_fit: the power holds " + std::to_string(power.size()) + " values, not a whole number of spectra of " + std::to_string(bins) + " bins");
+  const auto rows = static_cast<std::int64_t>(power.size()) / bins;
+  const auto& range = ops::numbersOf(parameters, "fit_range");
+  if (range.size() != 2 || !(range[0] < range[1])) throw std::invalid_argument("aperiodic_fit: `fit_range` is [low, high] in Hz, low below high");
+  const double iterations = ops::numberOf(parameters, "iterations");
+  if (iterations < 1) throw std::invalid_argument("aperiodic_fit: `iterations` is a whole number of at least 1");
+  const Eigen::Map<const Eigen::VectorXd> axis(frequencies.data(), bins);
+  std::vector<double> offset(static_cast<std::size_t>(rows)), exponent = offset, knee = offset, r2 = offset, used = offset;
+  for (std::int64_t row = 0; row < rows; ++row) {
+    const Eigen::Map<const Eigen::VectorXd> spectrum(power.data() + row * bins, bins);
+    const AperiodicFit fit = fitAperiodic(spectrum, axis, ops::flagOf(parameters, "knee"), static_cast<int>(iterations), ops::numberOf(parameters, "threshold"), range[0], range[1]);
+    const auto at = static_cast<std::size_t>(row);
+    offset[at] = fit.offset;
+    exponent[at] = fit.exponent;
+    knee[at] = fit.knee;
+    r2[at] = fit.r2;
+    used[at] = static_cast<double>(fit.pointsUsed);
+  }
+  ops::OperationArrays out;
+  for (auto& [name, values] : std::vector<std::pair<const char*, std::vector<double>*>>{{"offset", &offset}, {"exponent", &exponent}, {"knee", &knee}, {"r2", &r2}, {"points_used", &used}})
+    out[std::string(name) + "/values"] = ops::OperationArray::of(std::move(*values), {rows});
+  return out;
+}
+
 }  // namespace
 
 void bindSignalImplementations() {
@@ -102,6 +133,9 @@ void bindSignalImplementations() {
     auto row = std::make_shared<ops::ArrayCallable>();
     row->call = seedRow;
     ops::bindOperationCallable("L-P04", "C++", "seedRowOf", std::move(row));
+    auto aperiodic = std::make_shared<ops::ArrayCallable>();
+    aperiodic->call = aperiodicFit;
+    ops::bindOperationCallable("L-ME12", "C++", "aperiodic_fit", std::move(aperiodic));
   });
 }
 
