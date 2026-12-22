@@ -3216,6 +3216,22 @@ const std::vector<std::pair<std::string, OperationSignature>>& signatureTable() 
       s.faces = {{"graph_hodge_dirac_eigensolve", "", {}}};
       t.push_back({"L-M01", s});
     }
+    // wire-geometry: L-M07 the triangles of a point set on a cap, every point a vertex of the made surface
+    {
+      OperationObject surface = givesManifold("surface", "surface", {"positions=points/positions", "faces"}, {"points_cells0"}, "points");
+      surface.name = "{points} mesh";
+      OperationSignature s{"pointSetMesh",
+                           {{"cut", "number", "2.0", "a triangle is kept when all three of its edges are shorter than this multiple of the median edge, above 0"},
+                            {"pole", "numbers", "[0, 0, 1]", "the projection's pole, a direction [x, y, z] from the centroid", 3},
+                            {"orientation", "text", "\"outward\"", "outward (each triangle's normal away from the centroid) or as_triangulated"},
+                            {"repair_passes", "whole", "20", "the most passes the pinch repair makes before refusing, 1 or more"}},
+                           {reads("points", "manifold", {"positions"})},
+                           {surface}};
+      s.answer = {"median_edge=median_edge", "delaunay_triangles=delaunay_triangles", "cut_triangles=cut_triangles", "pinches_closed=pinches_closed", "fans_dropped=fans_dropped",
+                  "hole_triangles=hole_triangles", "edges=edges", "boundary_loops=boundary_loops", "euler_characteristic=euler_characteristic"};
+      s.faces = {{"point_set_mesh", "", {}}};
+      t.push_back({"L-M07", s});
+    }
     return t;
   }();
   return table;

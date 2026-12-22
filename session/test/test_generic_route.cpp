@@ -19,6 +19,8 @@
 //       the nearest vertex of each end (a labelling) and its distance, the gate at 100 millimetres (keeps the first fiber: the second's last end lies 0.5 away),
 //       the vertex matrix of counts (entries (0,1) and (1,0) of the kept fiber), its weights without smoothing, the pruning, the components (0 and 1 joined: 2, 1, 1;
 //       the biggest marked), and the counts over two regions (one-hot memberships): 2 at the first region's diagonal
+//   (j) L-M07 pointSetMesh by its face's name: 60 points on a spherical cap (a spiral), every point a vertex of the made surface, its faces exactly the toolbox's
+//       own (one boundary loop, Euler characteristic 1)
 // The made ids are derived (the same step, the same ids, in two copies).
 #include <algorithm>
 #include <cmath>
@@ -34,6 +36,7 @@
 #include "nxr/core/operation.h"
 #include "nxr/exterior_calculus/lattice_conduction.h"
 #include "nxr/geometry/lattice_fill.h"
+#include "nxr/geometry/point_set_mesh.h"
 #include "nxr/io/classes/classes.h"
 #include "nxr/io/classes/made_objects.h"
 #include "nxr/io/uuid.h"
@@ -549,6 +552,32 @@ void connectome() {
   const auto partition = made(session.run("partition_counts", {{"end_vertex", vertex}, {"keep", keep}, {"memberships", memberships}}), "counts");
   CHECK(dense_of(session.object(partition), 2) == std::vector<std::vector<double>>({{2, 0}, {0, 0}}));
 }
+
+// (j) the triangles of a point set on a cap
+void point_set_mesh() {
+  std::printf("(j) L-M07 pointSetMesh: a cap's points as the vertices of a made surface\n");
+  std::vector<double> at;
+  const int n = 60;
+  for (int k = 0; k < n; ++k) {
+    const double z = 1 - 0.5 * (k + 0.5) / n, r = std::sqrt(1 - z * z), phi = k * 2.399963229728653;
+    at.insert(at.end(), {r * std::cos(phi), r * std::sin(phi), z});
+  }
+  const auto points = cl::Manifold::points(cl::memory_source(at, {n, 3}), "cap");
+  Session session;
+  session.put_made(points);
+  const Operation run = session.run("point_set_mesh", {{"points", points->id()}, {"cut", 2.0}, {"pole", Json::array({0, 0, 1})}, {"orientation", "outward"}, {"repair_passes", 20}});
+  CHECK(run.applied());
+  if (!run.applied()) {
+    std::printf("  %s\n", run.result.c_str());
+    return;
+  }
+  const auto made = std::dynamic_pointer_cast<cl::Manifold>(session.object(run.arguments["made"]["surface"].get<std::string>()));
+  const auto direct = nxr::geometry::pointset::pointSetMesh(at);
+  const auto faces = integers_of(made, "faces");
+  CHECK(faces.size() == direct.faces.size() && std::equal(faces.begin(), faces.end(), direct.faces.begin()));
+  CHECK(direct.boundary_loops == 1 && direct.euler_characteristic == 1);
+  CHECK(values_of<double>(made, "positions") == at);
+}
 }  // namespace
 
 int main() {
@@ -563,6 +592,7 @@ int main() {
   derived_ids();
   expand_by_code();
   connectome();
+  point_set_mesh();
   if (failures == 0) std::printf("PASS test_generic_route\n");
   else std::printf("FAIL test_generic_route (%d)\n", failures);
   return failures == 0 ? 0 : 1;
