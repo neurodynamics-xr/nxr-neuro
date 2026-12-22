@@ -19,6 +19,7 @@
 #include "nxr/io/identity.h"
 #include "nxr/io/uuid.h"
 #include "nxr/linear_algebra/expression.h"
+#include "nxr/grids/operation_implementations.h"
 #include "nxr/signal/operation_implementations.h"
 #include "nxr/spectral_geometry/operation_implementations.h"
 #include "nxr/statistics/operation_implementations.h"
@@ -35,6 +36,7 @@ void bind_implementations() {
   nxr::spectral::bindSpectralGeometryImplementations();
   nxr::spectral::bindSignalImplementations();
   nxr::statistics::bindStatisticsImplementations();
+  nxr::grid::bindGridImplementations();
 }
 
 namespace {
@@ -71,6 +73,21 @@ ops::OperationValue value_of(const Json& v, const std::string& kind) {
     return flags;
   }
   if (kind == "named") return v.get<std::map<std::string, double>>();
+  if (kind == "records") {
+    ops::OperationRecords records;
+    for (const auto& r : v) {
+      std::map<std::string, ops::OperationEntry> record;
+      for (const auto& [key, x] : r.items()) {
+        if (x.is_boolean()) record[key] = x.get<bool>();
+        else if (x.is_number()) record[key] = x.get<double>();
+        else if (x.is_string()) record[key] = x.get<std::string>();
+        else if (x.is_object()) record[key] = x.get<std::map<std::string, double>>();
+        else record[key] = x.get<std::vector<double>>();
+      }
+      records.push_back(std::move(record));
+    }
+    return records;
+  }
   if (v.is_number()) return v.get<double>();
   if (v.is_boolean()) return v.get<bool>();
   if (v.is_string()) return v.get<std::string>();
@@ -360,8 +377,27 @@ std::map<std::string, std::shared_ptr<cl::Instance>> execute_staged(const Compos
   return out;
 }
 
+namespace {
+// whether a made object's `when` holds: the parameter is stated (no "="), or its stated value equals the text after "="
+bool when_holds(const ops::OperationSignature& signature, const ops::OperationObject& made, const Step& step) {
+  if (made.when.empty()) return true;
+  if (made.when[0] == '+') return step.inputs.count(made.when.substr(1)) || step.inputs.count(made.when.substr(1) + "_0");   // the step reads the object `role` (a list: its first entry)
+  const auto eq = made.when.find('=');
+  const std::string name = made.when.substr(0, eq);
+  bool declared = false;
+  for (const auto& q : signature.parameters) declared = declared || q.name == name;
+  if (!declared) throw std::invalid_argument(signature.function + ": the condition '" + made.when + "' of its '" + made.role + "' names no parameter it takes");
+  const Json stated = stated_parameters(signature, step.params, step.operation + " " + signature.function + ": ");
+  const Json& value = stated.contains(name) ? stated[name] : Json();
+  if (value.is_null()) return false;
+  if (eq == std::string::npos) return true;
+  const std::string want = made.when.substr(eq + 1);
+  return value.is_string() ? value.get<std::string>() == want : value.dump() == want;
+}
+}  // namespace
+
 bool gives_object(const ops::OperationSignature& signature, const ops::OperationObject& made, const Step& step) {
-  if (!made.when.empty()) return step.inputs.count(made.when) || step.inputs.count(made.when + "_0");   // made when the read it follows is given
+  if (!when_holds(signature, made, step)) return false;
   if (!made.count.empty()) return true;   // a list: its entries are made (its count may be 0)
   if (!made.optional) return true;
   if (const auto named = step.outputs.find(made.role); named != step.outputs.end() && !named->second.empty()) return true;
@@ -507,17 +543,19 @@ Step face_step(const std::string& name, const Json& arguments) {
   // the row: the one, or the one whose selector's key the arguments name
   const FaceRow* chosen = rows.size() == 1 && rows[0].face->selector.empty() ? &rows[0] : nullptr;
   std::string selector, key;
+  bool by_text = false;
   if (!chosen) {
     selector = rows[0].face->selector.substr(0, rows[0].face->selector.find('='));
     std::string keys;
     for (const auto& r : rows) keys += (keys.empty() ? "" : " or ") + r.face->selector.substr(r.face->selector.find('=') + 1);
     const Json selected = arguments.value(selector, Json());
-    if (!selected.is_object() || selected.size() != 1) throw std::invalid_argument(name + ": `" + selector + "` is one of " + keys + ", as {\"<key>\": {its parameters}}");
-    key = selected.begin().key();
+    by_text = selected.is_string();   // a text names the implementation (direction: "forward"); an object of one key also states its parameters
+    if (!by_text && (!selected.is_object() || selected.size() != 1)) throw std::invalid_argument(name + ": `" + selector + "` is one of " + keys + ", as {\"<key>\": {its parameters}}, or the key as a text");
+    key = by_text ? selected.get<std::string>() : selected.begin().key();
     for (const auto& r : rows)
       if (r.face->selector == selector + "=" + key) chosen = &r;
     if (!chosen) throw std::invalid_argument(name + ": `" + selector + "` is " + keys + ", not '" + key + "'");
-    if (!selected.begin().value().is_object()) throw std::invalid_argument(name + ": the " + selector + " '" + key + "' takes its parameters as an object");
+    if (!by_text && !selected.begin().value().is_object()) throw std::invalid_argument(name + ": the " + selector + " '" + key + "' takes its parameters as an object");
   }
   const ops::OperationSignature& signature = *chosen->signature;
   Step step;
@@ -554,8 +592,20 @@ Step face_step(const std::string& name, const Json& arguments) {
     if (!value.is_string()) throw std::invalid_argument(name + ": `" + argument + "` is an object's id, not " + value.dump());
     step.inputs[role] = value.get<std::string>();
   }
-  if (!key.empty())
+  if (!key.empty() && !by_text)
     for (const auto& [k, v] : arguments.at(selector).begin().value().items()) params[k] = v;
+  for (const auto& [path, role] : chosen->face->lifts) {   // an object id inside a record: lifted into the list read `role`, the entry its index
+    const std::string parameter = path.substr(0, path.find('.')), entry = path.substr(path.find('.') + 1);
+    if (!params.contains(parameter) || !params[parameter].is_array()) continue;
+    std::size_t next = 0;
+    while (step.inputs.count(role + "_" + std::to_string(next))) ++next;
+    for (auto& record : params[parameter]) {
+      if (!record.is_object() || !record.contains(entry)) continue;
+      if (!record[entry].is_string()) throw std::invalid_argument(name + ": `" + parameter + "` entry `" + entry + "` is an object's id, not " + record[entry].dump());
+      step.inputs[role + "_" + std::to_string(next)] = record[entry].get<std::string>();
+      record[entry] = next++;
+    }
+  }
   step.params = params;
   if (arguments.contains("made") && arguments["made"].is_object())
     for (const auto& [role, id] : arguments["made"].items())
@@ -600,9 +650,12 @@ FaceRun run_face(const std::string& name, const Json& arguments, const std::func
   for (const auto& [role, id] : step.outputs) c.held.push_back(id);
   FaceRun out;
   Json record;
-  auto made = execute_staged(c, &record);
-  for (const auto& [declaration, role] : made_roles(signature_of(step), step))   // in the order of the roles the face names (a node maps its outputs by that order)
-    if (const auto it = step.outputs.find(role); it != step.outputs.end() && made.count(it->second)) out.made.push_back(std::move(made.at(it->second)));
+  auto objects = execute_staged(c, &record);
+  for (const auto& [made, role] : made_roles(signature_of(step), step)) {   // in the order of the signature's gives, as a node's outputs are its roles in order
+    const auto named = step.outputs.find(role);
+    const auto it = named == step.outputs.end() ? objects.end() : objects.find(named->second);
+    if (it != objects.end()) out.made.push_back(std::move(it->second));
+  }
   for (const auto& stage : record.at("stages"))
     if (stage.contains("answer")) out.answer = stage.at("answer");
   return out;

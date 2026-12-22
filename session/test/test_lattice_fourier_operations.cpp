@@ -114,17 +114,17 @@ int main() {
     if (!found) std::printf("  wanted a refusal with \"%s\", got: %s\n", words.c_str(), r.result.c_str());
     return found;
   };
-  CHECK(refusal({{"field", field->id()}}, "`direction` is one of forward, inverse (it has no default)"));
+  CHECK(refusal({{"field", field->id()}}, "`direction` is one of forward or inverse"));
   CHECK(refusal({{"direction", "inverse"}, {"spectrum", made["spectrum"]}, {"volume", volume->id()}, {"read_shape", Json{N0, N1 - 1, N2}}}, "at least the source's points"));
   const auto other = cl::Manifold::volume({6, 6, 6}, {}, {"i", "j", "k"}, "other");
   session.put_made(other);
   CHECK(refusal({{"direction", "inverse"}, {"spectrum", made["spectrum"]}, {"volume", other->id()}}, "bins, the half spectrum of the 6 x 6 x 6 lattice"));
-  CHECK(refusal({{"direction", "forward"}, {"field", field->id()}, {"read_shape", fine_shape}}, "`read_shape` is for the inverse transform"));
+  CHECK(refusal({{"direction", "forward"}, {"field", field->id()}, {"read_shape", fine_shape}}, "it takes no parameter 'read_shape'"));
   const auto line = cl::Manifold::line(4, 1.0, "mm", 0, "a line", "x");
   const auto on_line = cl::Field::made(line, cl::memory_source(std::vector<double>{1, 2, 3, 4}, {4}), "on a line");
   session.put_made(line);
   session.put_made(on_line);
-  CHECK(refusal({{"direction", "forward"}, {"field", on_line->id()}}, "volume manifold"));
+  CHECK(refusal({{"direction", "forward"}, {"field", on_line->id()}}, "which no parameter or attribute states"));
 
   // lattice_gain (L-F02 on the spectrum): a stored gain of 2 and the box of nothing (width 0) leave twice the field; the derived id repeats
   {

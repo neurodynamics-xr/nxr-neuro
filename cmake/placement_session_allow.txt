@@ -3,8 +3,6 @@ session/src/array_values.cpp
 session/src/array_values.h
 session/src/cpu_engine.cpp
 session/src/grid_of.cpp
-session/src/lattice_operations.cpp
-session/src/lattice_operations.h
 session/src/makes.cpp
 session/src/makes.h
 session/src/makes_surface_fit.cpp
@@ -19,5 +17,3 @@ session/src/runtime_fields.cpp
 session/src/runtime_fields.h
 session/src/view_fields.cpp
 session/src/view_fields.h
-session/src/volume_operations.cpp
-session/src/volume_operations.h

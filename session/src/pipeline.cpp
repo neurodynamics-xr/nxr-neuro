@@ -134,7 +134,7 @@ PortObjects intrinsic(const PortObjects& in, const Json& with, const std::map<st
   return out;
 }
 
-// A NODE THAT IS A LATTICE OPERATION (lattice_operations.h, run through the callable bound into its library row): the node's inputs and parameters are the operation's arguments (`fixed` adds the ones the node's name states); its outputs are the operation's roles in
+// A NODE THAT IS A LATTICE OPERATION (run by its face's name through the generic route, dispatch.h): the node's inputs and parameters are the operation's arguments (`fixed` adds the ones the node's name states); its outputs are the operation's roles in
 // order, named by the use's `out` list and made under the ids the derivation gave those names (a role the use does not name is made under a fresh id, kept beside)
 Realisation lattice_node(const std::string& library_id, const std::string& function, const Json& fixed) {
   Realisation r;

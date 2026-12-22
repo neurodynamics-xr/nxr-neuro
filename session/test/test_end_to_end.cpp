@@ -230,10 +230,10 @@ int main() {
     inverse.operation = "L-B01";
     inverse.function = "inverse";
     inverse.inputs = {{"spectrum", spectrum}, {"volume", volume->id()}};
-    inverse.outputs = {{"x", back}};
+    inverse.outputs = {{"values", back}};
     const Composition lattice{{}, {wave, forward, inverse}, {"wave", frequencies, spectrum, back}, {volume}};
     const Json lattice_fits = check_fits(lattice);
-    CHECK(lattice_fits.size() == 4 && lattice_fits[1]["count"] == 16 * 9);
+    CHECK(lattice_fits.size() == 5 && lattice_fits[1]["count"] == 16 * 9);   // wave, frequencies, spectrum, the frequency radius (the signature gives it too), back
     const auto run = execute(lattice);
     const auto bins = held_as<cl::Field>(run, spectrum);
     const auto points = held_as<cl::Manifold>(run, frequencies);

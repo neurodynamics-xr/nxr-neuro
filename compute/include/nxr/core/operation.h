@@ -94,10 +94,10 @@ struct OperationParameter {
  *    arrays           a read object: the arrays the implementation reads ("positions", "values"); a made object: the arrays the implementation gives it, or
  *                     "name=role/array" for an array it holds of a read object (the same array, no copy)
  *    on, cell         a read field or operator: the manifold it must lie on (or act from) and its cells, when constrained; a made field: its manifold and cells;
- *                     a made operator: its `from` manifold and cells. A manifold is named by a role, or "role.from", "role.to" (an operator's ends) or
+ *                     a made operator: its `from` manifold and cells (a made field's cell "=role": the cells the read field `role` lies on). A manifold is named by a role, or "role.from", "role.to" (an operator's ends) or
  *                     "role.on" (a field's manifold); a cell key may hold "{parameter}" (a whole parameter's value: "{rank}")
  *    to, to_cell      an operator's `to` manifold and cells
- *    value            a made field's or operator's value type (scalar, complex; labelling: integer codes named by `labels`)
+ *    value            a made field's or operator's value type (scalar, complex; labelling: integer codes named by `labels`, or by the texts of a parameter: "@name")
  *    layout           a made operator's: dense (`values` [rows x columns]) or csr (`data`, `indices`, `indptr`)
  *    kind, cells      a made manifold's kind (surface, points) and its counts of cells of rank 0, 1, 2, ...: formulas in the step's number parameters and its
  *                     inputs' counts ("10 * 4 ^ subdivisions + 2", "surface_cells1"; a read object R offers R_cells0.., R_shape0.., R_channels, R_rows,
@@ -121,7 +121,8 @@ struct OperationParameter {
  *                     the read lists' lengths ("surfaces_count"), so its roles, and their ids, are known from the step's arguments alone. Empty: one object.
  *    channels         a made field's channels: a formula of the parameters and the reads' attributes ("3", "count"); empty: 3 for a vector3, else 1
  *    form             a made operator of layout "function": the declared form it applies (no array; the entries of its `record` are its parameters)
- *    when             a made object: made only when the read of this role is given (a list: when its first entry is). A made list's entries may name the read
+ *    when             a made object that exists only for some parameters: "parameter" (the step states it), "parameter=value" (its stated value, a whole
+ *                     number or a text, is that value) or "+role" (the step reads the object `role`; a list: its first entry). Two made objects of one role may differ by `when` (one exists at a time)
  *                     list's entry of the same index with "[]" in a name, a cell formula or an array's source ("{surfaces[]} carried", "surfaces[]_cells0",
  *                     "faces=surfaces[]/faces"). A read object also states its coordinate system's name as `<role>_frame` when it has one.
  *
@@ -160,12 +161,16 @@ struct OperationObject {
  *  itself (no table elsewhere).
  *    name       the face's name ("eigensolve", "flow_split")
  *    selector   "argument=key": the face's name runs this implementation when the argument `argument` is an object of the one key `key`, whose entries are
- *               then the step's parameters (a parametric surface's {"domain": {"lattice": {...}}}); empty: the name runs it alone
- *    renames    an argument's name and the role it names ("intrinsic" -> "triangulation"), for a face whose older argument names differ from the roles */
+ *               then the step's parameters (a parametric surface's {"domain": {"lattice": {...}}}), or when the argument is the text `key` (direction:
+ *               "forward"; the argument then names only the implementation); empty: the name runs it alone
+ *    renames    an argument's name and the role it names ("intrinsic" -> "triangulation"), for a face whose older argument names differ from the roles
+ *    lifts      "parameter.key" and a read list's role ("factors.gain" -> "gains"): in each record of the records parameter, the object id the entry `key` holds is
+ *               lifted into the list (gains_0, gains_1, ...) and the entry becomes its index, for a face whose older argument names an object inside a record */
 struct OperationFace {
   std::string name;
   std::string selector;
   std::vector<std::pair<std::string, std::string>> renames;
+  std::vector<std::pair<std::string, std::string>> lifts;
 };
 
 /** AN IMPLEMENTATION RUN AS A STEP of a composition: the function (one of the entry's C++ implementations, whose callable is an ArrayCallable), the objects it
@@ -213,8 +218,12 @@ struct OperationArray {
   static OperationArray of(std::vector<T> values, std::vector<std::int64_t> shape);
 };
 using OperationArrays = std::map<std::string, OperationArray>;   // by "role/array"
-/** a parameter's value: a number (number, whole), a flag, a text, texts, numbers, or numbers by name */
-using OperationValue = std::variant<double, bool, std::string, std::vector<double>, std::vector<std::string>, std::map<std::string, double>>;
+/** one entry of a record: a number, a flag, a text, numbers, or numbers by name */
+using OperationEntry = std::variant<double, bool, std::string, std::vector<double>, std::map<std::string, double>>;
+/** a parameter of kind "records": a list of records, each its entries by name (a bank's members, each {shape, parameters, multiplier}) */
+using OperationRecords = std::vector<std::map<std::string, OperationEntry>>;
+/** a parameter's value: a number (number, whole), a flag, a text, texts, numbers, numbers by name, or records */
+using OperationValue = std::variant<double, bool, std::string, std::vector<double>, std::vector<std::string>, std::map<std::string, double>, OperationRecords>;
 using OperationParameters = std::map<std::string, OperationValue>;
 
 /** THE CALLABLE OF AN IMPLEMENTATION RUN AS A STEP: arrays in ("role/array"), parameters (stated, with the read objects' attributes the signature needs), arrays
@@ -234,6 +243,7 @@ const std::string& textOf(const OperationParameters& parameters, const std::stri
 const std::vector<double>& numbersOf(const OperationParameters& parameters, const std::string& name);
 const std::vector<std::string>& textsOf(const OperationParameters& parameters, const std::string& name);
 const std::map<std::string, double>& namedOf(const OperationParameters& parameters, const std::string& name);
+const OperationRecords& recordsOf(const OperationParameters& parameters, const std::string& name);
 bool flagOf(const OperationParameters& parameters, const std::string& name);
 /** whether the step states the parameter (a parameter whose fallback is "null" and that the step leaves out is not handed to the implementation) */
 bool hasParameter(const OperationParameters& parameters, const std::string& name);
