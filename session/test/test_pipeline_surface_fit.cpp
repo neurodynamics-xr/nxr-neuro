@@ -1,4 +1,4 @@
-// THE GENERATIVE SURFACE FIT RUN BY THE SESSION (pipelines/definitions/anatomy/surface_fit.yaml, nodes realised in session/src/pipeline.cpp, makes in session/src/makes_surface_fit.cpp).
+// THE GENERATIVE SURFACE FIT RUN BY THE SESSION (pipelines/definitions/anatomy/surface_fit.yaml, nodes realised in session/src/pipeline.cpp, the fit run as its library row, compute/src/geometry/surface_operation_implementations.cpp).
 // Synthetic: two hemispheres, each a bumpy closed white inside a bumpy pial (one topology), in a 56 x 40 x 40 volume of 1 mm voxels whose values are the model's own image (the
 // indicators through the point spread, a linear bias, three levels); the surfaces stored in metres (the subject coordinate system's unit), the volume's transform in millimetres.
 //   1. run by the session from starts displaced along the normals: the white fit, the pial re-grown 2 mm out from it, both fitted again, kept from crossing; the final surfaces lie

@@ -2240,7 +2240,7 @@ std::vector<OperationDeclaration> kLibrary = {
    {"volume", "0", "real"}, {"surface", "0", "manifold"}, false, "",
    {{"spectral", "the model is exact to the transforms' accuracy within the lattice's band; the fit is a local optimum from its start", {{"fit", "compute/include/nxr/geometry/surface_fit.h"}}, "surface_fit"}},
    {{"C++", "fit", "compute/include/nxr/geometry/surface_fit.h"},
-    {"C++", "surface_fit", "session/src/makes_surface_fit.cpp"},
+    {"C++", "fitSurfaces", "compute/src/geometry/surface_operation_implementations.cpp"},   // lane route-inputs-2
     {"C++", "geometry.surface_fit", "pipelines/src/surface_fit_steps.cpp"},
     {"C++", "surface_fit", "pipelines/definitions/anatomy/surface_fit.yaml"}}},
 };
@@ -2327,6 +2327,86 @@ void addRouteInputs2Signatures(std::vector<std::pair<std::string, OperationSigna
     s.answer = {"betti[]=betti", "euler_characteristic=euler_characteristic"};
     s.faces = {{"homology", "+field", {}}};
     t.push_back({"L-ME19", s});
+  }
+  // L-C07 the generative surface fit: each hemisphere's white and pial (lists, entry k one topology) placed in the image's lattice, in millimetres from each
+  // surface's frame unit (or `surface_unit`); the lattice in the surfaces' frame by its voxel-to-mm, or by the transition read (its attributes stated)
+  {
+    OperationObject image = reads("image", "field", {"values"});
+    image.attributes = {"manifold"};
+    OperationObject weights = reads("weights", "field", {"values"}, "image.on");
+    weights.optional = true;
+    OperationObject whites = reads("whites", "manifold", {"positions", "faces"});
+    whites.count = "*";
+    whites.kind = "surface";
+    OperationObject pials = reads("pials", "manifold", {"positions", "faces"});
+    pials.count = "whites_count";
+    pials.kind = "surface";
+    OperationObject transition = reads("transition", "operator", {"values"});
+    transition.optional = true;
+    transition.attributes = {"transition"};
+    const auto fitted = [](const std::string& role, const std::string& list) {
+      OperationObject made = givesManifold(role, "surface", {"positions", "faces=" + list + "[]/faces"}, {list + "[]_cells0", list + "[]_cells1", list + "[]_cells2"}, list + "[]");
+      made.count = "whites_count";
+      made.name = "{" + list + "[]} fitted";
+      made.homology = "betti";
+      return made;
+    };
+    OperationObject record = givesManifold("record", "points", {"positions"}, {"1"}, "");
+    record.name = "surface fit";
+    std::vector<OperationObject> gives{fitted("white", "whites"), fitted("pial", "pials"), record};
+    for (const auto& [role, unit] : std::vector<std::pair<std::string, std::string>>{
+             {"level_outside", "{image.unit}"}, {"level_grey_step", "{image.unit}"}, {"level_white_step", "{image.unit}"}, {"normalisation", "{image.unit}"},
+             {"iterations_run", "1"}, {"iterations_rejected", "1"}, {"energy_first", "1"}, {"energy_last", "1"}, {"seconds", "s"}, {"weighted_voxels", "1"}, {"kappa", "1/mm^4"}}) {
+      OperationObject number = givesField(role, "record", "0", "scalar");
+      number.name = "surface fit " + role;
+      number.unit = unit;
+      gives.push_back(number);
+    }
+    OperationSignature s{"fitSurfaces",
+                         {{"oversampling", "number", "1.5", "the nonuniform transform's finer lattice, points a side over the volume's"},
+                          {"width", "number", "0.7", "the gridding Gaussian's width, in steps of the finer lattice"},
+                          {"support", "whole", "7", "the gridding Gaussian's points a side (odd)"},
+                          {"quadrature", "whole", "3", "the triangle rule of the surface measure: 1 (the centroid) or 3 (degree 2)"},
+                          {"point_spread", "number", "0.5", "the standard deviation of the acquisition's Gaussian point spread, mm (0: none)"},
+                          {"voxel_box", "flag", "false", "whether the voxel's box gain multiplies the acquisition's"},
+                          {"weights_margin", "number", "0", "the given weights' region grown by this distance, mm (0: as given)"},
+                          {"mask_from_pial", "flag", "false", "the weights are the interior of the start pial surfaces"},
+                          {"pial_mask_margin", "number", "0", "the pial interior's mask grown by this distance, mm"},
+                          {"statistics_in_weights", "flag", "false", "the intensity quantile is taken over the voxels inside the weights (false: over the crop)"},
+                          {"crop_margin", "number", "10", "the margin around the surfaces' bounds the volume is cropped to, mm"},
+                          {"crop_multiple", "whole", "8", "the crop's counts are rounded up to multiples of this"},
+                          {"intensity_quantile", "number", "0.98", "the volume is divided by this quantile of its positive values in the crop"},
+                          {"band_mask", "flag", "false", "keep the weights only in a band around the start surfaces, away from the medial wall"},
+                          {"band_blur", "number", "2", "the width of the Gaussian that blurs the start surfaces' indicators for the band, mm"},
+                          {"band_low", "number", "0.03", "the band's lower edge on a blurred indicator"},
+                          {"band_high", "number", "0.97", "the band's upper edge on a blurred indicator"},
+                          {"medial_thickness", "number", "0.3", "start vertices whose white and pial are closer than this mark the medial wall, mm"},
+                          {"medial_blur", "number", "3", "the width of the Gaussian that blurs the medial wall's vertices, mm"},
+                          {"medial_level", "number", "0.001", "voxels where the blurred medial wall is above this share of its peak are left out"},
+                          {"bias_degree", "whole", "2", "the bias' Legendre polynomials' highest total degree"},
+                          {"alternations", "whole", "2", "the alternations of the levels' and the bias' least squares an iteration"},
+                          {"ridge", "number", "1e-9", "added to the least squares' normal equations' diagonal"},
+                          {"huber", "number", "0.1", "Huber's threshold on the residual, in the normalised volume's unit (0: least squares)"},
+                          {"iterations", "whole", "40", "the most iterations (the step cap)"},
+                          {"energy_tolerance", "number", "1e-4", "an iteration whose energy changed by less than this share ends its smoothing stage (0: off)"},
+                          {"smoothing_times", "numbers", "[16, 8, 4, 2, 1]", "the step's smoothing time, in turn over the iterations, mm^2"},
+                          {"smoothing_iterations", "whole", "30", "the conjugate-gradient iterations of the smoothing"},
+                          {"cotangent_cap", "number", "10", "each corner's cotangent weight is clamped to [0, this]"},
+                          {"step_cap", "number", "0.5", "the largest step along the normal an iteration, mm"},
+                          {"damping", "number", "0.7", "the share of the smoothed step taken"},
+                          {"rejection", "number", "1.0005", "an iteration whose energy exceeds this times the last accepted one is undone"},
+                          {"contrast_floor", "number", "0.05", "the smallest contrast and bias the step is divided by"},
+                          {"tangential", "number", "0.1", "the share of the umbrella relaxation's tangential part added each iteration"},
+                          {"bend", "number", "0", "the share of the umbrella relaxation's normal part"},
+                          {"white_inside_pial", "flag", "true", "each white vertex is kept inside its pial along the white's normal"},
+                          {"minimum_thickness", "number", "0", "the least distance a white vertex is kept inside its pial, mm"},
+                          {"fit_white", "flag", "true", "the whites move"},
+                          {"fit_pial", "flag", "true", "the pials move"},
+                          {"surface_unit", "text", "\"\"", "the length unit of the surfaces' positions when their coordinate system states none (m, cm, mm or um); empty: the coordinate system's"}},
+                         {image, weights, whites, pials, transition},
+                         gives};
+    s.faces = {{"surface_fit", "", {}}};
+    t.push_back({"L-C07", s});
   }
 }
 

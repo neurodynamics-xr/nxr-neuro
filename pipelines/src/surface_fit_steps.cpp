@@ -1,5 +1,5 @@
 // nxr-pipelines — THE STEPS OF THE GENERATIVE SURFACE FIT AS REGISTERED NODES: what the definition `anatomy/surface_fit` is made of. Each is a node the SESSION runs (session/src/pipeline.cpp
-// realises it through the make of the same operation, session/src/makes_surface_fit.cpp); the runner of a recording has no use for them, so `run` says so. A node's outputs are its make's
+// realises it through the library row of the same operation on the generic route, compute/src/geometry/surface_operation_implementations.cpp); the runner of a recording has no use for them, so `run` says so. A node's outputs are its make's
 // roles, in order.
 //
 //   geometry.surface_fit            image, white_0, pial_0[, white_1, pial_1][, weights][, transition] -> white_0, white_1, pial_0, pial_1, record and its numbers    L-C07
@@ -32,7 +32,7 @@ StepSpec step_of(const Node& n) {
   s.optional = n.optional;
   s.outputs = n.outputs;
   s.parameters = n.parameters;
-  s.matches = "nxr::geometry::surface_fit, surface_measures, surface_repair (compute); the session's makes (session/src/makes_surface_fit.cpp)";
+  s.matches = "nxr::geometry::surface_fit, surface_measures, surface_repair (compute); the library row run as a step (compute/src/geometry/surface_operation_implementations.cpp)";
   s.description = n.description;
   s.traits = nxr::expression::node_traits(nxr::expression::TimeBehaviour::pointwise, nxr::expression::Precision::float64, nxr::expression::OutputPrecision::float64,
                                           "surfaces and a volume's voxels in double: precision follows the stored objects");

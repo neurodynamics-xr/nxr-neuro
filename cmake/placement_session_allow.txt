@@ -5,8 +5,6 @@ session/src/cpu_engine.cpp
 session/src/grid_of.cpp
 session/src/makes.cpp
 session/src/makes.h
-session/src/makes_surface_fit.cpp
-session/src/makes_surface_fit.h
 session/src/objects.cpp
 session/src/operation_callables.cpp
 session/src/operation_callables.h

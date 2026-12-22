@@ -7,7 +7,6 @@
 #include "nxr/session/pipeline.h"
 #include "product_operations.h"
 #include "operation_callables.h"
-#include "makes_surface_fit.h"
 #include "dispatch.h"
 
 #include <set>
@@ -191,9 +190,6 @@ Operation Session::propose(std::string name, Json arguments) const {
     }
     if (product_operations::is_unlisted_operation(op.name)) {   // a field on a product M x M (product_operations.h): the same inputs make the same objects
       try { Json given = op.arguments; given.erase("made"); op.arguments["made"] = product_operations::ids_of(op.name, given); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
-    }
-    if (makes::is_surface_fit_make(op.name)) {   // the generative surface fit and its steps (makes_surface_fit.h): the same inputs and options make the same objects
-      try { Json given = op.arguments; given.erase("made"); op.arguments["made"] = makes::surface_fit_ids(op.name, given); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
     }
   }
   return op;
@@ -831,18 +827,6 @@ bool Session::dispatch(const Operation& op, State& s) {
     for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
     if (held) return false;
     for (auto& m : product_operations::unlisted_call(n, [this](const std::string& id) { return object(id); }, a)) put_made(std::move(m));
-    return false;
-  }
-  if (makes::is_surface_fit_make(n)) {   // the generative surface fit: the objects it reads are found by id in this copy
-    const Json ids = a.value("made", Json::object());
-    if (ids.empty()) {
-      (void)makes::surface_fit_ids(n, a);   // arguments that do not fit are refused here with their reason (std::invalid_argument)
-      throw Refused(n + ": its made objects have no ids (propose it)");
-    }
-    bool held = true;
-    for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
-    if (held) return false;
-    for (auto& m : makes::surface_fit_make(n, [this](const std::string& id) { return object(id); }, a)) put_made(std::move(m));
     return false;
   }
   if (n == "filterbank_design") {

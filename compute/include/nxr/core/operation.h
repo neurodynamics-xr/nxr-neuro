@@ -187,7 +187,10 @@ struct OperationObject {
   //   attributes a read object's attributes stated to the implementation on request (each only when the object states it):
   //              "name" `<role>_name` (its name, a text); "unit" `<role>_unit` (a field's unit, a text); "vertex_blocks" `<role>_vertex_blocks` (the blocks of
   //              rows its package states for the manifold, a read field's manifold: records {mesh, first, count}, a mesh named by a surface's name);
-  //              (lane route-inputs-2) "intrinsic" `<role>_intrinsic` (a surface's flag: an intrinsic triangulation, its edges named).
+  //              (lane route-inputs-2) "intrinsic" `<role>_intrinsic` (a surface's flag: an intrinsic triangulation, its edges named); "manifold" (a field's
+  //              manifold: `<role>_manifold` its id, `<role>_manifold_name`); "transition" (an operator from one coordinate system to another, a given one:
+  //              `<role>_kind`, `<role>_from_manifold` (an id), `<role>_from_frame`, `<role>_to_frame`, `<role>_to_frame_unit`, each when it states it).
+  //              An attribute of several entries states each as `<role>_<entry>`.
   //              A made manifold's `frame` "<manifold>;unit=@<parameter>" is the frame of the manifold named ("role", "role.on") with its unit the stated
   //              parameter's text (e.g. "positions.on;unit=@positions_unit").
   bool names = false;

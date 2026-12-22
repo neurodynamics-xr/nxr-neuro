@@ -1402,7 +1402,25 @@ Json read_attribute(const Planned& p, const std::string& id, const std::string& 
     }
     return o.value("doc", Json::object()).value("intrinsic", Json());
   }
-  throw std::invalid_argument(where + "its signature asks the attribute '" + attribute + "' of a read object, which the route does not state (name, unit, vertex_blocks, intrinsic)");
+  if (attribute == "manifold") {   // lane route-inputs-2: a field's manifold, its id and name (`<role>_manifold`, `<role>_manifold_name`)
+    const Json on = o.value("doc", Json::object()).value("manifold", Json::object()).value("id", Json());
+    if (!on.is_string() || !p.objects.count(on.get<std::string>())) return Json();
+    return Json{{"manifold", on}, {"manifold_name", p.objects.at(on.get<std::string>()).value("name", std::string())}};
+  }
+  if (attribute == "transition") {   // lane route-inputs-2: A TRANSITION's attributes (an operator from one coordinate system to another): its kind, the
+    // manifold it starts from (its id, when it names one), the coordinate systems it starts from and ends in (names) and the unit of the one it ends in
+    const auto g = p.given.find(id);
+    const auto op = g == p.given.end() ? nullptr : std::dynamic_pointer_cast<cl::Operator>(g->second);
+    if (!op) return Json();
+    const auto row_of = [](const cl::Related& r) { return std::holds_alternative<Json>(r) ? std::get<Json>(r) : Json(); };
+    const Json from = row_of(op->relation("from_coordinate_system")), to = row_of(op->relation("to_coordinate_system"));
+    const auto from_related = op->relation("from_manifold");
+    const auto from_manifold = std::holds_alternative<std::shared_ptr<cl::Manifold>>(from_related) ? std::get<std::shared_ptr<cl::Manifold>>(from_related) : nullptr;
+    const auto text = [](const Json& row, const char* key) { return row.is_object() && row.contains(key) && row[key].is_string() ? row[key].get<std::string>() : std::string(); };
+    return Json{{"kind", op->row().value("kind", std::string())}, {"from_manifold", from_manifold ? from_manifold->id() : std::string()},
+                {"from_frame", text(from, "name")}, {"to_frame", text(to, "name")}, {"to_frame_unit", text(to, "unit")}};
+  }
+  throw std::invalid_argument(where + "its signature asks the attribute '" + attribute + "' of a read object, which the route does not state (name, unit, vertex_blocks, intrinsic, manifold, transition)");
 }
 
 // lane route-inputs: a made labelling's or selection's names as planned: given by its implementation (`labels` {"&array"}: entry `labels_from`, known when
@@ -1652,7 +1670,12 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
     // lane route-inputs: ITS ATTRIBUTES ON REQUEST (OperationObject::attributes), each stated only when the object states it
     for (const auto& attribute : r.attributes) {
       const Json value = read_attribute(p, id, attribute, where);
-      if (!value.is_null()) params[key + "_" + attribute] = value;
+      if (value.is_object()) {   // lane route-inputs-2: an attribute of several entries, each stated as `<key>_<entry>` (an empty text: not stated)
+        for (const auto& [entry, v] : value.items())
+          if (!(v.is_string() && v.get<std::string>().empty())) params[key + "_" + entry] = v;
+      } else if (!value.is_null()) {
+        params[key + "_" + attribute] = value;
+      }
     }
   }
   // A STEP OVER THE PIECES OF A PARTITION (OperationSignature::pieces, Step::over): the read it cuts lies on the partition's line or on a product whose
