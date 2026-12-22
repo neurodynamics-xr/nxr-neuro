@@ -1253,6 +1253,8 @@ std::vector<OperationDeclaration> kLibrary = {
     {"C++", "fitSphere", "compute/include/nxr/optimisation/sphere_fit.h"},
         {"C++", "sphereThroughPoints", "compute/src/geometry/operation_implementations.cpp"},
     {"C++", "tenFive", "compute/include/nxr/meeg/sensors/montage.h"},
+    {"C++", "inionFromLandmarks", "compute/src/meeg/sensors/operation_implementations.cpp"},
+    {"C++", "tenFivePositions", "compute/src/meeg/sensors/operation_implementations.cpp"},
     {"C++", "meeg.eeg_montage_1005", "pipelines/src/montage_steps.cpp"},
     {"C++", "meeg.inion_from_landmarks", "pipelines/src/montage_steps.cpp"},
     {"C++", "montage", "pipelines/definitions/montage.yaml"},
@@ -2989,6 +2991,34 @@ const std::vector<std::pair<std::string, OperationSignature>>& signatureTable() 
                            {transition, from, to, surfaces, source},
                            {carried, field}};
       s.faces = {{"carry_by_transition", "", {{"field", "source"}}}};
+      t.push_back({"L-M23", s});
+    }
+    // lane wire-meeg-grid-rest. L-M23: the electrode montage on a scalp. The landmarks are a points manifold of their positions (rows nasion, LPA, RPA; then nasion, inion, LPA,
+    // RPA), the scalp and the landmarks in one coordinate system when both name theirs; the made points lie in the scalp's frame
+    {
+      OperationObject surface = reads("surface", "manifold", {"positions", "faces"});
+      OperationObject landmarks = reads("landmarks", "manifold", {"positions"});
+      OperationObject made = givesManifold("landmarks_with_inion", "points", {"positions"}, {"4"}, "surface");
+      made.name = "{landmarks} with the inion";
+      OperationSignature s{"inionFromLandmarks",
+                           {{"inion", "numbers", "null", "the inion [x, y, z] in the scalp's unit; not stated: the convention (the farthest point where the line from the nasion through the midpoint of the preauricular points crosses the scalp)", 3}},
+                           {surface, landmarks},
+                           {made}};
+      s.faces = {{"inion_from_landmarks", "", {}}};
+      t.push_back({"L-M23", s});
+    }
+    {
+      OperationObject surface = reads("surface", "manifold", {"positions", "faces"});
+      OperationObject landmarks = reads("landmarks", "manifold", {"positions"});
+      OperationObject made = givesManifold("positions", "points", {"positions"}, {"345"}, "surface");
+      made.name = "10-05 positions on {surface}";
+      made.record = {"cz_iterations=cz_iterations", "cz_residual=cz_residual", "landmark_shift=landmark_shift"};
+      OperationSignature s{"tenFivePositions",
+                           {{"tolerance", "number", "1e-7", "when Cz stops moving: a fraction of the nasion - inion distance"},
+                            {"max_iterations", "whole", "100", "the most iterations Cz takes before the step refuses"}},
+                           {surface, landmarks},
+                           {made}};
+      s.faces = {{"eeg_montage_1005", "", {}}};
       t.push_back({"L-M23", s});
     }
     // THE SPACE-TIME VIEWS

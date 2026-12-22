@@ -20,6 +20,7 @@
 #include "nxr/io/uuid.h"
 #include "nxr/linear_algebra/expression.h"
 #include "nxr/grids/operation_implementations.h"
+#include "nxr/meeg/sensors/operation_implementations.h"
 #include "nxr/signal/operation_implementations.h"
 #include "nxr/spectral_geometry/operation_implementations.h"
 #include "nxr/statistics/operation_implementations.h"
@@ -37,6 +38,7 @@ void bind_implementations() {
   nxr::spectral::bindSignalImplementations();
   nxr::statistics::bindStatisticsImplementations();
   nxr::grid::bindGridImplementations();
+  nxr::meeg::bindSensorImplementations();
 }
 
 namespace {
