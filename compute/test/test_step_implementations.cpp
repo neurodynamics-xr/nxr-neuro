@@ -180,6 +180,19 @@ int main() {
     CHECK(refusal([&] { callableOf("L-M40", "cross_spectrum").call(real_draws, {}); }).find("complex") != std::string::npos);
   }
 
+  // ── L-ME10 correlation_of_covariance: C = [[4, 3], [3, 9]] has correlation 3 / (2 * 3) = 0.5 off the diagonal and 1 on it; a row with no variance is refused ──
+  {
+    const auto& correlation = callableOf("L-ME10", "correlation_of_covariance");
+    ops::OperationArrays held;
+    held["covariance/values"] = ops::OperationArray::of(std::vector<double>{4, 3, 3, 9}, {4});
+    const auto out = correlation.call(held, {});
+    CHECK(ops::realsOf(out.at("correlation/values"), "correlation") == std::vector<double>({1, 0.5, 0.5, 1}));
+    held["covariance/values"] = ops::OperationArray::of(std::vector<double>{4, 3, 3, 0}, {4});
+    CHECK(!refusal([&] { correlation.call(held, {}); }).empty());
+    held["covariance/values"] = ops::OperationArray::of(std::vector<double>{1, 2, 3}, {3});
+    CHECK(refusal([&] { correlation.call(held, {}); }).find("square") != std::string::npos);
+  }
+
   std::printf(failures ? "FAIL test_step_implementations (%d)\n" : "PASS test_step_implementations\n", failures);
   return failures ? 1 : 0;
 }

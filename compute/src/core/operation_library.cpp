@@ -1544,6 +1544,7 @@ std::vector<OperationDeclaration> kLibrary = {
    {{"cells", "exact", {{"statistics.cov", "pipelines/src/fingerprint_steps.cpp"}}}},
    {{"C++", "cov", "compute/include/nxr/statistics/covariance.h"},
     {"C++", "correlation", "compute/include/nxr/statistics/covariance.h"},
+    {"C++", "correlation_of_covariance", "compute/src/statistics/operation_implementations.cpp"},
     {"C++", "statistics.correlation", "pipelines/src/fingerprint_steps.cpp"},
     {"C++", "statistics.cov", "pipelines/src/fingerprint_steps.cpp"},
     {"C++", "meeg.noise_covariance", "pipelines/src/meeg_steps.cpp"},
@@ -2537,6 +2538,15 @@ const std::vector<std::pair<std::string, OperationSignature>>& signatureTable() 
                            {reads("manifold", "manifold", {})},
                            {givesField("delta", "manifold", "{rank}", "scalar")}}});
     t.back().second.faces = {{"delta_field", "", {}}};
+    // ── lane wire-selection-statistics: the statistics and selection operations ──
+    // L-ME10: Pearson's correlation of the rows from their covariance (a field on the product of the rows' manifold with itself, one value a pair)
+    {
+      OperationObject correlation = givesField("correlation", "covariance.on", "0", "scalar");
+      correlation.name = "{covariance} correlation";
+      correlation.unit = "1";
+      t.push_back({"L-ME10", OperationSignature{"correlation_of_covariance", {}, {reads("covariance", "field", {"values"})}, {correlation}}});
+      t.back().second.faces = {{"correlation", "", {}}};
+    }
     // L-E09: the conduction of a current dipole on a lattice, its conductivity from the LIST of the cubes' inside fractions of nested surfaces (innermost
     // first), or, mixing cut_cell, from the LIST of those surfaces; every field on the volume's cells; the solve as the answer
     {

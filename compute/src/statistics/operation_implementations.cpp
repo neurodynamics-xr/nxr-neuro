@@ -8,7 +8,10 @@
 #include <string>
 #include <vector>
 
+#include <Eigen/Dense>
+
 #include "nxr/core/operation.h"
+#include "nxr/statistics/covariance.h"
 #include "nxr/statistics/seeded_values.h"
 
 namespace nxr::statistics {
@@ -60,6 +63,43 @@ ops::OperationArrays deltaField(const ops::OperationArrays&, const ops::Operatio
   return out;
 }
 
+// the side of a square matrix held as `size` values in C order (a field on a product of a manifold with itself: one value a pair of cells); refused when not square
+std::int64_t sideOfSquare(std::int64_t size, const std::string& what) {
+  const auto side = static_cast<std::int64_t>(std::llround(std::sqrt(static_cast<double>(size))));
+  if (side < 1 || side * side != size) throw std::invalid_argument(what + " holds " + std::to_string(size) + " values: not a square matrix (one value a pair of cells)");
+  return side;
+}
+
+// L-ME10 correlation_of_covariance: Pearson's correlation of every pair of rows from their covariance (a ratio of its entries, derived after the reduction);
+// the covariance is a field on the product of the rows' manifold with itself, its values the matrix in C order, and so is the correlation
+ops::OperationArrays correlationOfCovariance(const ops::OperationArrays& reads, const ops::OperationParameters&) {
+  const auto found = reads.find("covariance/values");
+  if (found == reads.end()) throw std::invalid_argument("correlation_of_covariance: the covariance's values are not given");
+  const std::vector<double> values = ops::realsOf(found->second, "the covariance");
+  const std::int64_t side = sideOfSquare(static_cast<std::int64_t>(values.size()), "the covariance");
+  Eigen::MatrixXd covariance(side, side);
+  for (std::int64_t row = 0; row < side; ++row)
+    for (std::int64_t column = 0; column < side; ++column) covariance(row, column) = values[static_cast<std::size_t>(row * side + column)];
+  Eigen::MatrixXd correlation;
+  try {
+    correlation = nxr::statistics::correlation(covariance);
+  } catch (const std::exception& e) {
+    throw std::invalid_argument(std::string("correlation_of_covariance: ") + e.what());
+  }
+  std::vector<double> out(values.size());
+  for (std::int64_t row = 0; row < side; ++row)
+    for (std::int64_t column = 0; column < side; ++column) out[static_cast<std::size_t>(row * side + column)] = correlation(row, column);
+  ops::OperationArrays result;
+  result["correlation/values"] = ops::OperationArray::of(std::move(out), {static_cast<std::int64_t>(values.size())});
+  return result;
+}
+
+void bindCallable(const char* id, const char* function, decltype(&correlationOfCovariance) call) {
+  auto callable = std::make_shared<ops::ArrayCallable>();
+  callable->call = call;
+  ops::bindOperationCallable(id, "C++", function, std::move(callable));
+}
+
 }  // namespace
 
 void bindStatisticsImplementations() {
@@ -70,6 +110,7 @@ void bindStatisticsImplementations() {
       callable->call = call;
       ops::bindOperationCallable("L-C04", "C++", function, std::move(callable));
     }
+    bindCallable("L-ME10", "correlation_of_covariance", &correlationOfCovariance);
   });
 }
 
