@@ -79,6 +79,17 @@ ops::OperationValue value_of(const Json& v, const std::string& kind) {
     return flags;
   }
   if (kind == "named") return v.get<std::map<std::string, double>>();
+  if (kind == "intervals") {   // lane loop-wiring: [lo, hi] pairs as the numbers lo0, hi0, lo1, ...
+    std::vector<double> flat;
+    for (const auto& pair : v) flat.insert(flat.end(), {pair[0].get<double>(), pair[1].get<double>()});
+    return flat;
+  }
+  if (v.is_array() && std::any_of(v.begin(), v.end(), [](const Json& e) { return e.is_string(); }) &&
+      std::all_of(v.begin(), v.end(), [](const Json& e) { return e.is_string() || e.is_null(); })) {   // lane loop-wiring: an attribute's texts (a null: "")
+    std::vector<std::string> texts;
+    for (const auto& e : v) texts.push_back(e.is_string() ? e.get<std::string>() : std::string());
+    return texts;
+  }
   if (kind == "records") {
     ops::OperationRecords records;
     for (const auto& r : v) {
@@ -178,16 +189,21 @@ ops::OperationArrays run_over_pieces(const Json& entry, const ops::ArrayCallable
     if (batch < 1) throw std::invalid_argument(where + "one piece needs " + over.at("piece_bytes").dump() + " bytes; the device holds " + std::to_string(memory));
     batch = std::min(batch, count);
   }
+  const bool cuts = over.value("cuts", true);   // lane loop-wiring: a step over a per-piece read cuts no line
   const std::string cut = over.at("role").get<std::string>() + "/values";
-  const auto& source = sources.at(cut);
-  const auto shape = source->shape();
-  const std::int64_t size_of_value = value_bytes(source->dtype(), where);
+  const auto source = cuts ? sources.at(cut) : nullptr;
+  const auto shape = cuts ? source->shape() : std::vector<std::int64_t>{cells};
+  const std::int64_t size_of_value = cuts ? value_bytes(source->dtype(), where) : 1;
   if (shape.empty() || shape[0] % cells != 0)
     throw std::invalid_argument(where + "its '" + over.at("role").get<std::string>() + "' holds " + (shape.empty() ? std::string("no axis") : std::to_string(shape[0])) +
                                 " rows, not the line's " + std::to_string(cells) + " cells as its slowest axis");
   std::int64_t per_cell = shape[0] / cells;   // values a cell of the line
   for (std::size_t a = 1; a < shape.size(); ++a) per_cell *= shape[a];
   const std::int64_t span = overlap + width + overlap, cell_bytes = per_cell * size_of_value;
+  std::map<std::string, std::string> folded;   // lane loop-wiring: "role/" of a per-piece output laid out as a product's cells
+  for (const auto& made : entry.at("gives"))
+    if (made.value("fold", false)) folded[made.at("role").get<std::string>() + "/"] = "fold";
+  ops::OperationArrays kept;   // lane loop-wiring: what the implementation keeps between batches (role "kept"), handed back to every later batch
   std::map<std::string, std::string> kind_of;   // "role/array" prefix -> cells | each | sum
   for (const auto& made : entry.at("gives"))
     if (made.contains("pieces")) kind_of[made.at("role").get<std::string>() + "/"] = made.at("pieces");
@@ -207,20 +223,21 @@ ops::OperationArrays run_over_pieces(const Json& entry, const ops::ArrayCallable
     const std::int64_t k1 = std::min(k0 + batch, count), b = k1 - k0;
     // THE CUT FIELD'S CELLS OF THE BATCH: one region of the line, then a piece a row with its overlap
     const std::int64_t first = k0 * width - overlap, region_first = std::max<std::int64_t>(first, 0);
-    const std::vector<std::uint8_t> region = io::read_line_cells(*source, cells, first, k1 * width + overlap);
-    std::vector<std::uint8_t> laid(static_cast<std::size_t>(b * span * cell_bytes), 0);
+    const std::vector<std::uint8_t> region = cuts ? io::read_line_cells(*source, cells, first, k1 * width + overlap) : std::vector<std::uint8_t>();
+    std::vector<std::uint8_t> laid(cuts ? static_cast<std::size_t>(b * span * cell_bytes) : 0, 0);
     std::vector<std::int64_t> index(b), left(b), own(b), right(b);
     for (std::int64_t j = 0; j < b; ++j) {
       const std::int64_t k = k0 + j, start = k * width, stop = std::min(start + width, cells);
       const std::int64_t from = std::max<std::int64_t>(start - overlap, 0), to = std::min(stop + overlap, cells);
       index[j] = k, left[j] = start - from, own[j] = stop - start, right[j] = to - stop;
-      std::memcpy(laid.data() + static_cast<std::size_t>((j * span + (from - (start - overlap))) * cell_bytes), region.data() + static_cast<std::size_t>((from - region_first) * cell_bytes),
+      if (cuts) std::memcpy(laid.data() + static_cast<std::size_t>((j * span + (from - (start - overlap))) * cell_bytes), region.data() + static_cast<std::size_t>((from - region_first) * cell_bytes),
                   static_cast<std::size_t>((to - from) * cell_bytes));
     }
     ops::OperationArrays batch_reads = reads;
     std::vector<std::int64_t> laid_shape{b, span};
     if (per_cell > 1) laid_shape.push_back(per_cell);
-    batch_reads[cut] = owned(source->dtype(), laid_shape, std::move(laid));
+    if (cuts) batch_reads[cut] = owned(source->dtype(), laid_shape, std::move(laid));
+    for (const auto& [key, array] : kept) batch_reads[key] = array;
     batch_reads["pieces/index"] = ops::OperationArray::of(std::move(index), {b});
     batch_reads["pieces/left"] = ops::OperationArray::of(std::move(left), {b});
     batch_reads["pieces/own"] = ops::OperationArray::of(std::vector<std::int64_t>(own), {b});
@@ -237,6 +254,10 @@ ops::OperationArrays run_over_pieces(const Json& entry, const ops::ArrayCallable
     }
     const ops::OperationArrays given = callable.call(batch_reads, parameters);
     for (const auto& [key, array] : given) {
+      if (key.rfind("kept/", 0) == 0) {   // kept between batches: no object
+        kept[key] = array;
+        continue;
+      }
       const std::string kind = kind_of_key(key);
       const std::int64_t bytes_one = value_bytes(array.dtype, where);
       auto& g = gathered[key];
@@ -287,6 +308,10 @@ ops::OperationArrays run_over_pieces(const Json& entry, const ops::ArrayCallable
     const std::string kind = kind_of_key(key);
     std::vector<std::int64_t> shape = g.rest;
     if (kind == "cells" || kind == "each") shape.insert(shape.begin(), g.rows);
+    if (kind == "cells" && shape.size() > 1 && folded.count(key.substr(0, key.find('/') + 1))) {   // the line's cells x the other factors' cells: the product's cells, the line slowest
+      shape[1] *= shape[0];
+      shape.erase(shape.begin());
+    }
     out[key] = owned(g.dtype, std::move(shape), std::move(g.bytes));
   }
   if (record) *record = Json{{"partition", over.at("partition")}, {"pieces", count}, {"batch", batch}, {"batches", batches}, {"piece_bytes", over.at("piece_bytes")}, {"memory", over.value("memory", Json())}};
@@ -325,7 +350,7 @@ Json run_operation(const Json& entry, std::map<std::string, std::shared_ptr<cl::
     if (!src && optional.count(key)) continue;
     if (!src) throw std::invalid_argument(where + "its '" + role + "' holds no array '" + name + "'");
     read_sources[key] = src;
-    if (entry.contains("over") && key == entry.at("over").at("role").get<std::string>() + "/values") continue;   // the cut field: read a batch at a time, never whole
+    if (entry.contains("over") && entry.at("over").value("cuts", true) && key == entry.at("over").at("role").get<std::string>() + "/values") continue;   // the cut field: read a batch at a time, never whole
     reads[key] = array_of(src);
   }
   // ATTRIBUTES LEFT TO THE RUN: a count of cells an earlier step's made object did not know when planned (null) is read now from the object itself
@@ -413,6 +438,29 @@ Json run_operation(const Json& entry, std::map<std::string, std::shared_ptr<cl::
         std::vector<double> voxel_to_mm;
         if (arrays.count("voxel_to_mm")) voxel_to_mm = ops::realsOf(array_of(arrays.at("voxel_to_mm")), role + "/voxel_to_mm");
         object = cl::Manifold::volume(shape, voxel_to_mm, {"i", "j", "k"}, name, frame, made_id);
+      } else if (made.at("kind") == "line") {   // lane loop-wiring: a closed-form line, its count, spacing and origin known when planned or given now
+        const Json& line = made.at("line");
+        const auto number = [&](const char* what) -> double {
+          const Json& v = line.at(what);
+          if (v.is_number()) return v.get<double>();
+          if (v.is_object() && v.contains("array")) {
+            const std::string key = role + "/" + v.at("array").get<std::string>();
+            const auto it = gives.find(key);
+            if (it == gives.end()) throw std::invalid_argument(where + "the implementation gave no array '" + key + "' (its line's " + what + ")");
+            std::vector<double> values;
+            if (it->second.dtype.rfind("int", 0) == 0)
+              for (const auto v : ops::integersOf(it->second, key)) values.push_back(static_cast<double>(v));
+            else
+              values = ops::realsOf(it->second, key);
+            if (values.size() != 1) throw std::invalid_argument(where + "its line's " + what + " '" + key + "' is one number, not " + std::to_string(values.size()));
+            return values[0];
+          }
+          throw std::invalid_argument(where + "its line's " + what + " (" + v.dump() + ") is known neither when planned nor from the implementation");
+        };
+        const double count = number("count");
+        if (!(count >= 1) || std::floor(count) != count) throw std::invalid_argument(where + "its line '" + role + "' would have " + std::to_string(count) + " cells");
+        object = cl::Manifold::line_named(static_cast<std::int64_t>(count), number("spacing"), line.value("unit", std::string()), number("origin"), name,
+                                          line.value("dimension", std::string("time")), made_id);
       } else {
         throw std::invalid_argument(where + "a manifold of kind '" + made.at("kind").get<std::string>() + "' is not built yet");
       }
@@ -439,7 +487,10 @@ Json run_operation(const Json& entry, std::map<std::string, std::shared_ptr<cl::
         const auto part = [&](const std::string& name) -> std::shared_ptr<const cl::ArraySource> {
           return gives.count(role + "/" + name) ? source_of(gives.at(role + "/" + name)) : nullptr;
         };
-        values = cl::factored_source(given(role, "draws"), part("right_draws"), part("weights"));
+        if (made.contains("partition"))   // lane loop-wiring: one draw a piece of the partition it was made over, kept with it
+          values = cl::factored_source(given(role, "draws"), part("right_draws"), part("weights"), as<cl::Selection>(objects, made.at("partition"), "partition"));
+        else
+          values = cl::factored_source(given(role, "draws"), part("right_draws"), part("weights"));
       }
       std::string value = made.at("value");
       if (made.contains("complex_when") && !reads.count(made.at("complex_when").get<std::string>())) value = "scalar";   // the part that makes it complex is absent
@@ -571,6 +622,11 @@ namespace {
 bool when_holds(const ops::OperationSignature& signature, const ops::OperationObject& made, const Step& step) {
   if (made.when.empty()) return true;
   if (made.when[0] == '+') return step.inputs.count(made.when.substr(1)) || step.inputs.count(made.when.substr(1) + "_0");   // the step reads the object `role` (a list: its first entry)
+  if (made.when[0] == '!') {   // lane loop-wiring: the step leaves the parameter unstated
+    ops::OperationObject stated_form = made;
+    stated_form.when = made.when.substr(1);
+    return !when_holds(signature, stated_form, step);
+  }
   const auto eq = made.when.find('=');
   const std::string name = made.when.substr(0, eq);
   bool declared = false;
@@ -835,19 +891,105 @@ std::vector<std::string> face_roles(const std::string& name, const Json& argumen
   return roles;
 }
 
+namespace {
+
+// lane loop-wiring: THE PARTITION A FACE'S STEP RUNS OVER when its arguments name none (`over`): the partition a per-piece read was made over (io
+// partition_of), or the one the face makes from its arguments (OperationFace::pieces_line, pieces_width, pieces_overlap), its id derived from the line, the
+// width and the overlap (L-S04, a grid of a line). Null when the signature runs over no pieces or the face says neither.
+std::shared_ptr<cl::Selection> face_partition(const std::string& name, const Step& step, const std::function<std::shared_ptr<cl::Instance>(const std::string&)>& object) {
+  const ops::OperationSignature& signature = signature_of(step);
+  if (signature.pieces.empty() || !step.over.empty()) return nullptr;
+  for (const auto& r : signature.reads)
+    if (r.role == signature.pieces && r.pieces == "each") {   // a per-piece read: the partition it keeps
+      const auto it = step.inputs.find(r.role);
+      const auto field = it == step.inputs.end() ? nullptr : std::dynamic_pointer_cast<cl::Field>(object(it->second));
+      const auto values = field ? field->array("values") : nullptr;
+      const auto partition = values ? cl::partition_of(*values) : nullptr;
+      if (!partition)
+        throw std::invalid_argument(name + ": its per-piece `" + r.role + "`" + (field ? " (" + field->name() + ")" : std::string()) +
+                                    " was made over no partition into pieces (a field made one draw a piece by a step over pieces keeps its partition)");
+      return partition;
+    }
+  const ops::OperationFace* face = nullptr;
+  for (const auto& row : rows_named(name))
+    if (row.row->id == step.operation && row.signature->function == step.function) face = row.face;
+  if (!face || face->pieces_line.empty()) return nullptr;
+  // the line: "role", "role.on" or "role.on.N"
+  const std::string spec = face->pieces_line, role = spec.substr(0, spec.find('.'));
+  const auto read = step.inputs.find(role);
+  if (read == step.inputs.end()) throw std::invalid_argument(name + ": its pieces lie on the line of `" + role + "`, not given");
+  auto held = object(read->second);
+  std::shared_ptr<cl::Manifold> line = std::dynamic_pointer_cast<cl::Manifold>(held);
+  if (spec.find(".on") != std::string::npos) {
+    const auto field = std::dynamic_pointer_cast<cl::Field>(held);
+    if (!field) throw std::invalid_argument(name + ": `" + role + "` is no field (its pieces lie on the line it lies on)");
+    line = std::get<std::shared_ptr<cl::Manifold>>(field->relation("manifold"));
+    if (const auto dot = spec.find(".on."); dot != std::string::npos) {
+      const std::size_t n = static_cast<std::size_t>(std::stoul(spec.substr(dot + 4)));
+      const auto factors = line && line->made_by() ? cl::factor(line) : std::vector<std::shared_ptr<cl::Manifold>>{};
+      if (n >= factors.size())
+        throw std::invalid_argument(name + ": `" + role + "` (" + field->name() + ") does not lie on a product of more than " + std::to_string(n) + " factors (its pieces lie on factor " + std::to_string(n) + ")");
+      line = factors[n];
+    }
+  }
+  const Json params = stated_parameters(signature, step.params, name + ": ");
+  const auto evaluate = [&](const std::string& formula, const char* what) {
+    const auto e = ops::Expression::parse(formula);
+    std::map<std::string, double> numbers;
+    std::vector<const double*> columns;
+    for (const auto& v : e.variables()) {
+      if (!params.contains(v) || !params[v].is_number()) throw std::invalid_argument(name + ": the pieces' " + what + " (" + formula + ") read '" + v + "', which is no number stated");
+      numbers[v] = params[v].get<double>();
+      columns.push_back(&numbers.at(v));
+    }
+    double value = 0;
+    e.evaluate(columns, 1, &value);
+    if (!(value >= 0) || std::floor(value) != value) throw std::invalid_argument(name + ": the pieces' " + what + " (" + formula + ") is " + std::to_string(value) + ", not a whole number of cells");
+    return static_cast<std::int64_t>(value);
+  };
+  const std::int64_t width = evaluate(face->pieces_width, "width"), overlap = face->pieces_overlap.empty() ? 0 : evaluate(face->pieces_overlap, "overlap");
+  if (!line) throw std::invalid_argument(name + ": its pieces lie on no line");
+  const std::string id = io::made_id(io::derivation_id("L-S04", io::Inputs{{"line", {line->id()}}}, Json{{"width", width}, {"overlap", overlap}}, "pieces 1"), "partition");
+  if (const auto known = std::dynamic_pointer_cast<cl::Selection>(object(id))) return known;   // made before (this copy holds it)
+  try {
+    return cl::Selection::pieces(line, width, overlap, line->name() + ": pieces of " + std::to_string(width), id);
+  } catch (const std::exception& e) {
+    throw std::invalid_argument(name + ": " + e.what());
+  }
+}
+
+}  // namespace
+
 FaceRun run_face(const std::string& name, const Json& arguments, const std::function<std::shared_ptr<cl::Instance>(const std::string&)>& object) {
   Json named = arguments;
   if (!named.contains("made") || !named["made"].is_object() || named["made"].empty()) named["made"] = face_ids(name, arguments);
-  const Step step = face_step(name, named);
+  Step step = face_step(name, named);
+  std::shared_ptr<cl::Selection> made_partition;   // lane loop-wiring: a partition the face made, held with what it makes
+  if (const auto partition = face_partition(name, step, object)) {
+    step.over = partition->id();
+    bool kept_by_a_read = false;   // the partition a per-piece read keeps (found again below), or one the face made
+    for (const auto& [role, id] : step.inputs)
+      if (const auto f = std::dynamic_pointer_cast<cl::Field>(object(id)))
+        if (const auto values = f->array("values"))
+          if (const auto kept = cl::partition_of(*values); kept && kept->id() == partition->id()) kept_by_a_read = true;
+    if (!kept_by_a_read && !object(partition->id())) made_partition = partition;
+  }
   Composition c;
+  if (made_partition) c.objects.push_back(made_partition);
   for (const auto& [role, id] : step.inputs) {
     auto o = object(id);
     if (!o) throw std::invalid_argument(name + ": no object " + id + " (its " + role + ") in this copy");
     if (const auto f = std::dynamic_pointer_cast<cl::Field>(o)) c.fields.push_back(f);
     else c.objects.push_back(std::move(o));
   }
-  if (!step.over.empty()) {
+  if (!step.over.empty() && !made_partition) {
     auto partition = object(step.over);
+    if (!partition) {   // lane loop-wiring: the partition a per-piece read keeps, held by the field itself
+      for (const auto& [role, id] : step.inputs)
+        if (const auto f = std::dynamic_pointer_cast<cl::Field>(object(id)))
+          if (const auto values = f->array("values"))
+            if (const auto kept = cl::partition_of(*values); kept && kept->id() == step.over) partition = kept;
+    }
     if (!partition) throw std::invalid_argument(name + ": no object " + step.over + " (its partition, `over`) in this copy");
     c.objects.push_back(std::move(partition));
   }
@@ -855,12 +997,13 @@ FaceRun run_face(const std::string& name, const Json& arguments, const std::func
   for (const auto& [role, id] : step.outputs) c.held.push_back(id);
   FaceRun out;
   Json record;
-  auto objects = execute_staged(c, &record);
+  auto objects = nxr::session::execute(c, &record);   // lane loop-wiring: through execute, so the engines are registered (the memory plan of a step over pieces reads theirs)
   for (const auto& [made, role] : made_roles(signature_of(step), step)) {   // in the order of the signature's gives, as a node's outputs are its roles in order
     const auto named = step.outputs.find(role);
     const auto it = named == step.outputs.end() ? objects.end() : objects.find(named->second);
     if (it != objects.end()) out.made.push_back(std::move(it->second));
   }
+  if (made_partition) out.made.push_back(made_partition);   // lane loop-wiring: the partition the face made, held beside what it made
   for (const auto& stage : record.at("stages"))
     if (stage.contains("answer")) out.answer = stage.at("answer");
   return out;

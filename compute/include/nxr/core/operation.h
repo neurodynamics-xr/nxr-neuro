@@ -109,7 +109,8 @@ struct OperationParameter {
  *                     read object is left out (the implementation then makes it, and every object that names the role names the made one)
  *    name             a made object's name ("": the step's name, or the function, then the role): "{role}" is the name of the object of that role, "{role.unit}"
  *                     its unit (a field's; a manifold's coordinate system's), "{parameter}" a text parameter's value
- *    unit             a made field's unit, with the substitutions of `name`; empty when a substitution in it is empty (no unit stated, none made up)
+ *    unit             a made field's unit, with the substitutions of `name`; empty when a substitution in it is empty (no unit stated, none made up);
+ *                     "{role.root_unit}": the unit whose square the role's is (lane loop-wiring: "V^2" gives "V")
  *    dtype            a made field's or operator's number type: "@parameter" (a text parameter's value); empty: float64 (int32 for a labelling)
  *    record           a made object's record of how it was made, from arrays the implementation gives: "key=array" (the array's values, one number or a list)
  *                     or "key{a,b,c[3]}=array" (an object of the named entries in order, c three numbers); a made surface's "sphere" is its round sphere.
@@ -162,6 +163,13 @@ struct OperationObject {
   std::string form;
   std::string when;
   std::string pieces;
+  // lane loop-wiring: A MADE LINE (kind "line", a closed form: count, spacing, origin, unit, dimension). Its count is `cells[0]`; `spacing` and `origin` are
+  // formulas of the stated numbers and the reads' attributes (a read field's factors' `<role>_factor_spacing<N>`, a partition's `pieces_spacing`), or "=array":
+  // the one number the implementation gives as `role/array` when the step runs (a count "=array" likewise: the line's count left to the run, as a decimation
+  // the implementation chooses). `dimension` names what it measures (time, frequency); its unit is `unit`.
+  std::string spacing;
+  std::string origin;
+  std::string dimension;
 };
 
 /** A FACE'S NAME of an implementation run as a step: the name the faces (command line, Python, WebAssembly, a pipeline) apply it by, declared in the library row
@@ -178,6 +186,13 @@ struct OperationFace {
   std::string selector;
   std::vector<std::pair<std::string, std::string>> renames;
   std::vector<std::pair<std::string, std::string>> lifts;
+  // lane loop-wiring: A FACE THAT MAKES THE PARTITION its step runs over (OperationSignature::pieces), from its older arguments, when they name none (`over`):
+  // the line ("role.on.N": factor N of the manifold the read `role` lies on; "role.on"; "role"), and the pieces' width and overlap in the line's cells, formulas
+  // of the step's whole parameters ("samples_a_chunk"). The partition (io classes::Selection::pieces) has the id derived from the line, the width and the
+  // overlap (the same arguments, the same partition in every copy) and is made with the step's objects. Empty: the face makes none.
+  std::string pieces_line;
+  std::string pieces_width;
+  std::string pieces_overlap;
 };
 
 /** AN IMPLEMENTATION RUN AS A STEP of a composition: the function (one of the entry's C++ implementations, whose callable is an ArrayCallable), the objects it
@@ -194,7 +209,23 @@ struct OperationFace {
  *             the parameters pieces_width, pieces_overlap, pieces_count (the partition's pieces) and pieces_cells (the line's). The session loops over the
  *             batches (the only serialisation) and gathers or sums what it gives by each made object's `pieces`. Empty: not run over pieces.
  *    piece_bytes  with `pieces`: the device bytes ONE piece needs, a formula of the stated parameters and the reads' attributes (the memory plan:
- *             batch = bytes available / piece_bytes, checked before anything runs) */
+ *             batch = bytes available / piece_bytes, checked before anything runs)
+ *
+ *  lane loop-wiring, the run over pieces continued (#491):
+ *    - `pieces` may name a read whose own `pieces` is "each" (a field an earlier step made one draw a piece, kept as its parts): the step then cuts no
+ *      line; it runs over the partition that field was made over (the step's `over`, or, from a face, the partition the field keeps: io partition_of) and
+ *      hands it its batch's rows. check_fits refuses a field made over another partition. The partition's `pieces_spacing` and `pieces_origin` (its line's)
+ *      are stated with the other pieces_ numbers.
+ *    - A made field of `pieces` "each" keeps the partition it was made over (io factored_source), so a later composition runs over the same pieces.
+ *    - A made field of `pieces` "cells" on a product (the line its slowest factor): the implementation gives [b x m x (the other factors' cells) x values]
+ *      and the session keeps ceil(own m / width) cells of each piece, laid out as the product's cells (the line slowest).
+ *    - KEPT BETWEEN BATCHES: arrays an implementation gives under the role "kept" ("kept/bins") are no object: the session hands them back to every later
+ *      batch of the same step as reads of the same name (what is designed once, a bank's bins and gains, is not designed again a batch).
+ *  Read attributes stated to the implementation: a read field's `<role>_factor_cells`, `<role>_factor_spacing`, `<role>_factor_origin` (numbers, one a factor
+ *  of its manifold, null where a factor states none: a line's count, spacing and origin) and `<role>_factor_unit` (texts).
+ *  Parameter kinds (OperationParameter): "intervals" (a list of [lo, hi] pairs, handed to the implementation as the numbers lo0, hi0, lo1, ...; its
+ *  `<name>_count` the pairs), "whole_or_text" (a whole number or a word, the implementation reads which). A made object's `when` "!parameter": the step
+ *  leaves the parameter unstated. */
 struct OperationSignature {
   std::string function;
   std::vector<OperationParameter> parameters;
@@ -230,7 +261,7 @@ struct OperationArray {
   std::shared_ptr<const void> owner;
   const void* data = nullptr;
   std::int64_t size() const;
-  /** an array owning `values` (moved in): double, float, std::int32_t, std::int64_t or std::complex<double> */
+  /** an array owning `values` (moved in): double, float, std::int32_t, std::int64_t, std::complex<double> or std::complex<float> */
   template <class T>
   static OperationArray of(std::vector<T> values, std::vector<std::int64_t> shape);
 };

@@ -1023,6 +1023,10 @@ void know_selection(Planned& p, const std::shared_ptr<cl::Selection>& s) {
   Json o{{"class", "selection"}, {"name", s->name()}, {"doc", doc}};
   if (const auto pieces = s->pieces()) {
     o["pieces"] = Json{{"width", pieces->width}, {"overlap", pieces->overlap}, {"count", pieces->count}, {"cells", pieces->cells}, {"line", pieces->line}};
+    // lane loop-wiring: the line's spacing and origin, stated to an implementation run over the pieces (pieces_spacing, pieces_origin)
+    o["pieces"]["spacing"] = on && *on ? (*on)->property("spacing") : Json();
+    const Json origin = on && *on ? (*on)->property("origin") : Json();
+    o["pieces"]["origin"] = origin.is_number() ? origin : Json(0.0);
   }
   p.objects[s->id()] = std::move(o);
 }
@@ -1045,6 +1049,53 @@ bool has_factor(const Planned& p, const std::string& id, const std::string& line
       for (const auto& f : cl::factor(m))
         if (f->id() == line) return true;
   return false;
+}
+
+// lane loop-wiring: A MANIFOLD'S FACTORS' ATTRIBUTES, one entry a factor (itself when it is no product): {cells, spacing, origin, unit}, each null where the
+// factor states none (a line states all four; points their count). A planned made line's from its plan ("line"), a planned product's from its factors.
+Json factor_attributes(const Planned& p, const std::string& id) {
+  Json out{{"cells", Json::array()}, {"spacing", Json::array()}, {"origin", Json::array()}, {"unit", Json::array()}};
+  const auto add_manifold = [&](const std::shared_ptr<cl::Manifold>& m) {
+    const Json n = m->property("n_vertices"), spacing = m->property("spacing"), origin = m->property("origin"), unit = m->property("unit");
+    const bool line = m->kind() == std::optional<std::string>("line");
+    out["cells"].push_back(n.is_number_integer() ? n : Json());
+    out["spacing"].push_back(line && spacing.is_number() ? spacing : Json());
+    out["origin"].push_back(line ? (origin.is_number() ? origin : Json(0.0)) : Json());
+    out["unit"].push_back(unit.is_string() ? unit : Json());
+  };
+  const auto add_planned = [&](const std::string& factor) {
+    if (const auto g = p.given.find(factor); g != p.given.end())
+      if (const auto m = std::dynamic_pointer_cast<cl::Manifold>(g->second)) return add_manifold(m);
+    const auto planned = p.objects.find(factor);
+    const Json line = planned == p.objects.end() ? Json() : planned->second.value("line", Json());
+    const Json cells = planned == p.objects.end() ? Json() : planned->second.at("doc").value("cells", Json());
+    out["cells"].push_back(cells.is_array() && !cells.empty() ? cells[0] : Json());
+    out["spacing"].push_back(line.is_object() ? line.value("spacing", Json()) : Json());
+    out["origin"].push_back(line.is_object() ? line.value("origin", Json()) : Json());
+    out["unit"].push_back(line.is_object() ? line.value("unit", Json()) : Json());
+  };
+  if (const auto planned = p.objects.find(id); planned != p.objects.end() && planned->second.contains("factors")) {
+    for (const auto& f : planned->second.at("factors")) add_planned(f.get<std::string>());
+    return out;
+  }
+  if (const auto g = p.given.find(id); g != p.given.end())
+    if (const auto m = std::dynamic_pointer_cast<cl::Manifold>(g->second); m && m->made_by()) {
+      for (const auto& f : cl::factor(m)) add_manifold(f);
+      return out;
+    }
+  add_planned(id);
+  return out;
+}
+
+// lane loop-wiring: the partition a field was made over, one draw a piece: a field this plan makes (`over` of its planned object), or a given field whose
+// factored layout keeps it (io partition_of); empty for none
+std::string partition_of_field(const Planned& p, const std::string& id) {
+  if (const auto planned = p.objects.find(id); planned != p.objects.end() && planned->second.contains("over")) return planned->second.at("over");
+  if (const auto g = p.given.find(id); g != p.given.end())
+    if (const auto f = std::dynamic_pointer_cast<cl::Field>(g->second))
+      if (const auto values = f->array("values"))
+        if (const auto partition = cl::partition_of(*values)) return partition->id();
+  return {};
 }
 
 // the field steps' outputs read by the check so far, as objects
@@ -1218,6 +1269,13 @@ Json stated(const nxr::operators::OperationParameter& d, const Json& params, con
   } else if (d.kind == "named") {
     fits = v.is_object();
     for (const auto& [k, e] : v.items()) fits = fits && e.is_number();
+  } else if (d.kind == "intervals") {   // lane loop-wiring: a list of [lo, hi] pairs
+    fits = !v.empty() && all([](const Json& e) { return e.is_array() && e.size() == 2 && e[0].is_number() && e[1].is_number(); });
+    kind = "a list of [lo, hi] pairs of numbers";
+  } else if (d.kind == "whole_or_text") {   // lane loop-wiring: a whole number or a word
+    fits = whole(v) || v.is_string();
+    kind = "a whole number or a word";
+    if (fits && !v.is_string()) v = static_cast<std::int64_t>(v.get<double>());
   }
   if (!fits) throw std::invalid_argument(where + "the parameter `" + d.name + "` is " + kind + ", not " + v.dump());
   if (d.count > 0 && v.size() != static_cast<std::size_t>(d.count)) {
@@ -1245,11 +1303,13 @@ std::string named_by(const std::string& pattern, const Planned& p, const std::ma
     if (const auto r = roles.find(role); r != roles.end()) {
       const Json& o = p.objects.at(r->second);
       if (key.find('.') == std::string::npos) value = o.value("name", r->second);
-      else if (key.substr(key.find('.') + 1) == "unit") {
+      else if (key.substr(key.find('.') + 1) == "unit" || key.substr(key.find('.') + 1) == "root_unit") {
         const Json& doc = o.at("doc");
         if (doc.contains("unit") && doc["unit"].is_string()) value = doc["unit"];
         else if (o.contains("frame") && o["frame"].is_object() && o["frame"].contains("unit") && o["frame"]["unit"].is_string()) value = o["frame"]["unit"];
         else if (o.contains("unit") && o["unit"].is_string()) value = o["unit"];
+        // lane loop-wiring: "{role.root_unit}" the unit whose square the role's is ("V^2" gives "V"; a unit that is no square stays as it is)
+        if (key.substr(key.find('.') + 1) == "root_unit" && value.size() > 2 && value.compare(value.size() - 2, 2, "^2") == 0) value.erase(value.size() - 2);
       }
     } else if (params.contains(key) && params[key].is_string()) {
       value = params[key];
@@ -1485,6 +1545,10 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
     } else if (r.object == "field") {
       params[key + "_cells"] = counts_of(doc.at("manifold"));
       params[key + "_channels"] = doc.at("channels");
+      {   // lane loop-wiring: its manifold's factors' counts, spacings, origins and units
+        const Json factors = factor_attributes(p, doc.at("manifold").at("id").get<std::string>());
+        for (const char* a : {"cells", "spacing", "origin", "unit"}) params[key + "_factor_" + a] = factors.at(a);
+      }
       lattice(doc.at("manifold").at("id"));
       frame_name(doc.at("manifold").at("id").get<std::string>());
     } else if (r.object == "selection") {   // a selection read: its type, its count of members and its manifold's counts of cells
@@ -1512,16 +1576,27 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
       fail("`over` (" + s.over + ") is no partition of a line into pieces given to the composition (classes::Selection::pieces)");
     const Json& pieces = o->second.at("pieces");
     if (!roles.count(sig->pieces) || p.objects.at(roles.at(sig->pieces)).at("class") != "field") fail("it cuts its '" + sig->pieces + "', which is no field it reads");
-    const std::string cut_on = p.objects.at(roles.at(sig->pieces)).at("doc").at("manifold").at("id");
-    if (slowest_factor(p, cut_on) != pieces.at("line").get<std::string>())
-      fail("its '" + sig->pieces + "' lies on " + cut_on + ", whose slowest axis is not the partition's line " + pieces.at("line").get<std::string>() +
-           " (a field run over pieces lies on that line, or on a product whose last factor it is)");
+    // lane loop-wiring: the role named may be a per-piece read ("each"): no line is cut; the field must have been made over this partition
+    bool cuts = true;
+    for (const auto& r : sig->reads)
+      if (r.role == sig->pieces && r.pieces == "each") cuts = false;
+    if (cuts) {
+      const std::string cut_on = p.objects.at(roles.at(sig->pieces)).at("doc").at("manifold").at("id");
+      if (slowest_factor(p, cut_on) != pieces.at("line").get<std::string>())
+        fail("its '" + sig->pieces + "' lies on " + cut_on + ", whose slowest axis is not the partition's line " + pieces.at("line").get<std::string>() +
+             " (a field run over pieces lies on that line, or on a product whose last factor it is)");
+    } else if (const std::string made_over = partition_of_field(p, roles.at(sig->pieces)); made_over != s.over) {
+      fail("its per-piece '" + sig->pieces + "' (" + roles.at(sig->pieces) + ") was made " + (made_over.empty() ? std::string("over no partition into pieces") : "over the partition " + made_over) +
+           ", not over " + s.over + " (a per-piece read is one draw a piece of the partition the step runs over)");
+    }
     params["pieces_width"] = pieces.at("width");
     params["pieces_overlap"] = pieces.at("overlap");
     params["pieces_count"] = pieces.at("count");
     params["pieces_cells"] = pieces.at("cells");
+    params["pieces_spacing"] = pieces.value("spacing", Json());
+    params["pieces_origin"] = pieces.value("origin", Json());
     over = Json{{"partition", s.over}, {"role", sig->pieces}, {"line", pieces.at("line")}, {"width", pieces.at("width")}, {"overlap", pieces.at("overlap")},
-                {"count", pieces.at("count")}, {"cells", pieces.at("cells")}, {"each", Json::array()}};
+                {"count", pieces.at("count")}, {"cells", pieces.at("cells")}, {"each", Json::array()}, {"cuts", cuts}};
     for (const auto& [declaration, key] : entries)
       if (declaration->pieces == "each") over["each"].push_back(key);
   }
@@ -1594,6 +1669,10 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
       Json cells = Json::array();
       for (const auto& formula_text : g.cells) {
         const std::string formula = per_entry(formula_text);
+        if (!formula.empty() && formula[0] == '=') {   // lane loop-wiring: a count the implementation gives when the step runs
+          cells.push_back(nullptr);
+          continue;
+        }
         double count = 0;
         bool known = true;
         try {
@@ -1662,6 +1741,32 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
         entry["shape"] = shape;
         object["spacing"] = nullptr;   // its transform is the implementation's: known when the step runs
         object["voxel_to_mm"] = nullptr;
+      }
+      if (g.kind == "line") {   // lane loop-wiring: A MADE LINE, a closed form: its count (cells[0]), spacing and origin, each known now or given by the implementation
+        const auto closed = [&](const std::string& formula, const char* what) -> Json {
+          if (formula.empty()) fail("its line '" + role + "' states its " + what + " (a formula, or \"=array\": given when the step runs)");
+          if (formula[0] == '=') return Json{{"array", formula.substr(1)}};
+          const auto e = ops::Expression::parse(formula);
+          std::vector<const double*> columns;
+          for (const auto& v : e.variables()) {
+            if (unknown.count(v)) return Json{{"unknown", formula}};
+            if (!numbers.count(v)) fail("the " + std::string(what) + " of its line '" + role + "' (" + formula + ") reads '" + v + "', which no parameter or attribute states");
+            columns.push_back(&numbers.at(v));
+          }
+          double value = 0;
+          e.evaluate(columns, 1, &value);
+          return Json(value);
+        };
+        if (g.cells.empty()) fail("its line '" + role + "' states its count (cells, a formula or \"=array\")");
+        const Json count_formula = g.cells[0][0] == '=' ? Json{{"array", g.cells[0].substr(1)}} : cells[0];
+        const Json spacing = closed(g.spacing, "spacing"), origin = closed(g.origin.empty() ? std::string("0") : g.origin, "origin");
+        if (spacing.is_number() && !(spacing.get<double>() > 0)) fail("its line '" + role + "' would have the spacing " + spacing.dump() + " (" + g.spacing + ")");
+        const std::string line_unit = g.unit.empty() ? std::string() : unit_by(g.unit, p, roles, params);
+        doc["cells"] = Json::array({cells[0], cells[0].is_number_integer() ? Json(cells[0].get<std::int64_t>() - 1) : Json(), 0, 0});
+        doc["spacing"] = spacing.is_number() ? spacing : Json();
+        object["line"] = Json{{"count", cells[0]}, {"spacing", spacing.is_number() ? spacing : Json()}, {"origin", origin.is_number() ? origin : Json()}, {"unit", line_unit}};
+        entry["line"] = Json{{"count", count_formula}, {"spacing", spacing}, {"origin", origin}, {"unit", line_unit}, {"dimension", g.dimension.empty() ? std::string("time") : g.dimension}};
+        if (!line_unit.empty()) object["unit"] = line_unit;
       }
       object["doc"] = doc;
       p.objects[id] = std::move(object);
@@ -1734,6 +1839,11 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
       }
       if (const auto q = g.value.find('?'); q != std::string::npos) entry["complex_when"] = g.value.substr(q + 1);   // decided again when the step runs: an optional part may be absent
       p.objects[id] = Json{{"class", "field"}, {"doc", doc}, {"name", name}};
+      if (!over.is_null() && g.pieces == "each") {   // lane loop-wiring: one draw a piece: it keeps the partition it was made over
+        p.objects[id]["over"] = s.over;
+        entry["partition"] = s.over;
+      }
+      if (!over.is_null() && g.pieces == "cells" && slowest_factor(p, on) != on) entry["fold"] = true;   // lane loop-wiring: the kept cells laid out as the product's
       if (!(g.arrays.size() == 1 && g.arrays[0] == "values")) {   // VALUES KEPT AS THEIR PARTS: a later step of the composition reads them by name ("name?": given when the implementation gives it)
         p.objects[id]["parts"] = g.arrays;
         for (const auto& part : g.arrays) {
