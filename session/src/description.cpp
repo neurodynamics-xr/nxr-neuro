@@ -1480,6 +1480,8 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
       params[key + "_kind"] = doc.at("kind");   // its kind (points, line, surface, volume, lattice, product), and a line's spacing: what the cells of a closed form are made from
       if (const auto g = p.given.find(id); g != p.given.end() && doc.at("kind") == "line")
         if (const Json spacing = std::static_pointer_cast<cl::Manifold>(g->second)->property("spacing"); spacing.is_number()) params[key + "_spacing"] = spacing;
+      if (const auto g = p.given.find(id); g != p.given.end() && doc.at("kind") == "line")   // lane route-products: a given line's origin, its first point's coordinate
+        if (const Json origin = std::static_pointer_cast<cl::Manifold>(g->second)->property("origin"); origin.is_number()) params[key + "_origin"] = origin;
       lattice(Json(id));
       frame_name(id);
     } else if (r.object == "field") {

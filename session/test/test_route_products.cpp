@@ -6,6 +6,8 @@
 //   (b) MADE MANIFOLDS IO DERIVES (kinds slice and factor) and a record read from an attribute when planned: L-M14 sliceOfVolume as the first step of a
 //       composition, its made restriction applied by the next step to a field on the volume: the values are the volume's at the fixed index (direct indexing,
 //       exact); the slice and its lines have io's ids (Manifold::slice's); a step that names another id for the slice is refused when planned
+//   (c) L-T01 filterGainOnLine (face filter_gain): a notch's gain on a given frequency line (its spacing and origin stated by the plan): the same numbers as the
+//       compute function on the same design (the rate the spacing times the transform's length), no gain at the notch; a design reaching past the overlap is refused
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -15,6 +17,7 @@
 #include <vector>
 
 #include "nxr/io/classes/classes.h"
+#include "nxr/signal/filters.h"
 #include "nxr/session/describe.h"
 #include "nxr/session/session.h"
 
@@ -143,12 +146,36 @@ void io_derived_slice() {
   }
   CHECK(refused);
 }
+// (c) a filter's gain on a frequency line
+void filter_gain_on_line() {
+  std::printf("(c) L-T01 filterGainOnLine: a notch's gain on a frequency line\n");
+  namespace flt = nxr::spectral::filters;
+  const std::int64_t transform = 65536;
+  const double spacing = 1000.0 / static_cast<double>(transform), origin = 50 - 2 * spacing;
+  const auto line = cl::Manifold::line(5, spacing, "Hz", origin, "bins", "frequency");
+  Session session;
+  session.put_made(line);
+  const Operation run = session.run("filter_gain", {{"line", line->id()}, {"kind", "notch"}, {"frequencies", {50}}, {"transform_samples", transform}, {"overlap_samples", 20000}});
+  const std::string gain = made_of(run, "gain");
+  if (!gain.empty()) {
+    flt::FilterOptions o = flt::brainstormFilterOptions(1000);
+    o.kind = flt::Kind::Notch;
+    o.frequencies = {50};
+    const auto want = flt::gainOnLine(flt::design(o), 1000, origin, spacing, 5);
+    const auto got = values_of<double>(session.object(gain));
+    CHECK(got == want);
+    CHECK(got.size() == 5 && std::abs(got[2]) < 1e-9 && got[0] > got[1] && got[1] > got[2] && got[4] > got[3] && got[3] > got[2]);   // falling into the notch from both sides
+  }
+  const Operation short_overlap = session.run("filter_gain", {{"line", line->id()}, {"kind", "notch"}, {"frequencies", {50}}, {"transform_samples", transform}, {"overlap_samples", 100}});
+  CHECK(!short_overlap.applied() && short_overlap.result.find("more than the overlap of 100") != std::string::npos);
+}
 }  // namespace
 
 int main() {
   std::setvbuf(stdout, nullptr, _IONBF, 0);
   graph_modes();
   io_derived_slice();
+  filter_gain_on_line();
   if (failures == 0) std::printf("PASS test_route_products\n");
   else std::printf("FAIL test_route_products (%d)\n", failures);
   return failures == 0 ? 0 : 1;

@@ -403,4 +403,19 @@ MatrixXd bandpass(const MatrixXd& x, double lowerEdge, double upperEdge, FilterO
 MatrixXd bandstop(const MatrixXd& x, double lowerEdge, double upperEdge, FilterOptions o) { o.kind = Kind::Bandstop; o.lowerEdge = lowerEdge; o.upperEdge = upperEdge; return runWhole(x, o); }
 MatrixXd notch(const MatrixXd& x, const std::vector<double>& frequencies, FilterOptions o) { o.kind = Kind::Notch; o.frequencies = frequencies; return runWhole(x, o); }
 
+std::vector<double> notchHarmonics(double line, int harmonics, double sfreq, double bandwidth) {
+    if (!(line > 0)) throw std::invalid_argument("a notch's line frequency is above 0 Hz");
+    if (harmonics == 0) return {line};
+    std::vector<double> out;
+    for (int k = 1; (harmonics < 0 || k <= harmonics) && k * line < sfreq / 2 - bandwidth; ++k) out.push_back(k * line);
+    return out;
+}
+
+std::vector<double> gainOnLine(const Design& d, double sfreq, double origin, double spacing, std::int64_t bins) {
+    if (bins < 0) throw std::invalid_argument("a frequency line has 0 or more bins");
+    std::vector<double> gain(static_cast<std::size_t>(bins));
+    for (std::int64_t k = 0; k < bins; ++k) gain[static_cast<std::size_t>(k)] = d.response(origin + static_cast<double>(k) * spacing, sfreq).real();
+    return gain;
+}
+
 }  // namespace nxr::spectral::filters

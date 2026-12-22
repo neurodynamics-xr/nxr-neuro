@@ -1169,11 +1169,7 @@ nxr::spectral::filters::FilterOptions filter_options(const Json& p, double sfreq
   if (const auto v = num("bandstop_order")) o.bandstopOrder = static_cast<int>(*v);
   if (const auto v = num("tolerance")) o.tolerance = *v;
   const int harmonics = p.contains("harmonics") && !p["harmonics"].is_null() ? p["harmonics"].get<int>() : 0;
-  if (harmonics != 0 && o.kind == Kind::Notch && o.frequencies.size() == 1) {
-    const double line = o.frequencies[0], bw = o.notchBandwidth.value_or(1.0);
-    o.frequencies.clear();
-    for (int k = 1; (harmonics < 0 || k <= harmonics) && k * line < sfreq / 2 - bw; ++k) o.frequencies.push_back(k * line);
-  }
+  if (harmonics != 0 && o.kind == Kind::Notch && o.frequencies.size() == 1) o.frequencies = notchHarmonics(o.frequencies[0], harmonics, sfreq, o.notchBandwidth.value_or(1.0));
   return o;
 }
 const std::vector<ng::ParamSpec>& filter_parameters() {
@@ -1355,9 +1351,9 @@ ng::NodeSpec filter_gain() {
     const std::int64_t first = pr["first_bin"].get<std::int64_t>();
     ng::Array g;
     g.rows = B; g.cols = 1;
-    g.data.resize(static_cast<std::size_t>(B));
+    g.data = nxr::spectral::filters::gainOnLine(d, fs, static_cast<double>(first) * df, df, B);
     Json members = Json::array();
-    for (std::int64_t k = 0; k < B; ++k) { g.data[static_cast<std::size_t>(k)] = d.response(static_cast<double>(first + k) * df, fs).real(); members.push_back(first + k); }
+    for (std::int64_t k = 0; k < B; ++k) members.push_back(first + k);
     Json producer = Json{{"sfreq", fs}, {"transform_samples", pr["transform_samples"]}, {"overlap_samples", pr["overlap_samples"]}, {"first_bin", first}, {"bins", B},
                          {"method", d.method == nxr::spectral::filters::Method::Fir ? "fir" : "iir"}, {"look_behind", d.lookBehind}, {"look_ahead", d.lookAhead},
                          {"gain", d.method == nxr::spectral::filters::Method::Fir ? "the FIR's delay-compensated response H(f) (zero phase)" : "the forward-backward IIR's |H(f)|^2 (zero phase)"},
