@@ -68,6 +68,11 @@ bool io_derived(const operators::OperationObject& made);
 std::map<std::string, std::shared_ptr<io::classes::Manifold>> io_derived_manifolds(const operators::OperationSignature& signature, const io::Json& reads,
                                                                                      const io::Json& params, const ObjectLookup& object);
 
+// ── lane route-products-2: A LINE'S COORDINATES AS AN ARRAY ──
+/** the array "coordinates" a manifold read offers (float64 [n]): a closed-form line's origin + k spacing, or the positions of points of one coordinate ([n] or
+ *  [n x 1]); null, with `why` set, for any other manifold */
+std::shared_ptr<const io::classes::ArraySource> line_coordinates(const io::classes::Manifold& manifold, std::string& why);
+
 /** the signature of the implementation a step names: its function; the row's one signature; or, with several and none named, the one alone whose every read that is
  *  neither optional nor derived the step names. Null when none or several fit */
 const operators::OperationSignature* signature_named(const Step& step);

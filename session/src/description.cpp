@@ -1503,6 +1503,23 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
         }
         array_id = id + "/" + name;
         list_array(p.w, array_id, src);
+      } else if (r.object == "manifold" && name == "coordinates") {   // lane route-products-2: a line's points as an array (line_coordinates)
+        std::string why;
+        array_id = id + "/coordinates";
+        if (const auto g = p.given.find(id); g != p.given.end()) {   // a given manifold: its points now
+          const auto m = std::dynamic_pointer_cast<cl::Manifold>(g->second);
+          const auto src = m ? dispatch::line_coordinates(*m, why) : nullptr;
+          if (!src) {
+            if (optional_array) continue;
+            fail("its '" + key + "' (" + id + ") " + why + ": it offers no coordinates");
+          }
+          list_array(p.w, array_id, src);
+        } else if (const std::string kind = doc.value("kind", std::string()); kind == "line" || kind == "points") {   // made earlier: its points when it is made
+          p.w.arrays.push_back(Json{{"id", array_id}, {"dtype", "float64"}, {"shape", Json::array({doc.value("count", Json())})}});
+        } else {
+          if (optional_array) continue;
+          fail("its '" + key + "' (" + id + ") is no line and no points: it offers no coordinates");
+        }
       } else if (const auto g = p.given.find(id); g != p.given.end()) {
         const auto node = std::dynamic_pointer_cast<cl::Node>(g->second);
         const auto names = node ? node->array_names() : std::vector<std::string>();
