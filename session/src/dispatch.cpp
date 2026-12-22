@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <mutex>
 #include <chrono>
 #include <cmath>
 #include <complex>
@@ -50,8 +51,37 @@ namespace {
 
 std::atomic<std::int64_t> bytes_read_total{0};   // lane loop-wiring-2: every byte the route read from a source not in memory, and every region read
 
+// lane loop-wiring-2: what a step over pieces holds between batches, kept when it is stopped (dispatch.h, Stopped)
+struct GatheredRows {
+  std::string dtype;
+  std::vector<std::int64_t> rest;   // the shape after the piece (or cell) axis; a sum's whole shape
+  std::int64_t rows = 0;
+  std::vector<std::uint8_t> bytes;
+};
+struct PiecesProgress {
+  std::int64_t next = 0, batches = 0;
+  std::map<std::string, GatheredRows> gathered;
+  ops::OperationArrays kept;
+};
+std::atomic<bool> stop_requested{false};
+std::mutex stopped_mutex;
+std::map<std::string, PiecesProgress>& stopped_steps() {
+  static std::map<std::string, PiecesProgress> held;
+  return held;
+}
+
+
 }  // namespace
 
+void request_stop() { stop_requested = true; }   // lane loop-wiring-2
+void discard_stopped() {
+  std::lock_guard<std::mutex> lock(stopped_mutex);
+  stopped_steps().clear();
+}
+std::size_t stopped_runs() {
+  std::lock_guard<std::mutex> lock(stopped_mutex);
+  return stopped_steps().size();
+}
 std::int64_t bytes_read() { return bytes_read_total.load(); }
 
 namespace {
@@ -234,6 +264,8 @@ ops::OperationArrays run_over_pieces(const Json& entry, const ops::ArrayCallable
   for (const auto& made : entry.at("gives"))
     if (made.value("fold", false)) folded[made.at("role").get<std::string>() + "/"] = "fold";
   ops::OperationArrays kept;   // lane loop-wiring: what the implementation keeps between batches (role "kept"), handed back to every later batch
+  const std::string progress_key = entry.dump();   // lane loop-wiring-2: a stopped run of this very step resumes from what it held
+  std::int64_t first_piece = 0, resumed_after = 0;
   std::map<std::string, std::string> kind_of;   // "role/array" prefix -> cells | each | sum
   for (const auto& made : entry.at("gives"))
     if (made.contains("pieces")) kind_of[made.at("role").get<std::string>() + "/"] = made.at("pieces");
@@ -242,15 +274,26 @@ ops::OperationArrays run_over_pieces(const Json& entry, const ops::ArrayCallable
     const auto it = kind_of.find(key.substr(0, key.find('/') + 1));
     return it == kind_of.end() ? std::string() : it->second;
   };
-  struct Gathered {
-    std::string dtype;
-    std::vector<std::int64_t> rest;   // the shape after the piece (or cell) axis; a sum's whole shape
-    std::int64_t rows = 0;
-    std::vector<std::uint8_t> bytes;
-  };
+  using Gathered = GatheredRows;
   std::map<std::string, Gathered> gathered;
   std::int64_t batches = 0;
-  for (std::int64_t k0 = 0; k0 < count; k0 += batch, ++batches) {
+  {   // lane loop-wiring-2: resume
+    std::lock_guard<std::mutex> lock(stopped_mutex);
+    if (const auto it = stopped_steps().find(progress_key); it != stopped_steps().end()) {
+      gathered = std::move(it->second.gathered);
+      kept = std::move(it->second.kept);
+      first_piece = it->second.next;
+      batches = resumed_after = it->second.batches;
+      stopped_steps().erase(it);
+    }
+  }
+  for (std::int64_t k0 = first_piece; k0 < count; k0 += batch, ++batches) {
+    if (k0 > first_piece && stop_requested.exchange(false)) {   // lane loop-wiring-2: stopped at a batch boundary: what is held is kept to resume
+      std::lock_guard<std::mutex> lock(stopped_mutex);
+      stopped_steps()[progress_key] = PiecesProgress{k0, batches, std::move(gathered), std::move(kept)};
+      throw Stopped(where + "stopped after " + std::to_string(batches) + " of " + std::to_string((count + batch - 1) / batch) + " batches (" + std::to_string(k0) + " of " +
+                    std::to_string(count) + " pieces): the same run resumes there");
+    }
     const std::int64_t k1 = std::min(k0 + batch, count), b = k1 - k0;
     // THE CUT FIELD'S CELLS OF THE BATCH: one region of the line, then a piece a row with its overlap
     const std::int64_t first = k0 * width - overlap, region_first = std::max<std::int64_t>(first, 0);
@@ -360,6 +403,7 @@ ops::OperationArrays run_over_pieces(const Json& entry, const ops::ArrayCallable
     for (auto& [key, array] : finish->call(finish_reads, parameters)) out[key] = std::move(array);
   }
   if (record) *record = Json{{"partition", over.at("partition")}, {"pieces", count}, {"batch", batch}, {"batches", batches}, {"piece_bytes", over.at("piece_bytes")}, {"memory", over.value("memory", Json())}};
+  if (record && resumed_after > 0) (*record)["resumed_after"] = resumed_after;   // lane loop-wiring-2
   return out;
 }
 
