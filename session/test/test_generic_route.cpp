@@ -9,6 +9,10 @@
 //       constant mode holds the whole power, 1^T M 1 (the area), the others none; a later step (L-C04 noise_field) planned on the made line before its count is
 //       known runs on it
 //   (d) AN ANSWER, NO OBJECT: L-M23 sphereThroughPoints on points of a sphere of radius 3 about (1, -2, 0.5): the radius and centre back (algebraic, exact)
+//   (e) THE SPACE-TIME VIEWS by their faces' names, and what they ask of the route: a field on the product of a surface and a line (L-DR01 restrictToGeodesicPath:
+//       its path is made points, its restricted field lies on the product of the MADE path and the read line, which the run makes from them; the units follow
+//       their templates: arc length in the positions' unit, the speed in that unit over the line's, a phase in rad); L-P04 seedRowOf (the power's unit from the
+//       draws', "a.u.^2"); L-R02 sharpOnNamedEdges; L-M21 logMapChart (a made field of two channels in the surface's unit)
 // The made ids are derived (the same step, the same ids, in two copies).
 #include <algorithm>
 #include <cmath>
@@ -377,6 +381,84 @@ void made_product() {
   CHECK(on && *on && (*on)->id() == expected_id);
 }
 
+// (g) the views on a flat patch of 11 x 5 vertices, a field f(s, t) = x - v t on it (linear: the restriction along the row is exact, the speed is v)
+void views() {
+  std::printf("(g) the space-time views by their faces' names\n");
+  const std::int64_t NX = 11, NY = 5, NT = 6, n = NX * NY;
+  const double dt = 0.5, speed = 3.0;
+  std::vector<double> positions;
+  for (std::int64_t y = 0; y < NY; ++y)
+    for (std::int64_t x = 0; x < NX; ++x) positions.insert(positions.end(), {double(x), double(y), 0.0});
+  std::vector<std::int32_t> faces;
+  const auto at = [&](std::int64_t x, std::int64_t y) { return static_cast<std::int32_t>(y * NX + x); };
+  for (std::int64_t y = 0; y + 1 < NY; ++y)
+    for (std::int64_t x = 0; x + 1 < NX; ++x) faces.insert(faces.end(), {at(x, y), at(x + 1, y), at(x + 1, y + 1), at(x, y), at(x + 1, y + 1), at(x, y + 1)});
+  const auto F = static_cast<std::int64_t>(faces.size() / 3);
+  const auto patch = cl::Manifold::surface(cl::memory_source(std::vector<double>(positions), {n, 3}), cl::memory_source(std::vector<std::int32_t>(faces), {F, 3}), "patch", nullptr, Json(),
+                                           Json{{"name", "patch"}, {"unit", "mm"}});
+  const auto time = cl::Manifold::line(NT, dt, "s", 0, "time", "time");
+  const auto on_time = cl::product({patch, time});
+  std::vector<double> wave(static_cast<std::size_t>(n * NT));
+  for (std::int64_t t = 0; t < NT; ++t)
+    for (std::int64_t v = 0; v < n; ++v) wave[static_cast<std::size_t>(v + n * t)] = positions[3 * v] - speed * t * dt;
+  const auto field = cl::Field::made(on_time, cl::memory_source(std::move(wave), {n * NT}), "wave", "scalar", "a.u.");
+  Session session;
+  for (const auto& o : std::vector<std::shared_ptr<cl::Instance>>{patch, time, on_time, field}) session.put_made(o);
+
+  const Operation along = session.run("restrict_to_path", {{"field", field->id()}, {"from", at(0, 2)}, {"to", at(NX - 1, 2)}, {"spacing", 0.5}});
+  CHECK(along.applied());
+  if (!along.applied()) { std::printf("  %s\n", along.result.c_str()); return; }
+  const auto made = [&](const char* role) { return session.object(along.arguments["made"][role].get<std::string>()); };
+  const auto arclength = values_of<double>(made("arclength")), restricted = values_of<double>(made("restricted"));
+  const auto N = static_cast<std::int64_t>(arclength.size());
+  double worst = 0;
+  for (std::int64_t t = 0; t < NT; ++t)
+    for (std::int64_t i = 0; i < N; ++i) worst = std::max(worst, std::abs(restricted[static_cast<std::size_t>(i + N * t)] - (arclength[static_cast<std::size_t>(i)] - speed * t * dt)));
+  const auto speed_field = std::dynamic_pointer_cast<cl::Field>(made("speed"));
+  std::printf("  restricted field differs from x - v t by %.2e; speed %.12g\n", worst, values_of<double>(speed_field)[0]);
+  CHECK(N == 2 * (NX - 1) + 1 && worst < 1e-12 && std::abs(values_of<double>(speed_field)[0] - speed) < 1e-9);
+  CHECK(speed_field->property("unit") == "mm/s");
+  CHECK(std::dynamic_pointer_cast<cl::Field>(made("arclength"))->property("unit") == "mm");
+  CHECK(std::dynamic_pointer_cast<cl::Field>(made("restricted"))->property("unit") == "a.u.");
+  // the restricted field lies on the product of the MADE path and the read line
+  const auto product = std::get<std::shared_ptr<cl::Manifold>>(std::dynamic_pointer_cast<cl::Field>(made("restricted"))->relation("manifold"));
+  const auto factors = cl::factor(product);
+  CHECK(factors.size() == 2 && factors[0]->id() == along.arguments["made"]["path"].get<std::string>() && factors[1]->id() == time->id());
+  // a complex field's phase is in rad; the same inputs, the same ids
+  std::vector<std::complex<double>> phasor(static_cast<std::size_t>(n * NT));
+  for (std::int64_t t = 0; t < NT; ++t)
+    for (std::int64_t v = 0; v < n; ++v) phasor[static_cast<std::size_t>(v + n * t)] = std::exp(std::complex<double>(0, 0.4 * (positions[3 * v] - speed * t * dt)));
+  const auto buffer = std::make_shared<std::vector<std::complex<double>>>(std::move(phasor));
+  const auto complex_field = cl::Field::made(on_time, cl::memory_source(buffer, buffer->data(), "complex128", {n * NT}), "phasor", "complex", "a.u.");
+  session.put_made(complex_field);
+  const Operation phased = session.run("restrict_to_path", {{"field", complex_field->id()}, {"from", at(0, 2)}, {"to", at(NX - 1, 2)}, {"spacing", 0.5}, {"part", "phase"}});
+  CHECK(phased.applied() && std::dynamic_pointer_cast<cl::Field>(session.object(phased.arguments["made"]["restricted"].get<std::string>()))->property("unit") == "rad");
+  CHECK(session.run("restrict_to_path", {{"field", field->id()}, {"from", at(0, 2)}, {"to", at(NX - 1, 2)}, {"spacing", 0.5}}).arguments["made"] == along.arguments["made"]);
+
+  // the seed's row from draws: one draw, so the coherence is 1 and the power the squared amplitude, in the draws' unit squared
+  std::vector<std::complex<double>> draw(static_cast<std::size_t>(n));
+  for (std::int64_t v = 0; v < n; ++v) draw[static_cast<std::size_t>(v)] = 2.0 * std::exp(std::complex<double>(0, 0.1 * positions[3 * v]));
+  const auto drawn = std::make_shared<std::vector<std::complex<double>>>(std::move(draw));
+  const auto draws = cl::Field::made(patch, cl::memory_source(drawn, drawn->data(), "complex128", {n}), "draws", "complex", "a.u.");
+  session.put_made(draws);
+  const Operation row = session.run("seed_row", {{"draws", draws->id()}, {"seed", 0}, {"frequency", 2.0}});
+  CHECK(row.applied());
+  if (row.applied()) {
+    const auto lag = values_of<double>(session.object(row.arguments["made"]["lag"].get<std::string>()));
+    const auto power = std::dynamic_pointer_cast<cl::Field>(session.object(row.arguments["made"]["power"].get<std::string>()));
+    CHECK(power->property("unit") == "a.u.^2" && std::abs(values_of<double>(power)[3] - 4.0) < 1e-12);
+    CHECK(std::abs(lag[3] - 0.1 * positions[3 * 3] / (2 * M_PI * 2.0)) < 1e-12);   // arg C(x, seed) / (2 pi f), the phase 0.1 x ahead
+  }
+
+  // the chart: two channels, in the surface's unit
+  const Operation chart = session.run("log_map", {{"surface", patch->id()}, {"centre", at(5, 2)}, {"mesh", "embedded"}});
+  CHECK(chart.applied());
+  if (chart.applied()) {
+    const auto f = std::dynamic_pointer_cast<cl::Field>(session.object(chart.arguments["made"]["chart"].get<std::string>()));
+    CHECK(f->property("value_type") == "vector2" && f->property("unit") == "mm" && f->array("values")->shape() == std::vector<std::int64_t>({n, 2}));
+  }
+}
+
 // the made ids: derived from the row, the reads and the stated parameters (the same step, the same ids; another parameter, other ids)
 void derived_ids() {
   std::printf("made ids derived\n");
@@ -402,6 +484,7 @@ int main() {
   sphere_fit();
   made_parts();
   made_product();
+  views();
   derived_ids();
   if (failures == 0) std::printf("PASS test_generic_route\n");
   else std::printf("FAIL test_generic_route (%d)\n", failures);

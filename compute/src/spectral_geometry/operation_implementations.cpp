@@ -23,6 +23,7 @@
 #include "nxr/spectral_geometry/flow_readout.h"
 #include "nxr/spectral_geometry/intrinsic_forms.h"
 #include "nxr/spectral_geometry/mode_spectrum.h"
+#include "nxr/spectral_geometry/sharp_on_edges.h"
 
 namespace nxr::spectral {
 
@@ -363,6 +364,27 @@ ops::OperationArrays flowSplitParts(const ops::OperationArrays& reads, const ops
   return out;
 }
 
+// L-R02 sharpOnNamedEdges: the sharp of a real 1-form on the surface's own named edges: its vector at each vertex [n x 3] (sharp_on_edges.h). Cost: one pass over
+// the edges and one 3 x 3 solve a vertex.
+ops::OperationArrays sharpOfEdgeCurrent(const ops::OperationArrays& reads, const ops::OperationParameters&) {
+  const std::vector<double> positions = ops::realsOf(reads.at("surface/positions"), "the surface's positions");
+  const std::vector<std::int32_t> faces = indicesOf(reads.at("surface/faces"), "the surface's faces");
+  const ops::OperationArray& named = reads.at("surface/edges");
+  if (named.shape.size() != 2 || named.shape[1] != 2) throw std::invalid_argument("edge_vectors: the surface names its edges [E x 2] (tail, tip)");
+  const std::vector<std::int32_t> edges = indicesOf(named, "the surface's edges");
+  const auto edgeCount = named.shape[0];
+  const ops::OperationArray& current = reads.at("current/values");
+  if (current.dtype == "complex128" || current.dtype == "complex64") throw std::invalid_argument("edge_vectors: `current` holds real values");
+  const std::vector<double> flow = ops::realsOf(current, "the current");
+  if (static_cast<std::int64_t>(flow.size()) != edgeCount)
+    throw std::invalid_argument("edge_vectors: `current` holds one value an edge [" + std::to_string(edgeCount) + "], not " + std::to_string(flow.size()));
+  const auto vertices = static_cast<std::int64_t>(positions.size() / 3);
+  ops::OperationArrays out;
+  out["vectors/values"] = ops::OperationArray::of(sharpOnNamedEdges(positions.data(), static_cast<int>(vertices), faces.data(), static_cast<int>(faces.size() / 3), edges.data(), edgeCount, flow.data()),
+                                                  {vertices, 3});
+  return out;
+}
+
 void bindOne(const char* id, const char* function, ops::OperationArrays (*call)(const ops::OperationArrays&, const ops::OperationParameters&)) {
   auto callable = std::make_shared<ops::ArrayCallable>();
   callable->call = call;
@@ -380,6 +402,7 @@ void bindSpectralGeometryImplementations() {
     bindOne("L-F02", "eigenmode_gain", eigenmodeGain);
     bindOne("L-E10", "flow_split", flowSplitParts);
     bindOne("L-ME06", "powerOnModes", powerOnModes);
+    bindOne("L-R02", "sharpOnNamedEdges", sharpOfEdgeCurrent);
   });
 }
 

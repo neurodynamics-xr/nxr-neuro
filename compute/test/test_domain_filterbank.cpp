@@ -54,6 +54,11 @@ double tightness(const mf::Filterbank& bank) {
   const Eigen::MatrixXd G = mf::filterbank_gains(bank, {spaced(0.01, 2 * bank.domains[0].top, 20001)});
   return (G.array().square().rowwise().sum() - 1).abs().maxCoeff();
 }
+template <class Call>
+bool throwsInvalid(Call call) {
+  try { call(); } catch (const std::invalid_argument&) { return true; }
+  return false;
+}
 bool refused(const mf::FilterDomain& d) {
   try { bank_on({d}); } catch (const std::invalid_argument&) { return true; }
   return false;
@@ -207,6 +212,16 @@ int main() {
     why.clear();
     try { bank_on({surface(4 * M_PI)}, std::nullopt); } catch (const std::invalid_argument& e) { why = e.what(); }
     CHECK(why.find("half-width") != std::string::npos);
+  }
+  {   // the domain a grid's stated structure gives: a line's Nyquist is the last stated level's scale x size and its count round(measure x 2 x Nyquist); levels ascending by scale
+    const auto line_domain = mf::domainOfGridStructure("line", "dyadic", "rows", {{3, 4.0, 2.0}, {2, 2.0, 1.0}, {1, 1.0, 1.0}}, 10.0, std::nullopt);
+    CHECK(line_domain.coordinate == "frequency" && line_domain.top == 1.0 && line_domain.count == 20 && line_domain.scales == (std::vector<double>{1.0, 2.0, 4.0}));
+    CHECK(line_domain.levels == (std::vector<int>{1, 2, 3}) && line_domain.source == "rows" && line_domain.mode == "dyadic");
+    const auto surface_domain = mf::domainOfGridStructure("surface", "uniform", "computed", {{1, 2.0, 1.0}}, std::nullopt, 12.5);
+    CHECK(surface_domain.coordinate == "eigenvalue" && surface_domain.top == 12.5 && surface_domain.mode == "uniform" && surface_domain.source == "computed");
+    CHECK(throwsInvalid([] { mf::domainOfGridStructure("line", "dyadic", "rows", {{1, 1.0, 1.0}}, std::nullopt, std::nullopt); }));
+    CHECK(throwsInvalid([] { mf::domainOfGridStructure("surface", "dyadic", "rows", {{1, 1.0, 1.0}}, std::nullopt, std::nullopt); }));
+    CHECK(throwsInvalid([] { mf::domainOfGridStructure("line", "dyadic", "rows", {}, 1.0, std::nullopt); }));
   }
   return nxrtest::finish("test_domain_filterbank");
 }

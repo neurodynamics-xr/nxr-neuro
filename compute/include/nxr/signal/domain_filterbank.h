@@ -33,6 +33,17 @@ struct FilterDomain {
   std::vector<double> scales;       // each level's scale, ascending (> 0)
   std::string source = "rows";      // where the structure came from: "rows", or what was computed
 };
+/** one level of a grid's stated structure: its index, its scale (the top of the band it stands for) and its size (the samples or vertices of a grid cell) */
+struct GridLevelStated {
+  int level = 0;
+  double scale = 0;
+  double size = 0;
+};
+/** THE DOMAIN A GRID'S STATED STRUCTURE GIVES a factor: a line's (`kind` "line") is the frequency [0, Nyquist] with Nyquist = scale x size of the LAST level stated (a
+ *  level k stands for 1 / (2 2^k dt), 2^k samples a cell) and `count` = round(`measure` x 2 x Nyquist) samples; any other kind's is the eigenvalue [0, `lambdaMax`]. The levels
+ *  are kept by ascending scale. std::invalid_argument for a line with no `measure` or another kind with no `lambdaMax`, or no level. */
+FilterDomain domainOfGridStructure(const std::string& kind, const std::string& mode, const std::string& source, const std::vector<GridLevelStated>& levels,
+                                   std::optional<double> measure, std::optional<double> lambdaMax);
 struct Filterbank {
   std::vector<FilterDomain> domains;
   std::vector<std::vector<int>> levels;   // each factor's filters' grid levels, in its bank's member order (-1: above the uniform mode's level)

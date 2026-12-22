@@ -338,7 +338,7 @@ std::vector<OperationDeclaration> kLibrary = {
    {"flow"},
    {"surface", "1", "real"}, {"surface", "0", "vector3"}, true, "",
    {{"cells", "exact on the whole complex", {{"sharpOperator", "compute/include/nxr/spectral_geometry/intrinsic_forms.h"}, {"sharp", "compute/include/nxr/spectral_geometry/intrinsic_forms.h"}}}},
-   {{"C++", "edge_vectors", "session/src/view_fields.cpp"},
+   {{"C++", "sharpOnNamedEdges", "compute/src/spectral_geometry/operation_implementations.cpp"},
     {"C++", "sharpOperator", "compute/include/nxr/spectral_geometry/intrinsic_forms.h"},
     {"C++", "sharp", "compute/include/nxr/spectral_geometry/intrinsic_forms.h"},
     {"C++", "spectral_sharp", "bindings/python/src/operators.cpp"},
@@ -426,7 +426,7 @@ std::vector<OperationDeclaration> kLibrary = {
    {"product", "0", "complex"}, {"product", "0", "complex"}, false, "",
    {{"cells", "exact on the whole complex", {{"coherency", "compute/include/nxr/signal/crossspectral.h"}}},
     {"spectral", "n.a.", {{"coherency", "compute/include/nxr/signal/crossspectral.h"}}}},
-   {{"C++", "seed_row", "session/src/view_fields.cpp"},
+   {{"C++", "seedRowOf", "compute/src/signal/operation_implementations.cpp"},
     {"C++", "coherency", "compute/include/nxr/signal/crossspectral.h"},
     {"C++", "cospectrum", "compute/include/nxr/signal/crossspectral.h"},
     {"C++", "quadspectrum", "compute/include/nxr/signal/crossspectral.h"},
@@ -1223,7 +1223,7 @@ std::vector<OperationDeclaration> kLibrary = {
    {"flow", "exterior calculus"},
    {"surface", "any", "manifold"}, {"surface", "0", "complex"}, false, "",
    {{"cells", "approximate", {{"vectorheat::logMap", "compute/include/nxr/geometry/transport.h"}}}},
-   {{"C++", "log_map", "session/src/view_fields.cpp"},
+   {{"C++", "logMapChart", "compute/src/geometry/operation_implementations.cpp"},
     {"C++", "vectorheat::logMap", "compute/include/nxr/geometry/transport.h"},
     {"C++", "logMap", "compute/include/nxr/geometry/charts.h"},
     {"C++", "geometry_logMap", "bindings/python/src/geometry.cpp"},
@@ -1249,12 +1249,11 @@ std::vector<OperationDeclaration> kLibrary = {
     {"C++", "rotateValues", "compute/include/nxr/geometry/point_transform.h"},
     {"C++", "geometry.positions_transition", "pipelines/src/partition_steps.cpp"},
     {"C++", "positions_transition", "pipelines/definitions/positions_transition.yaml"},
-    {"C++", "carry_by_transition", "session/src/makes.cpp"},
+    {"C++", "carryByTransition", "compute/src/geometry/operation_implementations.cpp"},
     {"C++", "sphericalSplineMatrix", "compute/include/nxr/meeg/sensors/spherical_spline.h"},
     {"C++", "interpolate_sensors", "session/src/makes.cpp"},
     {"C++", "fitSphere", "compute/include/nxr/optimisation/sphere_fit.h"},
-    {"C++", "fit_sphere", "session/src/makes.cpp"},
-    {"C++", "sphereThroughPoints", "compute/src/geometry/operation_implementations.cpp"},
+        {"C++", "sphereThroughPoints", "compute/src/geometry/operation_implementations.cpp"},
     {"C++", "tenFive", "compute/include/nxr/meeg/sensors/montage.h"},
     {"C++", "meeg.eeg_montage_1005", "pipelines/src/montage_steps.cpp"},
     {"C++", "meeg.inion_from_landmarks", "pipelines/src/montage_steps.cpp"},
@@ -1286,7 +1285,6 @@ std::vector<OperationDeclaration> kLibrary = {
     {"C++", "sampleMillimetres", "compute/include/nxr/geometry/lattice.h"},
     {"C++", "sampleWithGradient", "compute/include/nxr/geometry/lattice.h"},
     {"C++", "resample", "compute/include/nxr/geometry/lattice.h"},
-    {"C++", "carry_by_transition", "session/src/makes.cpp"},
     {"TSL", "sample_at_points", ""},
     {"torch", "torch.nn.functional.grid_sample (align_corners, border; the reconstruction network)", ""},
     {"WebGPU", "sampleVolume", ""},
@@ -1883,7 +1881,7 @@ std::vector<OperationDeclaration> kLibrary = {
    {"draw"},
    {"surface", "0", "selection"}, {"line", "0", "vector3"}, false, "",
    {{"cells", "exact geodesic", {{"tracePath", "compute/include/nxr/geometry/geodesics.h"}}}},
-   {{"C++", "restrict_to_path", "session/src/view_fields.cpp"},
+   {{"C++", "restrictToGeodesicPath", "compute/src/geometry/operation_implementations.cpp"},
     {"C++", "tracePath", "compute/include/nxr/geometry/geodesics.h"},
     {"C++", "tracePathSurface", "compute/include/nxr/geometry/geodesics.h"},
     {"C++", "Session.shortest_path", "bindings/python/src/session.cpp"},
@@ -2591,8 +2589,112 @@ const std::vector<std::pair<std::string, OperationSignature>>& signatureTable() 
                            {{"cost", "text", "\"geometric\"", "geometric (the distances to the sphere) or algebraic (closed form)"}},
                            {reads("points", "manifold", {"positions"})},
                            {}};
-      s.answer = {"radius=radius", "centre=centre", "rms_distance=rms_distance"};
+      s.answer = {"radius=radius", "centre=centre", "rms_distance=rms_distance", "cost:={cost}", "unit:={points.unit}"};
+      s.faces = {{"fit_sphere", "", {}}};
       t.push_back({"L-M23", s});
+    }
+    // L-M23 with L-M25: what lies in a transition's from volume carried into its to volume: a list of surfaces through the affine, a field on the from lattice
+    // read at every voxel of the to lattice
+    {
+      OperationObject transition = reads("transition", "operator", {"values"});
+      OperationObject from = reads("from", "manifold", {}, "transition.from");
+      OperationObject to = reads("to", "manifold", {}, "transition.to");
+      OperationObject surfaces = reads("surfaces", "manifold", {"positions", "faces"});
+      surfaces.count = "*";
+      surfaces.optional = true;
+      OperationObject source = reads("source", "field", {"values"}, "transition.from");
+      source.optional = true;
+      OperationObject carried = givesManifold("surface", "surface", {"positions", "faces=surfaces[]/faces"}, {"surfaces[]_cells0", "surfaces[]_cells1", "surfaces[]_cells2"}, "to");
+      carried.count = "surfaces_count";
+      carried.name = "{surfaces[]} carried";
+      OperationObject field = givesField("field", "to", "0", "scalar");
+      field.when = "source";
+      field.name = "{source} carried";
+      field.unit = "1@level|{source.unit}";
+      OperationSignature s{"carryByTransition",
+                           {{"interpolation", "text", "null", "of a field: nearest or trilinear (it has no default)"},
+                            {"fill", "number", "null", "of a field: the value outside the from lattice (0)"},
+                            {"level", "number", "null", "of a field: when stated, values at or above it are 1 and the others 0 (a mask)"}},
+                           {transition, from, to, surfaces, source},
+                           {carried, field}};
+      s.faces = {{"carry_by_transition", "", {{"field", "source"}}}};
+      t.push_back({"L-M23", s});
+    }
+    // THE SPACE-TIME VIEWS
+    // L-DR01: a field on the product of a surface and a line restricted to the geodesic path between two vertices (read at the path's points, L-M14), and the
+    // speed of the pattern along the path. Its path is a made points manifold, its restricted field lies on the product of that path and the line (made when the
+    // step runs: its count of points is the path's)
+    {
+      OperationObject surface = reads("surface", "manifold", {"positions", "faces"}, "field.on.0");
+      OperationObject line = reads("line", "manifold", {}, "field.on.1");
+      OperationObject path = givesManifold("path", "points", {"positions"}, {}, "surface");
+      path.name = "{surface} path";
+      OperationObject arclength = givesField("arclength", "path", "0", "scalar");
+      arclength.name = "{surface} path arclength";
+      arclength.unit = "{path.unit}";
+      OperationObject restricted = givesField("restricted", "path*line", "0", "scalar");
+      restricted.name = "{field} along the path";
+      restricted.unit = "rad@part=phase|{field.unit}";
+      OperationObject record = givesManifold("record", "points", {"positions"}, {"1"}, "");
+      record.name = "speed along the path";
+      OperationObject speed = givesField("speed", "record", "0", "scalar");
+      speed.name = "speed along the path";
+      speed.unit = "{path.unit}/{line.unit}";
+      OperationSignature s{"restrictToGeodesicPath",
+                           {{"from", "whole", "", "the path's first vertex"},
+                            {"to", "whole", "", "the path's last vertex"},
+                            {"spacing", "number", "", "the equal steps of arc length the path's points are placed at, above 0 (the positions' unit)"},
+                            {"part", "text", "\"values\"", "of a complex field: real, imag, abs or phase; of a real field: values"}},
+                           {reads("field", "field", {"values"}), surface, line},
+                           {path, arclength, restricted, record, speed}};
+      s.faces = {{"restrict_to_path", "", {}}};
+      t.push_back({"L-DR01", s});
+    }
+    // L-P04: the row of a cross-spectrum at one seed vertex, from the cross-spectrum as a field on M x M or from its draws on M
+    {
+      OperationObject spectrum = reads("spectrum", "field", {"values"});
+      spectrum.optional = true;
+      OperationObject draws = reads("draws", "field", {"values"});
+      draws.optional = true;
+      OperationObject surface = reads("surface", "manifold", {}, "spectrum.on.0|draws.on");
+      OperationObject coherence = givesField("coherence", "surface", "0", "scalar");
+      coherence.name = "coherence with the seed";
+      coherence.unit = "1";
+      OperationObject lag = givesField("lag", "surface", "0", "scalar");
+      lag.name = "lag to the seed";
+      lag.unit = "s";
+      OperationObject power = givesField("power", "surface", "0", "scalar");
+      power.name = "power";
+      power.unit = "{spectrum.unit}|{draws.unit}^2";
+      OperationSignature s{"seedRowOf",
+                           {{"seed", "whole", "", "the seed vertex"}, {"frequency", "number", "", "the frequency the cross-spectrum is read at, above 0 (Hz)"}},
+                           {spectrum, draws, surface},
+                           {coherence, lag, power}};
+      s.faces = {{"seed_row", "", {}}};
+      t.push_back({"L-P04", s});
+    }
+    // L-R02: the sharp of an edge current on the named edges of a surface: its vector at each vertex
+    {
+      OperationObject surface = reads("surface", "manifold", {"positions", "faces", "edges"}, "current.on");
+      OperationObject vectors = givesField("vectors", "surface", "0", "vector3");
+      vectors.name = "{current} at the vertices";
+      vectors.unit = "{current.unit}";
+      OperationSignature s{"sharpOnNamedEdges", {}, {reads("current", "field", {"values"}, "", "1"), surface}, {vectors}};
+      s.faces = {{"edge_vectors", "", {}}};
+      t.push_back({"L-R02", s});
+    }
+    // L-M21: the local chart of a surface about a vertex: each vertex's geodesic polar coordinates, written as (r cos theta, r sin theta)
+    {
+      OperationObject chart = givesField("chart", "surface", "0", "vector2");
+      chart.channels = "2";
+      chart.name = "{surface} chart about {centre}";
+      chart.unit = "{surface.unit}";
+      OperationSignature s{"logMapChart",
+                           {{"centre", "whole", "", "the vertex the chart is about"}, {"mesh", "text", "", "intrinsic (mollified, Delaunay flips) or embedded: the surface's own triangles"}},
+                           {reads("surface", "manifold", {"positions", "faces"})},
+                           {chart}};
+      s.faces = {{"log_map", "", {}}};
+      t.push_back({"L-M21", s});
     }
     return t;
   }();

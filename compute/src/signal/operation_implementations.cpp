@@ -3,12 +3,14 @@
 #include "nxr/signal/operation_implementations.h"
 
 #include <cmath>
+#include <complex>
 #include <mutex>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
 #include "nxr/core/operation.h"
+#include "nxr/signal/cross_spectrum_row.h"
 #include "nxr/signal/shapes.h"
 
 namespace nxr::spectral {
@@ -42,6 +44,53 @@ ops::OperationArrays gain(const ops::OperationArrays& reads, const ops::Operatio
   return out;
 }
 
+// the values of a complex array as complex numbers (complex128 or complex64); std::invalid_argument naming `what` otherwise
+std::vector<std::complex<double>> complexesOf(const ops::OperationArray& array, const std::string& what) {
+  std::vector<std::complex<double>> out(static_cast<std::size_t>(array.size()));
+  if (array.dtype == "complex128") {
+    const auto* wide = static_cast<const std::complex<double>*>(array.data);
+    out.assign(wide, wide + out.size());
+  } else if (array.dtype == "complex64") {
+    const auto* narrow = static_cast<const std::complex<float>*>(array.data);
+    for (std::size_t k = 0; k < out.size(); ++k) out[k] = std::complex<double>(narrow[k]);
+  } else {
+    throw std::invalid_argument(what + " holds complex values, not " + array.dtype);
+  }
+  return out;
+}
+
+// L-P04 seedRowOf: the row of a cross-spectrum at one seed vertex: coherence, lag (s) and power of every vertex with it (cross_spectrum_row.h). Reads the
+// cross-spectrum as `spectrum` (a field on M x M: [n x n], C(x, y) at x + n y, the first factor fastest) or as its `draws` (a field on M, [n x D] or [n]:
+// C(x, y) = sum_d z_d(x) conj z_d(y)), one of the two; `surface_cells` states n. Cost: O(n D) for draws, O(n) for a row of a dense spectrum.
+ops::OperationArrays seedRow(const ops::OperationArrays& reads, const ops::OperationParameters& parameters) {
+  const bool spectrum = reads.count("spectrum/values") != 0, draws = reads.count("draws/values") != 0;
+  if (spectrum == draws) throw std::invalid_argument("seed_row: give `spectrum` (a field on M x M) or `draws` (a field on M), not both and not neither");
+  const auto& cells = ops::numbersOf(parameters, "surface_cells");
+  if (cells.empty() || !(cells[0] >= 1)) throw std::invalid_argument("seed_row: the manifold records no count of cells");
+  const auto n = static_cast<std::int64_t>(cells[0]);
+  const auto seed = static_cast<std::int64_t>(ops::numberOf(parameters, "seed"));
+  std::vector<std::complex<double>> row, diagonal;
+  if (spectrum) {
+    const std::vector<std::complex<double>> values = complexesOf(reads.at("spectrum/values"), "`spectrum`");
+    if (static_cast<std::int64_t>(values.size()) != n * n)
+      throw std::invalid_argument("seed_row: `spectrum` holds " + std::to_string(values.size()) + " values; [" + std::to_string(n) + " x " + std::to_string(n) + "] are read");
+    if (seed < 0 || seed >= n) throw std::invalid_argument("seed_row: `seed` is a vertex (0 to " + std::to_string(n - 1) + ")");
+    row.assign(values.begin() + n * seed, values.begin() + n * (seed + 1));
+    diagonal.resize(static_cast<std::size_t>(n));
+    for (std::int64_t x = 0; x < n; ++x) diagonal[static_cast<std::size_t>(x)] = values[static_cast<std::size_t>(x + n * x)];
+  } else {
+    const std::vector<std::complex<double>> z = complexesOf(reads.at("draws/values"), "`draws`");
+    if (z.size() % static_cast<std::size_t>(n) != 0) throw std::invalid_argument("seed_row: `draws` is [cells x draws] or [cells]");
+    rowFromDraws(z, n, static_cast<std::int64_t>(z.size()) / n, seed, row, diagonal);
+  }
+  SeedRow result = seedRowOf(row, diagonal, seed, ops::numberOf(parameters, "frequency"));
+  ops::OperationArrays out;
+  out["coherence/values"] = ops::OperationArray::of(std::move(result.coherence), {n});
+  out["lag/values"] = ops::OperationArray::of(std::move(result.lag), {n});
+  out["power/values"] = ops::OperationArray::of(std::move(result.power), {n});
+  return out;
+}
+
 }  // namespace
 
 void bindSignalImplementations() {
@@ -50,6 +99,9 @@ void bindSignalImplementations() {
     auto callable = std::make_shared<ops::ArrayCallable>();
     callable->call = gain;
     ops::bindOperationCallable("L-M13", "C++", "gain", std::move(callable));
+    auto row = std::make_shared<ops::ArrayCallable>();
+    row->call = seedRow;
+    ops::bindOperationCallable("L-P04", "C++", "seedRowOf", std::move(row));
   });
 }
 

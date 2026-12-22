@@ -182,9 +182,6 @@ Operation Session::propose(std::string name, Json arguments) const {
     if (op.name == "register_affine") {   // the same inputs and options make the same objects: ids from the derivation (the inputs' ids and the options with their defaults stated)
       try { Json given = op.arguments; given.erase("made"); op.arguments["made"] = makes::register_affine_ids(given); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
     }
-    if (op.name == "carry_by_transition") {
-      try { op.arguments["made"] = makes::carry_by_transition_ids(op.arguments); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
-    }
     if (op.name == "repair_white_pial") {
       try { op.arguments["made"] = makes::repair_white_pial_ids(op.arguments); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
     }
@@ -728,28 +725,6 @@ bool Session::dispatch(const Operation& op, State& s) {
     for (auto& m : makes::register_affine(detached_field(field("moving")), field("template"), field("brain"), a)) put_made(std::move(m));
     return false;
   }
-  if (n == "carry_by_transition") {
-    const Json ids = a.value("made", Json::object());
-    if (ids.empty()) {   // the arguments that gave no ids: refused with their reason
-      try { makes::carry_by_transition_ids(a); } catch (const std::invalid_argument& e) { throw Refused(e.what()); }
-      throw Refused(n + ": its made objects have no ids (propose it, naming a transition and surfaces, a field or both)");
-    }
-    bool held = true;   // the same inputs and options made them before, or the sequencer's echo brought them
-    for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
-    if (held) return false;
-    const auto transition = std::dynamic_pointer_cast<cl::Operator>(object(text_of(a, "transition")));
-    if (!transition) throw Refused(n + ": no operator " + text_of(a, "transition") + " (`transition`) in this copy");
-    std::vector<std::shared_ptr<cl::Manifold>> surfaces;
-    if (a.contains("surfaces") && a["surfaces"].is_array())
-      for (const auto& id : a["surfaces"]) surfaces.push_back(manifold(id.is_string() ? id.get<std::string>() : std::string(), s));
-    std::shared_ptr<cl::Field> field;
-    if (a.contains("field") && !a["field"].is_null()) {
-      field = std::dynamic_pointer_cast<cl::Field>(object(text_of(a, "field")));
-      if (!field) throw Refused(n + ": no field " + text_of(a, "field") + " (`field`) in this copy");
-    }
-    for (auto& m : makes::carry_by_transition(transition, surfaces, field, a)) put_made(std::move(m));
-    return false;
-  }
   if (n == "run_stored_composition") {
     // A STORED COMPOSITION RUN BY NAME (nxr/session/stored_composition.h): `subject` (an open subject: a released model package), `composition` (the definition's name,
     // default "composition"), `inputs` {name: field id} (the fields the run gives), `moving` (the input a registration moved), `transition` (the id of the made or stored
@@ -847,10 +822,6 @@ bool Session::dispatch(const Operation& op, State& s) {
     for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
     if (held) return false;
     for (auto& m : makes::surface_fit_make(n, [this](const std::string& id) { return object(id); }, a)) put_made(std::move(m));
-    return false;
-  }
-  if (n == "fit_sphere") {   // L-M23: the sphere the points lie on, the answer in the note (nothing is made)
-    note_ = makes::fit_sphere(manifold(text_of(a, "points"), s), a).dump();
     return false;
   }
   if (n == "homology") {   // L-ME19: a manifold's Betti numbers, kept as its rows (nothing is made); a mask field's, made as a record (makes.h)

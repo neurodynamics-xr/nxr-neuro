@@ -18,14 +18,12 @@
 #include "nxr/exterior_calculus/dec.h"
 #include "nxr/geometry/homology.h"
 #include "nxr/io/classes/manifold_homology.h"
-#include "nxr/geometry/lattice.h"
 #include "nxr/io/classes/made_objects.h"
 #include "nxr/io/identity.h"
 #include "nxr/geometry/nested_shells.h"
 #include "nxr/geometry/surface_arrays.h"
 #include "nxr/geometry/surface_measures.h"
 #include "nxr/meeg/sensors/spherical_spline.h"
-#include "nxr/optimisation/sphere_fit.h"
 #include "nxr/geometry/surface_repair.h"
 #include "nxr/geometry/volume_registration.h"
 #include "nxr/io/identity.h"
@@ -68,8 +66,8 @@ std::vector<std::int64_t> members_of(const Json& a, std::int64_t size) {
 }  // namespace
 
 std::vector<std::string> make_names() {
-  std::vector<std::string> names{"eigensolve", "filterbank_design", "exterior_calculus", "parametric", "slice", "register_affine", "carry_by_transition", "repair_white_pial", "repair_shells",
-                                 "check_shells", "thickness", "interpolate_sensors", "fit_sphere", "homology", "run_stored_composition"};
+  std::vector<std::string> names{"eigensolve", "filterbank_design", "exterior_calculus", "parametric", "slice", "register_affine", "repair_white_pial", "repair_shells",
+                                 "check_shells", "thickness", "interpolate_sensors", "homology", "run_stored_composition"};
   for (auto* part : {&product_operations::unlisted_operation_names, &library_callable_names, &surface_fit_make_names}) {
     const auto more = (*part)();
     names.insert(names.end(), more.begin(), more.end());
@@ -120,10 +118,8 @@ std::vector<std::string> roles(const std::string& operation, const Json& argumen
   }
   if (operation == "thickness") return {"thickness"};
   if (operation == "interpolate_sensors") return {"interpolation"};
-  if (operation == "fit_sphere") return {};   // the sphere is the answer (the note): nothing is made
   if (operation == "homology") return arguments.contains("field") ? std::vector<std::string>{"record", "b0", "b1", "b2"} : std::vector<std::string>{};   // a manifold's numbers are its rows: nothing is made
   if (operation == "register_affine") return {"transition", "record", "loss", "start_pitch", "start_rise", "cut_fraction"};
-  if (operation == "carry_by_transition") return carry_by_transition_roles(arguments);
   return {};
 }
 
@@ -404,139 +400,6 @@ Made register_affine(const std::shared_ptr<cl::Field>& moving, const std::shared
            {"from_unit", "mm"}, {"output_unit", "mm"}, {"method", "registerAffine"}},
       moving->name() + " from " + templ->name() + " registered", ids["transition"].get<std::string>()));
   put_record(made, ids, "registration", {{"loss", result.loss, "1"}, {"start_pitch", result.start_pitch, "deg"}, {"start_rise", result.start_rise, "mm"}, {"cut_fraction", result.cut_fraction, "1"}});
-  return made;
-}
-
-// CARRY_BY_TRANSITION (L-M23 for positions, L-M25 for a field on a lattice): what lies in a transition's FROM volume (its millimetres: surfaces, a field on
-// its lattice) carried into its TO volume. register_affine's transition maps the template's millimetres to the moving volume's, so a template's surfaces and
-// its brain mask are carried onto a subject's volume by it.
-namespace {
-std::vector<std::string> carried_surfaces(const Json& a, const std::string& op) {
-  std::vector<std::string> out;
-  if (!a.contains("surfaces") || a["surfaces"].is_null()) return out;
-  if (!a["surfaces"].is_array()) throw std::invalid_argument(op + ": `surfaces` is a list of surface manifolds' ids, not " + a["surfaces"].dump());
-  for (const auto& id : a["surfaces"]) {
-    if (!id.is_string()) throw std::invalid_argument(op + ": `surfaces` is a list of surface manifolds' ids, not " + a["surfaces"].dump());
-    out.push_back(id.get<std::string>());
-  }
-  return out;
-}
-bool carries_field(const Json& a) { return a.contains("field") && !a["field"].is_null(); }
-}  // namespace
-
-std::vector<std::string> carry_by_transition_roles(const Json& a) {
-  std::vector<std::string> r;
-  try {
-    const std::size_t k = carried_surfaces(a, "carry_by_transition").size();
-    for (std::size_t i = 0; i < k; ++i) r.push_back("surface_" + std::to_string(i));
-  } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
-  if (carries_field(a)) r.push_back("field");
-  return r;
-}
-
-Json carry_by_transition_parameters(const Json& a) {
-  const std::string op = "carry_by_transition: ";
-  Json p = Json::object();
-  if (!carries_field(a)) {
-    for (const char* key : {"interpolation", "level", "fill"})
-      if (a.contains(key) && !a[key].is_null()) throw std::invalid_argument(op + "`" + key + "` reads a field: give `field`, or leave `" + key + "` out");
-    return p;
-  }
-  const std::string interpolation = a.contains("interpolation") && a["interpolation"].is_string() ? a["interpolation"].get<std::string>() : std::string();
-  if (interpolation != "nearest" && interpolation != "trilinear")
-    throw std::invalid_argument(op + "`interpolation` is \"nearest\" or \"trilinear\" (it has no default), not " + (a.contains("interpolation") ? a["interpolation"].dump() : std::string("missing")));
-  p["interpolation"] = interpolation;
-  p["fill"] = number_argument(a, "fill", op, 0.0);
-  if (!std::isfinite(p["fill"].get<double>())) throw std::invalid_argument(op + "`fill` is a finite value");
-  if (a.contains("level") && !a["level"].is_null()) {
-    const double level = number_argument(a, "level", op, std::nullopt);
-    if (!std::isfinite(level)) throw std::invalid_argument(op + "`level` is a finite value");
-    p["level"] = level;
-  }
-  return p;
-}
-
-Json carry_by_transition_ids(const Json& a) {
-  const std::string op = "carry_by_transition";
-  io::Inputs inputs{{"transition", {text_argument(a, "transition", op)}}};
-  const auto surfaces = carried_surfaces(a, op);
-  if (!surfaces.empty()) inputs["surfaces"] = surfaces;
-  if (carries_field(a)) inputs["field"] = {text_argument(a, "field", op)};
-  if (surfaces.empty() && !carries_field(a)) throw std::invalid_argument(op + ": nothing to carry: give `surfaces`, `field` or both");
-  const Json parameters = carry_by_transition_parameters(a);
-  const std::string derivation = io::derivation_id("L-M23", inputs, parameters, "carry_by_transition 1");
-  Json made = Json::object();
-  for (const auto& role : carry_by_transition_roles(a)) made[role] = io::made_id(derivation, role);
-  return made;
-}
-
-Made carry_by_transition(const std::shared_ptr<cl::Operator>& transition, const std::vector<std::shared_ptr<cl::Manifold>>& surfaces, const std::shared_ptr<cl::Field>& field,
-                         const Json& a) {
-  const std::string op = "carry_by_transition: ";
-  if (!transition || transition->row().value("layout", std::string()) != "transition")
-    throw std::invalid_argument(op + "`transition` is an operator of layout transition (register_affine's: the template's millimetres to the moving volume's)");
-  const Json parameters = carry_by_transition_parameters(a);
-  const Json ids = carry_by_transition_ids(a);
-  const auto from = std::get<std::shared_ptr<cl::Manifold>>(transition->relation("from_manifold")), to = std::get<std::shared_ptr<cl::Manifold>>(transition->relation("to_manifold"));
-  const std::vector<double> m = doubles_of(*transition->array("values"));   // [3 x 4] row-major: to_mm = M from_mm + b
-  if (m.size() != 12) throw std::invalid_argument(op + "`transition` holds " + std::to_string(m.size()) + " values, not one affine [3 x 4]");
-  const Json fromFrame = frame_of(from), toFrame = frame_of(to);
-  Made made;
-  for (std::size_t s = 0; s < surfaces.size(); ++s) {   // L-M23: each vertex through the affine, the faces kept
-    const auto& surface = surfaces[s];
-    if (!surface || surface->kind() != std::optional<std::string>("surface")) throw std::invalid_argument(op + "`surfaces` are surface manifolds");
-    const Json own = frame_of(surface);
-    if (own.is_object() && fromFrame.is_object() && own.value("name", std::string()) != fromFrame.value("name", std::string()))
-      throw std::invalid_argument(op + "'" + surface->name() + "' lies in " + own.value("name", std::string()) + ", not in the transition's from system " + fromFrame.value("name", std::string()));
-    std::vector<double> positions = doubles_of(*surface->array("positions"));
-    for (std::size_t v = 0; v < positions.size() / 3; ++v) {
-      const double p[3] = {positions[3 * v], positions[3 * v + 1], positions[3 * v + 2]};
-      for (std::size_t r = 0; r < 3; ++r) positions[3 * v + r] = m[4 * r] * p[0] + m[4 * r + 1] * p[1] + m[4 * r + 2] * p[2] + m[4 * r + 3];
-    }
-    std::vector<std::int32_t> faces = ints_of(*surface->array("faces"));
-    const auto V = static_cast<std::int64_t>(positions.size() / 3), F = static_cast<std::int64_t>(faces.size() / 3);
-    made.push_back(cl::Manifold::surface(cl::memory_source(std::move(positions), {V, 3}), cl::memory_source(std::move(faces), {F, 3}), surface->name() + " carried", nullptr,
-                                         Json(), toFrame, ids["surface_" + std::to_string(s)].get<std::string>()));
-  }
-  if (field) {   // L-M25: the TO lattice's voxels read in the FROM lattice through one composed affine: to voxel -> to mm -> from mm (the inverse) -> from voxel
-    const VolumeField source = volume_of_field(field, "carry_by_transition", "field");
-    if (source.lattice->id() != from->id())
-      throw std::invalid_argument(op + "`field` (" + field->name() + ") lies on '" + source.lattice->name() + "', not on the transition's from volume '" + from->name() + "'");
-    VolumeField target;   // the TO lattice's counts and voxel-to-mm (its values are not read)
-    {
-      const Json shape = to->property("shape");
-      if (!shape.is_array() || shape.size() != 3) throw std::invalid_argument(op + "the volume '" + to->name() + "' states no shape");
-      for (std::size_t k = 0; k < 3; ++k) target.volume.counts[k] = shape[k].get<std::int64_t>();
-      const Json transform = to->property("voxel_to_mm");
-      if (!transform.is_array() || transform.size() != 4) throw std::invalid_argument(op + "the volume '" + to->name() + "' states no voxel_to_mm");
-      for (std::size_t r = 0; r < 4; ++r)
-        for (std::size_t c = 0; c < 4; ++c) target.volume.voxel_to_mm[4 * r + c] = transform[r][c].get<double>();
-    }
-    Eigen::Matrix4d A = Eigen::Matrix4d::Identity(), toVoxel, fromVoxel;
-    for (int r = 0; r < 3; ++r)
-      for (int c = 0; c < 4; ++c) A(r, c) = m[static_cast<std::size_t>(4 * r + c)];
-    for (int r = 0; r < 4; ++r)
-      for (int c = 0; c < 4; ++c) {
-        toVoxel(r, c) = target.volume.voxel_to_mm[static_cast<std::size_t>(4 * r + c)];
-        fromVoxel(r, c) = source.volume.voxel_to_mm[static_cast<std::size_t>(4 * r + c)];
-      }
-    const Eigen::Matrix4d composed = fromVoxel.inverse() * A.inverse() * toVoxel;
-    std::array<double, 16> targetToSource{};
-    for (int r = 0; r < 4; ++r)
-      for (int c = 0; c < 4; ++c) targetToSource[static_cast<std::size_t>(4 * r + c)] = composed(r, c);
-    const bool nearest = parameters["interpolation"].get<std::string>() == "nearest";
-    std::vector<double> values = geometry::lattice::resample(source.volume.values, source.volume.counts, target.volume.counts, targetToSource,
-                                                             nearest ? geometry::lattice::Interpolation::nearest : geometry::lattice::Interpolation::trilinear,
-                                                             geometry::lattice::Outside::fill, parameters["fill"].get<double>());
-    std::string unit = field->property("unit").is_string() ? field->property("unit").get<std::string>() : std::string();
-    if (parameters.contains("level")) {   // at or above the level: 1, else 0 (a mask)
-      const double level = parameters["level"].get<double>();
-      for (double& x : values) x = x >= level ? 1.0 : 0.0;
-      unit = "1";
-    }
-    const auto cells = static_cast<std::int64_t>(values.size());
-    made.push_back(cl::Field::made(to, cl::memory_source(std::move(values), {cells}), field->name() + " carried", "scalar", unit, ids["field"].get<std::string>()));
-  }
   return made;
 }
 
@@ -876,30 +739,6 @@ Made interpolate_sensors(const std::shared_ptr<cl::Manifold>& from, const std::s
   made.push_back(cl::Operator::made(from, to, cl::memory_source(std::move(matrix), {T, S}), from->name() + " to " + to->name() + " spherical spline", "0", "0", "scalar",
                                     interpolate_sensors_ids(a)["interpolation"].get<std::string>(), producer));
   return made;
-}
-
-// FIT_SPHERE (L-M23): the sphere the points lie on, the answer of the make (nothing is made)
-Json fit_sphere(const std::shared_ptr<cl::Manifold>& points, const Json& a) {
-  const std::string op = "fit_sphere: ";
-  if (!points) throw std::invalid_argument(op + "`points` is a manifold with positions");
-  const std::string cost = a.value("cost", std::string("geometric"));
-  if (cost != "geometric" && cost != "algebraic") throw std::invalid_argument(op + "`cost` is \"geometric\" (the distances to the sphere) or \"algebraic\" (closed form), not \"" + cost + "\"");
-  const auto source = points->array("positions");
-  if (!source) throw std::invalid_argument(op + "'" + points->name() + "' has no positions");
-  const std::vector<double> p = doubles_of(*source);
-  if (p.size() % 3 != 0) throw std::invalid_argument(op + "positions are [n x 3]");
-  const Eigen::Index n = static_cast<Eigen::Index>(p.size() / 3);
-  if (n < 4) throw std::invalid_argument(op + "'" + points->name() + "' has " + std::to_string(n) + " points: a sphere is fitted to at least 4");
-  Eigen::MatrixXd x(n, 3);
-  for (Eigen::Index i = 0; i < n; ++i) for (int d = 0; d < 3; ++d) x(i, d) = p[static_cast<std::size_t>(3 * i + d)];
-  optimisation::SphereFitOptions options;
-  options.cost = cost == "algebraic" ? optimisation::SphereCost::Algebraic : optimisation::SphereCost::Geometric;
-  const optimisation::Sphere sphere = optimisation::fitSphere(x, Eigen::VectorXd(), options);
-  double sum = 0;
-  for (Eigen::Index i = 0; i < n; ++i) sum += std::pow((x.row(i).transpose() - sphere.centre).norm() - sphere.radius, 2);
-  const Json frame = points->property("coordinate_system");
-  return Json{{"centre", {sphere.centre[0], sphere.centre[1], sphere.centre[2]}}, {"radius", sphere.radius}, {"cost", cost}, {"rms_distance", std::sqrt(sum / static_cast<double>(n))},
-              {"unit", frame.is_object() ? frame.value("unit", Json()) : Json()}, {"coordinate_system", frame}, {"points", points->id()}};
 }
 
 // THE HOMOLOGY OF A MASK (L-ME19): a one-channel field on a volume, the voxels above `threshold` taken as the closed cubes of a set of the lattice
