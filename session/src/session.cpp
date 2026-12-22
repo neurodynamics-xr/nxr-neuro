@@ -7,7 +7,6 @@
 #include "nxr/session/pipeline.h"
 #include "product_operations.h"
 #include "operation_callables.h"
-#include "makes_surface_fit.h"
 #include "dispatch.h"
 
 #include <set>
@@ -24,7 +23,6 @@
 #include "nxr/io/task/handle.h"
 #include "nxr/io/uuid.h"
 #include "nxr/io/selection_distance.h"
-#include "nxr/io/classes/manifold_homology.h"
 #include "nxr/geometry/geodesics.h"
 #include "nxr/geometry/surface_arrays.h"
 #include "nxr/expression/type_json.h"
@@ -175,9 +173,6 @@ Operation Session::propose(std::string name, Json arguments) const {
   if (const auto roles = makes::roles(op.name, op.arguments, [this](const std::string& id) { return object(id); }); !roles.empty() && !op.arguments.contains("made")) {
     op.arguments["made"] = Json::object();
     for (const auto& r : roles) op.arguments["made"][r] = io::uuid7();
-    if (op.name == "register_affine") {   // the same inputs and options make the same objects: ids from the derivation (the inputs' ids and the options with their defaults stated)
-      try { Json given = op.arguments; given.erase("made"); op.arguments["made"] = makes::register_affine_ids(given); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
-    }
     if (op.name == "repair_white_pial") {
       try { op.arguments["made"] = makes::repair_white_pial_ids(op.arguments); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
     }
@@ -192,12 +187,6 @@ Operation Session::propose(std::string name, Json arguments) const {
     }
     if (product_operations::is_unlisted_operation(op.name)) {   // a field on a product M x M (product_operations.h): the same inputs make the same objects
       try { Json given = op.arguments; given.erase("made"); op.arguments["made"] = product_operations::ids_of(op.name, given); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
-    }
-    if (makes::is_surface_fit_make(op.name)) {   // the generative surface fit and its steps (makes_surface_fit.h): the same inputs and options make the same objects
-      try { Json given = op.arguments; given.erase("made"); op.arguments["made"] = makes::surface_fit_ids(op.name, given); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
-    }
-    if (op.name == "homology") {   // the same field and threshold make the same record
-      try { op.arguments["made"] = makes::homology_ids(op.arguments); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
     }
   }
   return op;
@@ -591,6 +580,26 @@ void Session::reanchor(Address& a, std::int64_t vertex, const State& s) {
   a.vertex = vertex;
 }
 
+// lane route-inputs-2: an attribute a step keeps on a read object's rows (session.h)
+void Session::keep_attribute(const std::shared_ptr<cl::Instance>& object, const std::string& attribute, const Json& value, State& s) {
+  const auto manifold = std::dynamic_pointer_cast<cl::Manifold>(object);
+  if (attribute != "homology" || !manifold) throw Refused("io keeps no attribute '" + attribute + "' of " + (object ? object->name() : std::string("an object")) + " (it keeps a manifold's homology)");
+  const std::vector<std::int64_t> betti = value.get<std::vector<std::int64_t>>();
+  if (!manifold->stored()) {
+    manifold->keep_homology(betti);
+    return;
+  }
+  if (!following()) {
+    const std::string held = manifold->holder()->id();
+    const auto subject = std::find_if(s.subjects.begin(), s.subjects.end(), [&](const State::Open& o) { return o.subject->id() == held; });
+    if (subject == s.subjects.end()) throw Refused(manifold->name() + " lies in " + manifold->holder()->name() + ", which is not open in this session (what is kept on it is kept in its package)");
+    io::task::HandleScope use(writer_);
+    io::task::keep_homology({.dataset = subject->subject->dataset_instance()->folder().string(), .subject = subject->subject->name(), .manifold = manifold->id(), .betti = betti});
+  }
+  try { io::classes::keep_homology(manifold->id(), betti); } catch (const io::Error&) {}   // made here and stored since: its rows in the memory store answer first
+  manifold->read_attributes_again();
+}
+
 bool Session::dispatch(const Operation& op, State& s) {
   const Json& a = op.arguments;
   const std::string& n = op.name;
@@ -664,6 +673,39 @@ bool Session::dispatch(const Operation& op, State& s) {
   //    objects it computes are held by this copy (put_made), never in the undo state; storing them is `store` ──
   if (const auto run = library_callable(n)) {
     const Json ids = a.value("made", Json::object());
+    // lane route-inputs-2: A FACE'S NAME whose step answers or keeps: run by the generic dispatch, its answer the note (again when what it made is held), what
+    // it keeps kept on the rows of the objects it read
+    if (!run.operation && run.callable->answer) {
+      const ObjectFinder find = [this](const std::string& id) { return object(id); };
+      const dispatch::Keeper keep = [&](const std::shared_ptr<cl::Instance>& o, const std::string& attribute, const Json& value) { keep_attribute(o, attribute, value, s); };
+      if (ids.empty() && run.callable->roles(a).empty()) {
+        try {
+          if (const Json answer = dispatch::run_face(n, a, find, keep).answer; !answer.is_null()) note_ = answer.dump();
+        } catch (const std::invalid_argument& e) {
+          throw Refused(e.what());
+        }
+        return false;
+      }
+      if (ids.empty()) {
+        (void)run.callable->ids(find, a);   // arguments that do not fit are refused here with their reason (std::invalid_argument)
+        throw Refused(n + ": its computed objects have no ids (propose it)");
+      }
+      bool held = true;   // the same inputs made them before, or the sequencer's echo brought them
+      for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
+      if (held) {
+        if (const auto known = answers_.find(ids.dump()); known != answers_.end()) note_ = known->second;
+        return false;
+      }
+      dispatch::FaceRun ran;
+      try {
+        ran = dispatch::run_face(n, a, find, keep);
+      } catch (const std::invalid_argument& e) {
+        throw Refused(e.what());
+      }
+      for (auto& m : ran.made) put_made(std::move(m));
+      if (!ran.answer.is_null()) answers_[ids.dump()] = note_ = ran.answer.dump();
+      return false;
+    }
     if (ids.empty() && run.callable->answer && run.callable->roles(a).empty()) {   // an answer, no object (a note)
       note_ = run.callable->answer([this](const std::string& id) { return object(id); }, a).dump();
       return false;
@@ -694,21 +736,6 @@ bool Session::dispatch(const Operation& op, State& s) {
   }
 
   // ── operations that make operators (makes.h): the made objects are held by this copy (put_made), never in the undo state; storing them is `store` ──
-  if (n == "register_affine") {
-    const Json ids = a.value("made", Json::object());
-    if (ids.empty()) throw Refused(n + ": its made objects have no ids (propose it)");
-    bool held = true;   // the same inputs and options made them before, or the sequencer's echo brought them
-    for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
-    if (held) return false;
-    const auto field = [&](const char* key) {
-      const auto f = std::dynamic_pointer_cast<cl::Field>(object(text_of(a, key)));
-      if (!f) throw Refused(n + ": no field " + text_of(a, key) + " (`" + key + "`) in this copy");
-      return f;
-    };
-    // the image may be stored in another subject than the template (a released package opened by reference): read as made, as the pipeline node reads it
-    for (auto& m : makes::register_affine(detached_field(field("moving")), field("template"), field("brain"), a)) put_made(std::move(m));
-    return false;
-  }
   if (n == "run_stored_composition") {
     // A STORED COMPOSITION RUN BY NAME (nxr/session/stored_composition.h): `subject` (an open subject: a released model package), `composition` (the definition's name,
     // default "composition"), `inputs` {name: field id} (the fields the run gives), `moving` (the input a registration moved), `transition` (the id of the made or stored
@@ -782,79 +809,6 @@ bool Session::dispatch(const Operation& op, State& s) {
     for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
     if (held) return false;
     for (auto& m : product_operations::unlisted_call(n, [this](const std::string& id) { return object(id); }, a)) put_made(std::move(m));
-    return false;
-  }
-  if (makes::is_surface_fit_make(n)) {   // the generative surface fit: the objects it reads are found by id in this copy
-    const Json ids = a.value("made", Json::object());
-    if (ids.empty()) {
-      (void)makes::surface_fit_ids(n, a);   // arguments that do not fit are refused here with their reason (std::invalid_argument)
-      throw Refused(n + ": its made objects have no ids (propose it)");
-    }
-    bool held = true;
-    for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
-    if (held) return false;
-    for (auto& m : makes::surface_fit_make(n, [this](const std::string& id) { return object(id); }, a)) put_made(std::move(m));
-    return false;
-  }
-  if (n == "homology") {   // L-ME19: a manifold's Betti numbers, kept as its rows (nothing is made); a mask field's, made as a record (makes.h)
-    const auto say = [&](const std::vector<std::int64_t>& betti) {   // the numbers, beside the result: {"betti": [...], "euler_characteristic": n}
-      std::int64_t chi = 0;
-      for (std::size_t k = 0; k < betti.size(); ++k) chi += k % 2 == 0 ? betti[k] : -betti[k];
-      note_ = Json{{"betti", betti}, {"euler_characteristic", chi}}.dump();
-    };
-    try {
-      if (a.contains("field")) {   // the mask of a field on a volume: held when the same make was made before, or the sequencer's echo brought it
-        const Json ids = a.value("made", Json::object());
-        if (ids.empty()) throw Refused("homology: its made objects have no ids (propose it)");
-        bool held = true;
-        for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
-        if (!held) {
-          const auto field = std::dynamic_pointer_cast<cl::Field>(object(text_of(a, "field")));
-          if (!field) throw Refused("homology: no field " + text_of(a, "field") + " (`field`) in this copy");
-          for (auto& m : makes::homology_mask(field, a)) put_made(std::move(m));
-        }
-        std::vector<std::int64_t> betti;
-        for (const char* role : {"b0", "b1", "b2"}) {
-          const auto f = std::dynamic_pointer_cast<cl::Field>(made_objects_.at(ids.at(role).get<std::string>()));
-          const auto bytes = f->array("values")->read();
-          double v;
-          std::memcpy(&v, bytes.data(), sizeof v);
-          betti.push_back(static_cast<std::int64_t>(v));
-        }
-        say(betti);
-        return false;
-      }
-      const auto manifold_in = manifold(text_of(a, "manifold"), s);
-      std::shared_ptr<cl::Operator> boundary;
-      if (a.contains("boundary") && a["boundary"].is_string()) {
-        boundary = std::dynamic_pointer_cast<cl::Operator>(object(a["boundary"].get<std::string>()));
-        if (!boundary) throw Refused("homology: no operator " + a["boundary"].get<std::string>() + " (`boundary`) in this copy");
-      }
-      if (const Json kept = manifold_in->property("betti"); kept.is_array()) {   // held: its rows answer, no array is read
-        say(kept.get<std::vector<std::int64_t>>());
-        return false;
-      }
-      const std::vector<std::int64_t> betti = io::classes::betti_of(manifold_in, boundary);
-      if (manifold_in->stored()) {   // kept with its package: by the copy that orders the operations (a follower reads them from the dataset)
-        if (!following()) {
-          const std::string held = manifold_in->holder()->id();
-          const auto subject = std::find_if(s.subjects.begin(), s.subjects.end(), [&](const State::Open& o) { return o.subject->id() == held; });
-          if (subject == s.subjects.end()) throw Refused("homology: " + manifold_in->name() + " lies in " + manifold_in->holder()->name() + ", which is not open in this session (its numbers are kept in its package)");
-          io::task::HandleScope use(writer_);
-          io::task::keep_homology({.dataset = subject->subject->dataset_instance()->folder().string(), .subject = subject->subject->name(), .manifold = manifold_in->id(), .betti = betti});
-        }
-        try { io::classes::keep_homology(manifold_in->id(), betti); } catch (const io::Error&) {}   // made here and stored since: its rows in the memory store answer first
-        manifold_in->read_attributes_again();
-      } else {
-        if (const auto by = manifold_in->made_by())   // a product's numbers are its factors' by Kunneth: keep the factors' (found for the product's) and it is answered from them
-          for (const auto& factor : by->of)
-            if (!factor->stored() && !factor->property("betti").is_array()) factor->keep_homology(io::classes::betti_of(factor, nullptr));
-        manifold_in->keep_homology(betti);
-      }
-      say(betti);
-    } catch (const std::invalid_argument& e) {
-      throw Refused(e.what());
-    }
     return false;
   }
   if (n == "filterbank_design") {

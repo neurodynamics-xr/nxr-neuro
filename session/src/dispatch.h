@@ -91,6 +91,11 @@ struct FaceRun {
   io::Json answer;   // null when the signature declares none
 };
 FaceRun run_face(const std::string& name, const io::Json& arguments, const std::function<std::shared_ptr<io::classes::Instance>(const std::string&)>& object);
+/** lane route-inputs-2: WHAT A STEP KEEPS (OperationSignature::keeps): the read object, the attribute and its value; the session keeps it on the object's rows */
+using Keeper = std::function<void(const std::shared_ptr<io::classes::Instance>& object, const std::string& attribute, const io::Json& value)>;
+/** run_face, answering from the reads' attributes when they state them (answered_by), running on a product's factors first (by_factors), and handing what it
+ *  keeps to `keep` (keeps; nothing is kept when `keep` is empty) */
+FaceRun run_face(const std::string& name, const io::Json& arguments, const std::function<std::shared_ptr<io::classes::Instance>(const std::string&)>& object, const Keeper& keep);
 
 }  // namespace dispatch
 }  // namespace nxr::session

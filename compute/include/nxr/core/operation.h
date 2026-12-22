@@ -191,11 +191,19 @@ struct OperationObject {
   //   kind       a READ manifold's kind, when stated: a manifold of another kind is refused before anything runs
   //   attributes a read object's attributes stated to the implementation on request (each only when the object states it):
   //              "name" `<role>_name` (its name, a text); "unit" `<role>_unit` (a field's unit, a text); "vertex_blocks" `<role>_vertex_blocks` (the blocks of
-  //              rows its package states for the manifold, a read field's manifold: records {mesh, first, count}, a mesh named by a surface's name).
+  //              rows its package states for the manifold, a read field's manifold: records {mesh, first, count}, a mesh named by a surface's name);
+  //              (lane route-inputs-2) "intrinsic" `<role>_intrinsic` (a surface's flag: an intrinsic triangulation, its edges named); "manifold" (a field's
+  //              manifold: `<role>_manifold` its id, `<role>_manifold_name`); "transition" (an operator from one coordinate system to another, a given one:
+  //              `<role>_kind`, `<role>_from_manifold` (an id), `<role>_from_frame`, `<role>_to_frame`, `<role>_to_frame_unit`, each when it states it).
+  //              An attribute of several entries states each as `<role>_<entry>`.
   //              A made manifold's `frame` "<manifold>;unit=@<parameter>" is the frame of the manifold named ("role", "role.on") with its unit the stated
   //              parameter's text (e.g. "positions.on;unit=@positions_unit").
   bool names = false;
   std::vector<std::string> attributes;
+  // lane route-inputs-2: A MADE TRANSITION (layout "transition"): an operator mapping points of its `from` manifold (`on`) to points of its `to` manifold by
+  // one affine [3 x 4] the implementation gives as `values` (io's Operator::transition); its `record` is its parameters, `producer` (the record's syntax) what
+  // its numbers mean (convention, units, method).
+  std::vector<std::string> producer;
 };
 
 /** A FACE'S NAME of an implementation run as a step: the name the faces (command line, Python, WebAssembly, a pipeline) apply it by, declared in the library row
@@ -203,7 +211,9 @@ struct OperationObject {
  *    name       the face's name ("eigensolve", "flow_split")
  *    selector   "argument=key": the face's name runs this implementation when the argument `argument` is an object of the one key `key`, whose entries are
  *               then the step's parameters (a parametric surface's {"domain": {"lattice": {...}}}), or when the argument is the text `key` (direction:
- *               "forward"; the argument then names only the implementation); empty: the name runs it alone
+ *               "forward"; the argument then names only the implementation); empty: the name runs it alone.
+ *               lane route-inputs-2: "+argument": the face's name runs this implementation when the arguments name `argument` (an object it reads),
+ *               the first such row in the library's order; a row of the same name with no selector runs when none of them is named
  *    renames    an argument's name and the role it names ("intrinsic" -> "triangulation"), for a face whose older argument names differ from the roles
  *    lifts      "parameter.key" and a read list's role ("factors.gain" -> "gains"): in each record of the records parameter, the object id the entry `key` holds is
  *               lifted into the list (gains_0, gains_1, ...) and the entry becomes its index, for a face whose older argument names an object inside a record */
@@ -261,6 +271,18 @@ struct OperationSignature {
   std::vector<OperationFace> faces;
   std::string pieces;
   std::string piece_bytes;
+  // lane route-inputs-2: WHAT A STEP KEEPS ON THE OBJECTS IT READS, AND ANSWERS FROM THEM WITHOUT RUNNING
+  //   answered_by  answer entries "key=@role.attribute": when every one is stated by the read object `role` (io's attribute, from its rows: a product's from
+  //                its factors' rows, as io states it), the step answers from them and nothing runs (no array is read)
+  //   by_factors   a read role: when that read is a product whose `answered_by` attributes are not stated, the step runs on each factor first (each
+  //                keeping what it keeps), then answers from the product's attributes (its factors', as io states them); never run on the product itself
+  //   keeps        "role.attribute=key": after the step runs, the answer's entry `key` is kept as the read object `role`'s attribute `attribute`, on its
+  //                rows (a stored object's in its package, by the copy that orders the operations; a made object's in place). io says which attributes
+  //                it keeps ("homology": a manifold's Betti numbers by rank); another is refused.
+  //   An answer entry "key[]=array" is always a list (one value too); an answer's integer array gives whole numbers.
+  std::vector<std::string> answered_by;
+  std::string by_factors;
+  std::vector<std::string> keeps;
 };
 
 struct OperationDeclaration {

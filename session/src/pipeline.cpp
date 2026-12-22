@@ -17,7 +17,6 @@
 #include "nxr/session/stored_composition.h"
 #include "nxr/session/session.h"
 #include "operation_callables.h"
-#include "makes_surface_fit.h"
 #include "nxr/geometry/surface_arrays.h"
 #include "nxr/pipelines/input.h"
 #include "nxr/pipelines/registry.h"
@@ -163,12 +162,12 @@ Realisation lattice_node(const std::string& library_id, const std::string& funct
   return r;
 }
 
-// A NODE THAT IS A SURFACE FIT MAKE (makes_surface_fit.h), as a lattice make's node: its ports are the make's arguments, except the ports `white_<i>` and `pial_<i>`, which are
-// gathered into the lists `whites` and `pials` in the order of i (one pair a hemisphere)
-Realisation surface_fit_node(const std::string& library_id, const std::string& make) {
+// THE SURFACE FIT'S NODE (L-C07, run by the library row's face `surface_fit` on the generic route): its ports are the face's arguments, except the ports
+// `white_<i>` and `pial_<i>`, which are gathered into the lists `whites` and `pials` in the order of i (one pair a hemisphere)
+Realisation surface_fit_node(const std::string& library_id, const std::string& face) {
   Realisation r;
   r.library_id = library_id;
-  r.run_ordered = [make](const PortObjects& in, const Json& with, const std::vector<std::pair<std::string, std::string>>& outs) {
+  r.run_ordered = [face](const PortObjects& in, const Json& with, const std::vector<std::pair<std::string, std::string>>& outs) {
     Json a = with.is_object() ? with : Json::object();
     std::map<std::string, std::shared_ptr<cl::Instance>> by_id;
     std::map<int, std::string> whites, pials;
@@ -185,12 +184,15 @@ Realisation surface_fit_node(const std::string& library_id, const std::string& m
       for (const auto& [i, id] : whites) a["whites"].push_back(id);
       for (const auto& [i, id] : pials) a["pials"].push_back(id);
     }
-    const std::vector<std::string> roles = makes::surface_fit_roles(make, a);
-    if (roles.empty()) makes::surface_fit_ids(make, a);   // arguments that do not fit: refused with the reason
+    const auto run = library_callable(face);
+    if (!run) throw std::invalid_argument(face + ": the library binds no callable for it");
+    const auto find = [&](const std::string& id) { return by_id.count(id) ? by_id.at(id) : nullptr; };
+    const std::vector<std::string> roles = run.callable->roles(a);
+    if (roles.empty()) run.callable->ids(find, a);   // arguments that do not fit: refused with the reason
     Json made = Json::object();
     for (std::size_t k = 0; k < roles.size(); ++k) made[roles[k]] = k < outs.size() ? outs[k].second : io::uuid7();
     a["made"] = made;
-    const makes::Made objects = makes::surface_fit_make(make, [&](const std::string& id) { return by_id.at(id); }, a);
+    const auto objects = run.callable->call(find, a);
     PortObjects out;
     for (std::size_t k = 0; k < roles.size() && k < objects.size(); ++k) out[k < outs.size() ? outs[k].first : roles[k]] = objects[k];
     return out;
@@ -227,28 +229,6 @@ Realisation product_node(const std::string& library_id, const std::string& make)
     for (std::size_t k = 0; k < roles.size(); ++k) made[roles[k]] = k < outs.size() ? outs[k].second : io::uuid7();
     a["made"] = made;
     const auto objects = run.callable->call([&](const std::string& id) { return by_id.at(id); }, a);
-    PortObjects out;
-    for (std::size_t k = 0; k < roles.size() && k < objects.size(); ++k) out[k < outs.size() ? outs[k].first : roles[k]] = objects[k];
-    return out;
-  };
-  return r;
-}
-
-// REGISTER_AFFINE (L-M28): the session's make; the node's inputs and options are its arguments, its outputs the make's roles in order
-Realisation register_affine_node() {
-  Realisation r;
-  r.library_id = "L-M28";
-  r.run_ordered = [](const PortObjects& in, const Json& with, const std::vector<std::pair<std::string, std::string>>& outs) {
-    Json a = with.is_object() ? with : Json::object();
-    const auto moving = detached_field(as<cl::Field>(in, "moving"));
-    a["moving"] = as<cl::Field>(in, "moving")->id();   // the ids the make derives are the stored image's
-    a["template"] = as<cl::Field>(in, "template")->id();
-    a["brain"] = as<cl::Field>(in, "brain")->id();
-    const std::vector<std::string> roles = makes::roles("register_affine", a);
-    Json made = Json::object();
-    for (std::size_t k = 0; k < roles.size(); ++k) made[roles[k]] = k < outs.size() ? outs[k].second : io::uuid7();
-    a["made"] = made;
-    const makes::Made objects = makes::register_affine(moving, as<cl::Field>(in, "template"), as<cl::Field>(in, "brain"), a);
     PortObjects out;
     for (std::size_t k = 0; k < roles.size() && k < objects.size(); ++k) out[k < outs.size() ? outs[k].first : roles[k]] = objects[k];
     return out;
@@ -350,7 +330,7 @@ const std::map<std::string, Realisation>& realisations() {
               if (id == o->id()) out[port_of_role.at(role)] = o;
           return out;
         }}},
-      {"geometry.register_affine", register_affine_node()},
+      {"geometry.register_affine", product_node("L-M28", "register_affine")},   // the generic route by the face's name (lane route-inputs-2)
       {"geometry.sample_at_points", sample_at_points_node()},
       {"operators.run_stored_composition", run_stored_composition_node()},
       {"geometry.lattice_fourier_forward", lattice_node("L-B01", "lattice_fourier", Json{{"direction", "forward"}})},

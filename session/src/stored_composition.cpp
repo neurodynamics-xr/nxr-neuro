@@ -83,6 +83,11 @@ Json bound(const Json& value, const std::map<std::string, Json>& bindings) {
 std::shared_ptr<cl::Field> detached_field(const std::shared_ptr<cl::Field>& field) {
   const auto volume = std::get<std::shared_ptr<cl::Manifold>>(field->relation("manifold"));
   if (!volume->holder() || !cl::is_lattice_volume(*volume)) return field;
+  return cl::Field::made(detached_lattice(volume), field->array("values"), field->name(), field->property("value_type").get<std::string>(), "");
+}
+
+std::shared_ptr<cl::Manifold> detached_lattice(const std::shared_ptr<cl::Manifold>& volume) {
+  if (!volume->holder() || !cl::is_lattice_volume(*volume)) return volume;
   std::vector<std::int64_t> shape;
   for (const auto& n : volume->property("shape")) shape.push_back(n.get<std::int64_t>());
   std::vector<double> to_mm;
@@ -90,9 +95,8 @@ std::shared_ptr<cl::Field> detached_field(const std::shared_ptr<cl::Field>& fiel
   std::vector<std::string> axes;
   for (const auto& a : volume->property("axes")) axes.push_back(a.get<std::string>());
   const Json frame = volume->property("coordinate_system");
-  const auto lattice = cl::Manifold::volume(shape, to_mm, axes, volume->name(), frame.is_object() && (frame.value("unit", std::string()) == "m" || frame.value("unit", std::string()) == "mm") ? frame : Json(),
-                                         volume->id());   // the same lattice, read from its attributes and no longer held: it keeps the stored lattice's id, so the same recipe makes the same objects (#486)
-  return cl::Field::made(lattice, field->array("values"), field->name(), field->property("value_type").get<std::string>(), "");
+  return cl::Manifold::volume(shape, to_mm, axes, volume->name(), frame.is_object() && (frame.value("unit", std::string()) == "m" || frame.value("unit", std::string()) == "mm") ? frame : Json(),
+                              volume->id());   // the same lattice, read from its attributes and no longer held: it keeps the stored lattice's id, so the same recipe makes the same objects (#486)
 }
 
 Json read_definition(const std::shared_ptr<cl::Subject>& subject, const std::string& name) {

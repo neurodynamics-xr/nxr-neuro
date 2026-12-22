@@ -331,6 +331,10 @@ class Session {
   Follow follow_;
   friend class Replica;   // puts the arrays a sequencer relays without sending them back
   std::string note_;   // the operation being applied's note
+  std::map<std::string, std::string> answers_;   // lane route-inputs-2: a face's answer by the ids of what its step made (held again: the same answer)
+  // lane route-inputs-2: AN ATTRIBUTE KEPT ON A READ OBJECT'S ROWS (OperationSignature::keeps): a stored object's in its package (by the copy that orders the
+  // operations; a follower reads them from the dataset), a made object's in place. io keeps a manifold's homology; another attribute is refused.
+  void keep_attribute(const std::shared_ptr<io::classes::Instance>& object, const std::string& attribute, const Json& value, State& s);
   std::optional<ScreenDirections> screen_;   // the directions the operation being applied gives (transient: set and cleared by `dispatch`)
   std::string gesture_;            // the open gesture: the last undo step's, or the last undo's or redo's (empty: none open)
   std::size_t history_limit_ = 200;

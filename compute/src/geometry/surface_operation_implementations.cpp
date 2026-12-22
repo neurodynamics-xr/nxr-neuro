@@ -13,6 +13,7 @@
 #include "nxr/core/operation.h"
 #include "nxr/core/quantity.h"
 #include "nxr/geometry/operation_implementations.h"
+#include "nxr/geometry/homology.h"   // lane route-inputs-2: the fitted surfaces' Betti numbers
 #include "nxr/geometry/surface_fit.h"
 #include "nxr/geometry/surface_measures.h"
 #include "nxr/geometry/surface_repair.h"
@@ -206,6 +207,133 @@ ops::OperationArrays rowsOfMeshBlock(const ops::OperationArrays& reads, const op
   return given;
 }
 
+// lane route-inputs-2: L-C07, THE GENERATIVE SURFACE FIT (surface_fit::fit): each hemisphere's white and pial (the lists `whites` and `pials`, entry k one
+// topology) placed in the image's lattice by the forward model of its intensities, in millimetres; given back in each start surface's unit, with its Betti
+// numbers, and a record of the levels (in the image's unit), the normalisation, the iterations run and rejected, the first and last energy, the seconds, the
+// weighted voxels and kappa. The image volume sits in the surfaces' frame by its voxel-to-mm, or by the TRANSITION read (its attributes stated by the route:
+// it starts from the image's volume, by id or by the system "voxel:<volume name>", and ends in the surfaces' system, whose length unit it states).
+ops::OperationArrays fitSurfaces(const ops::OperationArrays& reads, const ops::OperationParameters& parameters) {
+  const std::string op = "surface_fit";
+  const auto text = [&](const std::string& name) { return ops::hasParameter(parameters, name) ? ops::textOf(parameters, name) : std::string(); };
+  if (!ops::hasParameter(parameters, "image_shape")) throw std::invalid_argument(op + ": `image` lies on no volume (a lattice)");
+  const auto& shape = ops::numbersOf(parameters, "image_shape");
+  const auto& voxel_to_mm = ops::numbersOf(parameters, "image_voxel_to_mm");
+  if (shape.size() != 3 || voxel_to_mm.size() != 16) throw std::invalid_argument(op + ": the image's volume states no shape of three axes and no voxel-to-mm transform");
+  surface_fit::Volume volume;
+  for (std::size_t a = 0; a < 3; ++a) volume.counts[a] = static_cast<std::int64_t>(shape[a]);
+  std::copy(voxel_to_mm.begin(), voxel_to_mm.end(), volume.voxel_to_length.begin());
+  volume.values = ops::realsOf(reads.at("image/values"), "image's values");
+  const auto voxels = static_cast<std::size_t>(volume.counts[0] * volume.counts[1] * volume.counts[2]);
+  if (volume.values.size() != voxels) throw std::invalid_argument(op + ": `image` holds " + std::to_string(volume.values.size()) + " values, not one a voxel of its volume (one channel)");
+  std::vector<double> weights;
+  if (reads.count("weights/values")) {
+    weights = ops::realsOf(reads.at("weights/values"), "weights' values");
+    if (weights.size() != voxels) throw std::invalid_argument(op + ": `weights` hold " + std::to_string(weights.size()) + " values, not one a voxel of the image's volume");
+  }
+  const auto count = static_cast<std::size_t>(ops::numberOf(parameters, "whites_count"));
+  std::vector<SurfaceInMillimetres> whites, pials;
+  std::vector<surface_fit::Pair> pairs;
+  for (std::size_t i = 0; i < count; ++i) {
+    whites.push_back(surfaceOf(reads, parameters, "whites_" + std::to_string(i), op));
+    pials.push_back(surfaceOf(reads, parameters, "pials_" + std::to_string(i), op));
+    requireOneTopology(whites.back(), pials.back(), op);
+    pairs.push_back({whites.back().positions, pials.back().positions, whites.back().faces});
+  }
+  if (reads.count("transition/values")) {   // the volume placed in the surfaces' frame by the transition, in millimetres
+    if (text("transition_kind") != "transition") throw std::invalid_argument(op + ": `transition` is an operator of kind transition (a volume's voxel indices to a coordinate system)");
+    const bool from_volume = (!text("transition_from_manifold").empty() && text("transition_from_manifold") == text("image_manifold")) ||
+                             text("transition_from_frame") == "voxel:" + text("image_manifold_name");
+    if (!from_volume) throw std::invalid_argument(op + ": the transition does not start from the voxels of the image's volume '" + text("image_manifold_name") + "'");
+    double millimetres = 0;
+    try {
+      millimetres = nxr::core::unit_factor(text("transition_to_frame_unit"), "mm");
+    } catch (const std::invalid_argument&) {
+      throw std::invalid_argument(op + ": the transition ends in a system that states no length unit ('" + text("transition_to_frame_unit") + "')");
+    }
+    const std::string to = text("transition_to_frame");
+    for (std::size_t i = 0; i < count; ++i)
+      for (const std::string role : {"whites_" + std::to_string(i), "pials_" + std::to_string(i)})
+        if (!to.empty() && !text(role + "_frame").empty() && text(role + "_frame") != to)
+          throw std::invalid_argument(op + ": the transition ends in '" + to + "', the surface '" + role + "' is in '" + text(role + "_frame") + "'");
+    const std::vector<double> values = ops::realsOf(reads.at("transition/values"), "transition's values");
+    if (values.size() != 12 && values.size() != 16) throw std::invalid_argument(op + ": the transition is not an affine [3 x 4] or [4 x 4]");
+    volume.voxel_to_length.fill(0);
+    for (std::size_t k = 0; k < 12; ++k) volume.voxel_to_length[k] = values[k] * millimetres;
+    volume.voxel_to_length[15] = 1;
+  }
+  surface_fit::Options o;
+  o.oversampling = ops::numberOf(parameters, "oversampling");
+  o.width = ops::numberOf(parameters, "width");
+  o.support = static_cast<int>(ops::numberOf(parameters, "support"));
+  o.quadrature = static_cast<int>(ops::numberOf(parameters, "quadrature"));
+  o.point_spread = ops::numberOf(parameters, "point_spread");
+  o.voxel_box = ops::flagOf(parameters, "voxel_box");
+  o.weights_margin = ops::numberOf(parameters, "weights_margin");
+  o.mask_from_pial = ops::flagOf(parameters, "mask_from_pial");
+  o.pial_mask_margin = ops::numberOf(parameters, "pial_mask_margin");
+  o.statistics_in_weights = ops::flagOf(parameters, "statistics_in_weights");
+  o.crop_margin = ops::numberOf(parameters, "crop_margin");
+  o.crop_multiple = static_cast<int>(ops::numberOf(parameters, "crop_multiple"));
+  o.intensity_quantile = ops::numberOf(parameters, "intensity_quantile");
+  o.band_mask = ops::flagOf(parameters, "band_mask");
+  o.band_blur = ops::numberOf(parameters, "band_blur");
+  o.band_low = ops::numberOf(parameters, "band_low");
+  o.band_high = ops::numberOf(parameters, "band_high");
+  o.medial_thickness = ops::numberOf(parameters, "medial_thickness");
+  o.medial_blur = ops::numberOf(parameters, "medial_blur");
+  o.medial_level = ops::numberOf(parameters, "medial_level");
+  o.bias_degree = static_cast<int>(ops::numberOf(parameters, "bias_degree"));
+  o.alternations = static_cast<int>(ops::numberOf(parameters, "alternations"));
+  o.ridge = ops::numberOf(parameters, "ridge");
+  o.huber = ops::numberOf(parameters, "huber");
+  o.iterations = static_cast<int>(ops::numberOf(parameters, "iterations"));
+  o.energy_tolerance = ops::numberOf(parameters, "energy_tolerance");
+  if (!(o.energy_tolerance >= 0)) throw std::invalid_argument(op + ": `energy_tolerance` is 0 (off) or more");
+  o.smoothing_times = ops::numbersOf(parameters, "smoothing_times");
+  for (const double t : o.smoothing_times)
+    if (!(t >= 0)) throw std::invalid_argument(op + ": `smoothing_times` are numbers at least 0, mm^2");
+  o.smoothing_iterations = static_cast<int>(ops::numberOf(parameters, "smoothing_iterations"));
+  o.cotangent_cap = ops::numberOf(parameters, "cotangent_cap");
+  o.step_cap = ops::numberOf(parameters, "step_cap");
+  o.damping = ops::numberOf(parameters, "damping");
+  o.rejection = ops::numberOf(parameters, "rejection");
+  o.contrast_floor = ops::numberOf(parameters, "contrast_floor");
+  o.tangential = ops::numberOf(parameters, "tangential");
+  o.bend = ops::numberOf(parameters, "bend");
+  o.white_inside_pial = ops::flagOf(parameters, "white_inside_pial");
+  o.minimum_thickness = ops::numberOf(parameters, "minimum_thickness");
+  o.fit_white = ops::flagOf(parameters, "fit_white");
+  o.fit_pial = ops::flagOf(parameters, "fit_pial");
+  surface_fit::Result result = surface_fit::fit(volume, pairs, weights, o);
+  ops::OperationArrays given;
+  const auto betti = [](const std::vector<std::int32_t>& faces, std::size_t vertices) {
+    const homology::Betti b = homology::bettiOfTriangleMesh(faces, static_cast<std::int64_t>(vertices)).betti;
+    return ops::OperationArray::of(std::vector<std::int64_t>(b), {static_cast<std::int64_t>(b.size())});
+  };
+  for (std::size_t i = 0; i < count; ++i) {
+    const std::string k = std::to_string(i);
+    given["white_" + k + "/betti"] = betti(whites[i].faces, whites[i].positions.size() / 3);
+    given["pial_" + k + "/betti"] = betti(pials[i].faces, pials[i].positions.size() / 3);
+    given["white_" + k + "/positions"] = positionsLike(whites[i], std::move(result.pairs[i].white));
+    given["pial_" + k + "/positions"] = positionsLike(pials[i], std::move(result.pairs[i].pial));
+  }
+  double rejected = 0;
+  for (const auto& iteration : result.log) rejected += iteration.rejected ? 1 : 0;
+  given["record/positions"] = recordPoint();
+  given["level_outside/values"] = one(result.levels[0] * result.normalisation);
+  given["level_grey_step/values"] = one(result.levels[1] * result.normalisation);
+  given["level_white_step/values"] = one(result.levels[2] * result.normalisation);
+  given["normalisation/values"] = one(result.normalisation);
+  given["iterations_run/values"] = one(static_cast<double>(result.log.size()));
+  given["iterations_rejected/values"] = one(rejected);
+  given["energy_first/values"] = one(result.log.empty() ? 0.0 : result.log.front().energy);
+  given["energy_last/values"] = one(result.log.empty() ? 0.0 : result.log.back().energy);
+  given["seconds/values"] = one(result.log.empty() ? 0.0 : result.log.back().seconds);
+  given["weighted_voxels/values"] = one(static_cast<double>(result.weighted_voxels));
+  given["kappa/values"] = one(result.kappa);
+  return given;
+}
+
 }  // namespace
 
 void bindSurfaceImplementations() {
@@ -221,6 +349,7 @@ void bindSurfaceImplementations() {
     bind("L-ME22", "facingGapOfSurface", facingGapOfSurface);
     bind("L-M29", "crossingFaces", crossingFaces);
     bind("L-M14", "rowsOfMeshBlock", rowsOfMeshBlock);
+    bind("L-C07", "fitSurfaces", fitSurfaces);   // lane route-inputs-2
   });
 }
 

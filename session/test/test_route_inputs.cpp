@@ -4,6 +4,11 @@
 //       EEG) and quality labelling (good, bad): good_channels_of_type MEG picks 0, 1, 2, 5; good_channels of EEG picks 4; a field with no names is refused
 //       at plan. Names GIVEN BY AN IMPLEMENTATION (`labels` {"&names"}, a text array): the 10-05 montage on a sphere gives its points' names labelling; read
 //       again in the same composition, its names are stated when that step runs: montage_labels gives 21 points of the 10-20 system, 56 more of the 10-10, 268 more.
+//   (2, 3; lane route-inputs-2) KEEPS AND ANSWERS, A SELECTOR BY PRESENCE: homology of 5 points is (5), always a list ("betti[]"), Euler 5, kept on the points;
+//       asked again it is answered from the kept rows (nothing runs: a points manifold whose arrays are gone answers); a product of 3 points and 2 points, neither
+//       kept, runs on each factor first and answers (1, 0, 2, 0, 1) from their rows by Kunneth; homology naming neither `manifold` nor `field` is refused with both names.
+//   (transition; lane route-inputs-2) A READ TRANSITION'S ATTRIBUTES: surface_fit told a transition from another volume refuses it as not starting from the
+//       image's voxels; one from the image's volume passes that check (its from manifold stated) and is refused as ending in a system of no length unit.
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -184,12 +189,81 @@ void frame_unit() {
   std::printf("  refused: %s\n", disagree.result.c_str());
 }
 
+
+// (2, 3) lane route-inputs-2: a step keeps an attribute on what it reads and answers from it; a face's implementation chosen by the arguments it names
+void keeps_and_answers() {
+  std::printf("keeps and answers (lane route-inputs-2)\n");
+  Session session;
+  const auto sphere = [](const std::string& name) {
+    auto cells = nxr::geometry::domain::icosahedral_subdivision(1);
+    const auto V = static_cast<std::int64_t>(cells.points.size() / 3), F = static_cast<std::int64_t>(cells.faces.size() / 3);
+    return cl::Manifold::surface(cl::memory_source(std::vector<double>(cells.points), {V, 3}), cl::memory_source(std::vector<std::int32_t>(cells.faces), {F, 3}), name, nullptr,
+                                 Json(), Json{{"name", "scs"}, {"unit", "m"}});
+  };
+  const auto first_sphere = sphere("first sphere");
+  session.put_made(first_sphere);
+  CHECK(first_sphere->property("betti").is_null());
+  const Operation first = session.run("homology", {{"manifold", first_sphere->id()}});
+  CHECK(first.applied() && Json::parse(first.note) == Json({{"betti", {1, 0, 1}}, {"euler_characteristic", 2}}));
+  if (!first.applied()) std::printf("  %s\n", first.result.c_str());
+  CHECK(first_sphere->property("betti") == Json::array({1, 0, 1}));   // kept on the read manifold
+  // io states the attribute of five points from their kind: answered from it, a list of one value ("betti[]" when run; the attribute as io states it here)
+  std::vector<double> positions(15, 0.0);
+  const auto five = cl::Manifold::points(cl::memory_source(std::move(positions), {5, 3}), "five points", Json());
+  session.put_made(five);
+  const Operation points = session.run("homology", {{"manifold", five->id()}});
+  CHECK(points.applied() && Json::parse(points.note)["betti"] == Json::array({5}));
+  // a product of two spheres, neither kept: each factor first, then the product's from their rows (Kunneth)
+  const auto a = sphere("sphere a"), b = sphere("sphere b");
+  session.put_made(a);
+  session.put_made(b);
+  const auto by = cl::product({a, b});
+  session.put_made(by);
+  const Operation product = session.run("homology", {{"manifold", by->id()}});
+  CHECK(product.applied() && Json::parse(product.note)["betti"] == Json::array({1, 0, 2, 0, 1}) && Json::parse(product.note)["euler_characteristic"] == 4);
+  if (!product.applied()) std::printf("  %s\n", product.result.c_str());
+  CHECK(a->property("betti") == Json::array({1, 0, 1}) && b->property("betti") == Json::array({1, 0, 1}));
+  const Operation neither = session.run("homology", {{"threshold", 0.5}});
+  CHECK(!neither.applied() && neither.result.find("`manifold` or `field`") != std::string::npos);
+  std::printf("  sphere (1, 0, 1) kept; 5 points (5) from io's attribute; sphere x sphere (1, 0, 2, 0, 1) from the factors' rows; refused: %s\n", neither.result.c_str());
+}
+
+// (transition) lane route-inputs-2: a read transition's attributes stated to the implementation (kind, the manifold it starts from, its systems and unit)
+void transition_attributes() {
+  std::printf("transition attributes (lane route-inputs-2)\n");
+  Session session;
+  auto cells = nxr::geometry::domain::icosahedral_subdivision(1);
+  const auto V = static_cast<std::int64_t>(cells.points.size() / 3), F = static_cast<std::int64_t>(cells.faces.size() / 3);
+  const auto surface = [&](const std::string& name) {
+    return cl::Manifold::surface(cl::memory_source(std::vector<double>(cells.points), {V, 3}), cl::memory_source(std::vector<std::int32_t>(cells.faces), {F, 3}), name, nullptr,
+                                 Json(), Json{{"name", "scs"}, {"unit", "mm"}});
+  };
+  const auto white = surface("white"), pial = surface("pial");
+  const auto lattice = cl::Manifold::volume({4, 4, 4}, {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}, {"i", "j", "k"}, "image lattice");
+  const auto other = cl::Manifold::volume({4, 4, 4}, {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}, {"i", "j", "k"}, "other lattice");
+  const auto image = cl::Field::made(lattice, cl::memory_source(std::vector<double>(64, 1.0), {64}), "image", "scalar", "a.u.");
+  const auto affine = [] { return cl::memory_source(std::vector<double>{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0}, {3, 4}); };
+  const auto from_image = cl::Operator::transition(lattice, other, affine(), Json::object(), Json::object(), "from the image");
+  const auto from_other = cl::Operator::transition(other, lattice, affine(), Json::object(), Json::object(), "from another volume");
+  for (const auto& o : std::vector<std::shared_ptr<cl::Instance>>{white, pial, lattice, other, image, from_image, from_other}) session.put_made(o);
+  const Json base{{"image", image->id()}, {"whites", {white->id()}}, {"pials", {pial->id()}}};
+  Json wrong = base, right = base;
+  wrong["transition"] = from_other->id();
+  right["transition"] = from_image->id();
+  const Operation not_from = session.run("surface_fit", wrong), no_unit = session.run("surface_fit", right);
+  CHECK(!not_from.applied() && not_from.result.find("does not start from the voxels of the image's volume 'image lattice'") != std::string::npos);
+  CHECK(!no_unit.applied() && no_unit.result.find("states no length unit") != std::string::npos);
+  std::printf("  refused: %s\n  refused: %s\n", not_from.result.c_str(), no_unit.result.c_str());
+}
+
 }  // namespace
 
 int main() {
   std::setvbuf(stdout, nullptr, _IONBF, 0);
   names();
   frame_unit();
+  keeps_and_answers();
+  transition_attributes();
   if (failures == 0) std::printf("PASS test_route_inputs\n");
   else std::printf("FAIL test_route_inputs (%d)\n", failures);
   return failures == 0 ? 0 : 1;
