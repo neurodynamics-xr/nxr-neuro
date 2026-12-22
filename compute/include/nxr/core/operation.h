@@ -113,6 +113,8 @@ struct OperationParameter {
  *                     "{role.root_unit}": the unit whose square the role's is (lane loop-wiring: "V^2" gives "V")
  *    dtype            a made field's or operator's number type: "@parameter" (a text parameter's value); empty: float64 (int32 for a labelling)
  *    record           a made object's record of how it was made, from arrays the implementation gives: "key=array" (the array's values, one number or a list)
+ *                     (lane route-inputs) or from the stated parameters: "key=@parameter", "key{a,b|text}=@" (an object of them, `text` for one unstated),
+ *                     "key='text'" (a text)
  *                     or "key{a,b,c[3]}=array" (an object of the named entries in order, c three numbers); a made surface's "sphere" is its round sphere.
  *                     An array not given leaves its key out.
  *    homology         a made manifold: the array the implementation gives with its Betti numbers, kept as its homology
@@ -173,6 +175,22 @@ struct OperationObject {
   std::string spacing;
   std::string origin;
   std::string dimension;
+  // lane route-inputs: WHAT A STEP READS ABOUT A READ OBJECT AND HOW IT IS TOLD
+  //   names      a read object: its NAMES stated to the implementation as the text parameter `<role>_names` (a list role's entries under their own roles):
+  //              a labelling's names of its codes, a selection's names of its codes, a manifold's names of its cells (a channels manifold's channels);
+  //              refused when the object states none. A made labelling or selection whose names its implementation gives: `labels` {"&array"} (the given
+  //              array `<role>/<array>` of dtype "text"); its names are then known when the step runs, and a later read of them is stated then.
+  //   frame unit a read manifold (or a read field's manifold) whose coordinate system states its unit states it as the text `<role>_frame_unit` beside
+  //              `<role>_frame` (the unit its positions are in: an implementation that works in another unit converts and gives back in this one); a made
+  //              list's entry takes its `frame` per entry ("whites[]": the frame of the read list's entry of the same index).
+  //   kind       a READ manifold's kind, when stated: a manifold of another kind is refused before anything runs
+  //   attributes a read object's attributes stated to the implementation on request (each only when the object states it):
+  //              "name" `<role>_name` (its name, a text); "unit" `<role>_unit` (a field's unit, a text); "vertex_blocks" `<role>_vertex_blocks` (the blocks of
+  //              rows its package states for the manifold, a read field's manifold: records {mesh, first, count}, a mesh named by a surface's name).
+  //              A made manifold's `frame` "<manifold>;unit=@<parameter>" is the frame of the manifold named ("role", "role.on") with its unit the stated
+  //              parameter's text (e.g. "positions.on;unit=@positions_unit").
+  bool names = false;
+  std::vector<std::string> attributes;
 };
 
 /** A FACE'S NAME of an implementation run as a step: the name the faces (command line, Python, WebAssembly, a pipeline) apply it by, declared in the library row
@@ -257,7 +275,8 @@ struct OperationDeclaration {
 };
 
 /** AN ARRAY an implementation reads or gives: its dtype (float64, float32, int32, int64, complex128), its shape and its values in C order, read in place
- *  (`owner` keeps `data` alive: no copy in or out) */
+ *  (`owner` keeps `data` alive: no copy in or out). Texts an implementation gives (the names of a made labelling's codes: `labels` {"&array"}) are an array
+ *  of dtype "text", its values std::string (lane route-inputs). */
 struct OperationArray {
   std::string dtype;
   std::vector<std::int64_t> shape;
@@ -288,6 +307,8 @@ const OperationSignature* findSignature(std::string_view id, std::string_view fu
 /** the values of an array as doubles (a real dtype; std::invalid_argument naming `what` otherwise), and as std::int64_t (an integer dtype) */
 std::vector<double> realsOf(const OperationArray& array, const std::string& what);
 std::vector<std::int64_t> integersOf(const OperationArray& array, const std::string& what);
+/** the texts of an array of dtype "text" (std::invalid_argument naming `what` otherwise) */
+std::vector<std::string> textsOfArray(const OperationArray& array, const std::string& what);
 /** a parameter's value of one kind; std::invalid_argument naming it when it is absent or of another kind */
 double numberOf(const OperationParameters& parameters, const std::string& name);
 const std::string& textOf(const OperationParameters& parameters, const std::string& name);

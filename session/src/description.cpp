@@ -19,6 +19,7 @@
 #include "nxr/core/operation.h"
 #include "nxr/linear_algebra/expression.h"
 #include "nxr/io/classes/made_objects.h"
+#include "nxr/io/templates.h"   // lane route-inputs: vertex blocks
 #include "nxr/io/uuid.h"
 #include "nxr/linear_algebra/linear_operator.h"
 #include "nxr/geometry/surface_barrier.h"
@@ -1247,7 +1248,7 @@ Json stated(const nxr::operators::OperationParameter& d, const Json& params, con
   std::string kind = d.kind;
   if (d.kind == "number") fits = v.is_number();
   else if (d.kind == "whole") fits = whole(v), kind = "a whole number";
-  else if (d.kind == "flag") fits = v.is_boolean();
+  else if (d.kind == "flag") fits = v.is_boolean(), kind = "true or false";   // lane route-inputs: the refusal says what a flag is
   else if (d.kind == "text" || d.kind == "label") fits = v.is_string();
   else if (d.kind == "texts" || d.kind == "formulas") fits = all([](const Json& e) { return e.is_string(); });
   else if (d.kind == "numbers") fits = all([](const Json& e) { return e.is_number(); });
@@ -1357,6 +1358,56 @@ Json labels_of(const nxr::operators::OperationObject& g, const Json& params) {
   return g.labels;
 }
 
+// lane route-inputs: THE NAMES OF A READ OBJECT (OperationObject::names): a given object's (a labelling's or a selection's names of its codes, a manifold's
+// names of its cells: io's property "names"), or a made one's as its step planned them (null: given by its implementation, known when that step runs)
+Json read_names(const Planned& p, const std::string& id) {
+  if (const auto g = p.given.find(id); g != p.given.end()) {
+    try {
+      return g->second->property("names");
+    } catch (const std::exception&) {
+      return Json();   // a class with no names (an operator)
+    }
+  }
+  return p.objects.at(id).value("names", Json());
+}
+// lane route-inputs: AN ATTRIBUTE OF A READ OBJECT ON REQUEST (OperationObject::attributes), from its row or its package's description (null: it states none)
+//   name           its name
+//   unit           a field's unit
+//   vertex_blocks  the blocks of rows its package states for the manifold (a field's: the manifold it lies on): [{mesh, first, count}] (io::vertex_blocks_of)
+Json read_attribute(const Planned& p, const std::string& id, const std::string& attribute, const std::string& where) {
+  const Json& o = p.objects.at(id);
+  if (attribute == "name") return o.value("name", Json());
+  if (attribute == "unit") return o.value("doc", Json::object()).value("unit", Json()).is_string() && !o.at("doc").at("unit").get<std::string>().empty() ? o.at("doc").at("unit") : Json();
+  if (attribute == "vertex_blocks") {
+    const auto g = p.given.find(id);
+    if (g == p.given.end()) return Json();   // a made object: no package states its blocks
+    std::shared_ptr<cl::Manifold> on = std::dynamic_pointer_cast<cl::Manifold>(g->second);
+    if (const auto f = std::dynamic_pointer_cast<cl::Field>(g->second)) on = std::get<std::shared_ptr<cl::Manifold>>(f->relation("manifold"));
+    if (!on) return Json();
+    const auto subject = on->holder();
+    if (!subject) return Json();
+    io::PackageRecord record;
+    record.description = subject->package_description();
+    Json blocks = Json::array();
+    for (const auto& b : io::vertex_blocks_of(record, on->name())) blocks.push_back(Json{{"mesh", b.mesh}, {"first", b.first}, {"count", b.count}});
+    return blocks.empty() ? Json() : blocks;
+  }
+  throw std::invalid_argument(where + "its signature asks the attribute '" + attribute + "' of a read object, which the route does not state (name, unit, vertex_blocks)");
+}
+
+// lane route-inputs: a made labelling's or selection's names as planned: given by its implementation (`labels` {"&array"}: entry `labels_from`, known when
+// the step runs), else its labels
+void plan_names(Json& object, Json& entry, const nxr::operators::OperationObject& g) {
+  if (g.labels.size() == 1 && !g.labels[0].empty() && g.labels[0][0] == '&') {
+    entry["labels"] = Json::array();
+    entry["labels_from"] = g.labels[0].substr(1);
+    object["names"] = Json();
+    object["names_at_run"] = true;
+    return;
+  }
+  if (entry.contains("labels") && entry["labels"].is_array() && !entry["labels"].empty()) object["names"] = entry["labels"];
+}
+
 void plan_operation(Planned& p, const Step& s, std::size_t index) {
   namespace ops = nxr::operators;
   const std::string at = "step " + std::to_string(index) + " (" + s.operation + ")";
@@ -1399,13 +1450,18 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
     if (!declared) fail("it reads no '" + role + "'");
   }
   Json reads = Json::object(), arrays_read = Json::object(), optional_arrays = Json::array();
+  Json names_at_run = Json::array();   // lane route-inputs: the reads whose names are known only when the step runs
   std::vector<std::pair<const ops::OperationObject*, std::string>> entries;   // every object it reads: (its role's declaration, its role or list entry)
   const auto derived = [](const nxr::operators::OperationObject& r) { return r.object == "manifold" && !r.on.empty(); };
   const auto take = [&](const ops::OperationObject& r, const std::string& key, const std::string& id) {
     if (!p.objects.count(id)) know_step_outputs(p);
     if (!p.objects.count(id)) fail("its '" + key + "' (" + id + ") is no object given to the composition or made before it");
     const std::string kind = p.objects.at(id).at("class");
-    if (kind != r.object) fail("its '" + key + "' is a " + kind + ", not a " + r.object);
+    if (kind != r.object) fail("its '" + key + "' is a " + kind + ", not a " + (r.kind.empty() ? r.object : r.kind + " " + r.object));
+    if (r.object == "manifold" && !r.kind.empty()) {   // lane route-inputs: a read manifold of a stated kind (OperationObject::kind)
+      const Json k = p.objects.at(id).value("doc", Json::object()).value("kind", Json());
+      if (k != Json(r.kind)) fail("its '" + key + "' is a " + (k.is_string() ? k.get<std::string>() : std::string("manifold of no kind")) + ", not a " + r.kind + " manifold");
+    }
     roles[key] = id;
     reads[key] = id;
     entries.emplace_back(&r, key);
@@ -1506,11 +1562,19 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
       } else if (const auto g = p.given.find(id); g != p.given.end()) {
         const auto node = std::dynamic_pointer_cast<cl::Node>(g->second);
         const auto names = node ? node->array_names() : std::vector<std::string>();
-        if (std::find(names.begin(), names.end(), name) == names.end()) {
+        std::shared_ptr<const cl::ArraySource> src;
+        if (std::find(names.begin(), names.end(), name) != names.end()) {
+          src = node->array(name);
+        } else if (node) {   // lane route-inputs: a stored made object answers arrays its row does not list (a stored derived surface's positions): asked of io by name (rows only)
+          try {
+            src = node->array(name);
+          } catch (const std::exception&) {
+          }
+        }
+        if (!src) {
           if (optional_array) continue;
           fail("its '" + key + "' holds no array '" + name + "'");
         }
-        const auto src = node->array(name);
         array_id = id + "/" + name;
         list_array(p.w, array_id, src);
       } else {
@@ -1534,6 +1598,8 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
     const auto frame_name = [&](const std::string& manifold_id) {   // the name of the coordinate system the manifold is in, when it states one
       const Json frame = p.objects.at(manifold_id).value("frame", Json());
       if (frame.is_object() && frame.contains("name") && frame["name"].is_string() && !frame["name"].get<std::string>().empty()) params[key + "_frame"] = frame["name"];
+      // lane route-inputs: ITS FRAME'S UNIT (`<key>_frame_unit`), when the coordinate system states one: the unit its positions are in
+      if (frame.is_object() && frame.contains("unit") && frame["unit"].is_string() && !frame["unit"].get<std::string>().empty()) params[key + "_frame_unit"] = frame["unit"];
     };
     if (r.object == "manifold") {
       params[key + "_cells"] = counts_of(doc);
@@ -1565,6 +1631,18 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
       params[key + "_to_cells"] = counts_of(p.objects.at(doc.at("to").get<std::string>()).at("doc"));
       params[key + "_rows"] = doc.value("n_rows", Json());
       params[key + "_columns"] = doc.value("n_cols", Json());
+    }
+    // lane route-inputs: ITS NAMES (OperationObject::names), stated as the texts `<key>_names`; a made object's names its implementation gives are stated when the step runs
+    if (r.names) {
+      const Json names = read_names(p, id);
+      if (names.is_null() && p.objects.at(id).value("names_at_run", false)) names_at_run.push_back(key);
+      else if (!names.is_array() || names.empty()) fail("it reads the names of its '" + key + "', which states none");
+      else params[key + "_names"] = names;
+    }
+    // lane route-inputs: ITS ATTRIBUTES ON REQUEST (OperationObject::attributes), each stated only when the object states it
+    for (const auto& attribute : r.attributes) {
+      const Json value = read_attribute(p, id, attribute, where);
+      if (!value.is_null()) params[key + "_" + attribute] = value;
     }
   }
   // A STEP OVER THE PIECES OF A PARTITION (OperationSignature::pieces, Step::over): the read it cuts lies on the partition's line or on a product whose
@@ -1669,6 +1747,7 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
       const auto at = text.find("=@");
       if (at == std::string::npos) continue;
       const std::string key = text.substr(0, at), path = text.substr(at + 2);
+      if (key.find('{') != std::string::npos || path.empty() || path.find('.') == std::string::npos) continue;   // "key=@parameter" and "key{a,b|text}=@" are the stated parameters (lane route-inputs), read when the step runs
       const auto dot = path.find('.');
       const std::string role = path.substr(0, dot);
       if (!roles.count(role) || !p.given.count(roles.at(role))) fail("its record's '" + key + "' reads an attribute of '" + role + "', which is no object known before it runs");
@@ -1744,8 +1823,15 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
         else if (stated_frame.is_string() && !stated_frame.get<std::string>().empty()) frame = Json{{"name", stated_frame}};
       } else if (!g.frame.empty() && g.frame[0] == '=') {
         frame = Json{{"name", g.frame.find(':') != std::string::npos ? named_by(g.frame.substr(1), p, roles, params) : g.frame.substr(1) + ":" + id}};
+      } else if (const auto semi = g.frame.find(";unit=@"); semi != std::string::npos) {   // lane route-inputs: the frame of a manifold named ("positions.on") with its unit a stated parameter
+        const Json f = p.objects.at(manifold_named(p, roles, g.frame.substr(0, semi), where)).value("frame", Json());
+        const Json unit = params.value(g.frame.substr(semi + 7), Json());
+        if (f.is_object() && f.contains("name")) {
+          frame = f;
+          if (unit.is_string() && !unit.get<std::string>().empty()) frame["unit"] = unit;
+        }
       } else if (!g.frame.empty()) {
-        const Json f = p.objects.at(roles.at(g.frame)).value("frame", Json());
+        const Json f = p.objects.at(roles.at(per_entry(g.frame))).value("frame", Json());   // lane route-inputs: a made list's entry k in the frame of the read list's entry k ("whites[]")
         if (f.is_object() && f.contains("name")) frame = f;
       }
       bool intrinsic = false;
@@ -1885,6 +1971,7 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
         entry["partition"] = s.over;
       }
       if (!over.is_null() && g.pieces == "cells" && slowest_factor(p, on) != on) entry["fold"] = true;   // lane loop-wiring: the kept cells laid out as the product's
+      plan_names(p.objects[id], entry, g);   // lane route-inputs
       if (!(g.arrays.size() == 1 && g.arrays[0] == "values")) {   // VALUES KEPT AS THEIR PARTS: a later step of the composition reads them by name ("name?": given when the implementation gives it)
         p.objects[id]["parts"] = g.arrays;
         for (const auto& part : g.arrays) {
@@ -1902,6 +1989,7 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
       entry.update(Json{{"on", on}, {"cell", key}, {"kind", g.kind}, {"labels", labels_of(g, params)}});
       p.objects[id] = Json{{"class", "selection"}, {"name", name},
                            {"doc", Json{{"id", id}, {"type", g.kind}, {"count", nullptr}, {"manifold", on}, {"cell", key}}}, {"arrays", Json{{"values", id + "/values"}}}};
+      plan_names(p.objects[id], entry, g);   // lane route-inputs
     } else {
       const std::string from = manifold_named(p, roles, g.on, where), to = manifold_named(p, roles, g.to, where);
       const std::string from_key = key_with(g.cell, params, where), to_key = key_with(g.to_cell, params, where);
@@ -1943,6 +2031,7 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
   p.operations.push_back(Json{{"step", index}, {"operation", s.operation}, {"function", sig->function}, {"engine", "C++"}, {"params", params}, {"reads", reads},
                               {"arrays", arrays_read}, {"gives", makes}});
   if (!optional_arrays.empty()) p.operations.back()["optional_arrays"] = optional_arrays;
+  if (!names_at_run.empty()) p.operations.back()["names_at_run"] = names_at_run;   // lane route-inputs
   if (!over.is_null()) p.operations.back()["over"] = over;
   if (!sig->answer.empty()) {   // entries "key=array" are read from the arrays given; entries "key:=text" are texts of the step (a name's substitutions), stated here
     Json numbers = Json::array(), texts = Json::object();

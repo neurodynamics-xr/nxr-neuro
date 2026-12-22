@@ -311,6 +311,14 @@ const std::map<std::string, std::string>& oldNames() {
   return out;
 }
 
+std::vector<std::int32_t> narrowestSystem(const std::vector<std::string>& names) {
+  const std::set<std::string> s1020(labels1020().begin(), labels1020().end()), s1010(labels1010().begin(), labels1010().end()), s1005(labels1005().begin(), labels1005().end());
+  std::vector<std::int32_t> codes;
+  codes.reserve(names.size());
+  for (const auto& name : names) codes.push_back(s1020.count(name) ? 0 : s1010.count(name) ? 1 : s1005.count(name) ? 2 : -1);
+  return codes;
+}
+
 Point inionFromLandmarks(const std::vector<double>& vertices, const std::vector<std::int32_t>& faces, const Point& nasion, const Point& lpa, const Point& rpa) {
   const Scalp scalp(vertices, faces);
   const V3 mid = (toV(lpa) + toV(rpa)) / 2;

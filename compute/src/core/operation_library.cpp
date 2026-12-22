@@ -1097,7 +1097,7 @@ std::vector<OperationDeclaration> kLibrary = {
    {"any", "any", "any"}, {"any", "any", "any"}, true, "",
    {{"cells", "exact: a slice of a volume (the cells with one axis at one voxel) is the identity on the other two axes' lines Kronecker the restriction to one cell of the fixed axis' line, run as a gather", {{"restriction", "compute/include/nxr/linear_algebra/linear_operator.h"}}, "restriction"},
     {"spectral", "exact", {{"restriction", "compute/include/nxr/linear_algebra/linear_operator.h"}}}},
-   {{"C++", "restrict_to_mesh", "session/src/view_fields.cpp"},
+   {{"C++", "rowsOfMeshBlock", "compute/src/geometry/surface_operation_implementations.cpp"},
     {"C++", "sliceOfVolume", "compute/src/grids/operation_implementations.cpp"},   // lane route-products: a volume's slice, its objects io's (attributes only)
     {"C++", "restriction", "compute/include/nxr/linear_algebra/linear_operator.h"},
     {"C++", "embedding", "compute/include/nxr/linear_algebra/linear_operator.h"},
@@ -1255,7 +1255,7 @@ std::vector<OperationDeclaration> kLibrary = {
     {"C++", "positions_transition", "pipelines/definitions/positions_transition.yaml"},
     {"C++", "carryByTransition", "compute/src/geometry/operation_implementations.cpp"},
     {"C++", "sphericalSplineMatrix", "compute/include/nxr/meeg/sensors/spherical_spline.h"},
-    {"C++", "interpolate_sensors", "session/src/makes.cpp"},
+    {"C++", "sphericalSplineOperator", "compute/src/meeg/sensors/operation_implementations.cpp"},
     {"C++", "fitSphere", "compute/include/nxr/optimisation/sphere_fit.h"},
         {"C++", "sphereThroughPoints", "compute/src/geometry/operation_implementations.cpp"},
     {"C++", "tenFive", "compute/include/nxr/meeg/sensors/montage.h"},
@@ -1334,8 +1334,8 @@ std::vector<OperationDeclaration> kLibrary = {
     {"C++", "geometry_selfIntersections", "bindings/python/src/geometry.cpp"},
     {"C++", "geometry_removeSelfIntersections", "bindings/python/src/geometry.cpp"},
     {"C++", "geometry_repairWhitePial", "bindings/python/src/geometry.cpp"},
-    {"C++", "surface_noncrossing", "session/src/makes_surface_fit.cpp"},
-    {"C++", "surface_crossings", "session/src/makes_surface_fit.cpp"},
+    {"C++", "keepFromCrossing", "compute/src/geometry/surface_operation_implementations.cpp"},
+    {"C++", "crossingFaces", "compute/src/geometry/surface_operation_implementations.cpp"},
     {"C++", "geometry.surface_noncrossing", "pipelines/src/surface_fit_steps.cpp"},
     {"C++", "geometry.surface_crossings", "pipelines/src/surface_fit_steps.cpp"}}},
   {"L-M30", "a current dipole in an unbounded homogeneous medium: its potential phi = Q.d / (4 pi sigma |d|^3), its electric field E = -grad phi and the primary current's magnetic field B0 = mu_0 Q x d / (4 pi |d|^3), d = r - r0 (the free-space Green's function of the Laplacian applied to a dipole; Plonsey and Barr; Hamalainen et al. 1993); a named realisation of L-M17", "map", 1, "exterior calculus",
@@ -1808,6 +1808,10 @@ std::vector<OperationDeclaration> kLibrary = {
     {"C++", "meeg.good_channels", "pipelines/src/meeg_steps.cpp"},
     {"C++", "meeg.good_channels_of_type", "pipelines/src/sensor_surface_steps.cpp"},
     {"C++", "meeg.montage_labels", "pipelines/src/montage_steps.cpp"},
+    {"C++", "goodChannelsOfOneType", "compute/src/meeg/sensors/operation_implementations.cpp"},   // lane route-inputs
+    {"C++", "goodChannelsOfLabellings", "compute/src/meeg/sensors/operation_implementations.cpp"},   // lane route-inputs
+    {"C++", "montageSystems", "compute/src/meeg/sensors/operation_implementations.cpp"},   // lane route-inputs
+    {"C++", "narrowestSystem", "compute/include/nxr/meeg/sensors/montage.h"},   // lane route-inputs
     {"C++", "coneOfInfluence", "compute/include/nxr/signal/wavelet_cross.h"},
     {"C++", "disc", "compute/include/nxr/geometry/charts.h"},
     {"C++", "pairsAtDistance", "compute/include/nxr/grids/distance_pairs.h"},
@@ -2194,14 +2198,14 @@ std::vector<OperationDeclaration> kLibrary = {
    {"surface", "0", "manifold"}, {"surface", "0", "manifold"}, false, "",
    {{"cells", "exact (area-weighted vertex normals)", {{"offsetAlongNormals", "compute/include/nxr/geometry/surface_fit.h"}}}},
    {{"C++", "offsetAlongNormals", "compute/include/nxr/geometry/surface_fit.h"},
-    {"C++", "surface_regrow", "session/src/makes_surface_fit.cpp"},
+    {"C++", "regrowPial", "compute/src/geometry/surface_operation_implementations.cpp"},
     {"C++", "geometry.surface_regrow", "pipelines/src/surface_fit_steps.cpp"}}},
   {"L-ME22", "facing-bank gap of a surface: for each vertex the least distance to a face of the sheet across a narrow gap (opposing normals, each in front of the other, a path along the surface longer than a multiple of the distance) (proposed)", "measure", 1, "geometry",
    {"anatomy"},
    {"surface", "0", "manifold"}, {"surface", "0", "real"}, false, "",
    {{"cells", "exact point-to-triangle distance among the facing vertices' faces within the reach; the geodesic test by a bounded Dijkstra on the edges", {{"facingGaps", "compute/include/nxr/geometry/surface_measures.h"}}}},
    {{"C++", "facingGaps", "compute/include/nxr/geometry/surface_measures.h"},
-    {"C++", "surface_facing_gaps", "session/src/makes_surface_fit.cpp"},
+    {"C++", "facingGapOfSurface", "compute/src/geometry/surface_operation_implementations.cpp"},
     {"C++", "geometry.surface_facing_gaps", "pipelines/src/surface_fit_steps.cpp"}}},
   // ── lane wire-selection-statistics: the identification of a cohort's members (proposals: the fingerprint operations had no row) ──
   {"L-ME23", "feature vectors of a cohort's members from their stored features: each member's values laid out as a vector (flattened, or the upper triangle with the diagonal of a square per trailing slice), the targets' rows then the database's (proposed)", "measure", 0, "statistics",
@@ -2287,6 +2291,175 @@ OperationObject givesOperator(const std::string& role, const std::string& layout
   o.to = to;
   o.to_cell = to_cell;
   return o;
+}
+
+// lane route-inputs: THE SIGNATURES OF THIS LANE (merged into the table below): what a step reads about a read object (its names, ...) and the operations it unblocks
+void addRouteInputsSignatures(std::vector<std::pair<std::string, OperationSignature>>& t) {
+  // L-S05: the channels' good channels from their labellings READ BY THEIR NAMES (the type's members, e.g. MEG GRAD; the quality's, good or bad), given as a pick of
+  // the channels (an indices selection, ascending)
+  {
+    OperationObject type = reads("type", "field", {"values"}), quality = reads("quality", "field", {"values"}, "type.on");
+    type.names = quality.names = true;
+    OperationObject pick;
+    pick.role = "pick";
+    pick.object = "selection";
+    pick.kind = "indices";
+    pick.arrays = {"values"};
+    pick.on = "type.on";
+    pick.cell = "0";
+    pick.name = "good {sensor_type} channels of {type}";
+    OperationSignature s{"goodChannelsOfOneType",
+                         {{"sensor_type", "text", "", "MEG (MEG, MEG MAG, MEG GRAD; never MEG REF) or EEG: the one sensor type a sensor surface is made of (no default)"}},
+                         {type, quality},
+                         {pick}};
+    s.faces = {{"good_channels_of_type", "", {}}};
+    t.push_back({"L-S05", s});
+  }
+  {
+    OperationObject type = reads("type", "field", {"values"}), quality = reads("quality", "field", {"values"}), flags = reads("flags", "field", {"values"});
+    type.names = quality.names = flags.names = true;
+    type.optional = quality.optional = flags.optional = true;
+    OperationObject channels;
+    channels.role = "channels";
+    channels.object = "selection";
+    channels.kind = "indices";
+    channels.arrays = {"values"};
+    channels.on = "type.on|flags.on|quality.on";
+    channels.cell = "0";
+    channels.name = "good channels";
+    OperationSignature s{"goodChannelsOfLabellings",
+                         {{"channel_types", "texts", "[\"MEG\", \"MEG MAG\", \"MEG GRAD\", \"EEG\", \"SEEG\", \"ECOG\"]", "the channel types covered (only good channels of them); empty: every type"}},
+                         {type, quality, flags},
+                         {channels}};
+    s.faces = {{"good_channels", "", {}}};
+    t.push_back({"L-S05", s});
+  }
+  // L-S05: the narrowest standard system of each montage point (10-20, 10-10, 10-05), from the points' names labelling read by its names
+  {
+    OperationObject names = reads("names", "field", {"values"});
+    names.names = true;
+    OperationObject system = givesField("system", "names.on", "0", "labelling", {"10-20", "10-10", "10-05"});
+    system.name = "{names} system";
+    OperationSignature s{"montageSystems", {}, {names}, {system}};
+    s.faces = {{"montage_labels", "", {}}};
+    t.push_back({"L-S05", s});
+  }
+  // THE WHITE AND PIAL SURFACES' STEPS (surface_operation_implementations.cpp): each surface's positions read in its coordinate system's unit (`<role>_frame_unit`,
+  // stated by the route), or in `surface_unit` when its system states none; computed in millimetres; made surfaces given back in the unit and frame of the surface
+  // they come from, with its faces, under the role of the surface they replace (white, pial). A record of numbers is a points manifold of one point and a field of one value each.
+  const OperationParameter surface_unit{"surface_unit", "text", "\"\"", "the length unit of the surfaces' positions when their coordinate system states none (m, cm, mm or um); empty: the coordinate system's, refused when it states none"};
+  const auto surface_like = [](const std::string& role, const std::string& like, const std::string& name) {
+    OperationObject made = givesManifold(role, "surface", {"positions", "faces=" + like + "/faces"}, {like + "_cells0", like + "_cells1", like + "_cells2"}, like);
+    made.name = name;
+    return made;
+  };
+  const auto record_of = [](const std::string& title) {
+    OperationObject record = givesManifold("record", "points", {"positions"}, {"1"}, "");
+    record.name = title;
+    return record;
+  };
+  const auto number_of = [](const std::string& role, const std::string& title) {
+    OperationObject number = givesField(role, "record", "0", "scalar");
+    number.name = title + " " + role;
+    number.unit = "1";
+    return number;
+  };
+  // L-M36: the pial re-grown from the white along its normals (white_first_regrow) or kept (joint)
+  {
+    OperationSignature s{"regrowPial",
+                         {{"strategy", "text", "", "white_first_regrow (the pial re-grown from the white, `offset` along its vertex normals) or joint (the pial kept as it is); no default"},
+                          {"offset", "number", "2.0", "the distance the pial is re-grown from the white along its normals, in millimetres"},
+                          surface_unit},
+                         {reads("white", "manifold", {"positions", "faces"}), reads("pial", "manifold", {"positions", "faces"})},
+                         {surface_like("pial", "pial", "{pial} regrown")}};
+    s.faces = {{"surface_regrow", "", {}}};
+    t.push_back({"L-M36", s});
+  }
+  // L-M29: the white and the pial kept from crossing (repair) or measured as they are (none); the faces crossing after it, a record
+  {
+    OperationSignature s{"keepFromCrossing",
+                         {{"method", "text", "", "repair (the white untangled, the pair moved apart by `gap` under the non-crossing barrier) or none (measured as they are); no default"},
+                          {"gap", "number", "0.01", "the separation kept between the surfaces, in millimetres"},
+                          {"max_rounds", "whole", "100", "the most rounds of the repair"},
+                          {"smoothing_times", "numbers", "[1, 2, 4, 8, 16, 32, 64]", "the implicit smoothing's times of the white's crossing patch, mm^2, coarse to fine"},
+                          {"smoothing_rings", "whole", "2", "the rings of neighbours around a crossing patch that the smoothing takes in"},
+                          {"gap_within_surface", "flag", "true", "true: the gap is kept by every pair (within the white, within the pial, between them); false: between the white and the pial only"},
+                          {"band", "number", "1e-6", "the barrier's relative band at the gap: a pair within it counts as at the gap"},
+                          {"resolution", "number", "0.0", "the barrier's resolution in millimetres: a pair closer is not brought closer (0: none)"},
+                          surface_unit},
+                         {reads("white", "manifold", {"positions", "faces"}), reads("pial", "manifold", {"positions", "faces"})},
+                         {surface_like("white", "white", "{white} noncrossing"), surface_like("pial", "pial", "{pial} noncrossing"), record_of("noncrossing"),
+                          number_of("white_crossing_after", "noncrossing"), number_of("pial_crossing_after", "noncrossing"), number_of("white_pial_crossing_after", "noncrossing")}};
+    s.faces = {{"surface_noncrossing", "", {}}};
+    t.push_back({"L-M29", s});
+  }
+  // L-ME22: each vertex's least distance to a face across a narrow facing gap, in millimetres
+  {
+    OperationObject gap = givesField("gap", "surface", "0", "scalar");
+    gap.name = "{surface} facing gap";
+    gap.unit = "mm";
+    OperationSignature s{"facingGapOfSurface",
+                         {{"reach", "number", "3.5", "the farthest a facing face is looked for, in millimetres"},
+                          {"facing_cosine", "number", "-0.25", "two normals face each other when their cosine is below this"},
+                          {"clearance", "number", "0.05", "a face nearer than this along the surface's own sheet is not across the gap, in millimetres"},
+                          {"geodesic_minimum", "number", "3.0", "the least path along the surface between the two banks, in millimetres"},
+                          {"geodesic_factor", "number", "3.0", "the path along the surface is longer than this multiple of the distance"},
+                          surface_unit},
+                         {reads("surface", "manifold", {"positions", "faces"})},
+                         {gap}};
+    s.faces = {{"surface_facing_gaps", "", {}}};
+    t.push_back({"L-ME22", s});
+  }
+  // L-M29: the faces crossing their own surface and, with a partner, the faces crossing the partner and none of their own; the counts, a record
+  {
+    OperationObject partner = reads("partner", "manifold", {"positions", "faces"});
+    partner.optional = true;
+    OperationObject self = givesField("self", "surface", "2", "scalar");
+    self.name = "{surface} self crossing";
+    self.unit = "1";
+    OperationObject crossing = givesField("partner_crossing", "surface", "2", "scalar");
+    crossing.name = "{surface} partner crossing";
+    crossing.unit = "1";
+    crossing.when = "+partner";
+    OperationObject partner_count = number_of("partner_count", "crossings");
+    partner_count.when = "+partner";
+    OperationSignature s{"crossingFaces", {surface_unit}, {reads("surface", "manifold", {"positions", "faces"}), partner},
+                         {self, crossing, record_of("crossings"), number_of("self_count", "crossings"), partner_count}};
+    s.faces = {{"surface_crossings", "", {}}};
+    t.push_back({"L-M29", s});
+  }
+  // L-M14 (a restriction to a block of rows): a surface placed from a positions field's rows of the block its package states for a mesh, on the mesh's faces,
+  // in the frame of the positions' manifold with the field's unit (attributes asked of the reads: the field's unit and vertex blocks, the mesh's name)
+  {
+    OperationObject positions = reads("positions", "field", {"values"});
+    positions.attributes = {"unit", "vertex_blocks"};
+    OperationObject mesh = reads("mesh", "manifold", {"faces"});
+    mesh.kind = "surface";
+    mesh.attributes = {"name"};
+    OperationObject placed = givesManifold("surface", "surface", {"positions", "faces=mesh/faces"}, {"mesh_cells0", "mesh_cells1", "mesh_cells2"}, "positions.on;unit=@positions_unit");
+    placed.name = "{mesh} placed from {positions}";
+    OperationSignature s{"rowsOfMeshBlock", {}, {positions, mesh}, {placed}};
+    s.faces = {{"restrict_to_mesh", "", {}}};
+    t.push_back({"L-M14", s});
+  }
+  // L-M23: the spherical spline of the sensors' points onto a surface's or points manifold's points, an operator [targets x sensors]; its producer records
+  // the method, the reference and the options as stated (`centre` "fitted" when left out)
+  {
+    OperationObject from = reads("from", "manifold", {"positions"});
+    from.kind = "points";
+    OperationObject interpolation = givesOperator("interpolation", "dense", "from", "0", "to", "0");
+    interpolation.name = "{from} to {to} spherical spline";
+    interpolation.record = {"method='spherical_spline'", "reference='Perrin, Pernier, Bertrand and Echallier 1989'", "parameters{stiffness,legendre_terms,regularization,centre|fitted}=@"};
+    OperationSignature s{"sphericalSplineOperator",
+                         {{"stiffness", "number", "4", "m of the kernel's gains 1 / (n (n + 1))^m, the order of the spline; above 0"},
+                          {"legendre_terms", "whole", "50", "the terms of the kernel's Legendre series"},
+                          {"regularization", "number", "1e-5", "added to the sensors' kernel diagonal; not below 0"},
+                          {"centre", "numbers", "null", "the sphere's centre in the points' frame (three numbers); left out: the sphere fitted to the sensors"}},
+                         {from, reads("to", "manifold", {"positions"})},
+                         {interpolation}};
+    s.faces = {{"interpolate_sensors", "", {}}};
+    t.push_back({"L-M23", s});
+  }
 }
 
 const std::vector<std::pair<std::string, OperationSignature>>& signatureTable() {
@@ -3315,11 +3488,14 @@ const std::vector<std::pair<std::string, OperationSignature>>& signatureTable() 
       OperationObject made = givesManifold("positions", "points", {"positions"}, {"345"}, "surface");
       made.name = "10-05 positions on {surface}";
       made.record = {"cz_iterations=cz_iterations", "cz_residual=cz_residual", "landmark_shift=landmark_shift"};
+      // lane route-inputs: the positions' names, a labelling of the points (point k is code k) whose names the implementation gives (the 10-05 names)
+      OperationObject point_names = givesField("names", "positions", "0", "labelling", {"&names"});
+      point_names.name = "10-05 names on {surface}";
       OperationSignature s{"tenFivePositions",
                            {{"tolerance", "number", "1e-7", "when Cz stops moving: a fraction of the nasion - inion distance"},
                             {"max_iterations", "whole", "100", "the most iterations Cz takes before the step refuses"}},
                            {surface, landmarks},
-                           {made}};
+                           {made, point_names}};
       s.faces = {{"eeg_montage_1005", "", {}}};
       t.push_back({"L-M23", s});
     }
@@ -3606,6 +3782,7 @@ const std::vector<std::pair<std::string, OperationSignature>>& signatureTable() 
       s.faces = {{"filter_gain", "", {}}};
       t.push_back({"L-T01", s});
     }
+    addRouteInputsSignatures(t);   // lane route-inputs
     return t;
   }();
   return table;
@@ -3793,6 +3970,7 @@ template <> const char* dtypeOf<std::int32_t>() { return "int32"; }
 template <> const char* dtypeOf<std::int64_t>() { return "int64"; }
 template <> const char* dtypeOf<std::complex<double>>() { return "complex128"; }
 template <> const char* dtypeOf<std::complex<float>>() { return "complex64"; }   // lane loop-wiring: a recording's chunk spectra, kept in single precision
+template <> const char* dtypeOf<std::string>() { return "text"; }   // lane route-inputs: texts an implementation gives
 
 template <class T>
 const T& parameterOf(const OperationParameters& p, const std::string& name, const char* kind) {
@@ -3822,6 +4000,14 @@ template OperationArray OperationArray::of<std::int32_t>(std::vector<std::int32_
 template OperationArray OperationArray::of<std::int64_t>(std::vector<std::int64_t>, std::vector<std::int64_t>);
 template OperationArray OperationArray::of<std::complex<double>>(std::vector<std::complex<double>>, std::vector<std::int64_t>);
 template OperationArray OperationArray::of<std::complex<float>>(std::vector<std::complex<float>>, std::vector<std::int64_t>);
+template OperationArray OperationArray::of<std::string>(std::vector<std::string>, std::vector<std::int64_t>);   // lane route-inputs
+
+// lane route-inputs: the texts of an array of dtype "text"
+std::vector<std::string> textsOfArray(const OperationArray& a, const std::string& what) {
+  if (a.dtype != "text") throw std::invalid_argument(what + " holds " + a.dtype + " values, not texts");
+  const auto* p = static_cast<const std::string*>(a.data);
+  return std::vector<std::string>(p, p + a.size());
+}
 
 std::vector<double> realsOf(const OperationArray& a, const std::string& what) {
   const auto n = static_cast<std::size_t>(a.size());

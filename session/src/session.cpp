@@ -190,9 +190,6 @@ Operation Session::propose(std::string name, Json arguments) const {
     if (op.name == "thickness") {
       try { op.arguments["made"] = makes::thickness_ids(op.arguments); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
     }
-    if (op.name == "interpolate_sensors") {   // the same sensors, target and options make the same operator
-      try { op.arguments["made"] = makes::interpolate_sensors_ids(op.arguments); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
-    }
     if (product_operations::is_unlisted_operation(op.name)) {   // a field on a product M x M (product_operations.h): the same inputs make the same objects
       try { Json given = op.arguments; given.erase("made"); op.arguments["made"] = product_operations::ids_of(op.name, given); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
     }
@@ -773,18 +770,6 @@ bool Session::dispatch(const Operation& op, State& s) {
     for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
     if (held) return false;
     for (auto& m : makes::thickness(manifold(text_of(a, "white"), s), manifold(text_of(a, "pial"), s), a)) put_made(std::move(m));
-    return false;
-  }
-  if (n == "interpolate_sensors") {
-    const Json ids = a.value("made", Json::object());
-    if (ids.empty()) {
-      (void)makes::interpolate_sensors_ids(a);   // arguments that do not fit are refused here with their reason (std::invalid_argument)
-      throw Refused("interpolate_sensors: its made objects have no ids (propose it)");
-    }
-    bool held = true;   // the same sensors, target and options made it before, or the sequencer's echo brought it
-    for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
-    if (held) return false;
-    for (auto& m : makes::interpolate_sensors(manifold(text_of(a, "from"), s), manifold(text_of(a, "to"), s), a)) put_made(std::move(m));
     return false;
   }
   if (product_operations::is_unlisted_operation(n)) {   // a field on a product M x M: the objects it reads are found by id in this copy

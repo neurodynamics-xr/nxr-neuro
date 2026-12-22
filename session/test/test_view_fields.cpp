@@ -1,4 +1,4 @@
-// THE SPACE-TIME VIEWS (session/src/view_fields.h; L-DR01, L-M14, L-P04). Synthetic only.
+// THE SPACE-TIME VIEWS (the generic route; L-DR01, L-M14, L-P04). Synthetic only.
 //   restrict_to_path  a plane wave on a flat patch of 21 x 9 vertices: along the row it travels on, the restricted field is the wave sampled along the path, and its measured speed
 //                     equals the wave's (omega / k) for the real wave and for the phase of the complex one; along a path at an angle the speed is omega / (k . u); a wave travelling
 //                     backwards gives the speed's negative; a standing wave is refused no speed (it has one of 0 by symmetry: not tested), a field that does not vary is refused

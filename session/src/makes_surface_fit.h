@@ -5,15 +5,8 @@
 // surface_fit          (L-C07) image (a field on a volume), whites and pials (the ids of surface manifolds, a hemisphere each, white i and pial i of one topology), weights
 //                      (optional: a field on the same volume) and every option of surface_fit::Options -> white_0 .. , pial_0 .. (the fitted surfaces, in the inputs' units and
 //                      coordinate systems), record (levels, normalisation, iterations run and rejected, first and last energy, seconds, weighted voxels, kappa)
-// surface_regrow       (L-M36, proposed) white, pial, strategy (white_first_regrow: the pial re-grown as the white offset by `offset` mm along its normals | joint: the pial
-//                      kept) -> pial
-// surface_noncrossing  (L-M29) white, pial, method (repair: nxr::geometry::surface_repair::repairWhitePial with `gap` mm, `max_rounds`,
-//                      `gap_within_surface` (default true: the gap kept within each surface too; false: between the white and the pial only),
-//                      `band` (default 1e-6, relative: a pair started within it of the gap keeps the gap), `resolution` (default 0: a pair closer is not brought closer) | none) -> white,
-//                      pial, record (the faces crossing after: white, pial, white-pial)
-// surface_facing_gaps  (L-ME22, proposed) surface and the options of surface_measures::FacingGapOptions (lengths in mm) -> gap (a field on the vertices, mm; +inf where no bank faces)
-// surface_crossings    (L-M29) surface, partner (optional, of one topology) -> self (a field on the faces: 1 where a face crosses a face of its own surface), partner (1 where a
-//                      face crosses the partner and not its own surface), record (their counts)
+// Its steps surface_regrow (L-M36), surface_noncrossing and surface_crossings (L-M29) and surface_facing_gaps (L-ME22) run on the generic route by their faces' names
+// (compute/src/geometry/surface_operation_implementations.cpp; their signatures in the operations library).
 //
 // LENGTHS. The volume's voxel-to-mm transform is in millimetres; a surface's positions are in its coordinate system's unit (m, cm or mm; a surface that states none is
 // refused). A surface is converted into millimetres by its unit's length, never by a written factor, and back when it is made.

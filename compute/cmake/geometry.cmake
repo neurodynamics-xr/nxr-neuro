@@ -44,6 +44,7 @@ target_sources(nxr_compute PRIVATE
   src/geometry/smooth_field.cpp
   src/geometry/surface_barrier.cpp
   src/geometry/surface_measures.cpp
+  src/geometry/surface_operation_implementations.cpp   # lane route-inputs: the white and pial surfaces' steps
   src/geometry/surface_fit.cpp
   src/geometry/surface_repair.cpp
   src/geometry/topology.cpp

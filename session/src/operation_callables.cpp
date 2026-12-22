@@ -10,7 +10,6 @@
 #include "nxr/io/identity.h"
 #include "nxr/session/describe.h"
 #include "product_operations.h"
-#include "view_fields.h"
 
 namespace nxr::session {
 
@@ -18,7 +17,6 @@ namespace {
 
 // every family of implementations the session runs by the library binds its callables here, once
 void bind_every_family() {
-  view_fields::bind_implementations();
   product_operations::bind_implementations();
 }
 

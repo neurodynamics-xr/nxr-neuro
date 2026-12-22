@@ -42,6 +42,8 @@ void bind_implementations() {
   nxr::statistics::bindStatisticsImplementations();
   nxr::grid::bindGridImplementations();
   nxr::meeg::bindSensorImplementations();
+  nxr::meeg::bindSensorSelectionImplementations();   // lane route-inputs
+  nxr::geometry::bindSurfaceImplementations();         // lane route-inputs
   nxr::geometry::bindAnatomyImplementations();
 }
 
@@ -90,7 +92,7 @@ ops::OperationValue value_of(const Json& v, const std::string& kind) {
     for (const auto& e : v) texts.push_back(e.is_string() ? e.get<std::string>() : std::string());
     return texts;
   }
-  if (kind == "records") {
+  if (kind == "records" || (kind.empty() && v.is_array() && !v.empty() && std::all_of(v.begin(), v.end(), [](const Json& e) { return e.is_object(); }))) {   // lane route-inputs: an attribute stated as records (vertex blocks)
     ops::OperationRecords records;
     for (const auto& r : v) {
       std::map<std::string, ops::OperationEntry> record;
@@ -108,6 +110,7 @@ ops::OperationValue value_of(const Json& v, const std::string& kind) {
   if (v.is_number()) return v.get<double>();
   if (v.is_boolean()) return v.get<bool>();
   if (v.is_string()) return v.get<std::string>();
+  if (v.is_array() && !v.empty() && std::all_of(v.begin(), v.end(), [](const Json& e) { return e.is_string(); })) return v.get<std::vector<std::string>>();   // lane route-inputs: a read's names
   if (v.is_array()) {
     std::vector<double> numbers;
     for (const auto& e : v) numbers.push_back(e.is_number() ? e.get<double>() : std::numeric_limits<double>::quiet_NaN());
@@ -368,6 +371,13 @@ Json run_operation(const Json& entry, std::map<std::string, std::shared_ptr<cl::
     for (int r = 0; r < 4; ++r)
       if (const auto c = m->cells(r); c && stated[key][static_cast<std::size_t>(r)].is_null()) stated[key][static_cast<std::size_t>(r)] = *c;
   }
+  // lane route-inputs: NAMES LEFT TO THE RUN: a read whose names an earlier step's implementation gave, stated now from the object itself
+  for (const auto& key : entry.value("names_at_run", Json::array())) {
+    const auto object = objects.at(entry.at("reads").at(key.get<std::string>()).get<std::string>());
+    const Json names = object->property("names");
+    if (!names.is_array() || names.empty()) throw std::invalid_argument(where + "it reads the names of its '" + key.get<std::string>() + "', which states none");
+    stated[key.get<std::string>() + "_names"] = names;
+  }
   ops::OperationParameters parameters;
   for (const auto& [name, value] : stated.items()) {
     if (value.is_null()) continue;   // not stated: the implementation's own rule
@@ -389,6 +399,29 @@ Json run_operation(const Json& entry, std::map<std::string, std::shared_ptr<cl::
       const std::string text = entry_text.get<std::string>();
       const auto eq = text.find('='), brace = text.find('{');
       const std::string key = text.substr(0, std::min(eq, brace)), array = role + "/" + text.substr(eq + 1);
+      // lane route-inputs: A RECORD OF THE STATED PARAMETERS: "key=@parameter" (its stated value), "key{a,b,c|text}=@" (an object of stated parameters, `text` for
+      // one left unstated), "key='text'" (a text): how the object was made (its producer), not only arrays
+      if (eq != std::string::npos && eq + 1 < text.size() && (text[eq + 1] == '@' || text[eq + 1] == '\'')) {
+        const std::string rest = text.substr(eq + 1);
+        if (rest[0] == '\'') {
+          record[key] = rest.substr(1, rest.size() >= 2 && rest.back() == '\'' ? rest.size() - 2 : std::string::npos);
+        } else if (brace == std::string::npos || brace > eq) {
+          if (const Json v = stated.value(rest.substr(1), Json()); !v.is_null()) record[key] = v;
+        } else {
+          Json object = Json::object();
+          const std::string inner = text.substr(brace + 1, text.find('}') - brace - 1);
+          for (std::size_t from = 0; from <= inner.size();) {
+            const std::size_t comma = std::min(inner.find(',', from), inner.size());
+            const std::string part = inner.substr(from, comma - from), name = part.substr(0, part.find('|'));
+            const Json v = stated.value(name, Json());
+            if (!v.is_null()) object[name] = v;
+            else if (part.find('|') != std::string::npos) object[name] = part.substr(part.find('|') + 1);
+            from = comma + 1;
+          }
+          record[key] = object;
+        }
+        continue;
+      }
       const auto it = gives.find(array);
       if (it == gives.end()) continue;
       const std::vector<double> values = ops::realsOf(it->second, array);
@@ -414,6 +447,14 @@ Json run_operation(const Json& entry, std::map<std::string, std::shared_ptr<cl::
       record[key] = object;
     }
     return record;
+  };
+  // lane route-inputs: a made labelling's or selection's names given by its implementation (`labels_from`: the text array <role>/<array>), else the plan's
+  const auto labels_given = [&](const Json& made) {
+    if (!made.contains("labels_from")) return made.value("labels", Json::array()).get<std::vector<std::string>>();
+    const std::string array = made.at("role").get<std::string>() + "/" + made.at("labels_from").get<std::string>();
+    const auto it = gives.find(array);
+    if (it == gives.end()) throw std::invalid_argument(where + "the implementation gave no texts '" + array + "' (the names of its codes)");
+    return ops::textsOfArray(it->second, array);
   };
   // WHAT IT GIVES, in the signature's order, by the ids and attributes the plan gave them
   std::map<std::string, std::shared_ptr<cl::Manifold>> derived;   // lane route-products: the made manifolds io derives from what the step reads (made again here: io's ids)
@@ -508,12 +549,12 @@ Json run_operation(const Json& entry, std::map<std::string, std::shared_ptr<cl::
       }
       std::string value = made.at("value");
       if (made.contains("complex_when") && !reads.count(made.at("complex_when").get<std::string>())) value = "scalar";   // the part that makes it complex is absent
-      if (value == "labelling") object = cl::Field::labelling(on, values, made.at("labels").get<std::vector<std::string>>(), ranks.at(0), name, made_id);
+      if (value == "labelling") object = cl::Field::labelling(on, values, labels_given(made), ranks.at(0), name, made_id);
       else if (ranks.size() > 1) object = cl::Field::stacked(on, values, ranks, name, "scalar", unit, made_id);
       else object = cl::Field::made(on, values, name, value, unit, made_id, ranks.at(0));
     } else if (kind == "selection") {   // a made selection: the cells picked, or spans on a line with the names of their codes
       const auto on = as<cl::Manifold>(objects, made.at("on"), "manifold");
-      if (made.at("kind") == "spans") object = cl::Selection::spans(on, given(role, "values"), made.value("labels", Json::array()).get<std::vector<std::string>>(), name, made_id);
+      if (made.at("kind") == "spans") object = cl::Selection::spans(on, given(role, "values"), labels_given(made), name, made_id);
       else object = cl::Selection::cells(on, given(role, "values"), ranks_in_key(made.at("cell")).at(0), name, made_id);
     } else {
       const auto from = as<cl::Manifold>(objects, made.at("from"), "manifold"), to = as<cl::Manifold>(objects, made.at("to"), "manifold");

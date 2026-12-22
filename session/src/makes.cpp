@@ -23,7 +23,6 @@
 #include "nxr/geometry/nested_shells.h"
 #include "nxr/geometry/surface_arrays.h"
 #include "nxr/geometry/surface_measures.h"
-#include "nxr/meeg/sensors/spherical_spline.h"
 #include "nxr/geometry/surface_repair.h"
 #include "nxr/geometry/volume_registration.h"
 #include "nxr/io/identity.h"
@@ -67,7 +66,7 @@ std::vector<std::int64_t> members_of(const Json& a, std::int64_t size) {
 
 std::vector<std::string> make_names() {
   std::vector<std::string> names{"eigensolve", "filterbank_design", "exterior_calculus", "parametric", "register_affine", "repair_white_pial", "repair_shells",
-                                 "check_shells", "thickness", "interpolate_sensors", "homology", "run_stored_composition"};
+                                 "check_shells", "thickness", "homology", "run_stored_composition"};
   for (auto* part : {&product_operations::unlisted_operation_names, &library_callable_names, &surface_fit_make_names}) {
     const auto more = (*part)();
     names.insert(names.end(), more.begin(), more.end());
@@ -116,7 +115,6 @@ std::vector<std::string> roles(const std::string& operation, const Json& argumen
     return r;
   }
   if (operation == "thickness") return {"thickness"};
-  if (operation == "interpolate_sensors") return {"interpolation"};
   if (operation == "homology") return arguments.contains("field") ? std::vector<std::string>{"record", "b0", "b1", "b2"} : std::vector<std::string>{};   // a manifold's numbers are its rows: nothing is made
   if (operation == "register_affine") return {"transition", "record", "loss", "start_pitch", "start_rise", "cut_fraction"};
   return {};
@@ -628,59 +626,6 @@ Made thickness(const std::shared_ptr<cl::Manifold>& white, const std::shared_ptr
   const std::int64_t V = static_cast<std::int64_t>(values.size());
   Made made;
   made.push_back(cl::Field::made(pial, cl::memory_source(std::move(values), {V}), pial->name() + " thickness", "scalar", unit_of(pial), thickness_ids(a)["thickness"].get<std::string>()));
-  return made;
-}
-
-// INTERPOLATE_SENSORS (L-M23, topography interpolation): the spherical spline of the sensors' points onto another manifold's points
-Json interpolate_sensors_parameters(const Json& a) {
-  const std::string op = "interpolate_sensors: ";
-  const meeg::SphericalSplineOptions defaults;
-  Json p;
-  p["method"] = "spherical_spline";
-  p["stiffness"] = number_argument(a, "stiffness", op, defaults.stiffness);
-  p["legendre_terms"] = whole_argument(a, "legendre_terms", op, defaults.legendreTerms);
-  p["regularization"] = number_argument(a, "regularization", op, defaults.regularization);
-  if (!(p["stiffness"].get<double>() > 0)) throw std::invalid_argument(op + "`stiffness` is above 0");
-  if (!(p["regularization"].get<double>() >= 0)) throw std::invalid_argument(op + "`regularization` is not below 0");
-  if (a.contains("centre") && !a["centre"].is_null()) {
-    const Json& c = a["centre"];
-    if (!c.is_array() || c.size() != 3 || !std::all_of(c.begin(), c.end(), [](const Json& x) { return x.is_number() && std::isfinite(x.get<double>()); }))
-      throw std::invalid_argument(op + "`centre` is three finite numbers (the sphere's centre in the points' frame), or absent: the sphere fitted to the sensors");
-    p["centre"] = c;
-  } else {
-    p["centre"] = "fitted";
-  }
-  return p;
-}
-
-Json interpolate_sensors_ids(const Json& a) {
-  const std::string op = "interpolate_sensors";
-  const io::Inputs inputs{{"from", {text_argument(a, "from", op)}}, {"to", {text_argument(a, "to", op)}}};
-  return derived_ids("L-M23", inputs, interpolate_sensors_parameters(a), "interpolate_sensors 1", op);
-}
-
-Made interpolate_sensors(const std::shared_ptr<cl::Manifold>& from, const std::shared_ptr<cl::Manifold>& to, const Json& a) {
-  const std::string op = "interpolate_sensors: ";
-  const Json parameters = interpolate_sensors_parameters(a);
-  if (!from || from->kind() != std::optional<std::string>("points")) throw std::invalid_argument(op + "`from` is a points manifold (the sensors)");
-  if (!to || (to->kind() != std::optional<std::string>("surface") && to->kind() != std::optional<std::string>("points")))
-    throw std::invalid_argument(op + "`to` is a surface or points manifold (where the values are read)");
-  const Json from_frame = from->property("coordinate_system"), to_frame = to->property("coordinate_system");
-  if (from_frame.is_object() && to_frame.is_object() && (from_frame.value("name", Json()) != to_frame.value("name", Json()) || from_frame.value("unit", Json()) != to_frame.value("unit", Json())))
-    throw std::invalid_argument(op + "'" + from->name() + "' and '" + to->name() + "' are in different coordinate systems (" + from_frame.dump() + ", " + to_frame.dump() + ")");
-  const std::vector<double> sensors = doubles_of(*from->array("positions")), targets = doubles_of(*to->array("positions"));
-  if (sensors.size() % 3 != 0 || targets.size() % 3 != 0) throw std::invalid_argument(op + "positions are [n x 3]");
-  meeg::SphericalSplineOptions options;
-  options.stiffness = parameters["stiffness"].get<double>();
-  options.legendreTerms = static_cast<int>(parameters["legendre_terms"].get<std::int64_t>());
-  options.regularization = parameters["regularization"].get<double>();
-  if (parameters["centre"].is_array()) options.centre = std::array<double, 3>{parameters["centre"][0].get<double>(), parameters["centre"][1].get<double>(), parameters["centre"][2].get<double>()};
-  std::vector<double> matrix = meeg::sphericalSplineMatrix(sensors, targets, options);   // [targets x sensors]
-  const std::int64_t S = static_cast<std::int64_t>(sensors.size() / 3), T = static_cast<std::int64_t>(targets.size() / 3);
-  Json producer{{"method", "spherical_spline"}, {"reference", "Perrin, Pernier, Bertrand and Echallier 1989"}, {"parameters", parameters}};
-  Made made;
-  made.push_back(cl::Operator::made(from, to, cl::memory_source(std::move(matrix), {T, S}), from->name() + " to " + to->name() + " spherical spline", "0", "0", "scalar",
-                                    interpolate_sensors_ids(a)["interpolation"].get<std::string>(), producer));
   return made;
 }
 
