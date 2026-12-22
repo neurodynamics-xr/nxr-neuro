@@ -19,6 +19,9 @@
 //       [3 x 2] map: every draw is the map times the stored draw (to float rounding), the mapped field lies on map.to x map.to x frequency and keeps the
 //       partition, so the shared filterbank analysis runs over it; L-M41 diagonalOfPieces (face spectrum_power) of the mapped spectrum: each target's power a bin,
 //       summed over the pieces, equals the sum over the draws of |O x|^2 (to float rounding)
+//   (g) lane route-products-2. STORED TIME CELLS AS A FIELD ON A PRODUCT (elements x tiles x groups, the measures its channels): L-ME26 signFlipOfCells (face
+//       sign_flip_consistency): two groups, cells of 1 and 2 tiles, the tile line starting 1 tile from 0 (the 2-tile cells aligned at even tiles: the first and
+//       last tiles left out); the same numbers as statistics::signFlipConsistency on the cells rolled up by hand, the signs drawn in the groups' order
 #include <cmath>
 #include <complex>
 #include <cstdio>
@@ -33,6 +36,7 @@
 #include "nxr/signal/graphfilterbank.h"
 #include "nxr/signal/speedspectrum.h"
 #include "nxr/signal/timefilterbank.h"
+#include "nxr/statistics/sign_flip.h"
 #include "nxr/session/describe.h"
 #include "nxr/session/session.h"
 
@@ -389,6 +393,45 @@ void map_of_spectrum_draws() {
   const auto power_factors = cl::factor(std::get<std::shared_ptr<cl::Manifold>>(std::dynamic_pointer_cast<cl::Field>(session.object(power_id))->relation("manifold")));
   CHECK(power_factors.size() == 2 && power_factors[0]->id() == targets->id() && power_factors[1]->id() == spectrum_factors.at(2)->id());
 }
+// (g) stored time cells as a field on a product, their sign-flip consistency
+void sign_flip_of_stored_cells() {
+  std::printf("(g) L-ME26 signFlipOfCells: stored time cells on elements x tiles x groups\n");
+  const std::int64_t elements = 3, tiles = 9, groups = 2, channels = 2, patterns = 50;
+  const auto element_points = cl::Manifold::points(cl::memory_source(std::vector<double>{0, 0, 0, 1, 0, 0, 2, 0, 0}, {elements, 3}), "elements");
+  const auto tile_line = cl::Manifold::line(tiles, 0.5, "s", 0.5, "tiles", "time");   // tile 1 to tile 9 of a grid of 0.5 s tiles from 0
+  const auto group_points = cl::Manifold::points(cl::memory_source(std::vector<double>{0, 1}, {groups}), "groups");
+  std::vector<double> values(static_cast<std::size_t>(groups * tiles * elements * channels));
+  for (std::size_t k = 0; k < values.size(); ++k) values[k] = std::sin(1.3 * static_cast<double>(k) + 0.2) + (k % 5 == 0 ? 0.8 : -0.1);
+  const auto cells = cl::Field::made(cl::product({element_points, tile_line, group_points}), cl::memory_source(values, {groups * tiles * elements, channels}), "cells", "scalar", "");
+  const auto levels = cl::Field::made(group_points, cl::memory_source(std::vector<std::int32_t>{0, 1}, {groups}), "cell levels", "scalar", "");
+  Session session;
+  for (const auto& o : std::vector<std::shared_ptr<cl::Instance>>{cells, levels}) session.put_made(o);
+  const Operation run = session.run("sign_flip_consistency", {{"cells", cells->id()}, {"cell_levels", levels->id()}, {"channels", {1}}, {"patterns", patterns}, {"seed", 7}, {"cells_per_flip", 1}});
+  const std::string consistency = made_of(run, "consistency"), summary = made_of(run, "summary");
+  if (consistency.empty() || summary.empty()) return;
+  // by hand: group 0 every tile a cell (9 cells); group 1 pairs of tiles aligned at even tiles from 0: tiles 2-3, 4-5, 6-7, 8-9 (the line holds 1 to 9)
+  nxr::statistics::NumpyGenerator generator(7);
+  const auto got = values_of<double>(session.object(consistency)), got_summary = values_of<double>(session.object(summary));
+  CHECK(got.size() == static_cast<std::size_t>(groups * elements * 3) && got_summary.size() == static_cast<std::size_t>(groups * 7));
+  bool equal = got.size() == static_cast<std::size_t>(groups * elements * 3) && got_summary.size() == static_cast<std::size_t>(groups * 7);
+  for (std::int64_t g = 0; g < groups && equal; ++g) {
+    const std::int64_t width = g == 0 ? 1 : 2, count = g == 0 ? 9 : 4, skip = g == 0 ? 0 : 1;   // skip: line tiles before the first whole cell
+    Eigen::MatrixXd rolled = Eigen::MatrixXd::Zero(count, elements);
+    for (std::int64_t c = 0; c < count; ++c)
+      for (std::int64_t w = 0; w < width; ++w)
+        for (std::int64_t e = 0; e < elements; ++e) rolled(c, e) += values[static_cast<std::size_t>(((g * tiles + skip + c * width + w) * elements + e) * channels + 1)];
+    const auto test = nxr::statistics::signFlipConsistency(rolled, 1, patterns, nxr::statistics::drawSigns(generator, patterns, count, 1), 1);
+    for (std::int64_t e = 0; e < elements; ++e) {
+      const std::size_t at = static_cast<std::size_t>((g * elements + e) * 3);
+      equal = equal && got[at] == test.consistency(e) && got[at + 1] == test.p(e) && got[at + 2] == test.familywiseP(e);
+    }
+    equal = equal && got_summary[static_cast<std::size_t>(g * 7)] == test.threshold && got_summary[static_cast<std::size_t>(g * 7 + 5)] == static_cast<double>(count);
+  }
+  CHECK(equal);
+  // three channels from two refused: one or three
+  const Operation refused = session.run("sign_flip_consistency", {{"cells", cells->id()}, {"cell_levels", levels->id()}, {"channels", {0, 1}}, {"patterns", patterns}, {"seed", 7}, {"cells_per_flip", 1}});
+  CHECK(!refused.applied() && refused.result.find("one channel") != std::string::npos);
+}
 }  // namespace
 
 int main() {
@@ -399,6 +442,7 @@ int main() {
   speed_spectrum_on_products();
   quadrature_planes_of_bands();
   map_of_spectrum_draws();
+  sign_flip_of_stored_cells();
   if (failures == 0) std::printf("PASS test_route_products\n");
   else std::printf("FAIL test_route_products (%d)\n", failures);
   return failures == 0 ? 0 : 1;

@@ -2233,6 +2233,15 @@ std::vector<OperationDeclaration> kLibrary = {
    {{"C++", "identification_curve", "compute/src/statistics/operation_implementations.cpp"},
     {"C++", "identificationCurve", "compute/include/nxr/statistics/identification.h"},
     {"C++", "statistics.identificationCurve", "pipelines/src/identification_steps.cpp"}}},
+  // lane route-products-2: a proposal (no row covered the test of the flow cells)
+  {"L-ME26", "sign-flip (time-reversal) consistency of a direction over time cells: per element the resultant R1 of the cells' unit vectors against the null of random sign patterns over the cells, a family-wise maximum, the median's null, neighbouring cells' correlation (proposed)", "measure", 0, "statistics",
+   {"statistics", "flow"},
+   {"product", "0", "real"}, {"product", "0", "real"}, false, "L-M24",
+   {{"cells", "exact for the drawn patterns (the null by the generator's draws)", {{"signFlipConsistency", "compute/include/nxr/statistics/sign_flip.h"}}}},
+   {{"C++", "signFlipConsistency", "compute/include/nxr/statistics/sign_flip.h"},
+    {"C++", "drawSigns", "compute/include/nxr/statistics/sign_flip.h"},
+    {"C++", "signFlipOfCells", "compute/src/grids/operation_implementations.cpp"},
+    {"C++", "statistics.sign_flip_consistency", "pipelines/src/sensor_flow_steps.cpp"}}},
   {"L-C07", "the generative surface fit (composite): white and pial surfaces placed in a volume by the forward model of their interiors (L-B10, L-M35 spectral form, L-F02 gains: point spread and band) with tissue levels and a smooth bias (L-O03, L-P11), the shape derivative read at the vertices (L-B10 type 2), a Gauss-Newton step smoothed on the surface (L-E06), the pial re-grown from the white (L-M36), crossings repaired (L-M29), facing gaps measured (L-ME22) (proposed)", "composite", 2, "anatomy",
    {"geometry"},
    {"volume", "0", "real"}, {"surface", "0", "manifold"}, false, "",
@@ -3726,6 +3735,29 @@ const std::vector<std::pair<std::string, OperationSignature>>& signatureTable() 
       s.piece_bytes = "spectrum_factor_cells2 * spectrum_factor_cells0 * 24";
       s.faces = {{"spectrum_power", "", {}}};
       t.push_back({"L-M41", s});
+    }
+    // lane route-products-2. L-ME26 THE SIGN-FLIP CONSISTENCY OF STORED TIME CELLS (capability 5: the "stored cells" are a Field on a product of the grid's factors,
+    // no class of their own): `cells` on elements x tiles x groups (tiles: a line of the time grid's tiles, its origin a whole number of tiles from 0; groups:
+    // any manifold, one member a group, e.g. atom x band), the measures as its channels. Each group's own cells are 2^level consecutive tiles (`cell_levels`, a
+    // field on the groups), aligned at multiples of it from tile 0 and whole on the line (the grid's roll-up, coarser_groups); the stated `channels` (one, or a
+    // vector's three) are tested, the signs drawn in the groups' order from one generator. Gives per element and group R1, p and family-wise p, and per group
+    // the threshold, median R1, its null 95th percentile, its p, the neighbouring cells' correlation, the cells and the sign groups.
+    {
+      OperationObject consistency = givesField("consistency", "cells.on.0*cells.on.2", "0", "scalar");
+      consistency.channels = "3";
+      consistency.name = "{cells} sign-flip consistency (R1, p, family-wise p)";
+      OperationObject summary = givesField("summary", "cells.on.2", "0", "scalar");
+      summary.channels = "7";
+      summary.name = "{cells} sign-flip summary (threshold, median R1, median null 95th percentile, median p, neighbour correlation, cells, sign groups)";
+      OperationSignature s{"signFlipOfCells",
+                           {{"channels", "numbers", "", "the cells' channels tested: one (a component) or three (a vector's x y z), as whole numbers"},
+                            {"patterns", "whole", "", "the random sign patterns over the cells"},
+                            {"seed", "whole", "", "the seed of the generator (numpy's default_rng), created once and drawn in the groups' order"},
+                            {"cells_per_flip", "whole", "", "consecutive cells one sign flips together"}},
+                           {reads("cells", "field", {"values"}), reads("cell_levels", "field", {"values"}, "cells.on.2")},
+                           {consistency, summary}};
+      s.faces = {{"sign_flip_consistency", "", {}}};
+      t.push_back({"L-ME26", s});
     }
     return t;
   }();

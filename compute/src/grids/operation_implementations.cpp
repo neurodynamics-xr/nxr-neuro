@@ -14,6 +14,8 @@
 #include "nxr/grids/combine.h"
 #include "nxr/grids/congruence_norms.h"
 #include "nxr/grids/levels.h"
+#include "nxr/grids/roll_up.h"
+#include "nxr/statistics/sign_flip.h"
 #include "nxr/linear_algebra/algebra.h"
 #include "nxr/linear_algebra/crossspectral_decomposition.h"
 #include "nxr/signal/crossspectral.h"
@@ -141,6 +143,78 @@ ops::OperationArrays quadraturePlanesOfBands(const ops::OperationArrays& reads, 
   return out;
 }
 
+// lane route-products-2. L-ME26 signFlipOfCells: THE SIGN-FLIP CONSISTENCY OF STORED TIME CELLS (nxr/statistics/sign_flip.h): `cells` [groups x tiles x elements x
+// channels] (C order: the product elements x tiles x groups, the channels innermost); each group's tiles rolled up to its own cells (coarser_groups of the tiling
+// counted from tile 0; whole cells on the line only), the stated channels taken, the signs drawn in the groups' order from one generator, then the test.
+// Cost a group: O(cells x elements x channels x patterns).
+ops::OperationArrays signFlipOfCells(const ops::OperationArrays& reads, const ops::OperationParameters& parameters) {
+  const std::string op = "sign_flip_consistency";
+  const std::vector<double>& counts = ops::numbersOf(parameters, "cells_factor_cells");
+  const std::vector<double>& spacing = ops::numbersOf(parameters, "cells_factor_spacing");
+  const std::vector<double>& origin = ops::numbersOf(parameters, "cells_factor_origin");
+  if (counts.size() != 3 || !(spacing.at(1) > 0)) refuse(op, "`cells` lies on elements x tiles x groups, its second factor a line of tiles");
+  const auto elements = static_cast<std::int64_t>(counts[0]), held = static_cast<std::int64_t>(counts[1]), groups = static_cast<std::int64_t>(counts[2]);
+  const double offset = origin.at(1) / spacing[1];
+  if (std::abs(offset - std::round(offset)) > 1e-9 || offset < 0) refuse(op, "the tiles' line starts a whole number of tiles from 0 (its origin over its spacing), not " + std::to_string(offset));
+  const auto first = static_cast<std::int64_t>(std::llround(offset));
+  const std::vector<double> values = ops::realsOf(reads.at("cells/values"), "`cells`");
+  const std::int64_t channel_count = static_cast<std::int64_t>(values.size()) / std::max<std::int64_t>(1, groups * held * elements);
+  if (channel_count * groups * held * elements != static_cast<std::int64_t>(values.size())) refuse(op, "`cells`' values are not [groups x tiles x elements x channels]");
+  const std::vector<std::int64_t> levels = ops::integersOf(reads.at("cell_levels/values"), "`cell_levels`");
+  std::vector<std::int64_t> picked;
+  for (const double c : ops::numbersOf(parameters, "channels")) {
+    if (c < 0 || c >= static_cast<double>(channel_count) || c != std::floor(c)) refuse(op, "a channel tested is a whole number below " + std::to_string(channel_count));
+    picked.push_back(static_cast<std::int64_t>(c));
+  }
+  const auto components = static_cast<int>(picked.size());
+  if (components != 1 && components != 3) refuse(op, "`channels` names one channel (a component) or three (a vector's x y z)");
+  const auto patterns = static_cast<std::int64_t>(std::llround(ops::numberOf(parameters, "patterns"))), seed = static_cast<std::int64_t>(std::llround(ops::numberOf(parameters, "seed"))),
+             per_flip = static_cast<std::int64_t>(std::llround(ops::numberOf(parameters, "cells_per_flip")));
+  if (patterns < 1 || per_flip < 1 || seed < 0) refuse(op, "patterns and cells_per_flip are at least 1, the seed at least 0");
+  selection::Selection grid;   // the tiles from tile 0 as a closed-form tiling: a group's own cells are its roll-up
+  grid.type = selection::Type::set;
+  grid.family = selection::Family::grid;
+  grid.tiling = selection::Tiling{0.0, 1.0, 1.0, first + held};
+  statistics::NumpyGenerator generator(static_cast<std::uint64_t>(seed));
+  std::vector<double> consistency(static_cast<std::size_t>(groups * elements * 3)), summary(static_cast<std::size_t>(groups * 7));
+  for (std::int64_t g = 0; g < groups; ++g) {
+    const std::int64_t level = levels.at(static_cast<std::size_t>(g));
+    if (level < 0) refuse(op, "a group's cell level is at least 0");
+    const selection::Elements cells = selection::coarser_groups(grid, 0, static_cast<int>(level));
+    std::vector<std::int64_t> whole;   // its cells wholly on the line
+    for (std::int64_t c = 0; c < cells.members(); ++c)
+      if ((c << level) >= first && ((c + 1) << level) <= first + held) whole.push_back(c);
+    if (whole.size() < 2) refuse(op, "group " + std::to_string(g) + " has fewer than two whole cells of its own level on the line");
+    Eigen::MatrixXd rolled = Eigen::MatrixXd::Zero(static_cast<Eigen::Index>(whole.size()), elements * components);
+    for (std::size_t i = 0; i < whole.size(); ++i)
+      for (std::int64_t e = cells.offsets[static_cast<std::size_t>(whole[i])]; e < cells.offsets[static_cast<std::size_t>(whole[i]) + 1]; ++e) {
+        const std::int64_t tile = cells.elements[static_cast<std::size_t>(e)] - first;
+        for (std::int64_t element = 0; element < elements; ++element)
+          for (int k = 0; k < components; ++k)
+            rolled(static_cast<Eigen::Index>(i), element * components + k) += values[static_cast<std::size_t>(((g * held + tile) * elements + element) * channel_count + picked[static_cast<std::size_t>(k)])];
+      }
+    const auto signs = statistics::drawSigns(generator, patterns, static_cast<std::int64_t>(whole.size()), per_flip);
+    statistics::SignFlipConsistency test;
+    try {
+      test = statistics::signFlipConsistency(rolled, components, patterns, signs, per_flip);
+    } catch (const std::invalid_argument& e) {
+      refuse(op, e.what());
+    }
+    for (std::int64_t element = 0; element < elements; ++element) {
+      const std::size_t at = static_cast<std::size_t>((g * elements + element) * 3);
+      consistency[at] = test.consistency(element);
+      consistency[at + 1] = test.p(element);
+      consistency[at + 2] = test.familywiseP(element);
+    }
+    const double row[7] = {test.threshold, test.median, test.medianNull95, test.medianP, test.neighbourCorrelation, static_cast<double>(test.cells), static_cast<double>(test.groups)};
+    for (int k = 0; k < 7; ++k) summary[static_cast<std::size_t>(g * 7 + k)] = row[k];
+  }
+  ops::OperationArrays out;
+  out["consistency/values"] = ops::OperationArray::of(std::move(consistency), {groups * elements, 3});
+  out["summary/values"] = ops::OperationArray::of(std::move(summary), {groups, 7});
+  return out;
+}
+
 }  // namespace
 
 void bindGridImplementations() {
@@ -158,6 +232,9 @@ void bindGridImplementations() {
     auto planes = std::make_shared<ops::ArrayCallable>();   // lane route-products-2
     planes->call = quadraturePlanesOfBands;
     ops::bindOperationCallable("L-ME06", "C++", "quadraturePlanesOfBands", std::move(planes));
+    auto sign_flip = std::make_shared<ops::ArrayCallable>();   // lane route-products-2
+    sign_flip->call = signFlipOfCells;
+    ops::bindOperationCallable("L-ME26", "C++", "signFlipOfCells", std::move(sign_flip));
   });
 }
 
