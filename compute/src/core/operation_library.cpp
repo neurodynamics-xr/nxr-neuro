@@ -1463,6 +1463,8 @@ std::vector<OperationDeclaration> kLibrary = {
    {{"cells", "exact: the sums of the stored draws over the cell (a band's bins weighted by g^2, an event's chunks or the time cells of an analysis), read by region; never a dense cross-spectrum a bin",
      {{"reduceRest", "compute/include/nxr/exterior_calculus/product_fields.h"}, {"factoredField", "compute/include/nxr/exterior_calculus/product_fields.h"}}}},
    {{"C++", "crossSpectrumOverCell", "compute/src/exterior_calculus/operation_implementations.cpp"},   // lane loop-wiring-2: on the generic route (face cross_spectrum_band)
+    {"C++", "welchCrossOfPieces", "compute/src/signal/operation_implementations.cpp"},   // lane loop-wiring-2: Welch per band over the pieces of a partition (face welch_cross_spectrum)
+    {"C++", "welchCrossFinish", "compute/src/signal/operation_implementations.cpp"},   // lane loop-wiring-2: its finish
     {"C++", "reduceRest", "compute/include/nxr/exterior_calculus/product_fields.h"},
     {"C++", "factoredField", "compute/include/nxr/exterior_calculus/product_fields.h"}}},
   {"L-ME06", "band power over a cell (diagonal of L-ME04) and power per mode / spatial spectrum", "measure", 0, "signal processing",
@@ -2590,6 +2592,21 @@ const std::vector<std::pair<std::string, OperationSignature>>& signatureTable() 
       power.piece_bytes = "8 * (pieces_width + 2 * pieces_overlap) * x_channels * x_cells0 / pieces_cells + 16 * segment_samples * x_channels * x_cells0 / pieces_cells";
       power.faces = {{"welch_psd", "", {}, {}, "x.on.1", "samples_a_chunk", "segment_samples - 1"}};
       t.push_back({"L-ME06", power});
+      OperationObject bands = givesManifold("bands", "points", {"positions"}, {"bands_count"}, "");
+      bands.pieces = "finish";
+      bands.name = "{x} bands";
+      OperationObject cross = givesField("spectrum", "x.on.0*x.on.0*bands", "0", "complex");
+      cross.pieces = "finish";
+      cross.name = "{x} cross-spectral density";
+      cross.unit = "{x.unit}^2/Hz@scaling=density|{x.unit}^2";
+      OperationSignature cross_of = power;
+      cross_of.function = "welchCrossOfPieces";
+      cross_of.finish = "welchCrossFinish";
+      cross_of.parameters.insert(cross_of.parameters.begin() + 1, {"bands", "intervals", "", "the bands, one [lo, hi] in Hz each: a band holds the bins from lo to hi inclusive, its value their mean"});
+      cross_of.gives = {bands, cross};
+      cross_of.piece_bytes = "8 * (pieces_width + 2 * pieces_overlap) * x_channels * x_cells0 / pieces_cells + 16 * segment_samples * x_channels * x_cells0 / pieces_cells";
+      cross_of.faces = {{"welch_cross_spectrum", "", {}, {}, "x.on.1", "samples_a_chunk", "segment_samples - 1"}};
+      t.push_back({"L-ME04", cross_of});
       OperationObject covariance = givesField("covariance", "x.on.0*x.on.0", "0", "scalar");
       covariance.pieces = "finish";
       covariance.name = "{x} covariance";

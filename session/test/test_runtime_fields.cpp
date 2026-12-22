@@ -617,6 +617,31 @@ int main() {
       CHECK(spectrum_power.applied() && std::dynamic_pointer_cast<cl::Field>(s.object(spectrum_power.arguments["made"]["psd"]))->property("unit") == "V^2");
       CHECK(refused(s, "welch_psd", {{"x", recording->id()}, {"samples_a_chunk", chunk}, {"segment_samples", 2048}}, "fewer than one segment"));
       CHECK(refused(s, "welch_psd", {{"x", recording->id()}, {"samples_a_chunk", chunk}, {"segment_samples", n}, {"window", "kaiser"}}, "`window`"));
+      {   // the cross-spectral density per band against CrossWelch on the whole recording (S + i Sq), with a span excluded
+        const std::vector<nw::BinGroup> groups{{static_cast<std::size_t>(std::ceil(8.0 / (rate / n) - 1e-9)), static_cast<std::size_t>(std::floor(12.0 / (rate / n) + 1e-9)), true},
+                                               {static_cast<std::size_t>(std::ceil(30.0 / (rate / n) - 1e-9)), static_cast<std::size_t>(std::floor(50.0 / (rate / n) + 1e-9)), true}};
+        nw::CrossWelch reference(static_cast<int>(C), o, groups, true);
+        reference.add(whole, good);
+        const nw::CrossWelchResult r = reference.result();
+        const Operation cs = s.run("welch_cross_spectrum", {{"x", recording->id()}, {"samples_a_chunk", chunk}, {"segment_samples", n}, {"exclude", bad->id()},
+                                                            {"bands", Json::array({Json::array({8.0, 12.0}), Json::array({30.0, 50.0})})}});
+        CHECK(cs.applied());
+        if (cs.applied()) {
+          const auto field = std::dynamic_pointer_cast<cl::Field>(s.object(cs.arguments["made"]["spectrum"]));
+          const auto values = values_of<std::complex<double>>(*field->array("values"));
+          double worst = 0, scale = 0;
+          for (std::int64_t b = 0; b < 2; ++b)
+            for (std::int64_t y = 0; y < C; ++y)
+              for (std::int64_t x = 0; x < C; ++x) {
+                const std::complex<double> want(r.S[b](x, y), r.Sq[b](x, y));
+                worst = std::max(worst, std::abs(values[static_cast<std::size_t>((b * C + y) * C + x)] - want));
+                scale = std::max(scale, std::abs(want));
+              }
+          std::printf("welch_cross_spectrum: 2 bands, %lld segments, largest difference from CrossWelch %.2e of %.3g\n", static_cast<long long>(r.segments), worst, scale);
+          CHECK(values.size() == static_cast<std::size_t>(2 * C * C) && worst < 1e-12 * scale && field->property("unit") == "V^2/Hz");
+        }
+        CHECK(refused(s, "welch_cross_spectrum", {{"x", recording->id()}, {"samples_a_chunk", chunk}, {"segment_samples", n}, {"bands", Json::array({Json::array({200.0, 210.0})})}}, "holds no bin"));
+      }
       for (const bool remove_mean : {true, false}) {
         const Operation cv = s.run("covariance", {{"x", recording->id()}, {"samples_a_chunk", chunk}, {"remove_mean", remove_mean}});
         CHECK(cv.applied());
