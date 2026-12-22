@@ -729,7 +729,7 @@ std::vector<OperationDeclaration> kLibrary = {
     {"C++", "embed", "compute/include/nxr/geometry/lattice_spectrum.h"},
     {"C++", "frequencyRadius", "compute/include/nxr/geometry/lattice_spectrum.h"},
     {"C++", "spectral.rfft", "pipelines/src/welch_steps.cpp"},
-    {"C++", "recording_spectrum", "session/src/runtime_fields.cpp"},
+    {"C++", "chunkSpectraOfPieces", "compute/src/signal/operation_implementations.cpp"},   // lane loop-wiring: over the pieces of a partition (face recording_spectrum)
     {"C++", "rfft", "pipelines/definitions/rfft.yaml"},
     {"C++ CPU", "io.neuro.recording_fft / stored_fft", ""},
     {"TS CPU", "bitReversalPermutation", ""},
@@ -747,7 +747,7 @@ std::vector<OperationDeclaration> kLibrary = {
     {"C++", "spectral_bandSignal", "bindings/python/src/compute.cpp"},
     {"C++", "filterbankAnalysis", "compute/include/nxr/spectral_geometry/linear_forms.h"},
     {"C++", "wtDecimated", "compute/include/nxr/signal/wavelet.h"},
-    {"C++", "filterbank_analysis", "session/src/runtime_fields.cpp"},
+    {"C++", "bandCoefficientsOfPieces", "compute/src/signal/operation_implementations.cpp"},   // lane loop-wiring: over the pieces of a partition (face filterbank_analysis)
     {"TS CPU", "bandSignals", ""},
     {"WebGPU", "FilterbankAnalysis", ""},
     {"WebGPU", "bankGrid", ""},
@@ -2491,6 +2491,65 @@ const std::vector<std::pair<std::string, OperationSignature>>& signatureTable() 
       both.name = "{a} and {b}";
       t.push_back({"L-S06", OperationSignature{"intersection_of", {}, {a, b}, {both}}});
     }
+    // lane loop-wiring (#491): L-B01 and L-B02 run over the pieces of a partition of a recording's time line (the chunks): the recording's spectrum one draw a
+    // piece (kept with its partition), then the shared filterbank analysis over the same pieces
+    {
+      OperationObject frequency = givesManifold("frequency", "line", {}, {"transform_samples / 2 + 1"}, "");
+      frequency.spacing = "1 / (pieces_spacing * transform_samples)";
+      frequency.origin = "0";
+      frequency.unit = "Hz";
+      frequency.dimension = "frequency";
+      frequency.name = "{field} frequency";
+      OperationObject spectrum = givesField("spectrum", "field.on.0*field.on.0*frequency", "0", "complex");
+      spectrum.arrays = {"draws"};
+      spectrum.pieces = "each";
+      spectrum.dtype = "complex64";
+      spectrum.name = "{field} spectrum";
+      spectrum.unit = "{field.unit}^2";
+      OperationSignature chunks{"chunkSpectraOfPieces",
+                                {{"samples_a_chunk", "whole", "", "the chunk: 2^n samples of the time line's grid, the partition's pieces"},
+                                 {"overlap_samples", "whole", "", "the samples a chunk takes in from each neighbour (reflected where the recording ends), the partition's overlap"},
+                                 {"transform_samples", "whole", "", "the transform's length: the overlap, the chunk and at most the overlap again"}},
+                                {reads("field", "field", {"values"})},
+                                {frequency, spectrum}};
+      chunks.pieces = "field";
+      chunks.piece_bytes = "(8 * (pieces_width + 2 * pieces_overlap) + 16 * transform_samples) * field_cells0 / pieces_cells";
+      chunks.faces = {{"recording_spectrum", "", {}, {}, "field.on.1", "samples_a_chunk", "overlap_samples"}};
+      t.push_back({"L-B01", chunks});
+      OperationObject bands = givesManifold("bands", "points", {"positions"}, {"bands_count"}, "=frequency");
+      bands.name = "{spectrum} bands";
+      OperationObject grid = givesManifold("grid", "line", {}, {"=count"}, "");
+      grid.spacing = "=spacing";
+      grid.origin = "pieces_origin";
+      grid.unit = "s";
+      grid.dimension = "time";
+      grid.name = "{spectrum} coefficient times";
+      const auto band_field = [](const std::string& role, const std::string& on, const std::string& value, const std::string& when, const std::string& name) {
+        OperationObject o = givesField(role, on, "0", value);
+        o.pieces = "cells";
+        o.when = when;
+        o.name = name;
+        o.unit = "{spectrum.root_unit}";
+        return o;
+      };
+      OperationObject per_piece = reads("spectrum", "field", {"draws"});
+      per_piece.pieces = "each";
+      OperationSignature analysis{"bandCoefficientsOfPieces",
+                                  {{"bands", "intervals", "", "the bank's members, one a band [lo, hi] in Hz"},
+                                   {"shape", "text", "", "the band shape of the gain library: morlet or power_partition"},
+                                   {"decimation", "whole_or_text", "", "a whole number dividing the chunk, the overlap and the transform, or \"fit\" (the largest power of two at which every member's bins fit the decimated transform)"},
+                                   {"channel", "whole", "null", "one sensor; not stated: every sensor"}},
+                                  {per_piece},
+                                  {bands, grid,
+                                   band_field("coefficients", "spectrum.on.0*grid", "complex", "!channel", "{spectrum} filterbank analysis"),
+                                   band_field("coefficients", "grid", "complex", "channel", "{spectrum} channel {channel} filterbank analysis"),
+                                   band_field("envelope", "spectrum.on.0*grid", "scalar", "!channel", "{spectrum} filterbank analysis envelope"),
+                                   band_field("envelope", "grid", "scalar", "channel", "{spectrum} channel {channel} filterbank analysis envelope")}};
+      analysis.pieces = "spectrum";
+      analysis.piece_bytes = "spectrum_factor_cells0 * (8 * spectrum_factor_cells2 + 32 * pieces_width * bands_count)";
+      analysis.faces = {{"filterbank_analysis", "", {}}};
+      t.push_back({"L-B02", analysis});
+    }
     // A FIELD ON A PRODUCT M x M held as its parts: the draws, the right draws when not Hermitian, the weights when not 1 each (read and given as those arrays)
     {
       const std::vector<std::string> parts{"draws", "right_draws?", "weights?"};
@@ -3682,6 +3741,7 @@ template <> const char* dtypeOf<float>() { return "float32"; }
 template <> const char* dtypeOf<std::int32_t>() { return "int32"; }
 template <> const char* dtypeOf<std::int64_t>() { return "int64"; }
 template <> const char* dtypeOf<std::complex<double>>() { return "complex128"; }
+template <> const char* dtypeOf<std::complex<float>>() { return "complex64"; }   // lane loop-wiring: a recording's chunk spectra, kept in single precision
 
 template <class T>
 const T& parameterOf(const OperationParameters& p, const std::string& name, const char* kind) {
@@ -3710,6 +3770,7 @@ template OperationArray OperationArray::of<float>(std::vector<float>, std::vecto
 template OperationArray OperationArray::of<std::int32_t>(std::vector<std::int32_t>, std::vector<std::int64_t>);
 template OperationArray OperationArray::of<std::int64_t>(std::vector<std::int64_t>, std::vector<std::int64_t>);
 template OperationArray OperationArray::of<std::complex<double>>(std::vector<std::complex<double>>, std::vector<std::int64_t>);
+template OperationArray OperationArray::of<std::complex<float>>(std::vector<std::complex<float>>, std::vector<std::int64_t>);
 
 std::vector<double> realsOf(const OperationArray& a, const std::string& what) {
   const auto n = static_cast<std::size_t>(a.size());

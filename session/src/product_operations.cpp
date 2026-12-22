@@ -2,7 +2,6 @@
 #include "product_operations.h"
 #include "array_values.h"
 #include "operation_callables.h"
-#include "runtime_fields.h"
 
 #include <algorithm>
 #include <atomic>
@@ -15,9 +14,6 @@
 #include "nxr/signal/shapes.h"
 
 namespace nxr::session::product_operations {
-
-// a recording spectrum's chunking, read from the runtime fields (runtime_fields.h)
-using runtime_fields::recording_chunking;
 
 namespace cl = io::classes;
 namespace pr = geometry::product;
@@ -460,18 +456,19 @@ Made band_fields(const Object& object, const Json& a) {
     const std::string rule = band_event_chunks(a);
     events = std::dynamic_pointer_cast<cl::Selection>(object(text_of(a, "events", kBand)));
     if (!events || events->row().value("type", std::string()) != "spans") refuse(kBand, "`events` is a selection of spans on the recording's time line (each span an event)");
-    const Json* chunking = recording_chunking(*values);
-    if (!chunking) refuse(kBand, "`spectrum` (" + spectrum->name() + ") is not a recording's spectrum made by recording_spectrum: its chunks have no times to place the events");
+    // the chunks' own spans: the partition the spectrum was made over, one draw a piece (io partition_of; a Selection of spans on the recording's time line)
+    const auto partition = cl::partition_of(*values);
+    if (!partition) refuse(kBand, "`spectrum` (" + spectrum->name() + ") was made over no partition into pieces: its chunks have no times to place the events");
+    const auto own_spans = doubles_of(*partition->array("values"));
+    if (static_cast<std::int64_t>(own_spans.size()) != 2 * chunks) refuse(kBand, "the partition of `spectrum` holds " + std::to_string(own_spans.size() / 2) + " pieces for its " + std::to_string(chunks) + " chunks");
     const auto spans_source = events->array("values");
     const auto spans = doubles_of(*spans_source);
     const std::int64_t E = static_cast<std::int64_t>(spans.size() / 2);
     if (E < 1) refuse(kBand, "`events` (" + events->name() + ") holds no span");
-    const double rate = (*chunking)["rate"].get<double>(), origin = (*chunking)["origin"].get<double>();
-    const std::int64_t chunk = (*chunking)["samples_a_chunk"].get<std::int64_t>(), samples = (*chunking)["samples"].get<std::int64_t>();
     // each chunk's own samples [start, stop) in seconds (the last chunk may be short); membership [E x chunks] by the caller's rule: E x chunks comparisons, no arithmetic on data
     Eigen::MatrixXd member = Eigen::MatrixXd::Zero(E, chunks);
     for (std::int64_t t = 0; t < chunks; ++t) {
-      const double start = origin + static_cast<double>(t * chunk) / rate, stop = origin + static_cast<double>(std::min((t + 1) * chunk, samples)) / rate, centre = 0.5 * (start + stop);
+      const double start = own_spans[static_cast<std::size_t>(2 * t)], stop = own_spans[static_cast<std::size_t>(2 * t + 1)], centre = 0.5 * (start + stop);
       for (std::int64_t e = 0; e < E; ++e) {
         const double a0 = spans[static_cast<std::size_t>(2 * e)], a1 = spans[static_cast<std::size_t>(2 * e + 1)];
         const bool in = rule == "centre" ? (centre >= a0 && centre < a1) : rule == "overlapping" ? (start < a1 && stop > a0) : (start >= a0 && stop <= a1);

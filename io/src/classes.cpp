@@ -642,6 +642,9 @@ class FactoredValues final : public ArraySource {
   }
   std::shared_ptr<const ArraySource> draws_, right_, weights_;
   std::int64_t d_ = 0, f_ = 1, n_ = 0, m_ = 0;
+
+ public:
+  std::shared_ptr<Selection> partition;   // lane loop-wiring: the partition its draws were made over, one draw a piece (null: none)
 };
 
 std::shared_ptr<const ArraySource> factored_values(std::shared_ptr<const ArraySource> draws, std::shared_ptr<const ArraySource> right, std::shared_ptr<const ArraySource> weights) {
@@ -659,6 +662,27 @@ std::shared_ptr<const ArraySource> memory_source(std::shared_ptr<const void> own
 std::shared_ptr<const ArraySource> factored_source(std::shared_ptr<const ArraySource> draws, std::shared_ptr<const ArraySource> right_draws, std::shared_ptr<const ArraySource> weights) {
   if (!draws) throw Error(code::invalid_argument, "a factored layout without its draws");
   return factored_values(std::move(draws), std::move(right_draws), std::move(weights));
+}
+
+std::shared_ptr<const ArraySource> factored_source(std::shared_ptr<const ArraySource> draws, std::shared_ptr<const ArraySource> right_draws, std::shared_ptr<const ArraySource> weights,
+                                                   std::shared_ptr<Selection> partition) {
+  if (!draws) throw Error(code::invalid_argument, "a factored layout without its draws");
+  if (partition) {
+    const auto pieces = partition->pieces();
+    if (!pieces) throw Error(code::invalid_argument, "'" + partition->name() + "' is no partition of a line into pieces: a factored layout is made over the pieces of one");
+    const auto shape = draws->shape();
+    if (shape.empty() || shape[0] != pieces->count)
+      throw Error(code::invalid_argument, "a factored layout made over the " + std::to_string(pieces->count) + " pieces of '" + partition->name() + "' holds one draw a piece, not " +
+                                              (shape.empty() ? std::string("none") : std::to_string(shape[0])));
+  }
+  auto values = std::make_shared<FactoredValues>(std::move(draws), std::move(right_draws), std::move(weights));
+  values->partition = std::move(partition);
+  return values;
+}
+
+std::shared_ptr<Selection> partition_of(const ArraySource& values) {
+  const auto* factored = dynamic_cast<const FactoredValues*>(&values);
+  return factored ? factored->partition : nullptr;
 }
 
 std::shared_ptr<const ArraySource> device_source(DeviceBuffer buffer, std::string dtype, std::vector<std::int64_t> shape) {
@@ -1916,6 +1940,11 @@ Json made_coordinate_system(const Json& cs) {
 
 std::shared_ptr<Manifold> Manifold::line(std::int64_t count, double spacing, const std::string& unit, double origin, const std::string& name, const std::string& dimension) {
   return line_with_id(count, spacing, unit, origin, name, dimension, uuid7());
+}
+
+std::shared_ptr<Manifold> Manifold::line_named(std::int64_t count, double spacing, const std::string& unit, double origin, const std::string& name, const std::string& dimension,
+                                               const std::string& id) {
+  return line_with_id(count, spacing, unit, origin, name, dimension, id.empty() ? uuid7() : id);
 }
 
 std::shared_ptr<Manifold> Manifold::line_with_id(std::int64_t count, double spacing, const std::string& unit, double origin, const std::string& name, const std::string& dimension,

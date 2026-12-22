@@ -574,9 +574,9 @@ int main() {
       Json high = bank;
       high["bands"] = Json::array({Json::array({100.0, 130.0})});
       CHECK(refused(s, "filterbank_analysis", high, "Nyquist"));
-      CHECK(refused(s, "filterbank_analysis", {{"spectrum", recording->id()}, {"bands", bands}, {"shape", "morlet"}, {"decimation", D}}, "recording_spectrum"));
+      CHECK(refused(s, "filterbank_analysis", {{"spectrum", recording->id()}, {"bands", bands}, {"shape", "morlet"}, {"decimation", D}}, "made over no partition"));
     }
-    CHECK(refused(s, "recording_spectrum", {{"field", bare->id()}, {"samples_a_chunk", chunk}, {"overlap_samples", overlap}, {"transform_samples", transform}}, "not a recording"));
+    CHECK(refused(s, "recording_spectrum", {{"field", bare->id()}, {"samples_a_chunk", chunk}, {"overlap_samples", overlap}, {"transform_samples", transform}}, "does not lie on a product"));
     CHECK(refused(s, "recording_spectrum", {{"field", recording->id()}, {"samples_a_chunk", chunk}, {"overlap_samples", overlap}}, "`transform_samples`"));
   }
 
