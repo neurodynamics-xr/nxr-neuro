@@ -45,6 +45,21 @@ int main() {
   EXPECT(refused([&] { nxr::signal::factored_cross_spectrum_cells(left, {}, {}, 2, 1, 2, 3, 0, 6); }));
   EXPECT(refused([&] { nxr::signal::factored_cross_spectrum_cells(left, right, weights, 3, 1, 2, 3, 0, 6); }));
 
+  // lane loop-wiring-2: one cross-spectrum a member: draw 0 in member 1, draw 1 in member 0; each member's values are its own draw's, the others' left out
+  {
+    const std::vector<double> by_member = nxr::signal::factored_cross_spectrum_cells(left, right, weights, 2, 2, 3, {1, 0}, 2, 0, 12);
+    const std::vector<double> draw0 = nxr::signal::factored_cross_spectrum_cells({left.begin(), left.begin() + 4}, {right.begin(), right.begin() + 6}, {2}, 1, 1, 2, 3, 0, 6);
+    const std::vector<double> draw1 = nxr::signal::factored_cross_spectrum_cells({left.begin() + 4, left.end()}, {right.begin() + 6, right.end()}, {0.5}, 1, 1, 2, 3, 0, 6);
+    bool members_ok = by_member.size() == 24;
+    for (std::size_t i = 0; members_ok && i < 12; ++i) members_ok = by_member[i] == draw1[i] && by_member[12 + i] == draw0[i];
+    EXPECT(members_ok);
+    // the members' sum is the one-member read
+    for (std::size_t i = 0; i < 12; ++i) EXPECT(near(by_member[i] + by_member[12 + i], whole[i]));
+    EXPECT(refused([&] { nxr::signal::factored_cross_spectrum_cells(left, right, weights, 2, 2, 3, {0, 2}, 2, 0, 12); }));
+    EXPECT(refused([&] { nxr::signal::factored_cross_spectrum_cells(left, right, weights, 2, 2, 3, {0}, 2, 0, 12); }));
+    EXPECT(refused([&] { nxr::signal::factored_cross_spectrum_cells(left, right, weights, 2, 2, 3, {0, 1}, 2, 0, 13); }));
+  }
+
   if (failures == 0) std::printf("OK test_factored_cross_spectrum\n");
   return failures == 0 ? 0 : 1;
 }

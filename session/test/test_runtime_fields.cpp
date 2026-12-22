@@ -21,6 +21,8 @@
 #include "nxr/io/classes/classes.h"
 #include "nxr/session/session.h"
 #include "nxr/signal/fourier.h"
+#include "nxr/signal/spectral.h"
+#include "nxr/statistics/covariance.h"
 
 namespace cl = nxr::io::classes;
 using Json = nxr::io::Json;
@@ -578,6 +580,148 @@ int main() {
     }
     CHECK(refused(s, "recording_spectrum", {{"field", bare->id()}, {"samples_a_chunk", chunk}, {"overlap_samples", overlap}, {"transform_samples", transform}}, "does not lie on a product"));
     CHECK(refused(s, "recording_spectrum", {{"field", recording->id()}, {"samples_a_chunk", chunk}, {"overlap_samples", overlap}}, "`transform_samples`"));
+
+    // lane loop-wiring-2: welch_psd (L-ME06) and covariance (L-ME10) accumulated over the chunks (sums a batch, the finish dividing once) equal the one-block
+    // estimates of compute (welch::psd, statistics::cov) on the whole recording; a span excluded leaves out the segments touching it, as the mask does
+    {
+      const std::int64_t n = 128;
+      Eigen::MatrixXd whole(C, T);
+      for (std::int64_t t = 0; t < T; ++t) for (std::int64_t c = 0; c < C; ++c) whole(c, t) = both[t * C + c];
+      namespace nw = nxr::spectral::welch;
+      nw::WelchOptions o;
+      o.sfreq = rate; o.segmentSamples = n; o.overlap = 0.5; o.window = nw::Window::Hamming; o.periodic = false; o.detrend = nw::Detrend::Constant; o.scaling = nw::Scaling::Density;
+      const auto compare = [&](const Operation& op, const nw::WelchResult& reference, const char* what) {
+        CHECK(op.applied());
+        if (!op.applied()) return;
+        const auto psd = std::dynamic_pointer_cast<cl::Field>(s.object(op.arguments["made"]["psd"]));
+        const auto values = field_values(s, op.arguments["made"]["psd"]);
+        double worst = 0, scale = 0;
+        for (std::int64_t f = 0; f <= n / 2; ++f)
+          for (std::int64_t c = 0; c < C; ++c) {
+            worst = std::max(worst, std::abs(values[static_cast<std::size_t>(f * C + c)] - reference.psd(c, f)));
+            scale = std::max(scale, std::abs(reference.psd(c, f)));
+          }
+        std::printf("welch_psd %s: %lld segments, largest difference from welch::psd %.2e of %.3g; unit %s\n", what, static_cast<long long>(reference.segments), worst, scale, psd->property("unit").dump().c_str());
+        CHECK(static_cast<std::int64_t>(values.size()) == (n / 2 + 1) * C && worst < 1e-12 * scale && psd->property("unit") == "V^2/Hz");
+      };
+      compare(s.run("welch_psd", {{"x", recording->id()}, {"samples_a_chunk", chunk}, {"segment_samples", n}}), nw::psd(whole, o), "whole");
+      const auto time_line = std::get<std::shared_ptr<cl::Manifold>>(recording->relation("manifold"));
+      const auto bad = cl::Selection::spans(line, cl::memory_source(std::vector<double>{1.5, 1.6}, {1, 2}), {}, "a bad span");
+      s.put_made(bad);
+      std::vector<std::uint8_t> good(static_cast<std::size_t>(T), 1);
+      for (std::int64_t t = 0; t < T; ++t) if (t / rate >= 1.5 - 1e-12 && t / rate < 1.6 - 1e-12) good[static_cast<std::size_t>(t)] = 0;
+      const nw::WelchResult masked = nw::psd(whole, o, &good);
+      CHECK(masked.segmentsSkipped > 0);
+      compare(s.run("welch_psd", {{"x", recording->id()}, {"samples_a_chunk", chunk}, {"segment_samples", n}, {"exclude", bad->id()}}), masked, "a span excluded");
+      const Operation spectrum_power = s.run("welch_psd", {{"x", recording->id()}, {"samples_a_chunk", chunk}, {"segment_samples", n}, {"scaling", "spectrum"}});
+      CHECK(spectrum_power.applied() && std::dynamic_pointer_cast<cl::Field>(s.object(spectrum_power.arguments["made"]["psd"]))->property("unit") == "V^2");
+      CHECK(refused(s, "welch_psd", {{"x", recording->id()}, {"samples_a_chunk", chunk}, {"segment_samples", 2048}}, "fewer than one segment"));
+      CHECK(refused(s, "welch_psd", {{"x", recording->id()}, {"samples_a_chunk", chunk}, {"segment_samples", n}, {"window", "kaiser"}}, "`window`"));
+      {   // the cross-spectral density per band against CrossWelch on the whole recording (S + i Sq), with a span excluded
+        const std::vector<nw::BinGroup> groups{{static_cast<std::size_t>(std::ceil(8.0 / (rate / n) - 1e-9)), static_cast<std::size_t>(std::floor(12.0 / (rate / n) + 1e-9)), true},
+                                               {static_cast<std::size_t>(std::ceil(30.0 / (rate / n) - 1e-9)), static_cast<std::size_t>(std::floor(50.0 / (rate / n) + 1e-9)), true}};
+        nw::CrossWelch reference(static_cast<int>(C), o, groups, true);
+        reference.add(whole, good);
+        const nw::CrossWelchResult r = reference.result();
+        const Operation cs = s.run("welch_cross_spectrum", {{"x", recording->id()}, {"samples_a_chunk", chunk}, {"segment_samples", n}, {"exclude", bad->id()},
+                                                            {"bands", Json::array({Json::array({8.0, 12.0}), Json::array({30.0, 50.0})})}});
+        CHECK(cs.applied());
+        if (cs.applied()) {
+          const auto field = std::dynamic_pointer_cast<cl::Field>(s.object(cs.arguments["made"]["spectrum"]));
+          const auto values = values_of<std::complex<double>>(*field->array("values"));
+          double worst = 0, scale = 0;
+          for (std::int64_t b = 0; b < 2; ++b)
+            for (std::int64_t y = 0; y < C; ++y)
+              for (std::int64_t x = 0; x < C; ++x) {
+                const std::complex<double> want(r.S[b](x, y), r.Sq[b](x, y));
+                worst = std::max(worst, std::abs(values[static_cast<std::size_t>((b * C + y) * C + x)] - want));
+                scale = std::max(scale, std::abs(want));
+              }
+          std::printf("welch_cross_spectrum: 2 bands, %lld segments, largest difference from CrossWelch %.2e of %.3g\n", static_cast<long long>(r.segments), worst, scale);
+          CHECK(values.size() == static_cast<std::size_t>(2 * C * C) && worst < 1e-12 * scale && field->property("unit") == "V^2/Hz");
+        }
+        CHECK(refused(s, "welch_cross_spectrum", {{"x", recording->id()}, {"samples_a_chunk", chunk}, {"segment_samples", n}, {"bands", Json::array({Json::array({200.0, 210.0})})}}, "holds no bin"));
+        // through an operator's rows (spectral.mode_cross_spectra: the modes' cross-spectra a bin): three rows of a [3 x 2] operator, two one-bin bands
+        std::vector<double> w{1.0, 0.5, -0.3, 2.0, 0.7, 0.7};
+        const auto rows = cl::Manifold::points(cl::memory_source(std::vector<double>(9, 0.0), {3, 3}), "three rows");
+        const auto weights = cl::Operator::made(sensors, rows, cl::memory_source(w, {3, 2}), "weights");
+        s.put_made(rows);
+        s.put_made(weights);
+        const double df = rate / n;
+        const std::vector<nw::BinGroup> one_bin{{5, 5, true}, {20, 20, true}};
+        nw::CrossWelch through(3, o, one_bin, true);
+        Eigen::MatrixXd W(3, 2);
+        W << 1.0, 0.5, -0.3, 2.0, 0.7, 0.7;
+        through.add(Eigen::MatrixXd(W * whole));
+        const nw::CrossWelchResult t = through.result();
+        const Operation ms = s.run("welch_cross_spectrum", {{"x", recording->id()}, {"samples_a_chunk", chunk}, {"segment_samples", n}, {"weights", weights->id()},
+                                                            {"bands", Json::array({Json::array({5 * df, 5 * df}), Json::array({20 * df, 20 * df})})}});
+        CHECK(ms.applied());
+        if (ms.applied()) {
+          const auto values = values_of<std::complex<double>>(*std::dynamic_pointer_cast<cl::Field>(s.object(ms.arguments["made"]["spectrum"]))->array("values"));
+          double worst = 0, scale = 0;
+          for (std::int64_t b = 0; b < 2; ++b)
+            for (std::int64_t y = 0; y < 3; ++y)
+              for (std::int64_t x = 0; x < 3; ++x) {
+                const std::complex<double> want(t.S[b](x, y), t.Sq[b](x, y));
+                worst = std::max(worst, std::abs(values[static_cast<std::size_t>((b * 3 + y) * 3 + x)] - want));
+                scale = std::max(scale, std::abs(want));
+              }
+          std::printf("welch_cross_spectrum through 3 rows, 2 bins: largest difference from CrossWelch of the rows %.2e of %.3g\n", worst, scale);
+          CHECK(values.size() == 18 && worst < 1e-12 * scale);
+        }
+      }
+      for (const bool remove_mean : {true, false}) {
+        const Operation cv = s.run("covariance", {{"x", recording->id()}, {"samples_a_chunk", chunk}, {"remove_mean", remove_mean}});
+        CHECK(cv.applied());
+        if (!cv.applied()) continue;
+        const auto values = field_values(s, cv.arguments["made"]["covariance"]);
+        const Eigen::MatrixXd reference = nxr::statistics::cov(whole, nxr::statistics::CovarianceOptions{remove_mean, nxr::statistics::CovarianceDivisor::SamplesMinusOne});
+        double worst = 0;
+        for (std::int64_t i = 0; i < C; ++i) for (std::int64_t j = 0; j < C; ++j) worst = std::max(worst, std::abs(values[static_cast<std::size_t>(i * C + j)] - reference(i, j)));
+        std::printf("covariance (mean %s) over %lld chunks: largest difference from statistics::cov %.2e of %.3g\n", remove_mean ? "removed" : "kept", static_cast<long long>((T + chunk - 1) / chunk), worst, reference.cwiseAbs().maxCoeff());
+        CHECK(values.size() == static_cast<std::size_t>(C * C) && worst < 1e-12 * reference.cwiseAbs().maxCoeff());
+      }
+      {   // mean_of piece: each chunk a block with its own mean removed (meeg.noise_covariance), against CovarianceEstimate fed the same blocks
+        nxr::statistics::CovarianceEstimate blocks(static_cast<int>(C), nxr::statistics::CovarianceOptions{true, nxr::statistics::CovarianceDivisor::SamplesMinusBlocks});
+        for (std::int64_t k = 0; k * chunk < T; ++k) {
+          if (k > 0) blocks.beginBlock();
+          blocks.add(Eigen::MatrixXd(whole.middleCols(k * chunk, std::min(chunk, T - k * chunk))));
+        }
+        const Eigen::MatrixXd reference = blocks.covariance();
+        const Operation cv = s.run("covariance", {{"x", recording->id()}, {"samples_a_chunk", chunk}, {"mean_of", "piece"}, {"divisor", "samples_minus_blocks"}});
+        CHECK(cv.applied());
+        if (cv.applied()) {
+          const auto values = field_values(s, cv.arguments["made"]["covariance"]);
+          double worst = 0;
+          for (std::int64_t i = 0; i < C; ++i) for (std::int64_t j = 0; j < C; ++j) worst = std::max(worst, std::abs(values[static_cast<std::size_t>(i * C + j)] - reference(i, j)));
+          std::printf("covariance, each of 4 chunks its own mean: largest difference from CovarianceEstimate %.2e of %.3g\n", worst, reference.cwiseAbs().maxCoeff());
+          CHECK(worst < 1e-12 * reference.cwiseAbs().maxCoeff());
+        }
+        CHECK(refused(s, "covariance", {{"x", recording->id()}, {"samples_a_chunk", chunk}, {"mean_of", "piece"}, {"remove_mean", false}}, "mean_of line"));
+      }
+      {   // reduce_over_pieces (L-ME01): each chunk's own samples one member, a value a channel: the mean, the max and a derived measure (sd) against the chunk's samples
+        for (const char* measure : {"mean", "max", "sd"}) {
+          const Operation red = s.run("reduce_over_pieces", {{"x", recording->id()}, {"samples_a_chunk", chunk}, {"measure", measure}});
+          CHECK(red.applied());
+          if (!red.applied()) continue;
+          const auto values = field_values(s, red.arguments["made"]["measure"]);
+          double worst = 0;
+          for (std::int64_t k = 0; k * chunk < T; ++k)
+            for (std::int64_t c = 0; c < C; ++c) {
+              const Eigen::VectorXd part = whole.row(c).segment(k * chunk, std::min(chunk, T - k * chunk)).transpose();
+              const double mean = part.mean();
+              const double want = std::string(measure) == "mean" ? mean : std::string(measure) == "max" ? part.maxCoeff()
+                                                                                                         : std::sqrt((part.array() - mean).square().sum() / static_cast<double>(part.size()));   // the registry's sd: the mean square less the squared mean
+              worst = std::max(worst, std::abs(values[static_cast<std::size_t>(k * C + c)] - want));
+            }
+          std::printf("reduce_over_pieces %s over 4 chunks: %zu values, largest difference from the chunks' samples %.2e\n", measure, values.size(), worst);
+          CHECK(values.size() == static_cast<std::size_t>(4 * C) && worst < 1e-12);
+        }
+        CHECK(refused(s, "reduce_over_pieces", {{"x", recording->id()}, {"samples_a_chunk", chunk}, {"measure", "loudness"}}, "mean"));
+      }
+      (void)time_line;
+    }
   }
 
   // ── standing_patterns (L-M04): the standing part Re C analysed apart, and the standing and travelling parts' energies ──

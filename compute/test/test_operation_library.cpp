@@ -231,9 +231,30 @@ void checkSearch() {
   }
 }
 
+// lane loop-wiring-2: a region of an array read from its values (a C-order copy), and through its region reader when it holds none: the same values
+void checkRegions() {
+  using namespace nxr::operators;
+  std::vector<double> values(2 * 3 * 4);
+  for (std::size_t k = 0; k < values.size(); ++k) values[k] = static_cast<double>(k);
+  const OperationArray whole = OperationArray::of(values, {2, 3, 4});
+  const OperationArray part = readRegion(whole, {0, 1, 1}, {2, 3, 3});   // [2 x 2 x 2]: (a, b, c) at a 12 + b 4 + c
+  const std::vector<double> expected{5, 6, 9, 10, 17, 18, 21, 22};
+  CHECK(part.shape == std::vector<std::int64_t>({2, 2, 2}) && realsOf(part, "region") == expected);
+  OperationArray lazy;
+  lazy.dtype = "float64";
+  lazy.shape = {2, 3, 4};
+  int calls = 0;
+  lazy.region = [&](const std::vector<std::int64_t>& start, const std::vector<std::int64_t>& stop) { ++calls; return readRegion(whole, start, stop); };
+  CHECK(realsOf(readRegion(lazy, {0, 1, 1}, {2, 3, 3}), "region") == expected && calls == 1);
+  bool refused = false;
+  try { (void)readRegion(whole, {0, 0, 0}, {2, 4, 4}); } catch (const std::invalid_argument&) { refused = true; }
+  CHECK(refused);
+}
+
 }  // namespace
 
 int main() {
+  checkRegions();
   checkDeclarations();
   checkLookupsAndTable();
   checkSearch();

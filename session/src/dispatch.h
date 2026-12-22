@@ -25,6 +25,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <stdexcept>
 #include <string>
 
 #include "nxr/core/operation.h"
@@ -39,6 +40,21 @@ namespace dispatch {
 
 /** every toolbox's implementations run as steps, bound into the library (once; again does nothing) */
 void bind_implementations();
+/** lane loop-wiring-2: THE BYTES THE ROUTE HAS READ from arrays not held in memory (a store, a file), and from every region read (OperationObject::regions), since
+ *  the process started: a step's own count is in its record ("bytes_read") */
+std::int64_t bytes_read();
+/** lane loop-wiring-2: RESUMING A STOPPED RUN (the grid loop's design, item 7). `request_stop` asks the step over pieces that is running (or the next one to
+ *  run) to stop at its next batch boundary: what it holds then (the gathered `cells` / `each` rows of the batches done, the running `sum`s, what it keeps
+ *  between batches and the next batch's first piece) is kept under the step's entry, and the run is refused with `Stopped`. The same composition run
+ *  again resumes there: pieces are independent and summed in batch order, so the result is the uninterrupted run's. The stage record states the batches
+ *  done before the run resumed ("resumed_after"). `discard_stopped` drops every kept state (a run that is not to be resumed). */
+struct Stopped : std::runtime_error {
+  using std::runtime_error::runtime_error;
+};
+void request_stop();
+void discard_stopped();
+/** the steps whose state is kept to be resumed */
+std::size_t stopped_runs();
 
 /** returns the step's answer (null when its signature declares none) */
 /** `pieces_record`: for a step over pieces, {partition, pieces, batch, batches, piece_bytes, memory} (left untouched otherwise) */

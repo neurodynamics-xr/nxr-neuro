@@ -9,5 +9,3 @@ session/src/objects.cpp
 session/src/operation_callables.cpp
 session/src/operation_callables.h
 session/src/pipeline.cpp
-session/src/product_operations.cpp
-session/src/product_operations.h

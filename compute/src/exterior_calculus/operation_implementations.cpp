@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <complex>
+#include <cstring>
 #include <limits>
 #include <mutex>
 #include <stdexcept>
@@ -26,6 +27,7 @@
 #include "nxr/exterior_calculus/product_complex.h"
 #include "nxr/linear_algebra/crossspectral_decomposition.h"
 #include "nxr/statistics/lagfree.h"
+#include "nxr/signal/shapes.h"
 
 namespace nxr::geometry {
 
@@ -869,6 +871,248 @@ ops::OperationArrays calculusOfTetrahedra(const ops::OperationArrays& reads, con
   return out;
 }
 
+// ── lane loop-wiring-2: L-ME04 a cross-spectrum summed over a cell, on the generic route (its sums are product fields of this toolbox: geometry::product) ──
+
+std::int64_t wholeNumberOf(const ops::OperationParameters& parameters, const std::string& name) { return static_cast<std::int64_t>(std::llround(ops::numberOf(parameters, name))); }
+
+// the complex values of a region read: complex128, complex64, or the two parts as a last axis of float64 / float32
+std::vector<std::complex<double>> complexValuesOf(const ops::OperationArray& a, const std::string& what) {
+  const std::int64_t n = a.size();
+  std::vector<std::complex<double>> out;
+  if (a.dtype == "complex128") {
+    const auto* p = static_cast<const std::complex<double>*>(a.data);
+    out.assign(p, p + n);
+  } else if (a.dtype == "complex64") {
+    const auto* p = static_cast<const std::complex<float>*>(a.data);
+    out.assign(p, p + n);
+  } else if ((a.dtype == "float64" || a.dtype == "float32") && !a.shape.empty() && a.shape.back() == 2) {
+    out.resize(static_cast<std::size_t>(n / 2));
+    for (std::int64_t k = 0; k < n / 2; ++k)
+      out[static_cast<std::size_t>(k)] = a.dtype == "float64" ? std::complex<double>(static_cast<const double*>(a.data)[2 * k], static_cast<const double*>(a.data)[2 * k + 1])
+                                                              : std::complex<double>(static_cast<const float*>(a.data)[2 * k], static_cast<const float*>(a.data)[2 * k + 1]);
+  } else {
+    throw std::invalid_argument(what + " are " + a.dtype + ", not complex");
+  }
+  return out;
+}
+
+// the field a cell's sum gives, as the arrays of a factored layout: draws [D x n] (a draw's cells contiguous), right draws, weights when not 1, members when
+// more than one; and the members' points (their index) when the cells are a selection's members
+ops::OperationArrays factoredArraysOf(const nxr::geometry::product::ProductField& field, bool members) {
+  ops::OperationArrays out;
+  out["band/draws"] = ops::OperationArray::of(std::vector<std::complex<double>>(field.left.data(), field.left.data() + field.left.size()), {field.left.cols(), field.left.rows()});
+  if (field.right.size()) out["band/right_draws"] = ops::OperationArray::of(std::vector<std::complex<double>>(field.right.data(), field.right.data() + field.right.size()), {field.right.cols(), field.right.rows()});
+  bool ones = true;
+  for (Eigen::Index k = 0; k < field.weights.size(); ++k) ones = ones && field.weights(k) == 1.0;
+  if (!ones) out["band/weights"] = ops::OperationArray::of(std::vector<double>(field.weights.data(), field.weights.data() + field.weights.size()), {field.weights.size()});
+  if (members) {
+    out["band/members"] = ops::OperationArray::of(std::vector<std::int64_t>(field.restOf), {static_cast<std::int64_t>(field.restOf.size())});
+    std::vector<double> index(static_cast<std::size_t>(field.rest));
+    for (std::int64_t e = 0; e < field.rest; ++e) index[static_cast<std::size_t>(e)] = static_cast<double>(e);
+    out["members/positions"] = ops::OperationArray::of(std::move(index), {field.rest});
+  }
+  return out;
+}
+
+// the spans of a selection of spans: [k x 2] or [k x 3] (a code a span), as (start, stop) pairs
+std::vector<std::pair<double, double>> spansOf(const ops::OperationArrays& reads, const ops::OperationParameters& parameters, const std::string& what) {
+  if (!ops::hasParameter(parameters, "events_type") || !std::holds_alternative<std::string>(parameters.at("events_type")) || ops::textOf(parameters, "events_type") != "spans")
+    throw std::invalid_argument(what + "`events` is a selection of spans on the recording's time line (each span an event)");
+  const auto& a = reads.at("events/values");
+  const std::vector<double> v = ops::realsOf(a, "the spans of `events`");
+  const std::int64_t stride = a.shape.size() == 2 ? a.shape[1] : 2;
+  std::vector<std::pair<double, double>> out;
+  for (std::size_t k = 0; k + 1 < v.size(); k += static_cast<std::size_t>(stride)) out.emplace_back(v[k], v[k + 1]);
+  if (out.empty()) throw std::invalid_argument(what + "`events` holds no span");
+  return out;
+}
+
+// L-ME04 ON THE BAND'S OWN TIME CELLS: `coefficients` z_m(x, tau) of a filterbank analysis (a field on sensors x its time grid, [cells x sensors, bands] with the
+// time slowest), the band `member` m: C = sum over the cells tau of dtau z(tau) z(tau)^H; with `events`, C_e sums the cells whose time lies in the span e. Each
+// event's cells are one run of the sorted grid, found from its span by arithmetic; the member's column over the cells the events span is ONE region read.
+ops::OperationArrays crossSpectrumOverTimeCells(const ops::OperationArrays& reads, const ops::OperationParameters& parameters, const std::string& what) {
+  namespace pr = nxr::geometry::product;
+  for (const char* other : {"bin", "gains", "shape", "parameters", "event_chunks"})
+    if (ops::hasParameter(parameters, other))
+      throw std::invalid_argument(what + "`" + other + "` is not read with `coefficients`: the band is a member of the analysis's bank (`member`) and an event holds the time cells in its span");
+  if (!ops::hasParameter(parameters, "member")) throw std::invalid_argument(what + "`member` is the band of the analysis's bank to read, a whole number of at least 0 (it has no default)");
+  const std::int64_t m = wholeNumberOf(parameters, "member");
+  if (m < 0) throw std::invalid_argument(what + "`member` is a whole number of at least 0");
+  const std::vector<double>& cells = ops::numbersOf(parameters, "coefficients_factor_cells");
+  const std::vector<double>& spacing = ops::numbersOf(parameters, "coefficients_factor_spacing");
+  const std::vector<double>& origins = ops::numbersOf(parameters, "coefficients_factor_origin");
+  if (cells.size() != 2 || spacing.size() != 2 || !std::isfinite(spacing[1]))
+    throw std::invalid_argument(what + "`coefficients` is not on sensors x a time grid (filterbank_analysis over every channel makes one)");
+  const std::int64_t K = static_cast<std::int64_t>(cells[0]), S = static_cast<std::int64_t>(cells[1]);
+  const double dtau = spacing[1], origin = std::isfinite(origins[1]) ? origins[1] : 0.0;
+  const auto& values = reads.at("coefficients/values");
+  if (values.dtype != "complex128" || values.shape.size() != 2 || values.shape[0] != S * K)
+    throw std::invalid_argument(what + "the values of `coefficients` are complex [time cells x sensors, bands] (filterbank_analysis's coefficients)");
+  const std::int64_t B = values.shape[1];
+  if (m >= B) throw std::invalid_argument(what + "`member` " + std::to_string(m) + " is outside the " + std::to_string(B) + " bands of the analysis");
+  std::vector<std::pair<std::int64_t, std::int64_t>> runs;   // the cells each member keeps
+  const bool events = reads.count("events/values") != 0;
+  if (events) {
+    const auto cell_at = [&](double time) { return std::clamp<std::int64_t>(static_cast<std::int64_t>(std::ceil((time - origin) / dtau - 1e-9)), 0, S); };   // the first cell at or after a time
+    const auto spans = spansOf(reads, parameters, what);
+    for (std::size_t e = 0; e < spans.size(); ++e) {
+      runs.emplace_back(cell_at(spans[e].first), cell_at(spans[e].second));
+      if (runs.back().second <= runs.back().first)
+        throw std::invalid_argument(what + "the event " + std::to_string(e) + " of `events` (" + std::to_string(spans[e].first) + " to " + std::to_string(spans[e].second) +
+                                    ") holds no time cell of the analysis (its cells are " + std::to_string(dtau) + " s apart)");
+    }
+  } else {
+    runs.emplace_back(0, S);
+  }
+  std::int64_t first = S, stop = 0, kept = 0;
+  for (const auto& [f0, f1] : runs) { first = std::min(first, f0); stop = std::max(stop, f1); kept += f1 - f0; }
+  const ops::OperationArray column = ops::readRegion(values, {first * K, m}, {stop * K, m + 1});   // the member's column over the cells the events span
+  const Eigen::Map<const Eigen::MatrixXcd> read(static_cast<const std::complex<double>*>(column.data), K, stop - first);   // [sensors x cells]
+  Eigen::MatrixXcd left(K, kept);
+  std::vector<std::int64_t> rest_of(static_cast<std::size_t>(kept));
+  std::int64_t at = 0;
+  for (std::size_t e = 0; e < runs.size(); ++e) {
+    const auto [f0, f1] = runs[e];
+    left.middleCols(at, f1 - f0) = read.middleCols(f0 - first, f1 - f0);
+    std::fill(rest_of.begin() + at, rest_of.begin() + at + (f1 - f0), static_cast<std::int64_t>(e));
+    at += f1 - f0;
+  }
+  const pr::ProductField out = pr::factoredField(std::move(left), Eigen::MatrixXcd(), Eigen::VectorXd::Constant(kept, dtau), std::move(rest_of), static_cast<std::int64_t>(runs.size()));
+  return factoredArraysOf(out, events);
+}
+
+// L-ME04 A BAND OF A CROSS-SPECTRUM HELD AS ITS DRAWS: `spectrum` on M x M x F, draws [T x F x n] (and right draws, weights a chunk), the band one of `bin`, `gains`
+// (one a bin) or `shape` with its `parameters` (a shape of the gain library at each bin's frequency, the frequency line's origin + f spacing):
+// C_g = sum_f g(f)^2 C(f) = sum_t sum_f w_t g(f)^2 z_t(f) z_t(f)^H, read by region (one region a run of bins with a gain; never the whole draws), kept factored.
+// With `events` (spans on the recording's time line) and `event_chunks` (centre, overlapping, inside; no default): C_e sums the chunks the rule places in the
+// event (the chunks' own spans from the partition the spectrum was made over), each stored draw kept once a member it belongs to.
+ops::OperationArrays crossSpectrumOverBins(const ops::OperationArrays& reads, const ops::OperationParameters& parameters, const std::string& what) {
+  namespace pr = nxr::geometry::product;
+  if (ops::hasParameter(parameters, "member")) throw std::invalid_argument(what + "`member` is read with `coefficients` only (a band of an analysis's bank)");
+  const int given = int(ops::hasParameter(parameters, "bin")) + int(ops::hasParameter(parameters, "gains")) + int(ops::hasParameter(parameters, "shape"));
+  if (given != 1)
+    throw std::invalid_argument(what + "the band is exactly one of `bin` (a bin's index), `gains` (one gain a bin) or `shape` (a shape of the gain library, with its `parameters`): it has no default");
+  const bool events = reads.count("events/values") != 0;
+  std::string rule;
+  if (events) {
+    if (!ops::hasParameter(parameters, "event_chunks"))
+      throw std::invalid_argument(what + "`event_chunks` says which chunks an event holds: centre (a chunk whose own samples' centre lies in the span), overlapping (a chunk whose own samples meet it) or "
+                                         "inside (a chunk whose own samples lie wholly in it); it has no default");
+    rule = ops::textOf(parameters, "event_chunks");
+    if (rule != "centre" && rule != "overlapping" && rule != "inside") throw std::invalid_argument(what + "`event_chunks` is centre, overlapping or inside, not '" + rule + "'");
+  } else if (ops::hasParameter(parameters, "event_chunks")) {
+    throw std::invalid_argument(what + "`event_chunks` is read with `events` only");
+  }
+  const auto& draws = reads.at("spectrum/draws");
+  const bool parts_axis = (draws.dtype == "float64" || draws.dtype == "float32") && draws.shape.size() == 4 && draws.shape.back() == 2;
+  if (draws.shape.size() != (parts_axis ? 4u : 3u)) throw std::invalid_argument(what + "the draws of `spectrum` are not [chunks x bins x cells] complex");
+  const std::int64_t chunks = draws.shape[0], bins = draws.shape[1], n = draws.shape[2];
+  const auto right = reads.find("spectrum/right_draws");
+  if (right != reads.end() && right->second.shape != draws.shape) throw std::invalid_argument(what + "the right draws of `spectrum` have another shape than its draws");
+  // THE GAINS g(f), one a bin
+  std::vector<double> g(static_cast<std::size_t>(bins), 0.0);
+  if (ops::hasParameter(parameters, "bin")) {
+    const std::int64_t b = wholeNumberOf(parameters, "bin");
+    if (b < 0 || b >= bins) throw std::invalid_argument(what + "`bin` " + std::to_string(b) + " is outside the " + std::to_string(bins) + " bins of the spectrum");
+    g[static_cast<std::size_t>(b)] = 1.0;
+  } else if (ops::hasParameter(parameters, "gains")) {
+    const std::vector<double>& gains = ops::numbersOf(parameters, "gains");
+    if (static_cast<std::int64_t>(gains.size()) != bins) throw std::invalid_argument(what + "`gains` holds " + std::to_string(gains.size()) + " numbers for " + std::to_string(bins) + " bins");
+    g = gains;
+  } else {
+    const std::vector<double>& spacing = ops::numbersOf(parameters, "spectrum_factor_spacing");
+    const std::vector<double>& origins = ops::numbersOf(parameters, "spectrum_factor_origin");
+    if (spacing.size() != 3 || !std::isfinite(spacing[2])) throw std::invalid_argument(what + "the frequency line of `spectrum` states no spacing: a shape is read at each bin's frequency");
+    nxr::spectral::shapes::Parameters p;
+    if (ops::hasParameter(parameters, "parameters"))
+      for (const auto& [key, value] : ops::namedOf(parameters, "parameters")) p[key] = value;
+    const auto gain = nxr::spectral::shapes::gainOf(ops::textOf(parameters, "shape"), p);
+    const double o = std::isfinite(origins[2]) ? origins[2] : 0.0;
+    for (std::int64_t f = 0; f < bins; ++f) g[static_cast<std::size_t>(f)] = gain(o + spacing[2] * static_cast<double>(f));
+  }
+  // the band's bins: runs of bins with a gain, each read as one region of the draws
+  std::vector<std::pair<std::int64_t, std::int64_t>> runs;
+  for (std::int64_t f = 0; f < bins; ++f)
+    if (g[static_cast<std::size_t>(f)] != 0.0) {
+      if (!runs.empty() && runs.back().second == f) runs.back().second = f + 1;
+      else runs.emplace_back(f, f + 1);
+    }
+  if (runs.empty()) throw std::invalid_argument(what + "the band has no gain on any bin of the spectrum");
+  std::vector<std::int64_t> kept;
+  for (const auto& [f0, f1] : runs)
+    for (std::int64_t f = f0; f < f1; ++f) kept.push_back(f);
+  const std::int64_t width = static_cast<std::int64_t>(kept.size());
+  // columns: draw t of kept bin k at t width + k
+  const auto columns_of = [&](const ops::OperationArray& part) {
+    Eigen::MatrixXcd out(n, chunks * width);
+    std::int64_t k0 = 0;
+    for (const auto& [f0, f1] : runs) {
+      std::vector<std::int64_t> start{0, f0, 0}, stop{chunks, f1, n};
+      if (parts_axis) { start.push_back(0); stop.push_back(2); }
+      const auto values = complexValuesOf(ops::readRegion(part, start, stop), what + "the draws of `spectrum`");
+      const std::int64_t span = f1 - f0;
+      for (std::int64_t t = 0; t < chunks; ++t)
+        for (std::int64_t b = 0; b < span; ++b)
+          for (std::int64_t x = 0; x < n; ++x) out(x, t * width + k0 + b) = values[static_cast<std::size_t>((t * span + b) * n + x)];
+      k0 += span;
+    }
+    return out;
+  };
+  Eigen::MatrixXcd left = columns_of(draws), r;
+  if (right != reads.end()) r = columns_of(right->second);
+  Eigen::VectorXd w = Eigen::VectorXd::Ones(chunks * width);
+  if (const auto weights = reads.find("spectrum/weights"); weights != reads.end()) {
+    const std::vector<double> per_chunk = ops::realsOf(weights->second, "the weights of `spectrum`");
+    if (static_cast<std::int64_t>(per_chunk.size()) != chunks) throw std::invalid_argument(what + "the weights of `spectrum` are one a chunk");
+    for (std::int64_t t = 0; t < chunks; ++t) w.segment(t * width, width).setConstant(per_chunk[static_cast<std::size_t>(t)]);
+  }
+  Eigen::RowVectorXd band_gains(width);
+  for (std::int64_t k = 0; k < width; ++k) band_gains(k) = g[static_cast<std::size_t>(kept[static_cast<std::size_t>(k)])];
+  std::vector<std::int64_t> rest_of(static_cast<std::size_t>(chunks * width));
+  Eigen::MatrixXd gains;
+  std::int64_t rest = width;
+  if (!events) {   // the whole run: one member, the band's gains on the kept bins (rest cell: the bin)
+    for (std::int64_t c = 0; c < chunks * width; ++c) rest_of[static_cast<std::size_t>(c)] = c % width;
+    gains = band_gains;
+  } else {
+    // THE EVENTS AS MEMBERS: each draw its own rest cell (chunk t, bin k) and the gains [E x chunks width] g_e(t, k) = g(k) when the chunk t belongs to the event e
+    if (!ops::hasParameter(parameters, "spectrum_partition_width"))
+      throw std::invalid_argument(what + "`spectrum` was made over no partition into pieces: its chunks have no times to place the events");
+    const std::int64_t piece = wholeNumberOf(parameters, "spectrum_partition_width"), count = wholeNumberOf(parameters, "spectrum_partition_count"), line = wholeNumberOf(parameters, "spectrum_partition_cells");
+    const double h = ops::numberOf(parameters, "spectrum_partition_spacing"), o = ops::numberOf(parameters, "spectrum_partition_origin");
+    if (count != chunks) throw std::invalid_argument(what + "the partition of `spectrum` holds " + std::to_string(count) + " pieces for its " + std::to_string(chunks) + " chunks");
+    const auto spans = spansOf(reads, parameters, what);
+    const std::int64_t E = static_cast<std::int64_t>(spans.size());
+    Eigen::MatrixXd member = Eigen::MatrixXd::Zero(E, chunks);   // membership by the caller's rule, from each chunk's own span on the line
+    for (std::int64_t t = 0; t < chunks; ++t) {
+      const double start = o + static_cast<double>(t * piece) * h, stop = o + static_cast<double>(std::min((t + 1) * piece, line)) * h, centre = 0.5 * (start + stop);
+      for (std::int64_t e = 0; e < E; ++e) {
+        const double a0 = spans[static_cast<std::size_t>(e)].first, a1 = spans[static_cast<std::size_t>(e)].second;
+        const bool in = rule == "centre" ? (centre >= a0 && centre < a1) : rule == "overlapping" ? (start < a1 && stop > a0) : (start >= a0 && stop <= a1);
+        if (in) member(e, t) = 1.0;
+      }
+    }
+    for (std::int64_t e = 0; e < E; ++e)
+      if (member.row(e).sum() == 0)
+        throw std::invalid_argument(what + "the event " + std::to_string(e) + " of `events` (" + std::to_string(spans[static_cast<std::size_t>(e)].first) + " to " +
+                                    std::to_string(spans[static_cast<std::size_t>(e)].second) + ") holds no chunk of the spectrum under `event_chunks` " + rule);
+    for (std::int64_t c = 0; c < chunks * width; ++c) rest_of[static_cast<std::size_t>(c)] = c;
+    gains.resize(E, chunks * width);
+    for (std::int64_t t = 0; t < chunks; ++t) gains.middleCols(t * width, width) = member.col(t) * band_gains;   // placement: the outer product of membership and gains
+    rest = chunks * width;
+  }
+  const pr::ProductField out = pr::reduceRest(pr::factoredField(std::move(left), std::move(r), std::move(w), std::move(rest_of), rest), gains);
+  return factoredArraysOf(out, events);
+}
+
+// L-ME04: the one implementation run as a step, reading exactly one of `spectrum` (a band of bins) or `coefficients` (a member of an analysis's bank)
+ops::OperationArrays crossSpectrumOverCell(const ops::OperationArrays& reads, const ops::OperationParameters& parameters) {
+  const std::string what = "cross_spectrum_band: ";
+  const bool bins = reads.count("spectrum/draws") != 0, cells = reads.count("coefficients/values") != 0;
+  if (bins == cells) throw std::invalid_argument(what + "it reads exactly one of `spectrum` (a cross-spectrum held as its draws, one a frequency bin) or `coefficients` (a filterbank analysis's coefficients)");
+  return cells ? crossSpectrumOverTimeCells(reads, parameters, what) : crossSpectrumOverBins(reads, parameters, what);
+}
+
 }  // namespace
 
 pr::ProductField productFieldOfParts(const ops::OperationArrays& reads, const std::string& role) { return productFieldOf(reads, role); }
@@ -950,6 +1194,7 @@ void bindExteriorCalculusImplementations() {
     bind("L-DR04", "streamlinesOfMagneticField", streamlinesOfMagneticField);
     bind("L-DR04", "seedsOnSphere", seedsOnSphere);
     bind("L-DR04", "seedsOnCircles", seedsOnCircles);
+    bind("L-ME04", "crossSpectrumOverCell", crossSpectrumOverCell);   // lane loop-wiring-2
   });
 }
 

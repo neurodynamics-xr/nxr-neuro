@@ -2,6 +2,7 @@
 #include "nxr/core/operation.h"
 
 #include <algorithm>
+#include <cstring>
 #include <mutex>
 #include <sstream>
 #include <stdexcept>
@@ -1393,6 +1394,7 @@ std::vector<OperationDeclaration> kLibrary = {
    {{"cells", "exact", {{"selection.reduce", "pipelines/src/measurement_nodes.cpp"}}},
     {"cells", "the minimum or the maximum of a field over ALL the cells of its manifold, one value a channel on a one-cell manifold (the form reduce, params.rule minimum or maximum; a NaN among the cells gives NaN; a complex field has no order); min-max rescaling (L-P09) is these two then an expression; cost one read of each value (a tree of partial results on a GPU)", {{"reduce_cells", "session/src/cpu_engine.cpp"}}, "reduce"}},
    {{"C++", "reduce_cells", "session/src/cpu_engine.cpp"},
+    {"C++", "reduceOverPieces", "compute/src/grids/operation_implementations.cpp"},   // lane loop-wiring-2: over the pieces of a partition of a line (face reduce_over_pieces)
     {"C++", "reduce", "compute/include/nxr/grids/reduce.h"},
     {"C++", "merge", "compute/include/nxr/grids/reduce.h"},
     {"C++", "roll_up", "compute/include/nxr/grids/roll_up.h"},
@@ -1463,7 +1465,9 @@ std::vector<OperationDeclaration> kLibrary = {
    {"product", "0", "complex"}, {"product", "0", "complex"}, true, "",
    {{"cells", "exact: the sums of the stored draws over the cell (a band's bins weighted by g^2, an event's chunks or the time cells of an analysis), read by region; never a dense cross-spectrum a bin",
      {{"reduceRest", "compute/include/nxr/exterior_calculus/product_fields.h"}, {"factoredField", "compute/include/nxr/exterior_calculus/product_fields.h"}}}},
-   {{"C++", "cross_spectrum_band", "session/src/product_operations.cpp"},
+   {{"C++", "crossSpectrumOverCell", "compute/src/exterior_calculus/operation_implementations.cpp"},   // lane loop-wiring-2: on the generic route (face cross_spectrum_band)
+    {"C++", "welchCrossOfPieces", "compute/src/signal/operation_implementations.cpp"},   // lane loop-wiring-2: Welch per band over the pieces of a partition (face welch_cross_spectrum)
+    {"C++", "welchCrossFinish", "compute/src/signal/operation_implementations.cpp"},   // lane loop-wiring-2: its finish
     {"C++", "reduceRest", "compute/include/nxr/exterior_calculus/product_fields.h"},
     {"C++", "factoredField", "compute/include/nxr/exterior_calculus/product_fields.h"}}},
   {"L-ME06", "band power over a cell (diagonal of L-ME04) and power per mode / spatial spectrum", "measure", 0, "signal processing",
@@ -1477,6 +1481,8 @@ std::vector<OperationDeclaration> kLibrary = {
     {"C++", "scaleEnergy", "compute/include/nxr/signal/band_energy.h"},
     {"C++", "memberEnergy", "compute/include/nxr/signal/band_energy.h"},
     {"C++", "modePower", "compute/include/nxr/signal/mode_power.h"},
+    {"C++", "welchPowerOfPieces", "compute/src/signal/operation_implementations.cpp"},   // lane loop-wiring-2: Welch over the pieces of a partition (face welch_psd)
+    {"C++", "welchPowerFinish", "compute/src/signal/operation_implementations.cpp"},   // lane loop-wiring-2: its finish, the summed power over the summed segments
     {"C++", "powerOnModes", "compute/src/spectral_geometry/operation_implementations.cpp"},
     {"C++", "bandMoments", "compute/include/nxr/signal/band_energy.h"},
     {"C++", "bandPower", "compute/include/nxr/signal/band_energy.h"},
@@ -1557,6 +1563,8 @@ std::vector<OperationDeclaration> kLibrary = {
    {{"cells", "exact", {{"statistics.cov", "pipelines/src/fingerprint_steps.cpp"}}}},
    {{"C++", "cov", "compute/include/nxr/statistics/covariance.h"},
     {"C++", "secondMoment", "compute/src/statistics/operation_implementations.cpp"},   // lane grid-loop: the summed second moment over the pieces of a partition
+    {"C++", "covarianceOfPieces", "compute/src/statistics/operation_implementations.cpp"},   // lane loop-wiring-2: over the pieces of a partition (face covariance)
+    {"C++", "covarianceFinish", "compute/src/statistics/operation_implementations.cpp"},   // lane loop-wiring-2: its finish, the mean removed from the summed sums
     {"C++", "correlation", "compute/include/nxr/statistics/covariance.h"},
     {"C++", "correlation_of_covariance", "compute/src/statistics/operation_implementations.cpp"},
     {"C++", "statistics.correlation", "pipelines/src/fingerprint_steps.cpp"},
@@ -2892,6 +2900,129 @@ const std::vector<std::pair<std::string, OperationSignature>>& signatureTable() 
       analysis.piece_bytes = "spectrum_factor_cells0 * (8 * spectrum_factor_cells2 + 32 * pieces_width * bands_count)";
       analysis.faces = {{"filterbank_analysis", "", {}}};
       t.push_back({"L-B02", analysis});
+    }
+    // lane loop-wiring-2: L-ME06 Welch's power spectral density of a recording, accumulated over the pieces of a partition of its time line (each batch's
+    // sums of the segments' power, the session adding the batches; the finish divides by the summed count of segments once), and L-ME10 the covariance of
+    // its rows likewise (the batches' shifted sums, the finish removing the mean)
+    {
+      OperationObject x = reads("x", "field", {"values"});
+      OperationObject frequency = givesManifold("frequency", "line", {}, {"segment_samples / 2 + 1"}, "");
+      frequency.spacing = "1 / (pieces_spacing * segment_samples)";
+      frequency.origin = "0";
+      frequency.unit = "Hz";
+      frequency.dimension = "frequency";
+      frequency.name = "{x} frequency";
+      OperationObject psd = givesField("psd", "x.on.0*frequency", "0", "scalar");
+      psd.pieces = "finish";
+      psd.name = "{x} power spectral density";
+      psd.unit = "{x.unit}^2/Hz@scaling=density|{x.unit}^2";
+      OperationObject exclude = reads("exclude", "selection", {"values"});
+      exclude.optional = true;
+      OperationSignature power{"welchPowerOfPieces",
+                               {{"segment_samples", "whole", "", "the segment's length in samples (the partition's overlap holds at least segment_samples - 1)"},
+                                {"overlap", "number", "0.5", "the fraction of a segment shared with the next, in [0, 1): the hop is n - floor(n x overlap)"},
+                                {"window", "text", "\"hamming\"", "the taper of each segment: hann, hamming, blackman or rectangular"},
+                                {"periodic", "flag", "false", "the DFT-even form of the window rather than the symmetric one"},
+                                {"detrend", "text", "\"constant\"", "what is removed from each segment before the window: none, constant or linear"},
+                                {"scaling", "text", "\"density\"", "density (power per Hz), spectrum (power), chain (per sample, per bin) or brainstorm_2018 (|2 X / n|^2 at every bin)"},
+                                {"samples_a_chunk", "whole", "null", "the pieces the face cuts the time line into, when no partition is given (`over`)"}},
+                               {x, exclude},
+                               {frequency, psd}};
+      power.pieces = "x";
+      power.finish = "welchPowerFinish";
+      power.piece_bytes = "8 * (pieces_width + 2 * pieces_overlap) * x_channels * x_cells0 / pieces_cells + 16 * segment_samples * x_channels * x_cells0 / pieces_cells";
+      power.faces = {{"welch_psd", "", {}, {}, "x.on.1", "samples_a_chunk", "segment_samples - 1"}};
+      t.push_back({"L-ME06", power});
+      OperationObject bands = givesManifold("bands", "points", {"positions"}, {"bands_count"}, "");
+      bands.pieces = "finish";
+      bands.name = "{x} bands";
+      OperationObject cross = givesField("spectrum", "x.on.0*x.on.0*bands", "0", "complex");
+      cross.pieces = "finish";
+      cross.name = "{x} cross-spectral density";
+      cross.unit = "{x.unit}^2/Hz@scaling=density|{x.unit}^2";
+      cross.when = "!+weights";
+      OperationObject cross_of_rows = cross;   // the spectra of an operator's rows applied to the recording (the modes' cross-spectra: a band a bin)
+      cross_of_rows.on = "weights.to*weights.to*bands";
+      cross_of_rows.when = "+weights";
+      cross_of_rows.name = "{x} through {weights} cross-spectral density";
+      OperationObject weights = reads("weights", "operator", {"values"});
+      weights.optional = true;
+      OperationSignature cross_of = power;
+      cross_of.function = "welchCrossOfPieces";
+      cross_of.finish = "welchCrossFinish";
+      cross_of.parameters.insert(cross_of.parameters.begin() + 1, {"bands", "intervals", "", "the bands, one [lo, hi] in Hz each: a band holds the bins from lo to hi inclusive, its value their mean"});
+      cross_of.reads.push_back(weights);
+      cross_of.gives = {bands, cross, cross_of_rows};
+      cross_of.piece_bytes = "8 * (pieces_width + 2 * pieces_overlap) * x_channels * x_cells0 / pieces_cells + 16 * segment_samples * x_channels * x_cells0 / pieces_cells";
+      cross_of.faces = {{"welch_cross_spectrum", "", {}, {}, "x.on.1", "samples_a_chunk", "segment_samples - 1"}};
+      t.push_back({"L-ME04", cross_of});
+      OperationObject covariance = givesField("covariance", "x.on.0*x.on.0", "0", "scalar");
+      covariance.pieces = "finish";
+      covariance.name = "{x} covariance";
+      covariance.unit = "{x.unit}^2";
+      OperationSignature covariance_of{"covarianceOfPieces",
+                                       {{"remove_mean", "flag", "true", "remove the line's mean (false: the raw second moment, divided as stated); with mean_of piece, each piece's"},
+                                        {"mean_of", "text", "\"line\"", "line: one mean over the line | piece: each piece a block with its own mean removed (a noise covariance's blocks)"},
+                                        {"divisor", "text", "\"samples_minus_one\"", "what the sum of squares is divided by: samples_minus_one, samples or samples_minus_blocks (N - the pieces holding samples; N - 1 for one mean over the line)"},
+                                        {"samples_a_chunk", "whole", "null", "the pieces the face cuts the time line into, when no partition is given (`over`)"}},
+                                       {x},
+                                       {covariance}};
+      covariance_of.pieces = "x";
+      covariance_of.finish = "covarianceFinish";
+      covariance_of.piece_bytes = "8 * (pieces_width + 2 * pieces_overlap) * x_channels * x_cells0 / pieces_cells";
+      covariance_of.faces = {{"covariance", "", {}, {}, "x.on.1", "samples_a_chunk", ""}};
+      t.push_back({"L-ME10", covariance_of});
+      // L-ME01: a field reduced over the pieces of a partition of its line, each piece's own cells one member, a value a row (channel) a member
+      OperationObject members = givesManifold("members", "line", {}, {"pieces_count"}, "");
+      members.spacing = "pieces_width * pieces_spacing";
+      members.origin = "pieces_origin";
+      members.name = "{x} pieces";
+      OperationObject measured = givesField("measure", "x.on.0*members", "0", "scalar");
+      measured.pieces = "cells";
+      measured.name = "{x} {measure}";
+      OperationSignature reduce_of{"reduceOverPieces",
+                                   {{"measure", "text", "", "the measure of the registry read of each member (mean, max, min, mean_square, abs_max, median, sd, rms, ...; no default)"},
+                                    {"samples_a_chunk", "whole", "null", "the pieces the face cuts the line into, when no partition is given (`over`)"}},
+                                   {x},
+                                   {members, measured}};
+      reduce_of.pieces = "x";
+      reduce_of.piece_bytes = "8 * (pieces_width + 2 * pieces_overlap) * x_channels * x_cells0 / pieces_cells";
+      reduce_of.faces = {{"reduce_over_pieces", "", {}, {}, "x.on.1", "samples_a_chunk", ""}};
+      t.push_back({"L-ME01", reduce_of});
+    }
+    // lane loop-wiring-2: L-ME04, a cross-spectrum summed over a cell, read by region: a band of the bins of a spectrum held as its draws (`spectrum`), or a member of
+    // an analysis's bank over its own time cells (`coefficients`); with `events` (spans), one cross-spectrum an event, on M x M x members
+    {
+      OperationObject spectrum = reads("spectrum", "field", {"draws", "right_draws?", "weights?"}, "spectrum.on.0*spectrum.on.0*spectrum.on.2");
+      spectrum.optional = true;
+      spectrum.regions = {"draws", "right_draws"};
+      OperationObject coefficients = reads("coefficients", "field", {"values"}, "coefficients.on.0*coefficients.on.1");
+      coefficients.optional = true;
+      coefficients.regions = {"values"};
+      OperationObject events = reads("events", "selection", {"values"});
+      events.optional = true;
+      OperationObject members = givesManifold("members", "points", {"positions"}, {"events_members"}, "");
+      members.when = "+events";
+      members.name = "the events of {events}";
+      const auto band = [](const std::string& read, const std::string& unit, const std::string& name) {
+        OperationObject o = givesField("band", read + ".on.0*" + read + ".on.0*members?", "0", "complex");
+        o.arrays = {"draws", "right_draws?", "weights?", "members?"};
+        o.when = "+" + read;
+        o.unit = unit;
+        o.name = name;
+        return o;
+      };
+      OperationSignature over_cell{"crossSpectrumOverCell",
+                                   {{"bin", "whole", "null", "the band: one bin of the spectrum (gain 1 there)"},
+                                    {"gains", "numbers", "null", "the band: one gain a bin of the spectrum"},
+                                    {"shape", "text", "null", "the band: a shape of the gain library read at each bin's frequency"},
+                                    {"parameters", "named", "null", "the shape's parameters by name"},
+                                    {"event_chunks", "text", "null", "with `events` and `spectrum`, the chunks an event holds: centre, overlapping or inside (no default)"},
+                                    {"member", "whole", "null", "with `coefficients`, the band of the analysis's bank (no default)"}},
+                                   {spectrum, coefficients, events},
+                                   {members, band("spectrum", "{spectrum.unit}", "{spectrum} band"), band("coefficients", "{coefficients.unit}^2 s", "{coefficients} band")}};
+      over_cell.faces = {{"cross_spectrum_band", "", {}}};
+      t.push_back({"L-ME04", over_cell});
     }
     // A FIELD ON A PRODUCT M x M held as its parts: the draws, the right draws when not Hermitian, the weights when not 1 each (read and given as those arrays)
     {
@@ -4329,6 +4460,47 @@ std::vector<std::int64_t> integersOf(const OperationArray& a, const std::string&
   if (a.dtype == "int64") { const auto* p = static_cast<const std::int64_t*>(a.data); return std::vector<std::int64_t>(p, p + n); }
   if (a.dtype == "int32") { const auto* p = static_cast<const std::int32_t*>(a.data); return std::vector<std::int64_t>(p, p + n); }
   throw std::invalid_argument(what + " holds " + a.dtype + " values, not integers (int32 or int64)");
+}
+
+// lane loop-wiring-2: a region of an array, from its values (a C-order copy, one run of the last axis at a time) or by its region reader
+OperationArray readRegion(const OperationArray& a, const std::vector<std::int64_t>& start, const std::vector<std::int64_t>& stop) {
+  if (start.size() != a.shape.size() || stop.size() != a.shape.size()) throw std::invalid_argument("a region names a start and a stop on each of the array's " + std::to_string(a.shape.size()) + " axes");
+  for (std::size_t k = 0; k < a.shape.size(); ++k)
+    if (start[k] < 0 || stop[k] > a.shape[k] || stop[k] < start[k]) throw std::invalid_argument("a region outside the array (axis " + std::to_string(k) + ")");
+  if (!a.data) {
+    if (!a.region) throw std::invalid_argument("an array with neither its values nor a reader of its regions");
+    return a.region(start, stop);
+  }
+  std::int64_t value = 0;
+  if (a.dtype == "float64" || a.dtype == "int64" || a.dtype == "complex64") value = 8;
+  else if (a.dtype == "float32" || a.dtype == "int32") value = 4;
+  else if (a.dtype == "complex128") value = 16;
+  else throw std::invalid_argument("a region of an array of dtype '" + a.dtype + "' is not read");
+  std::vector<std::int64_t> shape(a.shape.size()), stride(a.shape.size(), 1);
+  std::int64_t count = 1;
+  for (std::size_t k = 0; k < a.shape.size(); ++k) { shape[k] = stop[k] - start[k]; count *= shape[k]; }
+  for (std::size_t k = a.shape.size(); k-- > 1;) stride[k - 1] = stride[k] * a.shape[k];
+  auto held = std::make_shared<std::vector<std::uint8_t>>(static_cast<std::size_t>(count * value));
+  if (count > 0) {
+    const std::size_t last = a.shape.empty() ? 0 : a.shape.size() - 1;
+    const std::int64_t run = a.shape.empty() ? 1 : shape[last], runs = a.shape.empty() ? 1 : count / run;
+    std::vector<std::int64_t> at(a.shape.size(), 0);
+    for (std::int64_t r = 0; r < runs; ++r) {
+      std::int64_t offset = 0;
+      for (std::size_t k = 0; k < a.shape.size(); ++k) offset += (start[k] + at[k]) * stride[k];
+      std::memcpy(held->data() + r * run * value, static_cast<const std::uint8_t*>(a.data) + offset * value, static_cast<std::size_t>(run * value));
+      for (std::size_t k = last; k-- > 0;) {   // the next run: the axes before the last, the slowest first to change last
+        if (++at[k] < shape[k]) break;
+        at[k] = 0;
+      }
+    }
+  }
+  OperationArray out;
+  out.dtype = a.dtype;
+  out.shape = std::move(shape);
+  out.data = held->data();
+  out.owner = std::move(held);
+  return out;
 }
 
 double numberOf(const OperationParameters& p, const std::string& name) { return parameterOf<double>(p, name, "a number"); }

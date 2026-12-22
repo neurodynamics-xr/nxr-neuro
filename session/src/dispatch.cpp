@@ -5,6 +5,8 @@
 #include "nxr/session/stored_composition.h"   // lane route-inputs-2: detached_lattice
 
 #include <algorithm>
+#include <atomic>
+#include <mutex>
 #include <chrono>
 #include <cmath>
 #include <complex>
@@ -52,6 +54,43 @@ void bind_implementations() {
 
 namespace {
 
+std::atomic<std::int64_t> bytes_read_total{0};   // lane loop-wiring-2: every byte the route read from a source not in memory, and every region read
+
+// lane loop-wiring-2: what a step over pieces holds between batches, kept when it is stopped (dispatch.h, Stopped)
+struct GatheredRows {
+  std::string dtype;
+  std::vector<std::int64_t> rest;   // the shape after the piece (or cell) axis; a sum's whole shape
+  std::int64_t rows = 0;
+  std::vector<std::uint8_t> bytes;
+};
+struct PiecesProgress {
+  std::int64_t next = 0, batches = 0;
+  std::map<std::string, GatheredRows> gathered;
+  ops::OperationArrays kept;
+};
+std::atomic<bool> stop_requested{false};
+std::mutex stopped_mutex;
+std::map<std::string, PiecesProgress>& stopped_steps() {
+  static std::map<std::string, PiecesProgress> held;
+  return held;
+}
+
+
+}  // namespace
+
+void request_stop() { stop_requested = true; }   // lane loop-wiring-2
+void discard_stopped() {
+  std::lock_guard<std::mutex> lock(stopped_mutex);
+  stopped_steps().clear();
+}
+std::size_t stopped_runs() {
+  std::lock_guard<std::mutex> lock(stopped_mutex);
+  return stopped_steps().size();
+}
+std::int64_t bytes_read() { return bytes_read_total.load(); }
+
+namespace {
+
 // an array source as the implementation reads it: in place when it is in memory, else read once whole
 ops::OperationArray array_of(const std::shared_ptr<const cl::ArraySource>& src) {
   ops::OperationArray a;
@@ -64,8 +103,29 @@ ops::OperationArray array_of(const std::shared_ptr<const cl::ArraySource>& src) 
   }
   std::vector<std::int64_t> start(a.shape.size(), 0);
   auto bytes = std::make_shared<std::vector<std::uint8_t>>(src->read(start, a.shape));
+  bytes_read_total += static_cast<std::int64_t>(bytes->size());   // lane loop-wiring-2
   a.data = bytes->data();
   a.owner = std::move(bytes);
+  return a;
+}
+
+// lane loop-wiring-2: AN ARRAY READ BY REGION (OperationObject::regions): its dtype and shape, no values; each region the implementation asks for read from the
+// source once (counted: dispatch::bytes_read, and the step's record)
+ops::OperationArray regions_of(const std::shared_ptr<const cl::ArraySource>& src) {
+  ops::OperationArray a;
+  a.dtype = src->dtype();
+  a.shape = src->shape();
+  const std::string dtype = a.dtype;
+  a.region = [src, dtype](const std::vector<std::int64_t>& start, const std::vector<std::int64_t>& stop) {
+    auto bytes = std::make_shared<std::vector<std::uint8_t>>(src->read(start, stop));
+    bytes_read_total += static_cast<std::int64_t>(bytes->size());
+    ops::OperationArray out;
+    out.dtype = dtype;
+    for (std::size_t k = 0; k < start.size(); ++k) out.shape.push_back(stop[k] - start[k]);
+    out.data = bytes->data();
+    out.owner = std::move(bytes);
+    return out;
+  };
   return a;
 }
 
@@ -182,7 +242,7 @@ void add_into(std::vector<std::uint8_t>& into, const ops::OperationArray& batch,
 // by each made object's `pieces`; an array of no piece kind the first batch's, the same in every batch. Nothing here knows the operation.
 ops::OperationArrays run_over_pieces(const Json& entry, const ops::ArrayCallable& callable, const ops::OperationArrays& reads,
                                      const std::map<std::string, std::shared_ptr<const cl::ArraySource>>& sources, const ops::OperationParameters& parameters,
-                                     const std::string& where, Json* record) {
+                                     const std::string& where, Json* record, const ops::ArrayCallable* finish) {
   const Json& over = entry.at("over");
   const std::int64_t width = over.at("width"), overlap = over.at("overlap"), count = over.at("count"), cells = over.at("cells");
   std::int64_t batch = over.at("batch").is_number() ? over.at("batch").get<std::int64_t>() : 0;
@@ -210,22 +270,36 @@ ops::OperationArrays run_over_pieces(const Json& entry, const ops::ArrayCallable
   for (const auto& made : entry.at("gives"))
     if (made.value("fold", false)) folded[made.at("role").get<std::string>() + "/"] = "fold";
   ops::OperationArrays kept;   // lane loop-wiring: what the implementation keeps between batches (role "kept"), handed back to every later batch
+  const std::string progress_key = entry.dump();   // lane loop-wiring-2: a stopped run of this very step resumes from what it held
+  std::int64_t first_piece = 0, resumed_after = 0;
   std::map<std::string, std::string> kind_of;   // "role/array" prefix -> cells | each | sum
   for (const auto& made : entry.at("gives"))
     if (made.contains("pieces")) kind_of[made.at("role").get<std::string>() + "/"] = made.at("pieces");
+  kind_of["sum/"] = "sum";   // lane loop-wiring-2: the batches' sums a finish reads (no object)
   const auto kind_of_key = [&](const std::string& key) {
     const auto it = kind_of.find(key.substr(0, key.find('/') + 1));
     return it == kind_of.end() ? std::string() : it->second;
   };
-  struct Gathered {
-    std::string dtype;
-    std::vector<std::int64_t> rest;   // the shape after the piece (or cell) axis; a sum's whole shape
-    std::int64_t rows = 0;
-    std::vector<std::uint8_t> bytes;
-  };
+  using Gathered = GatheredRows;
   std::map<std::string, Gathered> gathered;
   std::int64_t batches = 0;
-  for (std::int64_t k0 = 0; k0 < count; k0 += batch, ++batches) {
+  {   // lane loop-wiring-2: resume
+    std::lock_guard<std::mutex> lock(stopped_mutex);
+    if (const auto it = stopped_steps().find(progress_key); it != stopped_steps().end()) {
+      gathered = std::move(it->second.gathered);
+      kept = std::move(it->second.kept);
+      first_piece = it->second.next;
+      batches = resumed_after = it->second.batches;
+      stopped_steps().erase(it);
+    }
+  }
+  for (std::int64_t k0 = first_piece; k0 < count; k0 += batch, ++batches) {
+    if (k0 > first_piece && stop_requested.exchange(false)) {   // lane loop-wiring-2: stopped at a batch boundary: what is held is kept to resume
+      std::lock_guard<std::mutex> lock(stopped_mutex);
+      stopped_steps()[progress_key] = PiecesProgress{k0, batches, std::move(gathered), std::move(kept)};
+      throw Stopped(where + "stopped after " + std::to_string(batches) + " of " + std::to_string((count + batch - 1) / batch) + " batches (" + std::to_string(k0) + " of " +
+                    std::to_string(count) + " pieces): the same run resumes there");
+    }
     const std::int64_t k1 = std::min(k0 + batch, count), b = k1 - k0;
     // THE CUT FIELD'S CELLS OF THE BATCH: one region of the line, then a piece a row with its overlap
     const std::int64_t first = k0 * width - overlap, region_first = std::max<std::int64_t>(first, 0);
@@ -320,7 +394,22 @@ ops::OperationArrays run_over_pieces(const Json& entry, const ops::ArrayCallable
     }
     out[key] = owned(g.dtype, std::move(shape), std::move(g.bytes));
   }
+  if (finish) {   // lane loop-wiring-2: THE FINISH, once, on the summed arrays: it gives the arrays of what the step makes
+    ops::OperationArrays finish_reads = reads;
+    if (cuts) finish_reads.erase(cut);
+    for (const auto& [key, array] : kept) finish_reads[key] = array;
+    for (auto it = out.begin(); it != out.end();) {
+      if (it->first.rfind("sum/", 0) == 0) {
+        finish_reads[it->first] = it->second;
+        it = out.erase(it);
+      } else {
+        ++it;
+      }
+    }
+    for (auto& [key, array] : finish->call(finish_reads, parameters)) out[key] = std::move(array);
+  }
   if (record) *record = Json{{"partition", over.at("partition")}, {"pieces", count}, {"batch", batch}, {"batches", batches}, {"piece_bytes", over.at("piece_bytes")}, {"memory", over.value("memory", Json())}};
+  if (record && resumed_after > 0) (*record)["resumed_after"] = resumed_after;   // lane loop-wiring-2
   return out;
 }
 
@@ -342,6 +431,8 @@ Json run_operation(const Json& entry, std::map<std::string, std::shared_ptr<cl::
   std::map<std::string, std::shared_ptr<const cl::ArraySource>> read_sources;
   std::set<std::string> optional;   // parts of a field an earlier step made, given only when its implementation gave them: read when present
   for (const auto& k : entry.value("optional_arrays", Json::array())) optional.insert(k.get<std::string>());
+  std::set<std::string> by_region;   // lane loop-wiring-2: the arrays read by region
+  for (const auto& k : entry.value("regions", Json::array())) by_region.insert(k.get<std::string>());
   for (const auto& [key, array_id] : entry.at("arrays").items()) {
     const std::string role = key.substr(0, key.find('/')), name = key.substr(key.find('/') + 1);
     const auto object = std::dynamic_pointer_cast<cl::Node>(objects.at(entry.at("reads").at(role).get<std::string>()));
@@ -360,6 +451,10 @@ Json run_operation(const Json& entry, std::map<std::string, std::shared_ptr<cl::
     if (!src) throw std::invalid_argument(where + "its '" + role + "' holds no array '" + name + "'");
     read_sources[key] = src;
     if (entry.contains("over") && entry.at("over").value("cuts", true) && key == entry.at("over").at("role").get<std::string>() + "/values") continue;   // the cut field: read a batch at a time, never whole
+    if (by_region.count(key)) {   // lane loop-wiring-2: read by region, never whole
+      reads[key] = regions_of(src);
+      continue;
+    }
     reads[key] = array_of(src);
   }
   // ATTRIBUTES LEFT TO THE RUN: a count of cells an earlier step's made object did not know when planned (null) is read now from the object itself
@@ -392,7 +487,13 @@ Json run_operation(const Json& entry, std::map<std::string, std::shared_ptr<cl::
       if (q.name == name) kind = q.kind;
     parameters[name] = value_of(value, kind);
   }
-  const ops::OperationArrays gives = entry.contains("over") ? run_over_pieces(entry, *callable, reads, read_sources, parameters, where, pieces_record) : callable->call(reads, parameters);
+  const ops::ArrayCallable* finish = nullptr;   // lane loop-wiring-2: the finish of a step over pieces, a realisation of the same row
+  if (entry.contains("over") && entry.at("over").contains("finish")) {
+    for (const auto& r : d->realisations)
+      if (r.engine == "C++" && r.function == entry.at("over").at("finish").get<std::string>() && r.callable) finish = dynamic_cast<const ops::ArrayCallable*>(r.callable.get());
+    if (!finish) throw std::invalid_argument(where + "no callable of its finish '" + entry.at("over").at("finish").get<std::string>() + "' is bound on the C++ engine");
+  }
+  const ops::OperationArrays gives = entry.contains("over") ? run_over_pieces(entry, *callable, reads, read_sources, parameters, where, pieces_record, finish) : callable->call(reads, parameters);
   const auto given = [&](const std::string& role, const std::string& name) {
     const auto it = gives.find(role + "/" + name);
     if (it == gives.end()) throw std::invalid_argument(where + "the implementation gave no array '" + role + "/" + name + "'");
@@ -556,7 +657,9 @@ Json run_operation(const Json& entry, std::map<std::string, std::shared_ptr<cl::
           return gives.count(role + "/" + name) ? source_of(gives.at(role + "/" + name)) : nullptr;
         };
         if (made.contains("partition"))   // lane loop-wiring: one draw a piece of the partition it was made over, kept with it
-          values = cl::factored_source(given(role, "draws"), part("right_draws"), part("weights"), as<cl::Selection>(objects, made.at("partition"), "partition"));
+          values = cl::factored_source(given(role, "draws"), part("right_draws"), part("weights"), as<cl::Selection>(objects, made.at("partition"), "partition"), part("members"));
+        else if (const auto members = part("members"))   // lane loop-wiring-2: one cross-spectrum a member
+          values = cl::factored_source(given(role, "draws"), part("right_draws"), part("weights"), nullptr, members);
         else
           values = cl::factored_source(given(role, "draws"), part("right_draws"), part("weights"));
       }
@@ -647,10 +750,11 @@ std::map<std::string, std::shared_ptr<cl::Instance>> execute_staged(const Compos
     const auto stage_started = std::chrono::steady_clock::now();
     if (!c.steps[i].operation.empty()) {
       Json pieces;
+      const std::int64_t bytes_before = bytes_read();   // lane loop-wiring-2: the bytes this step reads (in one thread's run)
       const Json answer = run_operation(operation_of.at(i), objects, &pieces);
       if (record) {
         stages.push_back(Json{{"operation", c.steps[i].operation}, {"function", operation_of.at(i).at("function")}, {"step", i},
-                              {"seconds", std::chrono::duration<double>(std::chrono::steady_clock::now() - stage_started).count()}});
+                              {"seconds", std::chrono::duration<double>(std::chrono::steady_clock::now() - stage_started).count()}, {"bytes_read", bytes_read() - bytes_before}});
         if (!answer.is_null()) stages.back()["answer"] = answer;
         if (!pieces.is_null()) stages.back()["pieces"] = pieces;
       }

@@ -5,7 +5,6 @@
 #include "nxr/session/stored_composition.h"
 #include "nxr/session/objects.h"
 #include "nxr/session/pipeline.h"
-#include "product_operations.h"
 #include "operation_callables.h"
 #include "dispatch.h"
 
@@ -184,9 +183,6 @@ Operation Session::propose(std::string name, Json arguments) const {
     }
     if (op.name == "thickness") {
       try { op.arguments["made"] = makes::thickness_ids(op.arguments); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
-    }
-    if (product_operations::is_unlisted_operation(op.name)) {   // a field on a product M x M (product_operations.h): the same inputs make the same objects
-      try { Json given = op.arguments; given.erase("made"); op.arguments["made"] = product_operations::ids_of(op.name, given); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
     }
   }
   return op;
@@ -797,18 +793,6 @@ bool Session::dispatch(const Operation& op, State& s) {
     for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
     if (held) return false;
     for (auto& m : makes::thickness(manifold(text_of(a, "white"), s), manifold(text_of(a, "pial"), s), a)) put_made(std::move(m));
-    return false;
-  }
-  if (product_operations::is_unlisted_operation(n)) {   // a field on a product M x M: the objects it reads are found by id in this copy
-    const Json ids = a.value("made", Json::object());
-    if (ids.empty()) {
-      (void)product_operations::ids_of(n, a);   // arguments that do not fit are refused here with their reason (std::invalid_argument)
-      throw Refused(n + ": its made objects have no ids (propose it)");
-    }
-    bool held = true;   // the same inputs made them before, or the sequencer's echo brought them
-    for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
-    if (held) return false;
-    for (auto& m : product_operations::unlisted_call(n, [this](const std::string& id) { return object(id); }, a)) put_made(std::move(m));
     return false;
   }
   if (n == "filterbank_design") {

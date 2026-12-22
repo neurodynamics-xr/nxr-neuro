@@ -18,6 +18,7 @@
 
 #include "nxr/io/classes/classes.h"
 #include "nxr/io/uuid.h"
+#include "dispatch.h"
 #include "nxr/session/describe.h"
 #include "nxr/signal/filters_fir.h"
 
@@ -134,6 +135,27 @@ int main() {
               S[0][1], S[1][0], S[1][1], worst);
   CHECK(worst < 1e-12);
   CHECK(moment->property("unit") == Json("V^2"));
+
+  // lane loop-wiring-2: STOPPED AND RESUMED: a stop asked for stops the filter after its first batch (what it gathered kept); the same composition run
+  // again resumes at its second batch and gives the uninterrupted run's values, to the last bit
+  {
+    nxr::session::dispatch::request_stop();
+    CHECK(refused_with([&] { (void)execute(composition(Json(h), two_pieces_filter)); }, "stopped after 1 of 2 batches"));
+    CHECK(nxr::session::dispatch::stopped_runs() == 1);
+    Json again;
+    const auto resumed = execute(composition(Json(h), two_pieces_filter), &again);
+    CHECK(nxr::session::dispatch::stopped_runs() == 0);
+    const auto y_resumed = values_of<float>(*std::dynamic_pointer_cast<cl::Field>(resumed.at(filtered_id))->array("values"));
+    const auto s_resumed = values_of<double>(*std::dynamic_pointer_cast<cl::Field>(resumed.at(moment_id))->array("values"));
+    CHECK(y_resumed == y && s_resumed == s);
+    CHECK(again.at("stages")[0]["pieces"].value("resumed_after", 0) == 1 && again.at("stages")[0]["pieces"]["batches"] == 2);
+    std::printf("  stopped after one batch and resumed: %s; values equal to the uninterrupted run's: %s\n", again.at("stages")[0]["pieces"].dump().c_str(),
+                y_resumed == y && s_resumed == s ? "yes" : "no");
+    nxr::session::dispatch::request_stop();
+    CHECK(refused_with([&] { (void)execute(composition(Json(h), two_pieces_filter)); }, "stopped"));
+    nxr::session::dispatch::discard_stopped();
+    CHECK(nxr::session::dispatch::stopped_runs() == 0);
+  }
 
   // REFUSALS
   CHECK(refused_with([&] { (void)execute(composition(Json(h), 100)); }, "one piece needs"));
