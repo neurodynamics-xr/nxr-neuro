@@ -1010,6 +1010,43 @@ void know_operator(Planned& p, const std::shared_ptr<cl::Operator>& op) {
   p.objects[op->id()] = Json{{"class", "operator"}, {"doc", doc}, {"name", op->name()}};
 }
 
+// A PARTITION SELECTION a step runs over (Step::over): its pieces in cells, decoded by io (classes::Selection::pieces); any other selection is known by its class
+void know_selection(Planned& p, const std::shared_ptr<cl::Selection>& s) {
+  if (!s || p.objects.count(s->id())) return;
+  p.given[s->id()] = s;
+  // its attributes from its row: its type, its count of members, the manifold it selects on and the cells' rank
+  const cl::Related related = s->relation("manifold");
+  const auto on = std::get_if<std::shared_ptr<cl::Manifold>>(&related);
+  if (on && *on) know_manifold(p, *on);
+  Json doc{{"id", s->id()}, {"type", s->row().value("type", Json())}, {"count", s->row().value("n_members", Json())}, {"manifold", on && *on ? Json((*on)->id()) : Json()},
+           {"cell", s->row().value("cell", Json())}};
+  Json o{{"class", "selection"}, {"name", s->name()}, {"doc", doc}};
+  if (const auto pieces = s->pieces()) {
+    o["pieces"] = Json{{"width", pieces->width}, {"overlap", pieces->overlap}, {"count", pieces->count}, {"cells", pieces->cells}, {"line", pieces->line}};
+  }
+  p.objects[s->id()] = std::move(o);
+}
+
+// the slowest factor of a manifold (the manifold itself when it is no product): a given product's last factor, or a planned product's
+std::string slowest_factor(const Planned& p, const std::string& id) {
+  if (const auto planned = p.objects.find(id); planned != p.objects.end() && planned->second.contains("factors")) return planned->second.at("factors").back();
+  if (const auto g = p.given.find(id); g != p.given.end())
+    if (const auto m = std::dynamic_pointer_cast<cl::Manifold>(g->second); m && m->made_by()) return cl::factor(m).back()->id();
+  return id;
+}
+// whether a manifold is the line `line` or has it as a factor
+bool has_factor(const Planned& p, const std::string& id, const std::string& line) {
+  if (id == line) return true;
+  if (const auto planned = p.objects.find(id); planned != p.objects.end() && planned->second.contains("factors"))
+    for (const auto& f : planned->second.at("factors"))
+      if (f == Json(line)) return true;
+  if (const auto g = p.given.find(id); g != p.given.end())
+    if (const auto m = std::dynamic_pointer_cast<cl::Manifold>(g->second); m && m->made_by())
+      for (const auto& f : cl::factor(m))
+        if (f->id() == line) return true;
+  return false;
+}
+
 // the field steps' outputs read by the check so far, as objects
 void know_step_outputs(Planned& p) {
   if (p.fields_known) return;
@@ -1093,6 +1130,7 @@ std::string manifold_named(Planned& p, const std::map<std::string, std::string>&
   if (dot == std::string::npos && kind == "manifold") return it->second;
   const std::string end = dot == std::string::npos ? std::string() : spec.substr(dot + 1);
   if (end == "on" && kind == "field") return o.at("doc").at("manifold").at("id");
+  if (end == "on" && kind == "selection" && o.at("doc").value("manifold", Json()).is_string()) return o.at("doc").at("manifold");
   if (end.rfind("on.", 0) == 0 && kind == "field") {   // "role.on.N": the factor N of the product the field lies on
     const std::string on = o.at("doc").at("manifold").at("id");
     const std::size_t n = static_cast<std::size_t>(std::stoul(end.substr(3)));
@@ -1449,12 +1487,43 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
       params[key + "_channels"] = doc.at("channels");
       lattice(doc.at("manifold").at("id"));
       frame_name(doc.at("manifold").at("id").get<std::string>());
+    } else if (r.object == "selection") {   // a selection read: its type, its count of members and its manifold's counts of cells
+      params[key + "_type"] = doc.value("type", Json());
+      params[key + "_members"] = doc.value("count", Json());
+      if (doc.value("manifold", Json()).is_string() && p.objects.count(doc["manifold"].get<std::string>()))
+        params[key + "_cells"] = counts_of(p.objects.at(doc["manifold"].get<std::string>()).at("doc"));
+      if (!r.on.empty() && doc.value("manifold", Json()) != Json(manifold_named(p, roles, r.on, where)))
+        fail("its '" + key + "' selects on " + doc.value("manifold", Json()).dump() + ", not on " + r.on);
     } else {
       params[key + "_from_cells"] = counts_of(p.objects.at(doc.at("from").get<std::string>()).at("doc"));
       params[key + "_to_cells"] = counts_of(p.objects.at(doc.at("to").get<std::string>()).at("doc"));
       params[key + "_rows"] = doc.value("n_rows", Json());
       params[key + "_columns"] = doc.value("n_cols", Json());
     }
+  }
+  // A STEP OVER THE PIECES OF A PARTITION (OperationSignature::pieces, Step::over): the read it cuts lies on the partition's line or on a product whose
+  // slowest factor is that line; the pieces' widths and counts are stated to the implementation
+  Json over;
+  if (!sig->pieces.empty() || !s.over.empty()) {
+    if (sig->pieces.empty()) fail("it does not run over pieces (its signature cuts no read), so it runs over no partition (`over` " + s.over + ")");
+    if (s.over.empty()) fail("it runs over the pieces of a partition of a line: name the partition (`over`), a selection of pieces given to the composition");
+    const auto o = p.objects.find(s.over);
+    if (o == p.objects.end() || o->second.at("class") != "selection" || !o->second.contains("pieces"))
+      fail("`over` (" + s.over + ") is no partition of a line into pieces given to the composition (classes::Selection::pieces)");
+    const Json& pieces = o->second.at("pieces");
+    if (!roles.count(sig->pieces) || p.objects.at(roles.at(sig->pieces)).at("class") != "field") fail("it cuts its '" + sig->pieces + "', which is no field it reads");
+    const std::string cut_on = p.objects.at(roles.at(sig->pieces)).at("doc").at("manifold").at("id");
+    if (slowest_factor(p, cut_on) != pieces.at("line").get<std::string>())
+      fail("its '" + sig->pieces + "' lies on " + cut_on + ", whose slowest axis is not the partition's line " + pieces.at("line").get<std::string>() +
+           " (a field run over pieces lies on that line, or on a product whose last factor it is)");
+    params["pieces_width"] = pieces.at("width");
+    params["pieces_overlap"] = pieces.at("overlap");
+    params["pieces_count"] = pieces.at("count");
+    params["pieces_cells"] = pieces.at("cells");
+    over = Json{{"partition", s.over}, {"role", sig->pieces}, {"line", pieces.at("line")}, {"width", pieces.at("width")}, {"overlap", pieces.at("overlap")},
+                {"count", pieces.at("count")}, {"cells", pieces.at("cells")}, {"each", Json::array()}};
+    for (const auto& [declaration, key] : entries)
+      if (declaration->pieces == "each") over["each"].push_back(key);
   }
   // the numbers a count of cells is a formula in: the whole and number parameters, each attribute's entries (surface_cells0, x_shape2, ...)
   // (a flag 1 or 0); a parameter not stated, or an attribute not recorded, is unknown: a count read from it is known only when the step runs
@@ -1470,6 +1539,32 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
     if (value.is_array()) {
       for (std::size_t k = 0; k < value.size(); ++k) number(key + std::to_string(k), value[k]);
       if (!params.contains(key + "_count")) numbers[key + "_count"] = static_cast<double>(value.size());   // a list parameter's length (members_count)
+    }
+  }
+  // THE MEMORY PLAN of a step over pieces: the bytes one piece needs (the signature's formula), the bytes available (the step's, else its engine's), their
+  // quotient the pieces of a batch; refused before anything runs when one piece does not fit. Unknown here (no statement yet): sized when the step runs.
+  if (!over.is_null()) {
+    if (sig->piece_bytes.empty()) fail("it runs over pieces but its signature states no bytes a piece needs (piece_bytes)");
+    double bytes = 0;
+    const auto e = ops::Expression::parse(sig->piece_bytes);
+    std::vector<const double*> columns;
+    for (const auto& v : e.variables()) {
+      if (!numbers.count(v)) fail("the bytes a piece needs (" + sig->piece_bytes + ") read '" + v + "', which no parameter or attribute states");
+      columns.push_back(&numbers.at(v));
+    }
+    e.evaluate(columns, 1, &bytes);
+    if (!(bytes > 0)) fail("one piece would need " + std::to_string(bytes) + " bytes (" + sig->piece_bytes + ")");
+    over["piece_bytes"] = static_cast<std::int64_t>(std::ceil(bytes));
+    std::int64_t memory = s.memory;
+    if (memory <= 0)
+      for (const auto& engine : engines())
+        if (engine.name == "C++" && engine.memory) memory = engine.memory();
+    over["memory"] = memory > 0 ? Json(memory) : Json();
+    over["batch"] = Json();
+    if (memory > 0) {
+      const std::int64_t batch = memory / over["piece_bytes"].get<std::int64_t>();
+      if (batch < 1) fail("one piece needs " + std::to_string(over["piece_bytes"].get<std::int64_t>()) + " bytes; the device holds " + std::to_string(memory));
+      over["batch"] = std::min(batch, over["count"].get<std::int64_t>());
     }
   }
   // WHAT IT MAKES, each class with its attributes, by the id the step gives it (or a new one)
@@ -1573,6 +1668,19 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
     } else if (g.object == "field") {
       const std::string on = manifold_named(p, roles, g.on, where);
       const Json& manifold = p.objects.at(on).at("doc");
+      if (!over.is_null()) {   // A PIECE AXIS OR NONE: a summed output has none, a per-piece output has one
+        const std::string line = over.at("line");
+        if (g.pieces == "sum" && has_factor(p, on, line))
+          fail("its summed '" + role + "' lies on " + on + ", which has the partition's line as a factor: a summed output has no piece axis");
+        if (g.pieces == "cells") {
+          const std::string slowest = slowest_factor(p, on);
+          if (!p.objects.count(slowest) || p.objects.at(slowest).at("doc").value("kind", std::string()) != "line")
+            fail("its per-piece '" + role + "' lies on " + on + ", whose slowest axis is no line: the pieces' own cells are kept along a line");
+        }
+        if (g.pieces == "each" && g.arrays.size() == 1 && g.arrays[0] == "values")
+          fail("its per-piece '" + role + "' is one entry a piece: it is kept as its parts, whose first axis is the piece axis");
+        if (g.pieces.empty()) fail("its '" + role + "' states neither per piece (cells, each) nor summed (sum): a step over pieces says which");
+      }
       std::string key;
       if (!g.cell.empty() && g.cell[0] == '=') {   // the cells of a read field: "=labelling" is the ranks the field `labelling` lies on
         if (!roles.count(g.cell.substr(1)) || p.objects.at(roles.at(g.cell.substr(1))).at("class") != "field") fail("its " + role + " lies on the cells of '" + g.cell.substr(1) + "', which is no field it reads");
@@ -1634,6 +1742,15 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
         }
       }
       p.w.fields.push_back(doc);
+    } else if (g.object == "selection") {   // A MADE SELECTION of a manifold: `kind` indices (cells picked, of the rank `cell`) or spans (on a line; names: `labels`)
+      if (g.kind != "indices" && g.kind != "spans") fail("its selection '" + role + "' is of kind indices or spans, not '" + g.kind + "'");
+      const std::string on = manifold_named(p, roles, g.on, where);
+      const std::string key = g.kind == "spans" ? std::string("0") : key_with(g.cell.empty() ? std::string("0") : g.cell, params, where);
+      if (g.kind == "spans" && p.objects.at(on).at("doc").value("kind", std::string()) != "line") fail("its spans '" + role + "' lie on a line; " + on + " is none");
+      for (const auto& a : g.arrays) p.w.arrays.push_back(Json{{"id", id + "/" + a}, {"dtype", nullptr}, {"shape", nullptr}, {"made_by", index}});
+      entry.update(Json{{"on", on}, {"cell", key}, {"kind", g.kind}, {"labels", labels_of(g, params)}});
+      p.objects[id] = Json{{"class", "selection"}, {"name", name},
+                           {"doc", Json{{"id", id}, {"type", g.kind}, {"count", nullptr}, {"manifold", on}, {"cell", key}}}, {"arrays", Json{{"values", id + "/values"}}}};
     } else {
       const std::string from = manifold_named(p, roles, g.on, where), to = manifold_named(p, roles, g.to, where);
       const std::string from_key = key_with(g.cell, params, where), to_key = key_with(g.to_cell, params, where);
@@ -1665,6 +1782,7 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
       if (g.layout == "function") entry["form"] = form;
       p.objects[id] = Json{{"class", "operator"}, {"doc", doc}, {"name", name}};
     }
+    if (!g.pieces.empty()) entry["pieces"] = g.pieces;
     roles[role] = id;
     makes.push_back(std::move(entry));
     made_ids.push_back(id);
@@ -1672,6 +1790,7 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
   p.operations.push_back(Json{{"step", index}, {"operation", s.operation}, {"function", sig->function}, {"engine", "C++"}, {"params", params}, {"reads", reads},
                               {"arrays", arrays_read}, {"gives", makes}});
   if (!optional_arrays.empty()) p.operations.back()["optional_arrays"] = optional_arrays;
+  if (!over.is_null()) p.operations.back()["over"] = over;
   if (!sig->answer.empty()) {   // entries "key=array" are read from the arrays given; entries "key:=text" are texts of the step (a name's substitutions), stated here
     Json numbers = Json::array(), texts = Json::object();
     for (const auto& entry : sig->answer) {
@@ -1744,7 +1863,8 @@ Planned plan(const Composition& c) {
     if (const auto m = std::dynamic_pointer_cast<cl::Manifold>(o)) know_manifold(p, m);
     else if (const auto f = std::dynamic_pointer_cast<cl::Field>(o)) know_field(p, f);
     else if (const auto op = std::dynamic_pointer_cast<cl::Operator>(o)) know_operator(p, op);
-    else throw std::invalid_argument("a composition's object is missing, or is no manifold, field or operator");
+    else if (const auto sel = std::dynamic_pointer_cast<cl::Selection>(o)) know_selection(p, sel);
+    else throw std::invalid_argument("a composition's object is missing, or is no manifold, field, operator or selection");
   }
   for (const auto& s : c.steps)
     if (s.op) know_operator(p, s.op);

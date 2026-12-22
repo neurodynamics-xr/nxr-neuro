@@ -47,7 +47,10 @@ namespace nxr::session {
  *                        signature), applied to the objects of any class `inputs` names by role, with `params`, making the objects of any class its signature
  *                        declares, each under `outputs[role]` (absent or empty: a new UUIDv7). check_fits knows each made object's attributes from the
  *                        signature and the inputs' attributes before anything runs.
- *  `name`: the output field's name, or the stem of the names of an implementation's made objects (empty: its id / the function's name). */
+ *  `name`: the output field's name, or the stem of the names of an implementation's made objects (empty: its id / the function's name).
+ *  `over`: an implementation whose signature runs over pieces (OperationSignature::pieces) is run over the pieces of this partition Selection (an
+ *  io classes::Selection::pieces of a line, given in Composition.objects), in batches the memory plan sizes from `memory` (the device bytes available to
+ *  the step; 0: the engine's own statement, Engine::memory). */
 struct Step {
   std::shared_ptr<io::classes::Operator> op;
   std::map<std::string, std::string> inputs;
@@ -60,13 +63,15 @@ struct Step {
   std::string function;
   io::Json params = io::Json::object();
   std::map<std::string, std::string> outputs;
+  std::string over;
+  std::int64_t memory = 0;
 };
 
 struct Composition {
   std::vector<std::shared_ptr<io::classes::Field>> fields;   // the input fields
   std::vector<Step> steps;
   std::vector<std::string> held;                              // what outlives the run: fields, or objects an implementation made (empty: the last step's output, or every object it made)
-  std::vector<std::shared_ptr<io::classes::Instance>> objects;   // the other objects given (manifolds, operators) that steps read or apply by id
+  std::vector<std::shared_ptr<io::classes::Instance>> objects;   // the other objects given (manifolds, operators, partition selections) that steps read, apply or run over by id
 };
 
 struct Description {
@@ -107,6 +112,7 @@ struct Engine {
   std::string name;
   std::function<bool(const std::string& form)> runs;
   std::function<std::map<std::string, std::shared_ptr<io::classes::Instance>>(const Composition& composition, const Description& description, io::Json* record)> run;
+  std::function<std::int64_t()> memory;   // the bytes its device holds for a run (the memory plan of a step over pieces); null: not stated
 };
 void register_engine(Engine engine);
 const std::vector<Engine>& engines();

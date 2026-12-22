@@ -121,6 +121,12 @@ struct OperationParameter {
  *                     the read lists' lengths ("surfaces_count"), so its roles, and their ids, are known from the step's arguments alone. Empty: one object.
  *    channels         a made field's channels: a formula of the parameters and the reads' attributes ("3", "count"); empty: 3 for a vector3, else 1
  *    form             a made operator of layout "function": the declared form it applies (no array; the entries of its `record` are its parameters)
+ *    pieces           A STEP RUN OVER THE PIECES OF A PARTITION (OperationSignature::pieces): a made object's "cells" (each piece's own cells: the implementation
+ *                     gives [pieces of the batch x m x ...], m rows of the made field's first axis a piece (its cells at the output's spacing x the values a
+ *                     cell), the session keeps ceil(own m / width) rows of each, concatenated; it lies on a line or a product whose
+ *                     last factor is a line), "each" (one entry a piece, stacked on axis 0; kept as its parts, whose first axis is the piece axis) or "sum" (the
+ *                     reduction over the partition's parts: the implementation gives its batch's sum, the session adds the batches; on no manifold that has the
+ *                     partition's line as a factor); a read's "each": a per-piece array an earlier step made over the same partition, handed its batch's rows
  *    when             a made object that exists only for some parameters: "parameter" (the step states it), "parameter=value" (its stated value, a whole
  *                     number or a text, is that value) or "+role" (the step reads the object `role`; a list: its first entry). Two made objects of one role may differ by `when` (one exists at a time)
  *                     list's entry of the same index with "[]" in a name, a cell formula or an array's source ("{surfaces[]} carried", "surfaces[]_cells0",
@@ -155,6 +161,7 @@ struct OperationObject {
   std::string channels;
   std::string form;
   std::string when;
+  std::string pieces;
 };
 
 /** A FACE'S NAME of an implementation run as a step: the name the faces (command line, Python, WebAssembly, a pipeline) apply it by, declared in the library row
@@ -179,7 +186,15 @@ struct OperationFace {
  *             "key{a,b,c[3]}=array"), read from the arrays the implementation gives under the role "answer" ("answer/radius"); the session returns it and
  *             records it in the run's record, and stores nothing. An entry "key:=text" is a text of the step instead, with a made object's name substitutions
  *             ("cost:={cost}", "unit:={points.unit}"), left out when a substitution is empty
- *    faces    the faces' names that run it (OperationFace) */
+ *    faces    the faces' names that run it (OperationFace)
+ *    pieces   RUN OVER THE PIECES OF A PARTITION SELECTION of a line (the step names it: Step::over; io classes::Selection::pieces): the role of the ONE read
+ *             field the partition cuts (it lies on the partition's line or on a product whose last factor is that line). The implementation is written for
+ *             ONE BATCH of pieces: that field's values [b x (overlap + width + overlap) x values a cell of the line] (zeros outside the line) and the arrays
+ *             "pieces/index", "pieces/left", "pieces/own", "pieces/right" (int64 [b]: each piece's number and the cells present before, owned and after);
+ *             the parameters pieces_width, pieces_overlap, pieces_count (the partition's pieces) and pieces_cells (the line's). The session loops over the
+ *             batches (the only serialisation) and gathers or sums what it gives by each made object's `pieces`. Empty: not run over pieces.
+ *    piece_bytes  with `pieces`: the device bytes ONE piece needs, a formula of the stated parameters and the reads' attributes (the memory plan:
+ *             batch = bytes available / piece_bytes, checked before anything runs) */
 struct OperationSignature {
   std::string function;
   std::vector<OperationParameter> parameters;
@@ -187,6 +202,8 @@ struct OperationSignature {
   std::vector<OperationObject> gives;
   std::vector<std::string> answer;
   std::vector<OperationFace> faces;
+  std::string pieces;
+  std::string piece_bytes;
 };
 
 struct OperationDeclaration {

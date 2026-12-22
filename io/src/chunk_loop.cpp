@@ -19,6 +19,7 @@
 #include <stdexcept>
 
 #include "nxr/io/array_reader.h"
+#include "nxr/io/classes/classes.h"
 #include "nxr/io/errors.h"
 #include "nxr/io/json_text.h"
 
@@ -437,6 +438,18 @@ ChunkRun overlapped_loop(const ChunkSource& src, const Span& span, std::int64_t 
   }, opt);
   emit_ready(true);
   return run;
+}
+
+std::vector<std::uint8_t> read_line_cells(const classes::ArraySource& values, std::int64_t line_cells, std::int64_t first, std::int64_t stop) {
+  const auto shape = values.shape();
+  if (shape.empty() || line_cells < 1 || shape[0] % line_cells != 0)
+    throw std::invalid_argument("the values' first axis (" + (shape.empty() ? std::string("none") : std::to_string(shape[0])) + ") does not hold the line's " + std::to_string(line_cells) + " cells as its slowest axis");
+  const std::int64_t rows = shape[0] / line_cells, a = std::max<std::int64_t>(first, 0), b = std::min(stop, line_cells);
+  if (b <= a) return {};
+  std::vector<std::int64_t> start(shape.size(), 0), end = shape;
+  start[0] = a * rows;
+  end[0] = b * rows;
+  return values.read(start, end);
 }
 
 }  // namespace nxr::io

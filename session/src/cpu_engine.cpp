@@ -19,6 +19,8 @@
 //    its taps into a block (im2col) or, transposed, gathers each tap's contributing voxels; the neighbours' sum is one sparse product over all channels; reads
 //    at points find each point's corners once for all its channels.
 //  - MEMORY: each field lives from the step that makes it to the last step that reads it, unless held; a freed buffer is reused by the next field that fits.
+#include <unistd.h>
+
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -1121,7 +1123,9 @@ std::map<std::string, std::shared_ptr<cl::Instance>> run_on_cpu(const Compositio
 
 std::map<std::string, std::shared_ptr<cl::Instance>> execute(const Composition& composition, Json* record) {
   static const bool registered = [] {   // the C++ engine, the first registered
-    register_engine(Engine{"C++", [](const std::string& form) { return realised().count(form) > 0; }, run_on_cpu});
+    // its memory: the host's physical memory, measured (the memory plan of a step over pieces divides it by the bytes a piece needs)
+    const auto host_bytes = [] { return static_cast<std::int64_t>(sysconf(_SC_PHYS_PAGES)) * static_cast<std::int64_t>(sysconf(_SC_PAGE_SIZE)); };
+    register_engine(Engine{"C++", [](const std::string& form) { return realised().count(form) > 0; }, run_on_cpu, host_bytes});
     return true;
   }();
   (void)registered;

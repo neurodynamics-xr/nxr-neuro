@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <complex>
 #include <cstring>
 #include <limits>
 #include <set>
@@ -17,6 +18,7 @@
 #include "nxr/anatomy/operation_implementations.h"
 #include "nxr/exterior_calculus/operation_implementations.h"
 #include "nxr/geometry/operation_implementations.h"
+#include "nxr/io/chunk_loop.h"
 #include "nxr/io/identity.h"
 #include "nxr/io/uuid.h"
 #include "nxr/linear_algebra/expression.h"
@@ -119,9 +121,181 @@ std::vector<int> ranks_in_key(const std::string& key) {
   return ranks;
 }
 
+// the bytes of one value of a dtype the implementations read and give
+std::int64_t value_bytes(const std::string& dtype, const std::string& where) {
+  if (dtype == "float64" || dtype == "int64" || dtype == "complex64") return 8;
+  if (dtype == "float32" || dtype == "int32") return 4;
+  if (dtype == "complex128") return 16;
+  if (dtype == "int8" || dtype == "uint8" || dtype == "bool") return 1;
+  if (dtype == "int16" || dtype == "uint16") return 2;
+  throw std::invalid_argument(where + "an array of dtype '" + dtype + "' is not read over pieces");
+}
+
+// an array that owns its bytes (moved in)
+ops::OperationArray owned(std::string dtype, std::vector<std::int64_t> shape, std::vector<std::uint8_t> bytes) {
+  ops::OperationArray a;
+  a.dtype = std::move(dtype);
+  a.shape = std::move(shape);
+  auto held = std::make_shared<std::vector<std::uint8_t>>(std::move(bytes));
+  a.data = held->data();
+  a.owner = std::move(held);
+  return a;
+}
+
+// `into` += `batch`, value by value, of one real or complex dtype (a summed output's batches added in batch order)
+void add_into(std::vector<std::uint8_t>& into, const ops::OperationArray& batch, const std::string& where) {
+  const auto add = [&](auto zero) {
+    using T = decltype(zero);
+    T* out = reinterpret_cast<T*>(into.data());
+    const T* in = static_cast<const T*>(batch.data);
+    const std::int64_t n = batch.size();
+    for (std::int64_t i = 0; i < n; ++i) out[i] += in[i];
+  };
+  if (batch.dtype == "float64") add(double());
+  else if (batch.dtype == "float32") add(float());
+  else if (batch.dtype == "complex128") add(std::complex<double>());
+  else if (batch.dtype == "complex64") add(std::complex<float>());
+  else if (batch.dtype == "int64") add(std::int64_t());
+  else throw std::invalid_argument(where + "a summed array of dtype '" + batch.dtype + "' is not added");
+}
+
+// A STEP RUN OVER THE PIECES OF A PARTITION (the entry's `over`, planned by description.cpp from OperationSignature::pieces): the batches in order (the only
+// serialisation), each ONE call of the implementation on its pieces: the cut field's cells of the batch read as one region (io's read_line_cells), laid out
+// a piece a row with its overlap (zeros outside the line); per-piece reads ("each") handed their rows; what it gives gathered (cells, each) or added (sum)
+// by each made object's `pieces`; an array of no piece kind the first batch's, the same in every batch. Nothing here knows the operation.
+ops::OperationArrays run_over_pieces(const Json& entry, const ops::ArrayCallable& callable, const ops::OperationArrays& reads,
+                                     const std::map<std::string, std::shared_ptr<const cl::ArraySource>>& sources, const ops::OperationParameters& parameters,
+                                     const std::string& where, Json* record) {
+  const Json& over = entry.at("over");
+  const std::int64_t width = over.at("width"), overlap = over.at("overlap"), count = over.at("count"), cells = over.at("cells");
+  std::int64_t batch = over.at("batch").is_number() ? over.at("batch").get<std::int64_t>() : 0;
+  if (batch < 1) {   // not sized when planned: the engine's statement now
+    std::int64_t memory = 0;
+    for (const auto& engine : engines())
+      if (engine.name == "C++" && engine.memory) memory = engine.memory();
+    if (memory <= 0) throw std::invalid_argument(where + "no memory is stated for the step over pieces, by the step or by its engine");
+    batch = memory / over.at("piece_bytes").get<std::int64_t>();
+    if (batch < 1) throw std::invalid_argument(where + "one piece needs " + over.at("piece_bytes").dump() + " bytes; the device holds " + std::to_string(memory));
+    batch = std::min(batch, count);
+  }
+  const std::string cut = over.at("role").get<std::string>() + "/values";
+  const auto& source = sources.at(cut);
+  const auto shape = source->shape();
+  const std::int64_t size_of_value = value_bytes(source->dtype(), where);
+  if (shape.empty() || shape[0] % cells != 0)
+    throw std::invalid_argument(where + "its '" + over.at("role").get<std::string>() + "' holds " + (shape.empty() ? std::string("no axis") : std::to_string(shape[0])) +
+                                " rows, not the line's " + std::to_string(cells) + " cells as its slowest axis");
+  std::int64_t per_cell = shape[0] / cells;   // values a cell of the line
+  for (std::size_t a = 1; a < shape.size(); ++a) per_cell *= shape[a];
+  const std::int64_t span = overlap + width + overlap, cell_bytes = per_cell * size_of_value;
+  std::map<std::string, std::string> kind_of;   // "role/array" prefix -> cells | each | sum
+  for (const auto& made : entry.at("gives"))
+    if (made.contains("pieces")) kind_of[made.at("role").get<std::string>() + "/"] = made.at("pieces");
+  const auto kind_of_key = [&](const std::string& key) {
+    const auto it = kind_of.find(key.substr(0, key.find('/') + 1));
+    return it == kind_of.end() ? std::string() : it->second;
+  };
+  struct Gathered {
+    std::string dtype;
+    std::vector<std::int64_t> rest;   // the shape after the piece (or cell) axis; a sum's whole shape
+    std::int64_t rows = 0;
+    std::vector<std::uint8_t> bytes;
+  };
+  std::map<std::string, Gathered> gathered;
+  std::int64_t batches = 0;
+  for (std::int64_t k0 = 0; k0 < count; k0 += batch, ++batches) {
+    const std::int64_t k1 = std::min(k0 + batch, count), b = k1 - k0;
+    // THE CUT FIELD'S CELLS OF THE BATCH: one region of the line, then a piece a row with its overlap
+    const std::int64_t first = k0 * width - overlap, region_first = std::max<std::int64_t>(first, 0);
+    const std::vector<std::uint8_t> region = io::read_line_cells(*source, cells, first, k1 * width + overlap);
+    std::vector<std::uint8_t> laid(static_cast<std::size_t>(b * span * cell_bytes), 0);
+    std::vector<std::int64_t> index(b), left(b), own(b), right(b);
+    for (std::int64_t j = 0; j < b; ++j) {
+      const std::int64_t k = k0 + j, start = k * width, stop = std::min(start + width, cells);
+      const std::int64_t from = std::max<std::int64_t>(start - overlap, 0), to = std::min(stop + overlap, cells);
+      index[j] = k, left[j] = start - from, own[j] = stop - start, right[j] = to - stop;
+      std::memcpy(laid.data() + static_cast<std::size_t>((j * span + (from - (start - overlap))) * cell_bytes), region.data() + static_cast<std::size_t>((from - region_first) * cell_bytes),
+                  static_cast<std::size_t>((to - from) * cell_bytes));
+    }
+    ops::OperationArrays batch_reads = reads;
+    std::vector<std::int64_t> laid_shape{b, span};
+    if (per_cell > 1) laid_shape.push_back(per_cell);
+    batch_reads[cut] = owned(source->dtype(), laid_shape, std::move(laid));
+    batch_reads["pieces/index"] = ops::OperationArray::of(std::move(index), {b});
+    batch_reads["pieces/left"] = ops::OperationArray::of(std::move(left), {b});
+    batch_reads["pieces/own"] = ops::OperationArray::of(std::vector<std::int64_t>(own), {b});
+    batch_reads["pieces/right"] = ops::OperationArray::of(std::move(right), {b});
+    for (const auto& key : over.at("each")) {   // a per-piece array: its rows of the batch, in place
+      for (auto& [name, array] : batch_reads) {
+        if (name.rfind(key.get<std::string>() + "/", 0) != 0) continue;
+        const auto& whole = reads.at(name);
+        if (whole.shape.empty() || whole.shape[0] != count) throw std::invalid_argument(where + "its per-piece '" + name + "' holds " + (whole.shape.empty() ? std::string("no axis") : std::to_string(whole.shape[0])) + " entries for " + std::to_string(count) + " pieces");
+        const std::int64_t row_bytes = whole.size() / count * value_bytes(whole.dtype, where);
+        array.shape[0] = b;
+        array.data = static_cast<const std::uint8_t*>(whole.data) + k0 * row_bytes;
+      }
+    }
+    const ops::OperationArrays given = callable.call(batch_reads, parameters);
+    for (const auto& [key, array] : given) {
+      const std::string kind = kind_of_key(key);
+      const std::int64_t bytes_one = value_bytes(array.dtype, where);
+      auto& g = gathered[key];
+      if (kind == "sum") {
+        if (g.bytes.empty()) {
+          g.dtype = array.dtype, g.rest = array.shape;
+          g.bytes.assign(static_cast<const std::uint8_t*>(array.data), static_cast<const std::uint8_t*>(array.data) + array.size() * bytes_one);
+        } else {
+          if (array.shape != g.rest || array.dtype != g.dtype) throw std::invalid_argument(where + "its summed '" + key + "' has another shape in another batch");
+          add_into(g.bytes, array, where);
+        }
+        continue;
+      }
+      if (kind.empty()) {   // the same in every batch
+        const auto* data = static_cast<const std::uint8_t*>(array.data);
+        if (g.bytes.empty() && batches == 0) {
+          g.dtype = array.dtype, g.rest = array.shape;
+          g.bytes.assign(data, data + array.size() * bytes_one);
+        } else if (array.shape != g.rest || std::memcmp(g.bytes.data(), data, g.bytes.size()) != 0) {
+          throw std::invalid_argument(where + "its '" + key + "' is neither per piece nor summed, yet differs between batches");
+        }
+        continue;
+      }
+      if (array.shape.empty() || array.shape[0] != b) throw std::invalid_argument(where + "its per-piece '" + key + "' does not hold one entry a piece of the batch (" + std::to_string(b) + ")");
+      std::vector<std::int64_t> rest(array.shape.begin() + 1, array.shape.end());
+      if (kind == "cells") {
+        if (rest.empty()) throw std::invalid_argument(where + "its per-piece '" + key + "' holds no cells a piece");
+        const std::int64_t m = rest[0];
+        std::int64_t row = bytes_one;
+        for (std::size_t a = 1; a < rest.size(); ++a) row *= rest[a];
+        if (g.bytes.empty() && g.rows == 0) g.dtype = array.dtype, g.rest = std::vector<std::int64_t>(rest.begin() + 1, rest.end());
+        for (std::int64_t j = 0; j < b; ++j) {
+          const std::int64_t kept = (own[static_cast<std::size_t>(j)] * m + width - 1) / width;   // the piece's own cells at the output's spacing
+          const auto* from = static_cast<const std::uint8_t*>(array.data) + j * m * row;
+          g.bytes.insert(g.bytes.end(), from, from + kept * row);
+          g.rows += kept;
+        }
+      } else {   // each
+        if (g.rows == 0) g.dtype = array.dtype, g.rest = rest;
+        const auto* from = static_cast<const std::uint8_t*>(array.data);
+        g.bytes.insert(g.bytes.end(), from, from + array.size() * bytes_one);
+        g.rows += b;
+      }
+    }
+  }
+  ops::OperationArrays out;
+  for (auto& [key, g] : gathered) {
+    const std::string kind = kind_of_key(key);
+    std::vector<std::int64_t> shape = g.rest;
+    if (kind == "cells" || kind == "each") shape.insert(shape.begin(), g.rows);
+    out[key] = owned(g.dtype, std::move(shape), std::move(g.bytes));
+  }
+  if (record) *record = Json{{"partition", over.at("partition")}, {"pieces", count}, {"batch", batch}, {"batches", batches}, {"piece_bytes", over.at("piece_bytes")}, {"memory", over.value("memory", Json())}};
+  return out;
+}
+
 }  // namespace
 
-Json run_operation(const Json& entry, std::map<std::string, std::shared_ptr<cl::Instance>>& objects) {
+Json run_operation(const Json& entry, std::map<std::string, std::shared_ptr<cl::Instance>>& objects, Json* pieces_record) {
   bind_implementations();
   const std::string id = entry.at("operation"), function = entry.at("function");
   const std::string where = id + " " + function + ": ";
@@ -151,6 +325,7 @@ Json run_operation(const Json& entry, std::map<std::string, std::shared_ptr<cl::
     if (!src && optional.count(key)) continue;
     if (!src) throw std::invalid_argument(where + "its '" + role + "' holds no array '" + name + "'");
     read_sources[key] = src;
+    if (entry.contains("over") && key == entry.at("over").at("role").get<std::string>() + "/values") continue;   // the cut field: read a batch at a time, never whole
     reads[key] = array_of(src);
   }
   // ATTRIBUTES LEFT TO THE RUN: a count of cells an earlier step's made object did not know when planned (null) is read now from the object itself
@@ -176,7 +351,7 @@ Json run_operation(const Json& entry, std::map<std::string, std::shared_ptr<cl::
       if (q.name == name) kind = q.kind;
     parameters[name] = value_of(value, kind);
   }
-  const ops::OperationArrays gives = callable->call(reads, parameters);
+  const ops::OperationArrays gives = entry.contains("over") ? run_over_pieces(entry, *callable, reads, read_sources, parameters, where, pieces_record) : callable->call(reads, parameters);
   const auto given = [&](const std::string& role, const std::string& name) {
     const auto it = gives.find(role + "/" + name);
     if (it == gives.end()) throw std::invalid_argument(where + "the implementation gave no array '" + role + "/" + name + "'");
@@ -271,6 +446,10 @@ Json run_operation(const Json& entry, std::map<std::string, std::shared_ptr<cl::
       if (value == "labelling") object = cl::Field::labelling(on, values, made.at("labels").get<std::vector<std::string>>(), ranks.at(0), name, made_id);
       else if (ranks.size() > 1) object = cl::Field::stacked(on, values, ranks, name, "scalar", unit, made_id);
       else object = cl::Field::made(on, values, name, value, unit, made_id, ranks.at(0));
+    } else if (kind == "selection") {   // a made selection: the cells picked, or spans on a line with the names of their codes
+      const auto on = as<cl::Manifold>(objects, made.at("on"), "manifold");
+      if (made.at("kind") == "spans") object = cl::Selection::spans(on, given(role, "values"), made.value("labels", Json::array()).get<std::vector<std::string>>(), name, made_id);
+      else object = cl::Selection::cells(on, given(role, "values"), ranks_in_key(made.at("cell")).at(0), name, made_id);
     } else {
       const auto from = as<cl::Manifold>(objects, made.at("from"), "manifold"), to = as<cl::Manifold>(objects, made.at("to"), "manifold");
       const std::string from_cell = made.at("from_cell"), to_cell = made.at("to_cell");
@@ -309,6 +488,10 @@ std::map<std::string, std::shared_ptr<cl::Instance>> execute_staged(const Compos
   for (const auto& f : c.fields) objects[f->id()] = f;
   for (const auto& o : c.objects) {
     objects[o->id()] = o;
+    if (const auto sel = std::dynamic_pointer_cast<cl::Selection>(o)) {   // the manifold a selection selects on: a step makes on it
+      const cl::Related related = sel->relation("manifold");
+      if (const auto m = std::get_if<std::shared_ptr<cl::Manifold>>(&related); m && *m) objects.emplace((*m)->id(), *m);
+    }
     if (const auto op = std::dynamic_pointer_cast<cl::Operator>(o))   // the manifolds an operator acts between: a step reads or makes on them
       for (const char* end : {"from_manifold", "to_manifold"}) {
         const cl::Related related = op->relation(end);
@@ -340,11 +523,13 @@ std::map<std::string, std::shared_ptr<cl::Instance>> execute_staged(const Compos
   for (std::size_t i = 0; i < c.steps.size();) {
     const auto stage_started = std::chrono::steady_clock::now();
     if (!c.steps[i].operation.empty()) {
-      const Json answer = run_operation(operation_of.at(i), objects);
+      Json pieces;
+      const Json answer = run_operation(operation_of.at(i), objects, &pieces);
       if (record) {
         stages.push_back(Json{{"operation", c.steps[i].operation}, {"function", operation_of.at(i).at("function")}, {"step", i},
                               {"seconds", std::chrono::duration<double>(std::chrono::steady_clock::now() - stage_started).count()}});
         if (!answer.is_null()) stages.back()["answer"] = answer;
+        if (!pieces.is_null()) stages.back()["pieces"] = pieces;
       }
       ++i;
       continue;
@@ -478,6 +663,7 @@ Json made_ids(const ops::OperationSignature& signature, const Step& step) {
       inputs[r.role] = std::move(entries);
     }
   }
+  if (!step.over.empty()) inputs["over"] = {step.over};   // the partition a step runs over is part of how its objects are made
   const std::string derivation = io::derivation_id(step.operation, inputs, stated, signature.function + " 1");
   Json ids = Json::object();
   for (const auto& [made, role] : made_roles(signature, step)) ids[role] = io::made_id(derivation, role);
@@ -570,6 +756,16 @@ Step face_step(const std::string& name, const Json& arguments) {
   for (const auto& q : signature.parameters) name_is_parameter = name_is_parameter || q.name == "name";
   for (const auto& [argument, value] : arguments.items()) {
     if (argument == "made" || argument == selector) continue;
+    if ((argument == "over" || argument == "memory") && !signature.pieces.empty()) {   // the partition a step over pieces runs over, and the bytes it may hold
+      if (argument == "over") {
+        if (!value.is_string()) throw std::invalid_argument(name + ": `over` is the id of a partition of a line into pieces");
+        step.over = value.get<std::string>();
+      } else {
+        if (!value.is_number_integer() || value.get<std::int64_t>() < 1) throw std::invalid_argument(name + ": `memory` is a whole number of bytes of at least 1");
+        step.memory = value.get<std::int64_t>();
+      }
+      continue;
+    }
     if (argument == "name" && !name_is_parameter) {   // the stem of the made objects' names
       if (value.is_string()) step.name = value.get<std::string>();
       continue;
@@ -649,6 +845,11 @@ FaceRun run_face(const std::string& name, const Json& arguments, const std::func
     if (!o) throw std::invalid_argument(name + ": no object " + id + " (its " + role + ") in this copy");
     if (const auto f = std::dynamic_pointer_cast<cl::Field>(o)) c.fields.push_back(f);
     else c.objects.push_back(std::move(o));
+  }
+  if (!step.over.empty()) {
+    auto partition = object(step.over);
+    if (!partition) throw std::invalid_argument(name + ": no object " + step.over + " (its partition, `over`) in this copy");
+    c.objects.push_back(std::move(partition));
   }
   c.steps.push_back(step);
   for (const auto& [role, id] : step.outputs) c.held.push_back(id);

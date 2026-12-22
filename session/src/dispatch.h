@@ -40,7 +40,8 @@ namespace dispatch {
 void bind_implementations();
 
 /** returns the step's answer (null when its signature declares none) */
-io::Json run_operation(const io::Json& entry, std::map<std::string, std::shared_ptr<io::classes::Instance>>& objects);
+/** `pieces_record`: for a step over pieces, {partition, pieces, batch, batches, piece_bytes, memory} (left untouched otherwise) */
+io::Json run_operation(const io::Json& entry, std::map<std::string, std::shared_ptr<io::classes::Instance>>& objects, io::Json* pieces_record = nullptr);
 
 std::map<std::string, std::shared_ptr<io::classes::Instance>> execute_staged(const Composition& composition, io::Json* record);
 

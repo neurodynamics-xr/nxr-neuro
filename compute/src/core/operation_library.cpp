@@ -92,6 +92,7 @@ std::vector<OperationDeclaration> kLibrary = {
     {"C++", "diffusion", "compute/include/nxr/signal/kernels.h"},
     {"C++", "spectral.hilbert", "pipelines/src/fingerprint_steps.cpp"},
     {"C++", "filter", "compute/include/nxr/signal/filters.h"},
+    {"C++", "convolveRows", "compute/include/nxr/signal/filters_fir.h"},   // lane grid-loop: the taps' cell form, run over the pieces of a partition
     {"C++", "hodge", "compute/include/nxr/exterior_calculus/hodge_split.h"},
     {"C++", "poisson", "compute/include/nxr/spectral_geometry/eigen.h"},
     {"C++", "polynomial", "compute/include/nxr/spectral_geometry/linear_forms.h"},
@@ -1548,6 +1549,7 @@ std::vector<OperationDeclaration> kLibrary = {
    {"product", "0", "real"}, {"product", "0", "real"}, false, "",
    {{"cells", "exact", {{"statistics.cov", "pipelines/src/fingerprint_steps.cpp"}}}},
    {{"C++", "cov", "compute/include/nxr/statistics/covariance.h"},
+    {"C++", "secondMoment", "compute/src/statistics/operation_implementations.cpp"},   // lane grid-loop: the summed second moment over the pieces of a partition
     {"C++", "correlation", "compute/include/nxr/statistics/covariance.h"},
     {"C++", "correlation_of_covariance", "compute/src/statistics/operation_implementations.cpp"},
     {"C++", "statistics.correlation", "pipelines/src/fingerprint_steps.cpp"},
@@ -2450,6 +2452,45 @@ const std::vector<std::pair<std::string, OperationSignature>>& signatureTable() 
                             reads("mass", "operator", {"data", "indices", "indptr"}, "", "0", "0")},
                            {givesField("filtered", "field.on", "0", "scalar")}}});
     t.back().second.faces = {{"eigenmode_gain", "", {}}};
+    // lane grid-loop (#491): two implementations run over the pieces of a partition of a line (Step::over); the field `x` lies on the line or on a product
+    // whose last factor is the line, its values a cell of the line x_cells0 / pieces_cells x its channels
+    {
+      // L-F02 cell form: zero-phase taps h[0..K] convolved along the line (convolveRows), each piece's own cells from its cells and its overlap (K <= overlap)
+      OperationObject filtered = givesField("filtered", "x.on", "0", "scalar");
+      filtered.name = "{x} filtered";
+      filtered.unit = "{x.unit}";
+      filtered.dtype = "float32";
+      filtered.pieces = "cells";
+      OperationObject x = reads("x", "field", {"values"});
+      OperationSignature taps{"convolveRows",
+                              {{"taps", "numbers", "", "the even taps h[0], h[1], ..., h[K] of a zero-phase filter (gainTaps), K at most the partition's overlap"},
+                               {"odd", "flag", "false", "the taps are the odd taps of a Hilbert transform (g[0] = 0): the antisymmetric sum"}},
+                              {x},
+                              {filtered}};
+      taps.pieces = "x";
+      taps.piece_bytes = "16 * (pieces_width + 2 * pieces_overlap) * x_channels * x_cells0 / pieces_cells";
+      t.push_back({"L-F02", taps});
+      // L-ME10: the second moment S = sum over the line's cells of x x^T (sums of squares and cross-sums of the values a cell), summed over the pieces
+      OperationObject moment = givesField("moment", "x.on.0*x.on.0", "0", "scalar");
+      moment.name = "{x} second moment";
+      moment.unit = "{x.unit}^2";
+      moment.pieces = "sum";
+      OperationSignature second{"secondMoment", {}, {x}, {moment}};
+      second.pieces = "x";
+      second.piece_bytes = "8 * (pieces_width + 2 * pieces_overlap) * x_channels * x_cells0 / pieces_cells";
+      t.push_back({"L-ME10", second});
+      // L-S06: the intersection of two picks of a manifold's cells: a step that reads and gives selections (their arrays: the cells picked)
+      OperationObject a = reads("a", "selection", {"values"}), b = reads("b", "selection", {"values"}, "a.on");
+      OperationObject both;
+      both.role = "intersection";
+      both.object = "selection";
+      both.kind = "indices";
+      both.arrays = {"values"};
+      both.on = "a.on";
+      both.cell = "0";
+      both.name = "{a} and {b}";
+      t.push_back({"L-S06", OperationSignature{"intersection_of", {}, {a, b}, {both}}});
+    }
     // A FIELD ON A PRODUCT M x M held as its parts: the draws, the right draws when not Hermitian, the weights when not 1 each (read and given as those arrays)
     {
       const std::vector<std::string> parts{"draws", "right_draws?", "weights?"};

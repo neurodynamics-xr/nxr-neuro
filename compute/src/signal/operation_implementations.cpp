@@ -12,6 +12,7 @@
 #include "nxr/core/operation.h"
 #include "nxr/signal/aperiodic.h"
 #include "nxr/signal/cross_spectrum_row.h"
+#include "nxr/signal/filters_fir.h"
 #include "nxr/signal/shapes.h"
 
 namespace nxr::spectral {
@@ -122,6 +123,42 @@ ops::OperationArrays aperiodicFit(const ops::OperationArrays& reads, const ops::
   return out;
 }
 
+// L-F02 convolveRows over the pieces of a partition (lane grid-loop, #491): one batch, x/values [pieces x (overlap + width + overlap) x values a cell] (the
+// session's layout, zeros outside the line) and pieces/left, own, right; each piece's present cells transposed once into the rows convolveRows takes
+// ([values a cell x present cells], float32), its own cells kept: filtered/values [pieces x width values a cell] (the field's rows: cells x values a cell), float32, the rows past `own` zero.
+// Bytes a piece: its cells read once (8 a value) and the rows and the result in float32 (4 + 4). Refused: taps reaching past the overlap.
+ops::OperationArrays convolvedPieces(const ops::OperationArrays& reads, const ops::OperationParameters& parameters) {
+  const auto& x = reads.at("x/values");
+  const std::vector<double> values = ops::realsOf(x, "the field `x`");
+  const std::vector<std::int64_t> left = ops::integersOf(reads.at("pieces/left"), "pieces/left"), own = ops::integersOf(reads.at("pieces/own"), "pieces/own"),
+                                  right = ops::integersOf(reads.at("pieces/right"), "pieces/right");
+  const std::int64_t width = static_cast<std::int64_t>(ops::numberOf(parameters, "pieces_width")), overlap = static_cast<std::int64_t>(ops::numberOf(parameters, "pieces_overlap"));
+  const std::vector<double>& h = ops::numbersOf(parameters, "taps");
+  if (h.empty()) throw std::invalid_argument("convolveRows: `taps` holds at least h[0]");
+  if (static_cast<std::int64_t>(h.size()) - 1 > overlap)
+    throw std::invalid_argument("convolveRows: the taps reach " + std::to_string(h.size() - 1) + " cells on each side; the partition's overlap holds " + std::to_string(overlap));
+  const std::vector<float> taps(h.begin(), h.end());
+  const bool odd = ops::flagOf(parameters, "odd");
+  const std::int64_t pieces = static_cast<std::int64_t>(own.size()), span = overlap + width + overlap;
+  const std::int64_t per_cell = pieces ? static_cast<std::int64_t>(values.size()) / (pieces * span) : 0;
+  std::vector<float> out(static_cast<std::size_t>(pieces * width * per_cell), 0.0f);
+  std::vector<float> rows;
+  for (std::int64_t j = 0; j < pieces; ++j) {
+    const std::int64_t first = overlap - left[j], present = left[j] + own[j] + right[j];
+    rows.assign(static_cast<std::size_t>(per_cell * present), 0.0f);
+    for (std::int64_t t = 0; t < present; ++t)
+      for (std::int64_t c = 0; c < per_cell; ++c)
+        rows[static_cast<std::size_t>(c * present + t)] = static_cast<float>(values[static_cast<std::size_t>((j * span + first + t) * per_cell + c)]);
+    const std::vector<float> y = convolveRows(rows.data(), static_cast<std::size_t>(per_cell), static_cast<std::size_t>(present), taps, static_cast<std::size_t>(left[j]),  // time-domain: L-F02's cell form by taps, run by name as a step over pieces
+                                              static_cast<std::size_t>(own[j]), odd);   // [values a cell x own]
+    for (std::int64_t t = 0; t < own[j]; ++t)
+      for (std::int64_t c = 0; c < per_cell; ++c) out[static_cast<std::size_t>((j * width + t) * per_cell + c)] = y[static_cast<std::size_t>(c * own[j] + t)];
+  }
+  ops::OperationArrays result;
+  result["filtered/values"] = ops::OperationArray::of(std::move(out), {pieces, width * per_cell});   // a piece's rows of the field's first axis: its cells x the values a cell
+  return result;
+}
+
 }  // namespace
 
 void bindSignalImplementations() {
@@ -136,6 +173,9 @@ void bindSignalImplementations() {
     auto aperiodic = std::make_shared<ops::ArrayCallable>();
     aperiodic->call = aperiodicFit;
     ops::bindOperationCallable("L-ME12", "C++", "aperiodic_fit", std::move(aperiodic));
+    auto pieces = std::make_shared<ops::ArrayCallable>();   // lane grid-loop
+    pieces->call = &convolvedPieces;
+    ops::bindOperationCallable("L-F02", "C++", "convolveRows", std::move(pieces));
   });
 }
 

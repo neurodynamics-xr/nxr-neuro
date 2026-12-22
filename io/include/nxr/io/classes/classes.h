@@ -509,6 +509,19 @@ class Selection : public Node {
   // are named this way only. Stored as one factor row a factor, each with its degree, as a field's are.
   static std::shared_ptr<Selection> spans(std::shared_ptr<Manifold> on, std::shared_ptr<const ArraySource> spans, std::vector<std::string> names = {},
                                           const std::string& name = "spans", const std::string& id = "");
+  // A PARTITION OF A LINE INTO PIECES (#491): the regular tiling of the line's cells into pieces of `width` cells from its first cell (the last may be
+  // short), each taking in `overlap` cells from its neighbours on each side; type `spans`, its values the pieces' own spans [count x 2] in the line's unit,
+  // its row's `params` the closed form as a store keeps a tiling ({tiling: {origin, width, hop = width, count}, overlap}, in the line's unit). A GRID:
+  // disjoint and covering. Error(invalid_argument): no line, a width below 1, a negative overlap, a line with no spacing.
+  static std::shared_ptr<Selection> pieces(std::shared_ptr<Manifold> line, std::int64_t width, std::int64_t overlap, const std::string& name = "pieces",
+                                           const std::string& id = "");
+  // ITS PIECES IN CELLS, decoded from the closed form against its line (piece k owns [k width, min((k + 1) width, cells)) and reads `overlap` more cells
+  // on each side, clipped to the line); nothing for a selection that is no partition into pieces
+  struct Pieces {
+    std::int64_t width = 0, overlap = 0, count = 0, cells = 0;
+    std::string line;   // the line's id
+  };
+  std::optional<Pieces> pieces() const;
   // The manifold it selects on: a made selection's own, else the stored row's.
   Related relation(const std::string& name) const override;
   // The stored measurements of `measure` of its parts (Subject::measurements).
