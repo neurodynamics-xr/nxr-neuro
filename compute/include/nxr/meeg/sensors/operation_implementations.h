@@ -7,4 +7,7 @@
 namespace nxr::meeg {
 /** bind this toolbox's implementations into the operations library (once; again does nothing) */
 void bindSensorImplementations();
+/** lane route-inputs: L-S05 goodChannelsOfOneType, goodChannelsOfLabellings (the channels' good channels from their labellings read by their names) and
+ *  montageSystems (the narrowest standard system of each montage point), bound once */
+void bindSensorSelectionImplementations();
 }  // namespace nxr::meeg

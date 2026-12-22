@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "nxr/core/operation.h"
+#include "nxr/meeg/sensors/channels.h"
 #include "nxr/meeg/sensors/montage.h"
 
 namespace nxr::meeg {
@@ -111,10 +112,80 @@ ops::OperationArrays tenFivePositionsStep(const ops::OperationArrays& reads, con
   out["positions/cz_iterations"] = ops::OperationArray::of(std::vector<double>{static_cast<double>(placement.iterations)}, {1});
   out["positions/cz_residual"] = ops::OperationArray::of(std::vector<double>{placement.cz_residual}, {1});
   out["positions/landmark_shift"] = ops::OperationArray::of(std::vector<double>(placement.landmark_shift, placement.landmark_shift + 4), {4});
+  // lane route-inputs: the points' names, a labelling (point k is code k) whose names are the 10-05 names in placement order
+  std::vector<std::int32_t> codes(static_cast<std::size_t>(count));
+  for (std::int32_t k = 0; k < static_cast<std::int32_t>(count); ++k) codes[static_cast<std::size_t>(k)] = k;
+  out["names/values"] = ops::OperationArray::of(std::move(codes), {count});
+  out["names/names"] = ops::OperationArray::of(std::move(placement.labels), {count});
+  return out;
+}
+
+// ── lane route-inputs: the channels' and the montage's LABELLINGS READ BY THEIR NAMES (`<role>_names`, OperationObject::names) ──
+
+// a labelling's name of each cell: its codes (`<role>/values`) looked up in its names (`<role>_names`); a code outside them (-1: none) is ""
+std::vector<std::string> namesPerCell(const ops::OperationArrays& reads, const ops::OperationParameters& parameters, const std::string& role) {
+  const std::vector<std::string>& names = ops::textsOf(parameters, role + "_names");
+  std::vector<std::string> out;
+  for (const auto code : ops::integersOf(reads.at(role + "/values"), "the " + role + " labelling's codes"))
+    out.push_back(code >= 0 && code < static_cast<std::int64_t>(names.size()) ? names[static_cast<std::size_t>(code)] : std::string());
+  return out;
+}
+
+ops::OperationArray picked(const std::vector<std::int32_t>& chosen) {
+  return ops::OperationArray::of(std::vector<std::int64_t>(chosen.begin(), chosen.end()), {static_cast<std::int64_t>(chosen.size())});
+}
+
+// L-S05: the good channels of one sensor type (MEG: MEG, MEG MAG, MEG GRAD; EEG), from the channels' type and quality labellings read by their names
+ops::OperationArrays goodChannelsOfOneType(const ops::OperationArrays& reads, const ops::OperationParameters& parameters) {
+  ops::OperationArrays out;
+  out["pick/values"] = picked(goodChannelsOfType(namesPerCell(reads, parameters, "type"), namesPerCell(reads, parameters, "quality"), ops::textOf(parameters, "sensor_type")));
+  return out;
+}
+
+// L-S05: the good channels of the types asked, from the channels' type labelling (needed when types are asked) and their quality: the recording's own flags when
+// read, else the quality labelling, else every channel good
+ops::OperationArrays goodChannelsOfLabellings(const ops::OperationArrays& reads, const ops::OperationParameters& parameters) {
+  const std::string op = "goodChannelsOfLabellings";
+  const std::vector<std::string>& wanted = ops::textsOf(parameters, "channel_types");
+  std::vector<std::string> types, quality;
+  if (reads.count("type/values")) types = namesPerCell(reads, parameters, "type");
+  else if (!wanted.empty()) throw std::invalid_argument(op + ": the channels of the types asked cannot be told: no `type` labelling is read");
+  if (reads.count("flags/values")) quality = namesPerCell(reads, parameters, "flags");
+  else if (reads.count("quality/values")) quality = namesPerCell(reads, parameters, "quality");
+  if (types.empty()) types.assign(quality.size(), std::string());   // no types asked and none read: the quality alone counts the channels
+  if (types.empty()) throw std::invalid_argument(op + ": neither the type nor the quality labelling of the channels is read");
+  ops::OperationArrays out;
+  out["channels/values"] = picked(goodChannels(types, quality, wanted));
+  return out;
+}
+
+// L-S05: the narrowest standard system of each point of a montage (0 10-20, 1 10-10, 2 10-05), from the points' names labelling read by its names
+ops::OperationArrays montageSystems(const ops::OperationArrays& reads, const ops::OperationParameters& parameters) {
+  const std::vector<std::string> names = namesPerCell(reads, parameters, "names");
+  const std::vector<std::int32_t> codes = narrowestSystem(names);
+  for (std::size_t k = 0; k < codes.size(); ++k)
+    if (codes[k] < 0) throw std::invalid_argument("montageSystems: the point '" + names[k] + "' (" + std::to_string(k) + ") has no name of the 10-05 system");
+  ops::OperationArrays out;
+  out["system/values"] = ops::OperationArray::of(std::vector<std::int32_t>(codes), {static_cast<std::int64_t>(codes.size())});
   return out;
 }
 
 }  // namespace
+
+// lane route-inputs: the channels' and the montage's selections and labellings (L-S05)
+void bindSensorSelectionImplementations() {
+  static std::once_flag once;
+  std::call_once(once, [] {
+    const auto bind = [](const char* function, std::function<ops::OperationArrays(const ops::OperationArrays&, const ops::OperationParameters&)> call) {
+      auto callable = std::make_shared<ops::ArrayCallable>();
+      callable->call = std::move(call);
+      ops::bindOperationCallable("L-S05", "C++", function, std::move(callable));
+    };
+    bind("goodChannelsOfOneType", goodChannelsOfOneType);
+    bind("goodChannelsOfLabellings", goodChannelsOfLabellings);
+    bind("montageSystems", montageSystems);
+  });
+}
 
 void bindSensorImplementations() {
   static std::once_flag once;

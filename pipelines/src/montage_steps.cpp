@@ -148,9 +148,9 @@ void add_montage_steps(std::vector<StepSpec>& r) {
       const Array& P = ins.at("positions");
       const auto labels = P.meta.value("labels", std::vector<std::string>());
       need(static_cast<std::int64_t>(labels.size()) == P.rows && P.rows > 0, "montage_labels: the positions carry no name for each point (meta.labels)");
-      const std::set<std::string> s1020(nxr::meeg::labels1020().begin(), nxr::meeg::labels1020().end()), s1010(nxr::meeg::labels1010().begin(), nxr::meeg::labels1010().end());
+      const std::vector<std::int32_t> narrowest = nxr::meeg::narrowestSystem(labels);   // 10-20, 10-10, 10-05 (compute)
       std::vector<double> codes, sys;
-      for (std::size_t i = 0; i < labels.size(); ++i) { codes.push_back(static_cast<double>(i)); sys.push_back(s1020.count(labels[i]) ? 0 : s1010.count(labels[i]) ? 1 : 2); }
+      for (std::size_t i = 0; i < labels.size(); ++i) { codes.push_back(static_cast<double>(i)); sys.push_back(narrowest[i] < 0 ? 2 : narrowest[i]); }
       Arrays o;
       o["names"] = column_of(codes, labels, "the 10-05 names, one level per point; the old 10-20 names (T3, T4, T5, T6) are aliases listed in the montage's producer");
       o["system"] = column_of(sys, {"10-20", "10-10", "10-05"}, "the narrowest standard system each point belongs to: 10-20, then 10-10 (the 10-10 system is both), then 10-05 (the whole montage)");

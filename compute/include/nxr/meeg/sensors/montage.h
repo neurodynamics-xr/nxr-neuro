@@ -53,6 +53,9 @@ const std::vector<std::string>& labels1010();
 const std::vector<std::string>& labels1020();
 /** The old 10-20 names and the names they became: T3 -> T7, T4 -> T8, T5 -> P7, T6 -> P8. */
 const std::map<std::string, std::string>& oldNames();
+/** THE NARROWEST STANDARD SYSTEM each name belongs to: 0 the 10-20 system, 1 the 10-10 (the 10-10 system is codes 0 and 1 together), 2 the 10-05 (the whole
+ *  montage), -1 a name of none of them. One code a name, in the names' order. */
+std::vector<std::int32_t> narrowestSystem(const std::vector<std::string>& names);
 
 /** A DEFAULT inion for a head whose scalp has none stated: the point where the line from the nasion through the midpoint of the two preauricular points leaves the scalp at the back (the farthest
  *  crossing of that ray with the mesh). It is a stated convention, not a measurement of the bump the inion is: a caller who knows the inion passes it in `Landmarks` instead. std::invalid_argument when

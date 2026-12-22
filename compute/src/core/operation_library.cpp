@@ -1805,6 +1805,10 @@ std::vector<OperationDeclaration> kLibrary = {
     {"C++", "meeg.good_channels", "pipelines/src/meeg_steps.cpp"},
     {"C++", "meeg.good_channels_of_type", "pipelines/src/sensor_surface_steps.cpp"},
     {"C++", "meeg.montage_labels", "pipelines/src/montage_steps.cpp"},
+    {"C++", "goodChannelsOfOneType", "compute/src/meeg/sensors/operation_implementations.cpp"},   // lane route-inputs
+    {"C++", "goodChannelsOfLabellings", "compute/src/meeg/sensors/operation_implementations.cpp"},   // lane route-inputs
+    {"C++", "montageSystems", "compute/src/meeg/sensors/operation_implementations.cpp"},   // lane route-inputs
+    {"C++", "narrowestSystem", "compute/include/nxr/meeg/sensors/montage.h"},   // lane route-inputs
     {"C++", "coneOfInfluence", "compute/include/nxr/signal/wavelet_cross.h"},
     {"C++", "disc", "compute/include/nxr/geometry/charts.h"},
     {"C++", "pairsAtDistance", "compute/include/nxr/grids/distance_pairs.h"},
@@ -2284,6 +2288,59 @@ OperationObject givesOperator(const std::string& role, const std::string& layout
   o.to = to;
   o.to_cell = to_cell;
   return o;
+}
+
+// lane route-inputs: THE SIGNATURES OF THIS LANE (merged into the table below): what a step reads about a read object (its names, ...) and the operations it unblocks
+void addRouteInputsSignatures(std::vector<std::pair<std::string, OperationSignature>>& t) {
+  // L-S05: the channels' good channels from their labellings READ BY THEIR NAMES (the type's members, e.g. MEG GRAD; the quality's, good or bad), given as a pick of
+  // the channels (an indices selection, ascending)
+  {
+    OperationObject type = reads("type", "field", {"values"}), quality = reads("quality", "field", {"values"}, "type.on");
+    type.names = quality.names = true;
+    OperationObject pick;
+    pick.role = "pick";
+    pick.object = "selection";
+    pick.kind = "indices";
+    pick.arrays = {"values"};
+    pick.on = "type.on";
+    pick.cell = "0";
+    pick.name = "good {sensor_type} channels of {type}";
+    OperationSignature s{"goodChannelsOfOneType",
+                         {{"sensor_type", "text", "", "MEG (MEG, MEG MAG, MEG GRAD; never MEG REF) or EEG: the one sensor type a sensor surface is made of (no default)"}},
+                         {type, quality},
+                         {pick}};
+    s.faces = {{"good_channels_of_type", "", {}}};
+    t.push_back({"L-S05", s});
+  }
+  {
+    OperationObject type = reads("type", "field", {"values"}), quality = reads("quality", "field", {"values"}), flags = reads("flags", "field", {"values"});
+    type.names = quality.names = flags.names = true;
+    type.optional = quality.optional = flags.optional = true;
+    OperationObject channels;
+    channels.role = "channels";
+    channels.object = "selection";
+    channels.kind = "indices";
+    channels.arrays = {"values"};
+    channels.on = "type.on|flags.on|quality.on";
+    channels.cell = "0";
+    channels.name = "good channels";
+    OperationSignature s{"goodChannelsOfLabellings",
+                         {{"channel_types", "texts", "[\"MEG\", \"MEG MAG\", \"MEG GRAD\", \"EEG\", \"SEEG\", \"ECOG\"]", "the channel types covered (only good channels of them); empty: every type"}},
+                         {type, quality, flags},
+                         {channels}};
+    s.faces = {{"good_channels", "", {}}};
+    t.push_back({"L-S05", s});
+  }
+  // L-S05: the narrowest standard system of each montage point (10-20, 10-10, 10-05), from the points' names labelling read by its names
+  {
+    OperationObject names = reads("names", "field", {"values"});
+    names.names = true;
+    OperationObject system = givesField("system", "names.on", "0", "labelling", {"10-20", "10-10", "10-05"});
+    system.name = "{names} system";
+    OperationSignature s{"montageSystems", {}, {names}, {system}};
+    s.faces = {{"montage_labels", "", {}}};
+    t.push_back({"L-S05", s});
+  }
 }
 
 const std::vector<std::pair<std::string, OperationSignature>>& signatureTable() {
@@ -3253,11 +3310,14 @@ const std::vector<std::pair<std::string, OperationSignature>>& signatureTable() 
       OperationObject made = givesManifold("positions", "points", {"positions"}, {"345"}, "surface");
       made.name = "10-05 positions on {surface}";
       made.record = {"cz_iterations=cz_iterations", "cz_residual=cz_residual", "landmark_shift=landmark_shift"};
+      // lane route-inputs: the positions' names, a labelling of the points (point k is code k) whose names the implementation gives (the 10-05 names)
+      OperationObject point_names = givesField("names", "positions", "0", "labelling", {"&names"});
+      point_names.name = "10-05 names on {surface}";
       OperationSignature s{"tenFivePositions",
                            {{"tolerance", "number", "1e-7", "when Cz stops moving: a fraction of the nasion - inion distance"},
                             {"max_iterations", "whole", "100", "the most iterations Cz takes before the step refuses"}},
                            {surface, landmarks},
-                           {made}};
+                           {made, point_names}};
       s.faces = {{"eeg_montage_1005", "", {}}};
       t.push_back({"L-M23", s});
     }
@@ -3496,6 +3556,7 @@ const std::vector<std::pair<std::string, OperationSignature>>& signatureTable() 
       s.faces = {{"point_set_mesh", "", {}}};
       t.push_back({"L-M07", s});
     }
+    addRouteInputsSignatures(t);   // lane route-inputs
     return t;
   }();
   return table;
@@ -3682,6 +3743,7 @@ template <> const char* dtypeOf<float>() { return "float32"; }
 template <> const char* dtypeOf<std::int32_t>() { return "int32"; }
 template <> const char* dtypeOf<std::int64_t>() { return "int64"; }
 template <> const char* dtypeOf<std::complex<double>>() { return "complex128"; }
+template <> const char* dtypeOf<std::string>() { return "text"; }   // lane route-inputs: texts an implementation gives
 
 template <class T>
 const T& parameterOf(const OperationParameters& p, const std::string& name, const char* kind) {
@@ -3710,6 +3772,14 @@ template OperationArray OperationArray::of<float>(std::vector<float>, std::vecto
 template OperationArray OperationArray::of<std::int32_t>(std::vector<std::int32_t>, std::vector<std::int64_t>);
 template OperationArray OperationArray::of<std::int64_t>(std::vector<std::int64_t>, std::vector<std::int64_t>);
 template OperationArray OperationArray::of<std::complex<double>>(std::vector<std::complex<double>>, std::vector<std::int64_t>);
+template OperationArray OperationArray::of<std::string>(std::vector<std::string>, std::vector<std::int64_t>);   // lane route-inputs
+
+// lane route-inputs: the texts of an array of dtype "text"
+std::vector<std::string> textsOfArray(const OperationArray& a, const std::string& what) {
+  if (a.dtype != "text") throw std::invalid_argument(what + " holds " + a.dtype + " values, not texts");
+  const auto* p = static_cast<const std::string*>(a.data);
+  return std::vector<std::string>(p, p + a.size());
+}
 
 std::vector<double> realsOf(const OperationArray& a, const std::string& what) {
   const auto n = static_cast<std::size_t>(a.size());

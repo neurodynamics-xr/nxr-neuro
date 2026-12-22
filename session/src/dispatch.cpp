@@ -42,6 +42,7 @@ void bind_implementations() {
   nxr::statistics::bindStatisticsImplementations();
   nxr::grid::bindGridImplementations();
   nxr::meeg::bindSensorImplementations();
+  nxr::meeg::bindSensorSelectionImplementations();   // lane route-inputs
   nxr::geometry::bindAnatomyImplementations();
 }
 
@@ -97,6 +98,7 @@ ops::OperationValue value_of(const Json& v, const std::string& kind) {
   if (v.is_number()) return v.get<double>();
   if (v.is_boolean()) return v.get<bool>();
   if (v.is_string()) return v.get<std::string>();
+  if (v.is_array() && !v.empty() && std::all_of(v.begin(), v.end(), [](const Json& e) { return e.is_string(); })) return v.get<std::vector<std::string>>();   // lane route-inputs: a read's names
   if (v.is_array()) {
     std::vector<double> numbers;
     for (const auto& e : v) numbers.push_back(e.is_number() ? e.get<double>() : std::numeric_limits<double>::quiet_NaN());
@@ -343,6 +345,13 @@ Json run_operation(const Json& entry, std::map<std::string, std::shared_ptr<cl::
     for (int r = 0; r < 4; ++r)
       if (const auto c = m->cells(r); c && stated[key][static_cast<std::size_t>(r)].is_null()) stated[key][static_cast<std::size_t>(r)] = *c;
   }
+  // lane route-inputs: NAMES LEFT TO THE RUN: a read whose names an earlier step's implementation gave, stated now from the object itself
+  for (const auto& key : entry.value("names_at_run", Json::array())) {
+    const auto object = objects.at(entry.at("reads").at(key.get<std::string>()).get<std::string>());
+    const Json names = object->property("names");
+    if (!names.is_array() || names.empty()) throw std::invalid_argument(where + "it reads the names of its '" + key.get<std::string>() + "', which states none");
+    stated[key.get<std::string>() + "_names"] = names;
+  }
   ops::OperationParameters parameters;
   for (const auto& [name, value] : stated.items()) {
     if (value.is_null()) continue;   // not stated: the implementation's own rule
@@ -389,6 +398,14 @@ Json run_operation(const Json& entry, std::map<std::string, std::shared_ptr<cl::
       record[key] = object;
     }
     return record;
+  };
+  // lane route-inputs: a made labelling's or selection's names given by its implementation (`labels_from`: the text array <role>/<array>), else the plan's
+  const auto labels_given = [&](const Json& made) {
+    if (!made.contains("labels_from")) return made.value("labels", Json::array()).get<std::vector<std::string>>();
+    const std::string array = made.at("role").get<std::string>() + "/" + made.at("labels_from").get<std::string>();
+    const auto it = gives.find(array);
+    if (it == gives.end()) throw std::invalid_argument(where + "the implementation gave no texts '" + array + "' (the names of its codes)");
+    return ops::textsOfArray(it->second, array);
   };
   // WHAT IT GIVES, in the signature's order, by the ids and attributes the plan gave them
   for (const auto& made : entry.at("gives")) {
@@ -443,12 +460,12 @@ Json run_operation(const Json& entry, std::map<std::string, std::shared_ptr<cl::
       }
       std::string value = made.at("value");
       if (made.contains("complex_when") && !reads.count(made.at("complex_when").get<std::string>())) value = "scalar";   // the part that makes it complex is absent
-      if (value == "labelling") object = cl::Field::labelling(on, values, made.at("labels").get<std::vector<std::string>>(), ranks.at(0), name, made_id);
+      if (value == "labelling") object = cl::Field::labelling(on, values, labels_given(made), ranks.at(0), name, made_id);
       else if (ranks.size() > 1) object = cl::Field::stacked(on, values, ranks, name, "scalar", unit, made_id);
       else object = cl::Field::made(on, values, name, value, unit, made_id, ranks.at(0));
     } else if (kind == "selection") {   // a made selection: the cells picked, or spans on a line with the names of their codes
       const auto on = as<cl::Manifold>(objects, made.at("on"), "manifold");
-      if (made.at("kind") == "spans") object = cl::Selection::spans(on, given(role, "values"), made.value("labels", Json::array()).get<std::vector<std::string>>(), name, made_id);
+      if (made.at("kind") == "spans") object = cl::Selection::spans(on, given(role, "values"), labels_given(made), name, made_id);
       else object = cl::Selection::cells(on, given(role, "values"), ranks_in_key(made.at("cell")).at(0), name, made_id);
     } else {
       const auto from = as<cl::Manifold>(objects, made.at("from"), "manifold"), to = as<cl::Manifold>(objects, made.at("to"), "manifold");

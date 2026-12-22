@@ -1297,6 +1297,31 @@ Json labels_of(const nxr::operators::OperationObject& g, const Json& params) {
   return g.labels;
 }
 
+// lane route-inputs: THE NAMES OF A READ OBJECT (OperationObject::names): a given object's (a labelling's or a selection's names of its codes, a manifold's
+// names of its cells: io's property "names"), or a made one's as its step planned them (null: given by its implementation, known when that step runs)
+Json read_names(const Planned& p, const std::string& id) {
+  if (const auto g = p.given.find(id); g != p.given.end()) {
+    try {
+      return g->second->property("names");
+    } catch (const std::exception&) {
+      return Json();   // a class with no names (an operator)
+    }
+  }
+  return p.objects.at(id).value("names", Json());
+}
+// lane route-inputs: a made labelling's or selection's names as planned: given by its implementation (`labels` {"&array"}: entry `labels_from`, known when
+// the step runs), else its labels
+void plan_names(Json& object, Json& entry, const nxr::operators::OperationObject& g) {
+  if (g.labels.size() == 1 && !g.labels[0].empty() && g.labels[0][0] == '&') {
+    entry["labels"] = Json::array();
+    entry["labels_from"] = g.labels[0].substr(1);
+    object["names"] = Json();
+    object["names_at_run"] = true;
+    return;
+  }
+  if (entry.contains("labels") && entry["labels"].is_array() && !entry["labels"].empty()) object["names"] = entry["labels"];
+}
+
 void plan_operation(Planned& p, const Step& s, std::size_t index) {
   namespace ops = nxr::operators;
   const std::string at = "step " + std::to_string(index) + " (" + s.operation + ")";
@@ -1339,6 +1364,7 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
     if (!declared) fail("it reads no '" + role + "'");
   }
   Json reads = Json::object(), arrays_read = Json::object(), optional_arrays = Json::array();
+  Json names_at_run = Json::array();   // lane route-inputs: the reads whose names are known only when the step runs
   std::vector<std::pair<const ops::OperationObject*, std::string>> entries;   // every object it reads: (its role's declaration, its role or list entry)
   const auto derived = [](const nxr::operators::OperationObject& r) { return r.object == "manifold" && !r.on.empty(); };
   const auto take = [&](const ops::OperationObject& r, const std::string& key, const std::string& id) {
@@ -1499,6 +1525,13 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
       params[key + "_to_cells"] = counts_of(p.objects.at(doc.at("to").get<std::string>()).at("doc"));
       params[key + "_rows"] = doc.value("n_rows", Json());
       params[key + "_columns"] = doc.value("n_cols", Json());
+    }
+    // lane route-inputs: ITS NAMES (OperationObject::names), stated as the texts `<key>_names`; a made object's names its implementation gives are stated when the step runs
+    if (r.names) {
+      const Json names = read_names(p, id);
+      if (names.is_null() && p.objects.at(id).value("names_at_run", false)) names_at_run.push_back(key);
+      else if (!names.is_array() || names.empty()) fail("it reads the names of its '" + key + "', which states none");
+      else params[key + "_names"] = names;
     }
   }
   // A STEP OVER THE PIECES OF A PARTITION (OperationSignature::pieces, Step::over): the read it cuts lies on the partition's line or on a product whose
@@ -1734,6 +1767,7 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
       }
       if (const auto q = g.value.find('?'); q != std::string::npos) entry["complex_when"] = g.value.substr(q + 1);   // decided again when the step runs: an optional part may be absent
       p.objects[id] = Json{{"class", "field"}, {"doc", doc}, {"name", name}};
+      plan_names(p.objects[id], entry, g);   // lane route-inputs
       if (!(g.arrays.size() == 1 && g.arrays[0] == "values")) {   // VALUES KEPT AS THEIR PARTS: a later step of the composition reads them by name ("name?": given when the implementation gives it)
         p.objects[id]["parts"] = g.arrays;
         for (const auto& part : g.arrays) {
@@ -1751,6 +1785,7 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
       entry.update(Json{{"on", on}, {"cell", key}, {"kind", g.kind}, {"labels", labels_of(g, params)}});
       p.objects[id] = Json{{"class", "selection"}, {"name", name},
                            {"doc", Json{{"id", id}, {"type", g.kind}, {"count", nullptr}, {"manifold", on}, {"cell", key}}}, {"arrays", Json{{"values", id + "/values"}}}};
+      plan_names(p.objects[id], entry, g);   // lane route-inputs
     } else {
       const std::string from = manifold_named(p, roles, g.on, where), to = manifold_named(p, roles, g.to, where);
       const std::string from_key = key_with(g.cell, params, where), to_key = key_with(g.to_cell, params, where);
@@ -1790,6 +1825,7 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
   p.operations.push_back(Json{{"step", index}, {"operation", s.operation}, {"function", sig->function}, {"engine", "C++"}, {"params", params}, {"reads", reads},
                               {"arrays", arrays_read}, {"gives", makes}});
   if (!optional_arrays.empty()) p.operations.back()["optional_arrays"] = optional_arrays;
+  if (!names_at_run.empty()) p.operations.back()["names_at_run"] = names_at_run;   // lane route-inputs
   if (!over.is_null()) p.operations.back()["over"] = over;
   if (!sig->answer.empty()) {   // entries "key=array" are read from the arrays given; entries "key:=text" are texts of the step (a name's substitutions), stated here
     Json numbers = Json::array(), texts = Json::object();

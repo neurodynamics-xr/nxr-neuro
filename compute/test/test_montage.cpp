@@ -187,6 +187,16 @@ int main() {
     CHECK(throws({1, 2}, {0, 1, 2}, L), "a bad vertex array is refused");
   }
 
+  // 5. the narrowest standard system of each name: Cz is 10-20, FC1 10-10, AFF1h 10-05 only, an unknown name none; counts over the 10-05 names: 21, 56, 268
+  {
+    const auto codes = narrowestSystem({"Cz", "FC1", "AFF1h", "nowhere"});
+    CHECK((codes == std::vector<std::int32_t>{0, 1, 2, -1}), "the narrowest system of Cz, FC1, AFF1h and an unknown name");
+    std::int64_t counts[3] = {0, 0, 0};
+    for (const auto c : narrowestSystem(labels1005())) if (c >= 0) ++counts[c];
+    std::cout << "  systems of the 10-05 names: " << counts[0] << " 10-20, " << counts[1] << " 10-10 only, " << counts[2] << " 10-05 only\n";
+    CHECK(counts[0] == 21 && counts[0] + counts[1] == 77 && counts[0] + counts[1] + counts[2] == 345, "21 + 56 + 268 names");
+  }
+
   std::cout << (fails ? "FAILED\n" : "montage: ok\n");
   return fails ? 1 : 0;
 }
