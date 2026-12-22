@@ -21,6 +21,8 @@
 #include "nxr/io/classes/classes.h"
 #include "nxr/session/session.h"
 #include "nxr/signal/fourier.h"
+#include "nxr/signal/spectral.h"
+#include "nxr/statistics/covariance.h"
 
 namespace cl = nxr::io::classes;
 using Json = nxr::io::Json;
@@ -578,6 +580,56 @@ int main() {
     }
     CHECK(refused(s, "recording_spectrum", {{"field", bare->id()}, {"samples_a_chunk", chunk}, {"overlap_samples", overlap}, {"transform_samples", transform}}, "does not lie on a product"));
     CHECK(refused(s, "recording_spectrum", {{"field", recording->id()}, {"samples_a_chunk", chunk}, {"overlap_samples", overlap}}, "`transform_samples`"));
+
+    // lane loop-wiring-2: welch_psd (L-ME06) and covariance (L-ME10) accumulated over the chunks (sums a batch, the finish dividing once) equal the one-block
+    // estimates of compute (welch::psd, statistics::cov) on the whole recording; a span excluded leaves out the segments touching it, as the mask does
+    {
+      const std::int64_t n = 128;
+      Eigen::MatrixXd whole(C, T);
+      for (std::int64_t t = 0; t < T; ++t) for (std::int64_t c = 0; c < C; ++c) whole(c, t) = both[t * C + c];
+      namespace nw = nxr::spectral::welch;
+      nw::WelchOptions o;
+      o.sfreq = rate; o.segmentSamples = n; o.overlap = 0.5; o.window = nw::Window::Hamming; o.periodic = false; o.detrend = nw::Detrend::Constant; o.scaling = nw::Scaling::Density;
+      const auto compare = [&](const Operation& op, const nw::WelchResult& reference, const char* what) {
+        CHECK(op.applied());
+        if (!op.applied()) return;
+        const auto psd = std::dynamic_pointer_cast<cl::Field>(s.object(op.arguments["made"]["psd"]));
+        const auto values = field_values(s, op.arguments["made"]["psd"]);
+        double worst = 0, scale = 0;
+        for (std::int64_t f = 0; f <= n / 2; ++f)
+          for (std::int64_t c = 0; c < C; ++c) {
+            worst = std::max(worst, std::abs(values[static_cast<std::size_t>(f * C + c)] - reference.psd(c, f)));
+            scale = std::max(scale, std::abs(reference.psd(c, f)));
+          }
+        std::printf("welch_psd %s: %lld segments, largest difference from welch::psd %.2e of %.3g; unit %s\n", what, static_cast<long long>(reference.segments), worst, scale, psd->property("unit").dump().c_str());
+        CHECK(static_cast<std::int64_t>(values.size()) == (n / 2 + 1) * C && worst < 1e-12 * scale && psd->property("unit") == "V^2/Hz");
+      };
+      compare(s.run("welch_psd", {{"x", recording->id()}, {"samples_a_chunk", chunk}, {"segment_samples", n}}), nw::psd(whole, o), "whole");
+      const auto time_line = std::get<std::shared_ptr<cl::Manifold>>(recording->relation("manifold"));
+      const auto bad = cl::Selection::spans(line, cl::memory_source(std::vector<double>{1.5, 1.6}, {1, 2}), {}, "a bad span");
+      s.put_made(bad);
+      std::vector<std::uint8_t> good(static_cast<std::size_t>(T), 1);
+      for (std::int64_t t = 0; t < T; ++t) if (t / rate >= 1.5 - 1e-12 && t / rate < 1.6 - 1e-12) good[static_cast<std::size_t>(t)] = 0;
+      const nw::WelchResult masked = nw::psd(whole, o, &good);
+      CHECK(masked.segmentsSkipped > 0);
+      compare(s.run("welch_psd", {{"x", recording->id()}, {"samples_a_chunk", chunk}, {"segment_samples", n}, {"exclude", bad->id()}}), masked, "a span excluded");
+      const Operation spectrum_power = s.run("welch_psd", {{"x", recording->id()}, {"samples_a_chunk", chunk}, {"segment_samples", n}, {"scaling", "spectrum"}});
+      CHECK(spectrum_power.applied() && std::dynamic_pointer_cast<cl::Field>(s.object(spectrum_power.arguments["made"]["psd"]))->property("unit") == "V^2");
+      CHECK(refused(s, "welch_psd", {{"x", recording->id()}, {"samples_a_chunk", chunk}, {"segment_samples", 2048}}, "fewer than one segment"));
+      CHECK(refused(s, "welch_psd", {{"x", recording->id()}, {"samples_a_chunk", chunk}, {"segment_samples", n}, {"window", "kaiser"}}, "`window`"));
+      for (const bool remove_mean : {true, false}) {
+        const Operation cv = s.run("covariance", {{"x", recording->id()}, {"samples_a_chunk", chunk}, {"remove_mean", remove_mean}});
+        CHECK(cv.applied());
+        if (!cv.applied()) continue;
+        const auto values = field_values(s, cv.arguments["made"]["covariance"]);
+        const Eigen::MatrixXd reference = nxr::statistics::cov(whole, nxr::statistics::CovarianceOptions{remove_mean, nxr::statistics::CovarianceDivisor::SamplesMinusOne});
+        double worst = 0;
+        for (std::int64_t i = 0; i < C; ++i) for (std::int64_t j = 0; j < C; ++j) worst = std::max(worst, std::abs(values[static_cast<std::size_t>(i * C + j)] - reference(i, j)));
+        std::printf("covariance (mean %s) over %lld chunks: largest difference from statistics::cov %.2e of %.3g\n", remove_mean ? "removed" : "kept", static_cast<long long>((T + chunk - 1) / chunk), worst, reference.cwiseAbs().maxCoeff());
+        CHECK(values.size() == static_cast<std::size_t>(C * C) && worst < 1e-12 * reference.cwiseAbs().maxCoeff());
+      }
+      (void)time_line;
+    }
   }
 
   // ── standing_patterns (L-M04): the standing part Re C analysed apart, and the standing and travelling parts' energies ──

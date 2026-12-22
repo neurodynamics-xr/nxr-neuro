@@ -1476,6 +1476,8 @@ std::vector<OperationDeclaration> kLibrary = {
     {"C++", "scaleEnergy", "compute/include/nxr/signal/band_energy.h"},
     {"C++", "memberEnergy", "compute/include/nxr/signal/band_energy.h"},
     {"C++", "modePower", "compute/include/nxr/signal/mode_power.h"},
+    {"C++", "welchPowerOfPieces", "compute/src/signal/operation_implementations.cpp"},   // lane loop-wiring-2: Welch over the pieces of a partition (face welch_psd)
+    {"C++", "welchPowerFinish", "compute/src/signal/operation_implementations.cpp"},   // lane loop-wiring-2: its finish, the summed power over the summed segments
     {"C++", "powerOnModes", "compute/src/spectral_geometry/operation_implementations.cpp"},
     {"C++", "bandMoments", "compute/include/nxr/signal/band_energy.h"},
     {"C++", "bandPower", "compute/include/nxr/signal/band_energy.h"},
@@ -1554,6 +1556,8 @@ std::vector<OperationDeclaration> kLibrary = {
    {{"cells", "exact", {{"statistics.cov", "pipelines/src/fingerprint_steps.cpp"}}}},
    {{"C++", "cov", "compute/include/nxr/statistics/covariance.h"},
     {"C++", "secondMoment", "compute/src/statistics/operation_implementations.cpp"},   // lane grid-loop: the summed second moment over the pieces of a partition
+    {"C++", "covarianceOfPieces", "compute/src/statistics/operation_implementations.cpp"},   // lane loop-wiring-2: over the pieces of a partition (face covariance)
+    {"C++", "covarianceFinish", "compute/src/statistics/operation_implementations.cpp"},   // lane loop-wiring-2: its finish, the mean removed from the summed sums
     {"C++", "correlation", "compute/include/nxr/statistics/covariance.h"},
     {"C++", "correlation_of_covariance", "compute/src/statistics/operation_implementations.cpp"},
     {"C++", "statistics.correlation", "pipelines/src/fingerprint_steps.cpp"},
@@ -2553,6 +2557,54 @@ const std::vector<std::pair<std::string, OperationSignature>>& signatureTable() 
       analysis.piece_bytes = "spectrum_factor_cells0 * (8 * spectrum_factor_cells2 + 32 * pieces_width * bands_count)";
       analysis.faces = {{"filterbank_analysis", "", {}}};
       t.push_back({"L-B02", analysis});
+    }
+    // lane loop-wiring-2: L-ME06 Welch's power spectral density of a recording, accumulated over the pieces of a partition of its time line (each batch's
+    // sums of the segments' power, the session adding the batches; the finish divides by the summed count of segments once), and L-ME10 the covariance of
+    // its rows likewise (the batches' shifted sums, the finish removing the mean)
+    {
+      OperationObject x = reads("x", "field", {"values"});
+      OperationObject frequency = givesManifold("frequency", "line", {}, {"segment_samples / 2 + 1"}, "");
+      frequency.spacing = "1 / (pieces_spacing * segment_samples)";
+      frequency.origin = "0";
+      frequency.unit = "Hz";
+      frequency.dimension = "frequency";
+      frequency.name = "{x} frequency";
+      OperationObject psd = givesField("psd", "x.on.0*frequency", "0", "scalar");
+      psd.pieces = "finish";
+      psd.name = "{x} power spectral density";
+      psd.unit = "{x.unit}^2/Hz@scaling=density|{x.unit}^2";
+      OperationObject exclude = reads("exclude", "selection", {"values"});
+      exclude.optional = true;
+      OperationSignature power{"welchPowerOfPieces",
+                               {{"segment_samples", "whole", "", "the segment's length in samples (the partition's overlap holds at least segment_samples - 1)"},
+                                {"overlap", "number", "0.5", "the fraction of a segment shared with the next, in [0, 1): the hop is n - floor(n x overlap)"},
+                                {"window", "text", "\"hamming\"", "the taper of each segment: hann, hamming, blackman or rectangular"},
+                                {"periodic", "flag", "false", "the DFT-even form of the window rather than the symmetric one"},
+                                {"detrend", "text", "\"constant\"", "what is removed from each segment before the window: none, constant or linear"},
+                                {"scaling", "text", "\"density\"", "density (power per Hz), spectrum (power), chain (per sample, per bin) or brainstorm_2018 (|2 X / n|^2 at every bin)"},
+                                {"samples_a_chunk", "whole", "null", "the pieces the face cuts the time line into, when no partition is given (`over`)"}},
+                               {x, exclude},
+                               {frequency, psd}};
+      power.pieces = "x";
+      power.finish = "welchPowerFinish";
+      power.piece_bytes = "8 * (pieces_width + 2 * pieces_overlap) * x_channels * x_cells0 / pieces_cells + 16 * segment_samples * x_channels * x_cells0 / pieces_cells";
+      power.faces = {{"welch_psd", "", {}, {}, "x.on.1", "samples_a_chunk", "segment_samples - 1"}};
+      t.push_back({"L-ME06", power});
+      OperationObject covariance = givesField("covariance", "x.on.0*x.on.0", "0", "scalar");
+      covariance.pieces = "finish";
+      covariance.name = "{x} covariance";
+      covariance.unit = "{x.unit}^2";
+      OperationSignature covariance_of{"covarianceOfPieces",
+                                       {{"remove_mean", "flag", "true", "remove the line's mean (false: the raw second moment, divided as stated)"},
+                                        {"divisor", "text", "\"samples_minus_one\"", "what the sum of squares is divided by: samples_minus_one or samples"},
+                                        {"samples_a_chunk", "whole", "null", "the pieces the face cuts the time line into, when no partition is given (`over`)"}},
+                                       {x},
+                                       {covariance}};
+      covariance_of.pieces = "x";
+      covariance_of.finish = "covarianceFinish";
+      covariance_of.piece_bytes = "8 * (pieces_width + 2 * pieces_overlap) * x_channels * x_cells0 / pieces_cells";
+      covariance_of.faces = {{"covariance", "", {}, {}, "x.on.1", "samples_a_chunk", ""}};
+      t.push_back({"L-ME10", covariance_of});
     }
     // lane loop-wiring-2: L-ME04, a cross-spectrum summed over a cell, read by region: a band of the bins of a spectrum held as its draws (`spectrum`), or a member of
     // an analysis's bank over its own time cells (`coefficients`); with `events` (spans), one cross-spectrum an event, on M x M x members

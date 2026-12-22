@@ -3,6 +3,7 @@
 #include "nxr/signal/operation_implementations.h"
 
 #include <cmath>
+#include <algorithm>
 #include <complex>
 #include <mutex>
 #include <stdexcept>
@@ -16,6 +17,7 @@
 #include "nxr/signal/filters_fir.h"
 #include "nxr/signal/fourier.h"
 #include "nxr/signal/shapes.h"
+#include "nxr/signal/spectral.h"
 #include "nxr/signal/timefilterbank.h"
 #include "nxr/signal/wavelet.h"
 
@@ -380,6 +382,103 @@ ops::OperationArrays filterGainOnLine(const ops::OperationArrays&, const ops::Op
   return out;
 }
 
+
+// ── lane loop-wiring-2: L-ME06 Welch's power spectral density, accumulated over the pieces of a partition of a recording's time line ──
+
+// the Welch options the parameters state, at the time line's rate (1 / pieces_spacing)
+welch::WelchOptions welchOptionsOf(const ops::OperationParameters& parameters, const std::string& what) {
+  welch::WelchOptions o;
+  const double spacing = ops::numberOf(parameters, "pieces_spacing");
+  if (!(spacing > 0)) throw std::invalid_argument(what + "the time line states no spacing");
+  o.sfreq = 1.0 / spacing;
+  const std::int64_t n = wholeOf(parameters, "segment_samples");
+  if (n < 2) throw std::invalid_argument(what + "a segment holds at least 2 samples (`segment_samples`)");
+  o.segmentSamples = static_cast<std::size_t>(n);
+  o.overlap = ops::numberOf(parameters, "overlap");
+  o.periodic = ops::flagOf(parameters, "periodic");
+  const std::string window = ops::textOf(parameters, "window"), detrend = ops::textOf(parameters, "detrend"), scaling = ops::textOf(parameters, "scaling");
+  if (window == "hann") o.window = welch::Window::Hann;
+  else if (window == "hamming") o.window = welch::Window::Hamming;
+  else if (window == "blackman") o.window = welch::Window::Blackman;
+  else if (window == "rectangular") o.window = welch::Window::Rectangular;
+  else throw std::invalid_argument(what + "`window` is hann, hamming, blackman or rectangular (got '" + window + "')");
+  if (detrend == "none") o.detrend = welch::Detrend::None;
+  else if (detrend == "constant") o.detrend = welch::Detrend::Constant;
+  else if (detrend == "linear") o.detrend = welch::Detrend::Linear;
+  else throw std::invalid_argument(what + "`detrend` is none, constant or linear (got '" + detrend + "')");
+  if (scaling == "density") o.scaling = welch::Scaling::Density;
+  else if (scaling == "spectrum") o.scaling = welch::Scaling::Spectrum;
+  else if (scaling == "chain") o.scaling = welch::Scaling::Chain;
+  else if (scaling == "brainstorm_2018") o.scaling = welch::Scaling::Brainstorm2018;
+  else throw std::invalid_argument(what + "`scaling` is density, spectrum, chain or brainstorm_2018 (got '" + scaling + "')");
+  return o;
+}
+
+// One batch: x/values [pieces x (overlap + width + overlap) x channels] (the session's layout, the time line slowest), each piece's own samples and, after
+// them, the n - 1 samples its last segments reach into (the partition's overlap holds at least n - 1); the segments whose start lies in a piece's own samples
+// (the segment grid from the line's first sample) are formed there (welch::Welch, the one streaming estimate), a segment touching a span of `exclude` (the
+// recording's bad segments, in the time line's unit) left out. Gives the batch's SUMS: sum/power [channels x bins] (the estimate times its segments, scaled
+// as the options say), sum/segments and sum/skipped; the finish divides once.
+ops::OperationArrays welchPowerOfPieces(const ops::OperationArrays& reads, const ops::OperationParameters& parameters) {
+  const std::string what = "welch_psd: ";
+  const welch::WelchOptions options = welchOptionsOf(parameters, what);
+  const std::int64_t n = static_cast<std::int64_t>(options.segmentSamples);
+  const std::int64_t width = wholeOf(parameters, "pieces_width"), overlap = wholeOf(parameters, "pieces_overlap");
+  if (overlap < n - 1)
+    throw std::invalid_argument(what + "a segment of " + std::to_string(n) + " samples reaches " + std::to_string(n - 1) + " samples past its piece; the partition's overlap holds " +
+                                std::to_string(overlap));
+  const double spacing = ops::numberOf(parameters, "pieces_spacing"), origin = ops::numberOf(parameters, "pieces_origin");
+  std::vector<std::pair<std::int64_t, std::int64_t>> bad;   // the excluded samples [first, stop) of the line
+  if (const auto e = reads.find("exclude/values"); e != reads.end()) {
+    if (!ops::hasParameter(parameters, "exclude_type") || !std::holds_alternative<std::string>(parameters.at("exclude_type")) || ops::textOf(parameters, "exclude_type") != "spans")
+      throw std::invalid_argument(what + "`exclude` is a selection of spans on the recording's time line (the bad segments)");
+    const std::vector<double> v = ops::realsOf(e->second, "the spans of `exclude`");
+    const std::int64_t stride = e->second.shape.size() == 2 ? e->second.shape[1] : 2;
+    for (std::size_t k = 0; k + 1 < v.size(); k += static_cast<std::size_t>(stride))   // a sample is bad when its time lies in [start, stop)
+      bad.emplace_back(static_cast<std::int64_t>(std::ceil((v[k] - origin) / spacing - 1e-9)), static_cast<std::int64_t>(std::ceil((v[k + 1] - origin) / spacing - 1e-9)));
+  }
+  const auto& x = reads.at("x/values");
+  const std::vector<double> values = ops::realsOf(x, "the recording `x`");
+  const std::vector<std::int64_t> index = ops::integersOf(reads.at("pieces/index"), "pieces/index"), own = ops::integersOf(reads.at("pieces/own"), "pieces/own"),
+                                  right = ops::integersOf(reads.at("pieces/right"), "pieces/right");
+  const std::int64_t pieces = static_cast<std::int64_t>(own.size()), span = 2 * overlap + width;
+  const std::int64_t channels = pieces ? static_cast<std::int64_t>(values.size()) / (pieces * span) : 0;
+  welch::Welch estimate(static_cast<int>(channels), options);
+  for (std::int64_t j = 0; j < pieces; ++j) {
+    const std::int64_t first = index[j] * width, columns = own[j] + std::min(right[j], n - 1);
+    Eigen::MatrixXd block(channels, columns);
+    for (std::int64_t t = 0; t < columns; ++t)
+      for (std::int64_t c = 0; c < channels; ++c) block(c, t) = values[static_cast<std::size_t>((j * span + overlap + t) * channels + c)];
+    std::vector<std::uint8_t> good(static_cast<std::size_t>(columns), 1);
+    for (const auto& [b0, b1] : bad)
+      for (std::int64_t t = std::max(b0, first); t < std::min(b1, first + columns); ++t) good[static_cast<std::size_t>(t - first)] = 0;
+    estimate.add(block, good, first, own[j]);
+  }
+  const welch::WelchResult r = estimate.result();
+  const Eigen::MatrixXd power = r.psd * static_cast<double>(r.segments);   // [channels x bins]: the sum the mean was made of, scaled
+  ops::OperationArrays out;
+  out["sum/power"] = ops::OperationArray::of(std::vector<double>(power.data(), power.data() + power.size()), {power.cols(), power.rows()});   // column-major [channels x bins] = [bins x channels] C order
+  out["sum/segments"] = ops::OperationArray::of(std::vector<double>{static_cast<double>(r.segments)}, {1});
+  out["sum/skipped"] = ops::OperationArray::of(std::vector<double>{static_cast<double>(r.segmentsSkipped)}, {1});
+  return out;
+}
+
+// The finish: psd = the summed power / the summed segments, on channels x frequency (the frequency slowest); refused when no segment was formed
+ops::OperationArrays welchPowerFinish(const ops::OperationArrays& reads, const ops::OperationParameters& parameters) {
+  const std::string what = "welch_psd: ";
+  const double segments = ops::realsOf(reads.at("sum/segments"), "sum/segments").at(0), skipped = ops::realsOf(reads.at("sum/skipped"), "sum/skipped").at(0);
+  const std::int64_t n = wholeOf(parameters, "segment_samples");
+  if (segments < 1) {
+    if (wholeOf(parameters, "pieces_cells") < n)
+      throw std::invalid_argument(what + "the line holds " + std::to_string(wholeOf(parameters, "pieces_cells")) + " samples, fewer than one segment (" + std::to_string(n) + ")");
+    throw std::invalid_argument(what + "no whole segment of " + std::to_string(n) + " samples is free of `exclude` (" + std::to_string(static_cast<std::int64_t>(skipped)) + " left out)");
+  }
+  std::vector<double> psd = ops::realsOf(reads.at("sum/power"), "sum/power");
+  for (double& v : psd) v /= segments;
+  ops::OperationArrays out;
+  out["psd/values"] = ops::OperationArray::of(std::move(psd), {reads.at("sum/power").size()});
+  return out;
+}
 }  // namespace
 
 void bindSignalImplementations() {
@@ -406,6 +505,11 @@ void bindSignalImplementations() {
     auto filter_gain = std::make_shared<ops::ArrayCallable>();   // lane route-products
     filter_gain->call = filterGainOnLine;
     ops::bindOperationCallable("L-T01", "C++", "filterGainOnLine", std::move(filter_gain));
+    for (const auto& [function, call] : {std::pair<const char*, decltype(&welchPowerOfPieces)>{"welchPowerOfPieces", &welchPowerOfPieces}, {"welchPowerFinish", &welchPowerFinish}}) {   // lane loop-wiring-2
+      auto welch_callable = std::make_shared<ops::ArrayCallable>();
+      welch_callable->call = call;
+      ops::bindOperationCallable("L-ME06", "C++", function, std::move(welch_callable));
+    }
   });
 }
 
