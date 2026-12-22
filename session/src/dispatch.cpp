@@ -206,7 +206,7 @@ void add_into(std::vector<std::uint8_t>& into, const ops::OperationArray& batch,
 // by each made object's `pieces`; an array of no piece kind the first batch's, the same in every batch. Nothing here knows the operation.
 ops::OperationArrays run_over_pieces(const Json& entry, const ops::ArrayCallable& callable, const ops::OperationArrays& reads,
                                      const std::map<std::string, std::shared_ptr<const cl::ArraySource>>& sources, const ops::OperationParameters& parameters,
-                                     const std::string& where, Json* record) {
+                                     const std::string& where, Json* record, const ops::ArrayCallable* finish) {
   const Json& over = entry.at("over");
   const std::int64_t width = over.at("width"), overlap = over.at("overlap"), count = over.at("count"), cells = over.at("cells");
   std::int64_t batch = over.at("batch").is_number() ? over.at("batch").get<std::int64_t>() : 0;
@@ -237,6 +237,7 @@ ops::OperationArrays run_over_pieces(const Json& entry, const ops::ArrayCallable
   std::map<std::string, std::string> kind_of;   // "role/array" prefix -> cells | each | sum
   for (const auto& made : entry.at("gives"))
     if (made.contains("pieces")) kind_of[made.at("role").get<std::string>() + "/"] = made.at("pieces");
+  kind_of["sum/"] = "sum";   // lane loop-wiring-2: the batches' sums a finish reads (no object)
   const auto kind_of_key = [&](const std::string& key) {
     const auto it = kind_of.find(key.substr(0, key.find('/') + 1));
     return it == kind_of.end() ? std::string() : it->second;
@@ -344,6 +345,20 @@ ops::OperationArrays run_over_pieces(const Json& entry, const ops::ArrayCallable
     }
     out[key] = owned(g.dtype, std::move(shape), std::move(g.bytes));
   }
+  if (finish) {   // lane loop-wiring-2: THE FINISH, once, on the summed arrays: it gives the arrays of what the step makes
+    ops::OperationArrays finish_reads = reads;
+    if (cuts) finish_reads.erase(cut);
+    for (const auto& [key, array] : kept) finish_reads[key] = array;
+    for (auto it = out.begin(); it != out.end();) {
+      if (it->first.rfind("sum/", 0) == 0) {
+        finish_reads[it->first] = it->second;
+        it = out.erase(it);
+      } else {
+        ++it;
+      }
+    }
+    for (auto& [key, array] : finish->call(finish_reads, parameters)) out[key] = std::move(array);
+  }
   if (record) *record = Json{{"partition", over.at("partition")}, {"pieces", count}, {"batch", batch}, {"batches", batches}, {"piece_bytes", over.at("piece_bytes")}, {"memory", over.value("memory", Json())}};
   return out;
 }
@@ -412,7 +427,13 @@ Json run_operation(const Json& entry, std::map<std::string, std::shared_ptr<cl::
       if (q.name == name) kind = q.kind;
     parameters[name] = value_of(value, kind);
   }
-  const ops::OperationArrays gives = entry.contains("over") ? run_over_pieces(entry, *callable, reads, read_sources, parameters, where, pieces_record) : callable->call(reads, parameters);
+  const ops::ArrayCallable* finish = nullptr;   // lane loop-wiring-2: the finish of a step over pieces, a realisation of the same row
+  if (entry.contains("over") && entry.at("over").contains("finish")) {
+    for (const auto& r : d->realisations)
+      if (r.engine == "C++" && r.function == entry.at("over").at("finish").get<std::string>() && r.callable) finish = dynamic_cast<const ops::ArrayCallable*>(r.callable.get());
+    if (!finish) throw std::invalid_argument(where + "no callable of its finish '" + entry.at("over").at("finish").get<std::string>() + "' is bound on the C++ engine");
+  }
+  const ops::OperationArrays gives = entry.contains("over") ? run_over_pieces(entry, *callable, reads, read_sources, parameters, where, pieces_record, finish) : callable->call(reads, parameters);
   const auto given = [&](const std::string& role, const std::string& name) {
     const auto it = gives.find(role + "/" + name);
     if (it == gives.end()) throw std::invalid_argument(where + "the implementation gave no array '" + role + "/" + name + "'");

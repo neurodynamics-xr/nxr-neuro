@@ -1628,6 +1628,7 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
     params["pieces_origin"] = pieces.value("origin", Json());
     over = Json{{"partition", s.over}, {"role", sig->pieces}, {"line", pieces.at("line")}, {"width", pieces.at("width")}, {"overlap", pieces.at("overlap")},
                 {"count", pieces.at("count")}, {"cells", pieces.at("cells")}, {"each", Json::array()}, {"cuts", cuts}};
+    if (!sig->finish.empty()) over["finish"] = sig->finish;   // lane loop-wiring-2: run once on the summed arrays
     for (const auto& [declaration, key] : entries)
       if (declaration->pieces == "each") over["each"].push_back(key);
   }
@@ -1855,6 +1856,9 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
         if (g.pieces == "each" && g.arrays.size() == 1 && g.arrays[0] == "values")
           fail("its per-piece '" + role + "' is one entry a piece: it is kept as its parts, whose first axis is the piece axis");
         if (g.pieces.empty()) fail("its '" + role + "' states neither per piece (cells, each) nor summed (sum): a step over pieces says which");
+        if (g.pieces == "finish" && sig->finish.empty()) fail("its '" + role + "' is made by the finish, and its signature names none");   // lane loop-wiring-2
+        if (g.pieces == "finish" && has_factor(p, on, line))
+          fail("its '" + role + "' (made by the finish) lies on " + on + ", which has the partition's line as a factor: what the finish makes has no piece axis");
       }
       std::string key;
       if (!g.cell.empty() && g.cell[0] == '=') {   // the cells of a read field: "=labelling" is the ranks the field `labelling` lies on

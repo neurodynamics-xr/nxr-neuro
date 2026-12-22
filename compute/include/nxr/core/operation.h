@@ -251,6 +251,12 @@ struct OperationSignature {
   std::vector<OperationFace> faces;
   std::string pieces;
   std::string piece_bytes;
+  // lane loop-wiring-2: A FINISH (an accumulating operation over pieces): the C++ function of the same row (a realisation, no signature of its own) run ONCE
+  // after the last batch. Each batch gives sums under the role "sum" ("sum/power", "sum/count": no object; the session adds the batches' arrays, as for a
+  // made object's "sum"); the finish is handed the step's whole reads (the cut field left out), what was kept between batches ("kept/..."), the summed
+  // "sum/..." arrays and the parameters, and gives the arrays of the made objects whose `pieces` is "finish" (a mean is a summed count beside a summed
+  // value, then the divide here; a refusal of an empty partition is the finish's). Empty: no finish.
+  std::string finish;
 };
 
 struct OperationDeclaration {
