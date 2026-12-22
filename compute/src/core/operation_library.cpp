@@ -1095,7 +1095,7 @@ std::vector<OperationDeclaration> kLibrary = {
    {"any", "any", "any"}, {"any", "any", "any"}, true, "",
    {{"cells", "exact: a slice of a volume (the cells with one axis at one voxel) is the identity on the other two axes' lines Kronecker the restriction to one cell of the fixed axis' line, run as a gather", {{"restriction", "compute/include/nxr/linear_algebra/linear_operator.h"}}, "restriction"},
     {"spectral", "exact", {{"restriction", "compute/include/nxr/linear_algebra/linear_operator.h"}}}},
-   {{"C++", "restrict_to_mesh", "session/src/view_fields.cpp"},
+   {{"C++", "rowsOfMeshBlock", "compute/src/geometry/surface_operation_implementations.cpp"},
     {"C++", "restriction", "compute/include/nxr/linear_algebra/linear_operator.h"},
     {"C++", "embedding", "compute/include/nxr/linear_algebra/linear_operator.h"},
     {"C++", "restrictionOfCodes", "compute/include/nxr/linear_algebra/linear_operator.h"},
@@ -2424,6 +2424,20 @@ void addRouteInputsSignatures(std::vector<std::pair<std::string, OperationSignat
                          {self, crossing, record_of("crossings"), number_of("self_count", "crossings"), partner_count}};
     s.faces = {{"surface_crossings", "", {}}};
     t.push_back({"L-M29", s});
+  }
+  // L-M14 (a restriction to a block of rows): a surface placed from a positions field's rows of the block its package states for a mesh, on the mesh's faces,
+  // in the frame of the positions' manifold with the field's unit (attributes asked of the reads: the field's unit and vertex blocks, the mesh's name)
+  {
+    OperationObject positions = reads("positions", "field", {"values"});
+    positions.attributes = {"unit", "vertex_blocks"};
+    OperationObject mesh = reads("mesh", "manifold", {"faces"});
+    mesh.kind = "surface";
+    mesh.attributes = {"name"};
+    OperationObject placed = givesManifold("surface", "surface", {"positions", "faces=mesh/faces"}, {"mesh_cells0", "mesh_cells1", "mesh_cells2"}, "positions.on;unit=@positions_unit");
+    placed.name = "{mesh} placed from {positions}";
+    OperationSignature s{"rowsOfMeshBlock", {}, {positions, mesh}, {placed}};
+    s.faces = {{"restrict_to_mesh", "", {}}};
+    t.push_back({"L-M14", s});
   }
 }
 

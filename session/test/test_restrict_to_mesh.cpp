@@ -1,4 +1,4 @@
-// A SURFACE PLACED FROM A POSITIONS FIELD (session/src/view_fields.h, `restrict_to_mesh`; L-M14, a restriction to a block of rows). Synthetic only.
+// A SURFACE PLACED FROM A POSITIONS FIELD (the face `restrict_to_mesh` on the generic route, compute/src/geometry/surface_operation_implementations.cpp; L-M14, a restriction to a block of rows). Synthetic only.
 // A package holds four meshes of four vertices each and one manifold of their sixteen vertices, whose blocks the package states OUT OF the meshes' name order
 // (mesh_d, mesh_b, mesh_a, mesh_c), and a positions field [16 x 3] in mm on that manifold, each block's rows its mesh's positions moved by a known offset. For every
 // mesh the operation gives a surface whose positions are exactly the field's rows of its block, whose faces are the mesh's own, whose frame is the manifold's and whose unit

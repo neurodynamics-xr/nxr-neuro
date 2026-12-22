@@ -81,7 +81,7 @@ ops::OperationValue value_of(const Json& v, const std::string& kind) {
     return flags;
   }
   if (kind == "named") return v.get<std::map<std::string, double>>();
-  if (kind == "records") {
+  if (kind == "records" || (kind.empty() && v.is_array() && !v.empty() && std::all_of(v.begin(), v.end(), [](const Json& e) { return e.is_object(); }))) {   // lane route-inputs: an attribute stated as records (vertex blocks)
     ops::OperationRecords records;
     for (const auto& r : v) {
       std::map<std::string, ops::OperationEntry> record;

@@ -172,6 +172,40 @@ ops::OperationArrays crossingFaces(const ops::OperationArrays& reads, const ops:
   return given;
 }
 
+// L-M14 (a restriction to a block of rows): a surface placed from a positions field [N x 3] whose manifold holds several meshes' vertices one block after
+// another: the rows of the block the package states for the mesh (`positions_vertex_blocks`, by the mesh's name `mesh_name`), on the mesh's own faces; in the
+// field's unit (`positions_unit`, m or mm) and precision. Refused, with the reason, when the package states no block for the mesh, the block does not fit.
+ops::OperationArrays rowsOfMeshBlock(const ops::OperationArrays& reads, const ops::OperationParameters& parameters) {
+  const std::string op = "rowsOfMeshBlock";
+  const ops::OperationArray& positions = reads.at("positions/values");
+  if (positions.shape.size() != 2 || positions.shape[1] != 3) throw std::invalid_argument(op + ": `positions` holds [vertices x 3] values");
+  if (!ops::hasParameter(parameters, "positions_frame") || ops::textOf(parameters, "positions_frame").empty())
+    throw std::invalid_argument(op + ": the manifold of `positions` states no coordinate system: the frame of the placed surface is not known");
+  if (!ops::hasParameter(parameters, "positions_unit")) throw std::invalid_argument(op + ": `positions` states no unit");
+  const std::string unit = ops::textOf(parameters, "positions_unit");
+  if (unit != "m" && unit != "mm") throw std::invalid_argument(op + ": `positions` is in '" + unit + "' where a surface's positions are in m or mm");
+  if (positions.dtype != "float64" && positions.dtype != "float32") throw std::invalid_argument(op + ": `positions` holds values of dtype " + positions.dtype + " where float32 or float64 are read");
+  const std::string mesh = ops::textOf(parameters, "mesh_name");
+  if (!ops::hasParameter(parameters, "positions_vertex_blocks")) throw std::invalid_argument(op + ": the package states no vertex blocks for the manifold of `positions`");
+  const ops::OperationRecords& blocks = ops::recordsOf(parameters, "positions_vertex_blocks");
+  const auto block = std::find_if(blocks.begin(), blocks.end(), [&](const auto& b) { return std::get<std::string>(b.at("mesh")) == mesh; });
+  if (block == blocks.end()) throw std::invalid_argument(op + ": the package states no block of the manifold of `positions` for the mesh '" + mesh + "'");
+  const auto first = static_cast<std::int64_t>(std::get<double>(block->at("first"))), count = static_cast<std::int64_t>(std::get<double>(block->at("count")));
+  const auto mesh_vertices = static_cast<std::int64_t>(ops::numbersOf(parameters, "mesh_cells").at(0));
+  if (count != mesh_vertices) throw std::invalid_argument(op + ": the block of '" + mesh + "' counts " + std::to_string(count) + " rows, the mesh has " + std::to_string(mesh_vertices) + " vertices");
+  if (first < 0 || first + count > positions.shape[0])
+    throw std::invalid_argument(op + ": the block of '" + mesh + "' (rows " + std::to_string(first) + " to " + std::to_string(first + count - 1) + ") lies outside `positions`' " + std::to_string(positions.shape[0]) + " rows");
+  ops::OperationArrays given;
+  if (positions.dtype == "float32") {
+    const auto* data = static_cast<const float*>(positions.data) + 3 * first;
+    given["surface/positions"] = ops::OperationArray::of(std::vector<float>(data, data + 3 * count), {count, 3});
+  } else {
+    const auto* data = static_cast<const double*>(positions.data) + 3 * first;
+    given["surface/positions"] = ops::OperationArray::of(std::vector<double>(data, data + 3 * count), {count, 3});
+  }
+  return given;
+}
+
 }  // namespace
 
 void bindSurfaceImplementations() {
@@ -186,6 +220,7 @@ void bindSurfaceImplementations() {
     bind("L-M29", "keepFromCrossing", keepFromCrossing);
     bind("L-ME22", "facingGapOfSurface", facingGapOfSurface);
     bind("L-M29", "crossingFaces", crossingFaces);
+    bind("L-M14", "rowsOfMeshBlock", rowsOfMeshBlock);
   });
 }
 

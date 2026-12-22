@@ -170,7 +170,14 @@ struct OperationObject {
   //   frame unit a read manifold (or a read field's manifold) whose coordinate system states its unit states it as the text `<role>_frame_unit` beside
   //              `<role>_frame` (the unit its positions are in: an implementation that works in another unit converts and gives back in this one); a made
   //              list's entry takes its `frame` per entry ("whites[]": the frame of the read list's entry of the same index).
+  //   kind       a READ manifold's kind, when stated: a manifold of another kind is refused before anything runs
+  //   attributes a read object's attributes stated to the implementation on request (each only when the object states it):
+  //              "name" `<role>_name` (its name, a text); "unit" `<role>_unit` (a field's unit, a text); "vertex_blocks" `<role>_vertex_blocks` (the blocks of
+  //              rows its package states for the manifold, a read field's manifold: records {mesh, first, count}, a mesh named by a surface's name).
+  //              A made manifold's `frame` "<manifold>;unit=@<parameter>" is the frame of the manifold named ("role", "role.on") with its unit the stated
+  //              parameter's text (e.g. "positions.on;unit=@positions_unit").
   bool names = false;
+  std::vector<std::string> attributes;
 };
 
 /** A FACE'S NAME of an implementation run as a step: the name the faces (command line, Python, WebAssembly, a pipeline) apply it by, declared in the library row

@@ -1,6 +1,6 @@
 # session/: the session (nxr_session: the grid of a stored manifold, io's classes and task API, the pipelines' face). The grid itself is compute's (the grid grouping).
 # Above compute and io, as the command line and the bindings are (ARCHITECTURE.md, the dependency table, amended 2026-12-11).
-add_library(nxr_session STATIC src/grid_of.cpp src/session.cpp src/navigation.cpp src/objects.cpp src/replica.cpp src/description.cpp src/dispatch.cpp src/cpu_engine.cpp src/makes.cpp src/view_fields.cpp src/product_operations.cpp src/runtime_fields.cpp src/operation_callables.cpp src/array_values.cpp src/makes_surface_fit.cpp src/pipeline.cpp src/stored_composition.cpp)
+add_library(nxr_session STATIC src/grid_of.cpp src/session.cpp src/navigation.cpp src/objects.cpp src/replica.cpp src/description.cpp src/dispatch.cpp src/cpu_engine.cpp src/makes.cpp src/product_operations.cpp src/runtime_fields.cpp src/operation_callables.cpp src/array_values.cpp src/makes_surface_fit.cpp src/pipeline.cpp src/stored_composition.cpp)
 target_include_directories(nxr_session PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(nxr_session PUBLIC nxr_compute nxr_io_classes PRIVATE nxr_pipelines)
 
