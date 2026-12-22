@@ -13,7 +13,10 @@
 #include "nxr/signal/aperiodic.h"
 #include "nxr/signal/cross_spectrum_row.h"
 #include "nxr/signal/filters_fir.h"
+#include "nxr/signal/fourier.h"
 #include "nxr/signal/shapes.h"
+#include "nxr/signal/timefilterbank.h"
+#include "nxr/signal/wavelet.h"
 
 namespace nxr::spectral {
 
@@ -159,6 +162,171 @@ ops::OperationArrays convolvedPieces(const ops::OperationArrays& reads, const op
   return result;
 }
 
+// ── lane loop-wiring: L-B01 and L-B02 over the pieces of a partition of a time line (#491) ──
+
+std::int64_t wholeOf(const ops::OperationParameters& parameters, const std::string& name) { return static_cast<std::int64_t>(std::llround(ops::numberOf(parameters, name))); }
+
+// L-B01 THE RECORDING'S SPECTRUM AS PREPARE MAKES IT, one batch of pieces: field/values [pieces x (overlap + width + overlap) x sensors] (the session's layout,
+// zeros outside the line), each piece's own `samples_a_chunk` samples with `overlap_samples` from its left neighbour and what its right neighbour gives up to
+// the transform, reflected where the recording ends (numpy pad mode reflect), transformed once (rfft, unscaled, no window, no taper): every row of the
+// batch (pieces x sensors) in ONE transform. Gives spectrum/draws complex64 [pieces x bins x sensors] (the sensors fastest), one draw a piece. The partition's
+// pieces are the chunks (width = samples_a_chunk) and its overlap the left overlap (pieces_overlap = overlap_samples); the right context the transform takes
+// in (transform_samples - overlap_samples - samples_a_chunk) is at most that overlap. Bytes a piece: its samples (8 a value) and its rows' transform (16 a bin).
+ops::OperationArrays chunkSpectraOfPieces(const ops::OperationArrays& reads, const ops::OperationParameters& parameters) {
+  const std::string what = "recording_spectrum: ";
+  const std::int64_t chunk = wholeOf(parameters, "samples_a_chunk"), lead = wholeOf(parameters, "overlap_samples"), transform = wholeOf(parameters, "transform_samples");
+  const std::int64_t width = wholeOf(parameters, "pieces_width"), overlap = wholeOf(parameters, "pieces_overlap");
+  if (chunk < 1 || (chunk & (chunk - 1)) != 0) throw std::invalid_argument(what + "a chunk is 2^n samples of the time line's grid, not " + std::to_string(chunk) + " (`samples_a_chunk`)");
+  if (transform < chunk + lead) throw std::invalid_argument(what + "`transform_samples` holds the left overlap and the chunk (overlap_samples + samples_a_chunk at least)");
+  if (width != chunk || overlap != lead)
+    throw std::invalid_argument(what + "the partition's pieces (" + std::to_string(width) + " cells, overlap " + std::to_string(overlap) + ") are not the chunks (" + std::to_string(chunk) +
+                                ", overlap " + std::to_string(lead) + ")");
+  if (transform - lead - chunk > overlap)
+    throw std::invalid_argument(what + "the transform takes in " + std::to_string(transform - lead - chunk) + " samples on the right, more than the overlap stated once on the partition (" +
+                                std::to_string(overlap) + "): state transform_samples at most samples_a_chunk + 2 overlap_samples");
+  const auto stated_units = parameters.find("field_factor_unit");   // the read field's factors' units: the time line (the last) in seconds
+  const auto* units = stated_units == parameters.end() ? nullptr : std::get_if<std::vector<std::string>>(&stated_units->second);
+  if (!units || units->empty() || units->back() != "s")
+    throw std::invalid_argument(what + "the time line is not in seconds" + (units && !units->empty() ? " ('" + units->back() + "')" : std::string()) + ": the frequencies are in Hz");
+  const auto& x = reads.at("field/values");
+  const std::vector<double> values = ops::realsOf(x, "the recording");
+  const std::vector<std::int64_t> left = ops::integersOf(reads.at("pieces/left"), "pieces/left"), own = ops::integersOf(reads.at("pieces/own"), "pieces/own"),
+                                  right = ops::integersOf(reads.at("pieces/right"), "pieces/right");
+  const std::int64_t pieces = static_cast<std::int64_t>(own.size()), span = 2 * overlap + width;
+  const std::int64_t sensors = pieces ? static_cast<std::int64_t>(values.size()) / (pieces * span) : 0, bins = transform / 2 + 1;
+  // every row of the batch, padded once: [pieces x sensors rows x transform samples], then one transform along the samples
+  Eigen::MatrixXd rows(pieces * sensors, transform);
+  for (std::int64_t j = 0; j < pieces; ++j) {
+    const std::int64_t taken_left = std::min(left[j], lead), taken_right = std::min(right[j], transform - lead - own[j]), present = taken_left + own[j] + taken_right;
+    Eigen::MatrixXd chunk_rows(sensors, present);
+    for (std::int64_t t = 0; t < present; ++t)
+      for (std::int64_t c = 0; c < sensors; ++c)   // single precision, as the stored chunk spectra are made
+        chunk_rows(c, t) = static_cast<float>(values[static_cast<std::size_t>((j * span + overlap - taken_left + t) * sensors + c)]);
+    if ((lead - taken_left > 0 && present < 2) || (transform - lead - own[j] - taken_right > 0 && present < 2))
+      throw std::invalid_argument(what + "a chunk of fewer than two samples cannot be reflected to the transform");
+    rows.middleRows(j * sensors, sensors) = padReflect(chunk_rows, lead - taken_left, transform - lead - own[j] - taken_right);
+  }
+  const Eigen::MatrixXcd spectra = rfft(rows, 1);   // [pieces sensors x bins]
+  std::vector<std::complex<float>> draws(static_cast<std::size_t>(pieces * bins * sensors));
+  for (std::int64_t j = 0; j < pieces; ++j)
+    for (std::int64_t f = 0; f < bins; ++f)
+      for (std::int64_t c = 0; c < sensors; ++c) draws[static_cast<std::size_t>((j * bins + f) * sensors + c)] = std::complex<float>(spectra(j * sensors + c, f));
+  ops::OperationArrays out;
+  out["spectrum/draws"] = ops::OperationArray::of(std::move(draws), {pieces, bins, sensors});
+  return out;
+}
+
+// L-B02 THE ONE SHARED FILTERBANK ANALYSIS of the recording's spectrum, one batch of its pieces: spectrum/draws [pieces x bins x sensors] (one draw a piece, made
+// by L-B01 over the same partition), a bank of the gain library (a member a band [lo, hi] Hz of `shape`, designed ONCE on the transform's grid and kept between
+// batches: kept/first, kept/count, kept/gains, kept/decimation), each member's row an inverse transform of transform / decimation points at baseband over the
+// member's own bins (wtDecimated: the coefficients at every decimation-th sample), for every piece and sensor of the batch at once. Gives coefficients
+// [pieces x chunk / decimation x channels x bands] (complex) and envelope |coefficients| (each piece's own cells, kept by the session), the coefficients' time
+// line (grid/count, grid/spacing: the decimation is the implementation's when "fit") and the bands' points (bands/positions [bands x 3]: the centre sqrt(lo hi),
+// lo and hi in Hz). The transform's length is the frequency line's: 1 / (its spacing x the time line's).
+ops::OperationArrays bandCoefficientsOfPieces(const ops::OperationArrays& reads, const ops::OperationParameters& parameters) {
+  namespace tb = timefilterbank;
+  const std::string what = "filterbank_analysis: ";
+  const std::int64_t chunk = wholeOf(parameters, "pieces_width"), overlap = wholeOf(parameters, "pieces_overlap"), samples = wholeOf(parameters, "pieces_cells");
+  const double sample_spacing = ops::numberOf(parameters, "pieces_spacing"), rate = 1.0 / sample_spacing;
+  const auto& draws = reads.at("spectrum/draws");
+  if (draws.shape.size() != 3) throw std::invalid_argument(what + "`spectrum` is held as its draws [pieces x bins x sensors]");
+  const std::int64_t pieces = draws.shape[0], bins = draws.shape[1], sensors = draws.shape[2];
+  const std::vector<double>& frequency_spacing = ops::numbersOf(parameters, "spectrum_factor_spacing");
+  if (frequency_spacing.empty() || !(frequency_spacing.back() > 0)) throw std::invalid_argument(what + "`spectrum` lies on no frequency line (its last factor states no spacing)");
+  const std::int64_t transform = std::llround(1.0 / (frequency_spacing.back() * sample_spacing));
+  if (transform / 2 + 1 != bins) throw std::invalid_argument(what + "`spectrum` holds " + std::to_string(bins) + " bins; its frequency line's spacing says a transform of " + std::to_string(transform));
+  const std::vector<double>& edges = ops::numbersOf(parameters, "bands");
+  const std::int64_t count = static_cast<std::int64_t>(edges.size() / 2);
+  for (std::int64_t m = 0; m < count; ++m) {
+    const double lo = edges[2 * m], hi = edges[2 * m + 1];
+    if (!(lo > 0) || !(hi > lo)) throw std::invalid_argument(what + "a band is [lo, hi] with 0 < lo < hi, not [" + std::to_string(lo) + ", " + std::to_string(hi) + "]");
+    if (!(hi < rate / 2)) throw std::invalid_argument(what + "the band [" + std::to_string(lo) + ", " + std::to_string(hi) + "] reaches the Nyquist frequency (" + std::to_string(rate / 2) + " Hz)");
+  }
+  const bool one = ops::hasParameter(parameters, "channel");
+  const std::int64_t channel = one ? wholeOf(parameters, "channel") : 0, kept_channels = one ? 1 : sensors;
+  if (one && (channel < 0 || channel >= sensors)) throw std::invalid_argument(what + "the channel " + std::to_string(channel) + " is outside the " + std::to_string(sensors) + " sensors");
+  // THE BANK, designed once (the first batch) and kept between batches
+  std::vector<MemberBins> members(static_cast<std::size_t>(count));
+  std::int64_t decimation = 0;
+  ops::OperationArrays out;
+  if (reads.count("kept/first")) {
+    const auto first = ops::integersOf(reads.at("kept/first"), "kept/first"), lengths = ops::integersOf(reads.at("kept/count"), "kept/count");
+    const auto gains = ops::realsOf(reads.at("kept/gains"), "kept/gains");
+    std::size_t at = 0;
+    for (std::int64_t m = 0; m < count; ++m) {
+      members[static_cast<std::size_t>(m)].first = first[static_cast<std::size_t>(m)];
+      members[static_cast<std::size_t>(m)].nfft = static_cast<std::size_t>(transform);
+      members[static_cast<std::size_t>(m)].gains = Eigen::Map<const Eigen::VectorXd>(gains.data() + at, lengths[static_cast<std::size_t>(m)]);
+      at += static_cast<std::size_t>(lengths[static_cast<std::size_t>(m)]);
+    }
+    decimation = ops::integersOf(reads.at("kept/decimation"), "kept/decimation").at(0);
+  } else {
+    const auto& stated = parameters.at("decimation");
+    const std::string* word = std::get_if<std::string>(&stated);
+    if (word && *word != "fit")
+      throw std::invalid_argument(what + "`decimation` is a whole number of at least 1, or \"fit\" (the largest power of two at which every member's bins fit the decimated transform)");
+    tb::Design design(tb::bandFamilyOf(ops::textOf(parameters, "shape")), 2.0, tb::Sides::Analytic);   // peak gain 2: |coefficients| is a sinusoid's amplitude at the centre
+    for (std::int64_t m = 0; m < count; ++m) design.bands.emplace_back(edges[2 * m], edges[2 * m + 1]);
+    const tb::TimeFilterbank bank = tb::timeBank(design, static_cast<std::size_t>(transform), rate);
+    if (static_cast<std::int64_t>(bank.size()) != count) throw std::invalid_argument(what + "the bank made " + std::to_string(bank.size()) + " members for " + std::to_string(count) + " bands");
+    std::int64_t widest = 0;
+    std::vector<std::int64_t> first, lengths;
+    std::vector<double> gains;
+    for (std::int64_t m = 0; m < count; ++m) {
+      members[static_cast<std::size_t>(m)] = memberBins(bank, static_cast<int>(m));
+      const auto& member = members[static_cast<std::size_t>(m)];
+      widest = std::max(widest, member.bins());
+      first.push_back(member.first);
+      lengths.push_back(member.bins());
+      gains.insert(gains.end(), member.gains.data(), member.gains.data() + member.gains.size());
+    }
+    if (word) {   // "fit": the largest power of two dividing the chunk, the overlap and the transform that keeps every member's bins in the decimated transform
+      decimation = 1;
+      while (chunk % (2 * decimation) == 0 && overlap % (2 * decimation) == 0 && transform % (2 * decimation) == 0 && transform / (2 * decimation) >= widest) decimation *= 2;
+    } else {
+      decimation = static_cast<std::int64_t>(std::llround(std::get<double>(stated)));
+      if (decimation < 1) throw std::invalid_argument(what + "`decimation` is a whole number of at least 1, or \"fit\"");
+    }
+    out["kept/first"] = ops::OperationArray::of(std::move(first), {count});
+    out["kept/count"] = ops::OperationArray::of(std::move(lengths), {count});
+    const auto gain_count = static_cast<std::int64_t>(gains.size());
+    out["kept/gains"] = ops::OperationArray::of(std::move(gains), {gain_count});
+    out["kept/decimation"] = ops::OperationArray::of(std::vector<std::int64_t>{decimation}, {1});
+  }
+  if (chunk % decimation || overlap % decimation || transform % decimation)
+    throw std::invalid_argument(what + "the decimation " + std::to_string(decimation) + " does not divide the chunk (" + std::to_string(chunk) + "), the overlap (" + std::to_string(overlap) +
+                                ") and the transform (" + std::to_string(transform) + ")");
+  // THE BATCH'S SPECTRA as one matrix [bins x pieces channels] (a column a piece's channel), then each member's decimated read over every column at once
+  const auto* stored = static_cast<const std::complex<float>*>(draws.data);
+  if (draws.dtype != "complex64" && draws.dtype != "complex128") throw std::invalid_argument(what + "the draws of `spectrum` are complex, not " + draws.dtype);
+  Eigen::MatrixXcd spectra(bins, pieces * kept_channels);
+  for (std::int64_t j = 0; j < pieces; ++j)
+    for (std::int64_t f = 0; f < bins; ++f)
+      for (std::int64_t k = 0; k < kept_channels; ++k) {
+        const std::size_t at = static_cast<std::size_t>((j * bins + f) * sensors + (one ? channel : k));
+        spectra(f, j * kept_channels + k) = draws.dtype == "complex64" ? std::complex<double>(stored[at]) : static_cast<const std::complex<double>*>(draws.data)[at];
+      }
+  const std::int64_t rows = chunk / decimation, first_row = overlap / decimation;
+  std::vector<std::complex<double>> coefficients(static_cast<std::size_t>(pieces * rows * kept_channels * count));
+  for (std::int64_t m = 0; m < count; ++m) {
+    const Eigen::MatrixXcd read = wtDecimated(members[static_cast<std::size_t>(m)], spectra, static_cast<int>(decimation));   // [pieces channels x transform / decimation]
+    for (std::int64_t j = 0; j < pieces; ++j)
+      for (std::int64_t i = 0; i < rows; ++i)
+        for (std::int64_t k = 0; k < kept_channels; ++k)
+          coefficients[static_cast<std::size_t>(((j * rows + i) * kept_channels + k) * count + m)] = read(j * kept_channels + k, first_row + i);
+  }
+  std::vector<double> envelope(coefficients.size());
+  for (std::size_t i = 0; i < coefficients.size(); ++i) envelope[i] = std::abs(coefficients[i]);
+  std::vector<double> positions;
+  for (std::int64_t m = 0; m < count; ++m) positions.insert(positions.end(), {std::sqrt(edges[2 * m] * edges[2 * m + 1]), edges[2 * m], edges[2 * m + 1]});
+  out["coefficients/values"] = ops::OperationArray::of(std::move(coefficients), {pieces, rows, kept_channels, count});
+  out["envelope/values"] = ops::OperationArray::of(std::move(envelope), {pieces, rows, kept_channels, count});
+  out["grid/count"] = ops::OperationArray::of(std::vector<std::int64_t>{(samples + decimation - 1) / decimation}, {1});
+  out["grid/spacing"] = ops::OperationArray::of(std::vector<double>{static_cast<double>(decimation) * sample_spacing}, {1});
+  out["bands/positions"] = ops::OperationArray::of(std::move(positions), {count, 3});
+  return out;
+}
+
 }  // namespace
 
 void bindSignalImplementations() {
@@ -176,6 +344,12 @@ void bindSignalImplementations() {
     auto pieces = std::make_shared<ops::ArrayCallable>();   // lane grid-loop
     pieces->call = &convolvedPieces;
     ops::bindOperationCallable("L-F02", "C++", "convolveRows", std::move(pieces));
+    auto spectra = std::make_shared<ops::ArrayCallable>();   // lane loop-wiring
+    spectra->call = &chunkSpectraOfPieces;
+    ops::bindOperationCallable("L-B01", "C++", "chunkSpectraOfPieces", std::move(spectra));
+    auto analysis = std::make_shared<ops::ArrayCallable>();   // lane loop-wiring
+    analysis->call = &bandCoefficientsOfPieces;
+    ops::bindOperationCallable("L-B02", "C++", "bandCoefficientsOfPieces", std::move(analysis));
   });
 }
 

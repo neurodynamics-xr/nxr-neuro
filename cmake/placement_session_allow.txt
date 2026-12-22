@@ -13,7 +13,5 @@ session/src/operation_callables.h
 session/src/pipeline.cpp
 session/src/product_operations.cpp
 session/src/product_operations.h
-session/src/runtime_fields.cpp
-session/src/runtime_fields.h
 session/src/view_fields.cpp
 session/src/view_fields.h

@@ -8,6 +8,7 @@
 //   refusals: a step over pieces whose signature cuts nothing; a step whose signature runs over pieces without a partition; a field whose slowest axis is
 //   another line; taps reaching past the overlap; a piece larger than the memory stated
 #include <cmath>
+#include <complex>
 #include <cstdio>
 #include <cstring>
 #include <functional>
@@ -184,6 +185,63 @@ int main() {
     c.objects = {a, other};
     c.steps[0].inputs["b"] = other->id();
     CHECK(refused_with([&] { (void)check_fits(c); }, "selects on"));
+  }
+  {   // lane loop-wiring: L-B01 then L-B02 over the pieces of one partition (a composition, no face). Exact attributes and batch independence:
+      //   (a) the made frequency line: transform / 2 + 1 cells, rate / transform apart; (c) the spectrum keeps its partition (io partition_of), and a step
+      //   over another partition is refused; (d) the coefficients' line left to the run: ceil(T / D) cells, D / rate apart; (e) the bank kept between
+      //   batches: one piece a batch gives, to the last bit, what every piece in one batch gives; the coefficients laid out as the product's cells [T/D C x B]
+    const std::int64_t chunk = 256, lead = 128, transform = 512, D = 2, bins = transform / 2 + 1, bands = 2;
+    const auto chunks = cl::Selection::pieces(line, chunk, lead, "chunks");
+    const auto other = cl::Selection::pieces(line, 128, 64, "other chunks");
+    const std::int64_t analysis_piece = C * (8 * bins + 32 * chunk * bands);   // the signature's piece_bytes
+    const auto analysis_of = [&](std::int64_t memory, const std::shared_ptr<cl::Selection>& over, const std::string& spectrum_id, const std::string& coefficients_id) {
+      Composition c;
+      c.fields = {recording};
+      c.objects = {chunks, other};
+      Step spectrum;
+      spectrum.operation = "L-B01";
+      spectrum.function = "chunkSpectraOfPieces";
+      spectrum.inputs = {{"field", recording->id()}};
+      spectrum.params = Json{{"samples_a_chunk", chunk}, {"overlap_samples", lead}, {"transform_samples", transform}};
+      spectrum.outputs = {{"spectrum", spectrum_id}};
+      spectrum.over = chunks->id();
+      Step analysis;
+      analysis.operation = "L-B02";
+      analysis.function = "bandCoefficientsOfPieces";
+      analysis.inputs = {{"spectrum", spectrum_id}};
+      analysis.params = Json{{"bands", Json::array({Json::array({8.0, 12.0}), Json::array({30.0, 50.0})})}, {"shape", "morlet"}, {"decimation", D}};
+      analysis.outputs = {{"coefficients", coefficients_id}};
+      analysis.over = over->id();
+      analysis.memory = memory;
+      c.steps = {spectrum, analysis};
+      c.held = {spectrum_id, coefficients_id};
+      return c;
+    };
+    const std::string spectrum_one = nxr::io::uuid7(), spectrum_all = nxr::io::uuid7(), coefficients_one = nxr::io::uuid7(), coefficients_all = nxr::io::uuid7();
+    Json one_record, all_record;
+    const auto one = execute(analysis_of(analysis_piece, chunks, spectrum_one, coefficients_one), &one_record);
+    const auto all = execute(analysis_of(4 * analysis_piece, chunks, spectrum_all, coefficients_all), &all_record);
+    const auto spectrum = std::dynamic_pointer_cast<cl::Field>(all.at(spectrum_all));
+    const auto z_one = std::dynamic_pointer_cast<cl::Field>(one.at(coefficients_one)), z_all = std::dynamic_pointer_cast<cl::Field>(all.at(coefficients_all));
+    CHECK(spectrum && z_one && z_all);
+    if (spectrum && z_one && z_all) {
+      const auto frequency = cl::factor(std::get<std::shared_ptr<cl::Manifold>>(spectrum->relation("manifold"))).at(2);
+      CHECK(frequency->property("n_vertices") == Json(bins) && frequency->property("spacing") == Json(250.0 / transform) && frequency->property("unit") == Json("Hz"));
+      const auto kept = cl::partition_of(*spectrum->array("values"));
+      CHECK(kept && kept->id() == chunks->id());
+      const auto grid = cl::factor(std::get<std::shared_ptr<cl::Manifold>>(z_all->relation("manifold"))).at(1);
+      CHECK(grid->property("n_vertices") == Json((T + D - 1) / D) && std::abs(grid->property("spacing").get<double>() - D / 250.0) < 1e-15);
+      CHECK((z_all->array("values")->shape() == std::vector<std::int64_t>{(T + D - 1) / D * C, bands}));
+      const auto a = values_of<std::complex<double>>(*z_one->array("values")), b = values_of<std::complex<double>>(*z_all->array("values"));
+      std::int64_t differ = 0;
+      for (std::size_t i = 0; i < a.size() && i < b.size(); ++i) differ += a[i] != b[i];
+      CHECK(a.size() == b.size() && differ == 0);
+      std::printf("  L-B01 then L-B02 over the chunks: %lld bins %.6g Hz apart; %lld coefficient cells %.6g s apart; a piece a batch (%s) against every piece in one (%s): %lld values differ\n",
+                  static_cast<long long>(bins), 250.0 / transform, static_cast<long long>((T + D - 1) / D), D / 250.0, one_record.at("stages").at(1).value("pieces", Json()).dump().c_str(),
+                  all_record.at("stages").at(1).value("pieces", Json()).dump().c_str(), static_cast<long long>(differ));
+      CHECK(one_record.at("stages").at(1).at("pieces").at("batches") == 4 && all_record.at("stages").at(1).at("pieces").at("batches") == 1);
+    }
+    CHECK(refused_with([&] { (void)check_fits(analysis_of(4 * analysis_piece, other, nxr::io::uuid7(), nxr::io::uuid7())); }, "was made over the partition"));
   }
   if (failures == 0) std::printf("PASS test_grid_loop\n");
   else std::printf("FAIL test_grid_loop (%d)\n", failures);
