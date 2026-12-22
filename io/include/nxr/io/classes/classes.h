@@ -134,6 +134,12 @@ std::shared_ptr<const ArraySource> memory_source(std::vector<T> buffer, std::vec
 // A FACTORED LAYOUT'S VALUES over its parts (a cross-spectrum kept as its draws: `draws` [draws x cells] or [draws x bins x cells] complex, `right_draws` the
 // same or null (Hermitian), `weights` [draws] float64 or null): what a made field whose values are kept as their parts is given; `parts()` names them.
 std::shared_ptr<const ArraySource> factored_source(std::shared_ptr<const ArraySource> draws, std::shared_ptr<const ArraySource> right_draws, std::shared_ptr<const ArraySource> weights);
+// lane loop-wiring: A FACTORED LAYOUT MADE OVER THE PIECES OF A PARTITION (#491): the same, its draws' first axis the pieces of `partition` (a Selection::pieces of a
+// line, one draw a piece); the layout keeps the partition, so a later step runs over the same pieces and places them on the line (partition_of)
+std::shared_ptr<const ArraySource> factored_source(std::shared_ptr<const ArraySource> draws, std::shared_ptr<const ArraySource> right_draws, std::shared_ptr<const ArraySource> weights,
+                                                   std::shared_ptr<Selection> partition);
+// the partition a factored layout was made over (null: made over none)
+std::shared_ptr<Selection> partition_of(const ArraySource& values);
 
 // What every instance has: its class, its row, its properties and relations by name.
 class Instance {
@@ -320,6 +326,9 @@ class Manifold : public Node, public std::enable_shared_from_this<Manifold> {
   // A closed-form LINE: `count` points `spacing` apart from `origin`, in `unit`, along `dimension` (time, frequency, ...).
   static std::shared_ptr<Manifold> line(std::int64_t count, double spacing, const std::string& unit = "", double origin = 0, const std::string& name = "line",
                                         const std::string& dimension = "time");
+  // lane loop-wiring: the same line with the id a plan gave it (a made line of a composition: the plan names it before it is made); empty: a new UUIDv7
+  static std::shared_ptr<Manifold> line_named(std::int64_t count, double spacing, const std::string& unit, double origin, const std::string& name, const std::string& dimension,
+                                              const std::string& id);
   // A SURFACE from its mesh: positions [n x 3] (float32 or float64) and faces [m x 3] (int32 or int64, 0-based), held as memory sources; its measure (area)
   // and bounding box are computed here, as io records them when a surface is added.
   // Its GRID TREE may be given (made from properties: a tree made elsewhere, e.g. off the main thread, by the same method): `grid_tree` its finest codes [n]
