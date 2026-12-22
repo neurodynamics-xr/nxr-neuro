@@ -700,6 +700,26 @@ int main() {
         }
         CHECK(refused(s, "covariance", {{"x", recording->id()}, {"samples_a_chunk", chunk}, {"mean_of", "piece"}, {"remove_mean", false}}, "mean_of line"));
       }
+      {   // reduce_over_pieces (L-ME01): each chunk's own samples one member, a value a channel: the mean, the max and a derived measure (sd) against the chunk's samples
+        for (const char* measure : {"mean", "max", "sd"}) {
+          const Operation red = s.run("reduce_over_pieces", {{"x", recording->id()}, {"samples_a_chunk", chunk}, {"measure", measure}});
+          CHECK(red.applied());
+          if (!red.applied()) continue;
+          const auto values = field_values(s, red.arguments["made"]["measure"]);
+          double worst = 0;
+          for (std::int64_t k = 0; k * chunk < T; ++k)
+            for (std::int64_t c = 0; c < C; ++c) {
+              const Eigen::VectorXd part = whole.row(c).segment(k * chunk, std::min(chunk, T - k * chunk)).transpose();
+              const double mean = part.mean();
+              const double want = std::string(measure) == "mean" ? mean : std::string(measure) == "max" ? part.maxCoeff()
+                                                                                                         : std::sqrt((part.array() - mean).square().sum() / static_cast<double>(part.size()));   // the registry's sd: the mean square less the squared mean
+              worst = std::max(worst, std::abs(values[static_cast<std::size_t>(k * C + c)] - want));
+            }
+          std::printf("reduce_over_pieces %s over 4 chunks: %zu values, largest difference from the chunks' samples %.2e\n", measure, values.size(), worst);
+          CHECK(values.size() == static_cast<std::size_t>(4 * C) && worst < 1e-12);
+        }
+        CHECK(refused(s, "reduce_over_pieces", {{"x", recording->id()}, {"samples_a_chunk", chunk}, {"measure", "loudness"}}, "mean"));
+      }
       (void)time_line;
     }
   }

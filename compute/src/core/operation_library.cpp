@@ -1392,6 +1392,7 @@ std::vector<OperationDeclaration> kLibrary = {
    {{"cells", "exact", {{"selection.reduce", "pipelines/src/measurement_nodes.cpp"}}},
     {"cells", "the minimum or the maximum of a field over ALL the cells of its manifold, one value a channel on a one-cell manifold (the form reduce, params.rule minimum or maximum; a NaN among the cells gives NaN; a complex field has no order); min-max rescaling (L-P09) is these two then an expression; cost one read of each value (a tree of partial results on a GPU)", {{"reduce_cells", "session/src/cpu_engine.cpp"}}, "reduce"}},
    {{"C++", "reduce_cells", "session/src/cpu_engine.cpp"},
+    {"C++", "reduceOverPieces", "compute/src/grids/operation_implementations.cpp"},   // lane loop-wiring-2: over the pieces of a partition of a line (face reduce_over_pieces)
     {"C++", "reduce", "compute/include/nxr/grids/reduce.h"},
     {"C++", "merge", "compute/include/nxr/grids/reduce.h"},
     {"C++", "roll_up", "compute/include/nxr/grids/roll_up.h"},
@@ -2631,6 +2632,23 @@ const std::vector<std::pair<std::string, OperationSignature>>& signatureTable() 
       covariance_of.piece_bytes = "8 * (pieces_width + 2 * pieces_overlap) * x_channels * x_cells0 / pieces_cells";
       covariance_of.faces = {{"covariance", "", {}, {}, "x.on.1", "samples_a_chunk", ""}};
       t.push_back({"L-ME10", covariance_of});
+      // L-ME01: a field reduced over the pieces of a partition of its line, each piece's own cells one member, a value a row (channel) a member
+      OperationObject members = givesManifold("members", "line", {}, {"pieces_count"}, "");
+      members.spacing = "pieces_width * pieces_spacing";
+      members.origin = "pieces_origin";
+      members.name = "{x} pieces";
+      OperationObject measured = givesField("measure", "x.on.0*members", "0", "scalar");
+      measured.pieces = "cells";
+      measured.name = "{x} {measure}";
+      OperationSignature reduce_of{"reduceOverPieces",
+                                   {{"measure", "text", "", "the measure of the registry read of each member (mean, max, min, mean_square, abs_max, median, sd, rms, ...; no default)"},
+                                    {"samples_a_chunk", "whole", "null", "the pieces the face cuts the line into, when no partition is given (`over`)"}},
+                                   {x},
+                                   {members, measured}};
+      reduce_of.pieces = "x";
+      reduce_of.piece_bytes = "8 * (pieces_width + 2 * pieces_overlap) * x_channels * x_cells0 / pieces_cells";
+      reduce_of.faces = {{"reduce_over_pieces", "", {}, {}, "x.on.1", "samples_a_chunk", ""}};
+      t.push_back({"L-ME01", reduce_of});
     }
     // lane loop-wiring-2: L-ME04, a cross-spectrum summed over a cell, read by region: a band of the bins of a spectrum held as its draws (`spectrum`), or a member of
     // an analysis's bank over its own time cells (`coefficients`); with `events` (spans), one cross-spectrum an event, on M x M x members
