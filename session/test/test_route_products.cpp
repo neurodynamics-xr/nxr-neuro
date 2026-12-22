@@ -12,6 +12,9 @@
 //       L-ME06 speedSpectrumOfModes (face speed_spectrum) on a cross-spectrum on modes x modes x frequency: the same numbers as speedspectrum::compute on the
 //       same bins above 0 Hz (exact equality); each statistic lies on the product of the made members (first factor fastest); a field whose third factor
 //       is no line is refused when planned (it offers no coordinates)
+//   (e) lane route-products-2. L-ME06 quadraturePlanesOfBands (face source_planes) on a cross-spectrum on M x M x bands through a dense map: band 0 is a a^H with
+//       a = (1, -i) (C(0, 1) = i): quadrature fraction 1/sqrt 2, rank 1, energy 1 a cell, one pair of sigma 1 and share 1 (orthonormal patterns, Im C = sigma (p q^T -
+//       q p^T)), its second slot NaN; band 1 is real: fraction 0, no pair (NaN slots)
 #include <cmath>
 #include <complex>
 #include <cstdio>
@@ -270,6 +273,44 @@ void speed_spectrum_on_products() {
   CHECK(!refused.applied() && refused.result.find("offers no coordinates") != std::string::npos);
   if (refused.applied() || refused.result.find("offers no coordinates") == std::string::npos) std::printf("  %s\n", refused.result.c_str());
 }
+// (e) the quadrature planes of a map's bands
+void quadrature_planes_of_bands() {
+  std::printf("(e) L-ME06 quadraturePlanesOfBands: quadrature planes of a cross-spectrum's bands through a map\n");
+  const auto sensors = cl::Manifold::points(cl::memory_source(std::vector<double>{0, 0, 0, 1, 0, 0}, {2, 3}), "two sensors");
+  const auto sources = cl::Manifold::points(cl::memory_source(std::vector<double>{0, 0, 1, 1, 0, 1}, {2, 3}), "two sources");
+  const auto bands = cl::Manifold::points(cl::memory_source(std::vector<double>{10, 20}, {2}), "bands");
+  const auto on = cl::product({sensors, sensors, bands});
+  using C = std::complex<double>;
+  // first factor fastest: C(i, j, b) at i + 2 j + 4 b
+  auto values = std::make_shared<std::vector<C>>(std::vector<C>{C(1, 0), C(0, -1), C(0, 1), C(1, 0), C(2, 0), C(1, 0), C(1, 0), C(2, 0)});
+  const auto spectrum = cl::Field::made(on, cl::memory_source(values, values->data(), "complex128", {8}), "band spectrum", "complex", "");
+  const auto kernel = cl::Operator::made(sensors, sources, cl::memory_source(std::vector<double>{1, 0, 0, 1}, {2, 2}), "identity map");
+  Session session;
+  for (const auto& o : std::vector<std::shared_ptr<cl::Instance>>{spectrum, kernel}) session.put_made(o);
+  const Operation run = session.run("source_planes", {{"spectrum", spectrum->id()}, {"kernel", kernel->id()}, {"pairs", 2}});
+  const std::string energy = made_of(run, "energy"), fraction = made_of(run, "fraction"), rank = made_of(run, "rank"), cumulative = made_of(run, "cumulative_share"),
+                    pairs = made_of(run, "pairs"), measures = made_of(run, "pair_measures");
+  if (energy.empty() || pairs.empty() || measures.empty()) return;
+  const auto near = [](double a, double b) { return std::abs(a - b) < 1e-12; };
+  const auto got_fraction = values_of<double>(session.object(fraction)), got_rank = values_of<double>(session.object(rank)), got_energy = values_of<double>(session.object(energy)),
+             got_cumulative = values_of<double>(session.object(cumulative)), got_pairs = values_of<double>(session.object(pairs)), got_measures = values_of<double>(session.object(measures));
+  CHECK(got_fraction.size() == 2 && near(got_fraction[0], 1 / std::sqrt(2.0)) && near(got_fraction[1], 0));
+  CHECK(got_rank.size() == 2 && got_rank[0] == 1);
+  CHECK(got_energy.size() == 4 && near(got_energy[0], 1) && near(got_energy[1], 1) && near(got_energy[2], 0) && near(got_energy[3], 0));
+  CHECK(got_cumulative.size() == 2 && near(got_cumulative[0], 1));
+  // band 0, slot 0: sigma 1, share 1; slot 1 and band 1: NaN
+  CHECK(got_measures.size() == 20 && near(got_measures[0], 1) && near(got_measures[1], 1) && std::isnan(got_measures[5]) && std::isnan(got_measures[10]) && std::isnan(got_measures[15]));
+  // the pair's patterns: [band][slot][cell][p, q]; Im C(i, j) = sigma (p_i q_j - q_i p_j), orthonormal
+  CHECK(got_pairs.size() == 2 * 2 * 2 * 2);
+  if (got_pairs.size() == 16) {
+    const double p0 = got_pairs[0], q0 = got_pairs[1], p1 = got_pairs[2], q1 = got_pairs[3];
+    CHECK(near(p0 * q1 - q0 * p1, 1) && near(p0 * p0 + p1 * p1, 1) && near(q0 * q0 + q1 * q1, 1) && near(p0 * q0 + p1 * q1, 0));
+    CHECK(std::isnan(got_pairs[4]) && std::isnan(got_pairs[8]));
+  }
+  const auto pairs_on = std::get<std::shared_ptr<cl::Manifold>>(std::dynamic_pointer_cast<cl::Field>(session.object(pairs))->relation("manifold"));
+  const auto factors = cl::factor(pairs_on);
+  CHECK(factors.size() == 3 && factors[0]->id() == sources->id() && factors[2]->id() == bands->id());
+}
 }  // namespace
 
 int main() {
@@ -278,6 +319,7 @@ int main() {
   io_derived_slice();
   filter_gain_on_line();
   speed_spectrum_on_products();
+  quadrature_planes_of_bands();
   if (failures == 0) std::printf("PASS test_route_products\n");
   else std::printf("FAIL test_route_products (%d)\n", failures);
   return failures == 0 ? 0 : 1;

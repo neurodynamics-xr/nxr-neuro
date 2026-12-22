@@ -2,6 +2,8 @@
 #include "nxr/grids/operation_implementations.h"
 
 #include <cmath>
+#include <complex>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
@@ -10,7 +12,11 @@
 
 #include "nxr/core/operation.h"
 #include "nxr/grids/combine.h"
+#include "nxr/grids/congruence_norms.h"
 #include "nxr/grids/levels.h"
+#include "nxr/linear_algebra/algebra.h"
+#include "nxr/linear_algebra/crossspectral_decomposition.h"
+#include "nxr/signal/crossspectral.h"
 
 namespace nxr::grid {
 
@@ -66,6 +72,75 @@ ops::OperationArrays intersectionOfPicks(const ops::OperationArrays& reads, cons
 // function form): nothing to compute, no array given
 ops::OperationArrays sliceOfVolume(const ops::OperationArrays&, const ops::OperationParameters&) { return {}; }
 
+// lane route-products-2. L-ME06 quadraturePlanesOfBands: THE QUADRATURE PLANES OF A MAP'S BANDS (the functions of nxr/signal/crossspectral.h, linear_algebra's
+// hermitianFactor, skewFactor and planes, quadratureEnergy): a band's cross-spectrum S on M x M (the first factor fastest: S(i, j) at i + M j) factored once,
+// S = L L^H, then F = K L [rows x rank]: the map's cross-spectrum is never formed. Per band: the quadrature fraction, the rank, the energy of each cell of the map
+// (its `orientations` rows summed), the strongest pairs with their sigma, share, rotary sense and power, and the cumulative share. Gives [bands x ...] in C order
+// (the product's first factor fastest), NaN in a band's empty slots. Cost a band: O(M^3 + rows M rank).
+ops::OperationArrays quadraturePlanesOfBands(const ops::OperationArrays& reads, const ops::OperationParameters& parameters) {
+  const std::string op = "source_planes";
+  const auto& spectrum = reads.at("spectrum/values");
+  const auto& kernel_values = reads.at("kernel/values");
+  const std::vector<double> kernel_numbers = ops::realsOf(kernel_values, "`kernel`'s values");
+  if (kernel_values.shape.size() != 2) refuse(op, "`kernel` is a dense matrix [rows x the spectrum's first factor's cells]");
+  const std::int64_t rows = kernel_values.shape[0], sensors = kernel_values.shape[1];
+  const auto cells = static_cast<std::int64_t>(std::llround(ops::numbersOf(parameters, "kernel_to_cells").at(0)));
+  if (cells < 1 || rows % cells != 0 || (rows / cells != 1 && rows / cells != 3)) refuse(op, "`kernel` has 1 or 3 rows a cell of its `to` (" + std::to_string(rows) + " rows, " + std::to_string(cells) + " cells)");
+  const std::int64_t orientations = rows / cells;
+  if (spectrum.dtype != "complex128" || spectrum.size() % (sensors * sensors) != 0 || spectrum.size() == 0)
+    refuse(op, "`spectrum` is complex on M x M x bands, M = " + std::to_string(sensors) + " the kernel's columns");
+  const std::int64_t bands = spectrum.size() / (sensors * sensors);
+  const auto pair_count = static_cast<std::int64_t>(std::llround(ops::numberOf(parameters, "pairs")));
+  if (pair_count < 1) refuse(op, "at least one pair (`pairs`)");
+  const auto* values = static_cast<const std::complex<double>*>(spectrum.data);
+  using RowMajor = Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
+  const Eigen::MatrixXcd kernel = Eigen::Map<const RowMajor>(kernel_numbers.data(), rows, sensors).cast<std::complex<double>>();
+  const double missing = std::numeric_limits<double>::quiet_NaN();
+  const std::int64_t pattern_channels = 2 * orientations;
+  std::vector<double> energy(static_cast<std::size_t>(bands * cells), 0.0), fraction(static_cast<std::size_t>(bands)), rank(static_cast<std::size_t>(bands)),
+      cumulative(static_cast<std::size_t>(bands)), patterns(static_cast<std::size_t>(bands * pair_count * cells * pattern_channels), missing),
+      measures(static_cast<std::size_t>(bands * pair_count * 5), missing);
+  std::int64_t found = 0;
+  for (std::int64_t b = 0; b < bands; ++b) {
+    Eigen::MatrixXcd band(sensors, sensors);
+    for (std::int64_t j = 0; j < sensors; ++j)
+      for (std::int64_t i = 0; i < sensors; ++i) band(i, j) = values[(b * sensors + j) * sensors + i];
+    const Eigen::MatrixXcd factor = nxr::core::hermitianFactor(band);
+    rank[static_cast<std::size_t>(b)] = static_cast<double>(factor.cols());
+    const Eigen::MatrixXcd mapped = kernel * factor;
+    fraction[static_cast<std::size_t>(b)] = nxr::spectral::quadratureFractionFromFactor(mapped);
+    const Eigen::VectorXd row_energy = nxr::selection::quadratureEnergy(mapped, mapped);
+    for (std::int64_t c = 0; c < cells; ++c)
+      for (std::int64_t o = 0; o < orientations; ++o) energy[static_cast<std::size_t>(b * cells + c)] += row_energy(orientations * c + o);
+    const nxr::core::QuadratureFactor skew = nxr::core::skewFactor(mapped);
+    const auto pairs = nxr::spectral::planes(skew, static_cast<int>(pair_count));
+    found += static_cast<std::int64_t>(pairs.size());
+    for (std::size_t k = 0; k < pairs.size(); ++k) {
+      const auto& pair = pairs[k];
+      const auto rotary = nxr::spectral::rotaryPower(mapped, pair.p, pair.q);
+      const std::size_t slot = static_cast<std::size_t>(b * pair_count) + k;
+      const double pair_measures[5] = {pair.sigma, nxr::spectral::lagged_share(skew, {pair}), static_cast<double>(rotary.sense), rotary.positive, rotary.negative};
+      for (int m = 0; m < 5; ++m) measures[slot * 5 + static_cast<std::size_t>(m)] = pair_measures[m];
+      for (std::int64_t c = 0; c < cells; ++c)
+        for (std::int64_t o = 0; o < orientations; ++o) {
+          const std::size_t at = (slot * static_cast<std::size_t>(cells) + static_cast<std::size_t>(c)) * static_cast<std::size_t>(pattern_channels) + static_cast<std::size_t>(o);
+          patterns[at] = pair.p(orientations * c + o);
+          patterns[at + static_cast<std::size_t>(orientations)] = pair.q(orientations * c + o);
+        }
+    }
+    cumulative[static_cast<std::size_t>(b)] = nxr::spectral::lagged_share(skew, pairs);
+  }
+  if (found == 0) refuse(op, "the cross-spectrum has no quadrature pair in any band (no imaginary part beyond rounding): nothing travels or turns in it");
+  ops::OperationArrays out;
+  out["energy/values"] = ops::OperationArray::of(std::move(energy), {bands * cells});
+  out["fraction/values"] = ops::OperationArray::of(std::move(fraction), {bands});
+  out["rank/values"] = ops::OperationArray::of(std::move(rank), {bands});
+  out["cumulative_share/values"] = ops::OperationArray::of(std::move(cumulative), {bands});
+  out["pairs/values"] = ops::OperationArray::of(std::move(patterns), {bands * pair_count * cells, pattern_channels});
+  out["pair_measures/values"] = ops::OperationArray::of(std::move(measures), {bands * pair_count, 5});
+  return out;
+}
+
 }  // namespace
 
 void bindGridImplementations() {
@@ -80,6 +155,9 @@ void bindGridImplementations() {
     auto slice = std::make_shared<ops::ArrayCallable>();   // lane route-products
     slice->call = sliceOfVolume;
     ops::bindOperationCallable("L-M14", "C++", "sliceOfVolume", std::move(slice));
+    auto planes = std::make_shared<ops::ArrayCallable>();   // lane route-products-2
+    planes->call = quadraturePlanesOfBands;
+    ops::bindOperationCallable("L-ME06", "C++", "quadraturePlanesOfBands", std::move(planes));
   });
 }
 

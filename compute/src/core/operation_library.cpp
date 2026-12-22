@@ -1484,6 +1484,7 @@ std::vector<OperationDeclaration> kLibrary = {
     {"C++", "speedspectrum", "pipelines/definitions/flow/speedspectrum.yaml"},
     {"C++", "speedspectrum::compute", "compute/include/nxr/signal/speedspectrum.h"},
     {"C++", "speedSpectrumOfModes", "compute/src/signal/operation_implementations.cpp"},   // lane route-products-2: the speed spectrum run as a step
+    {"C++", "quadraturePlanesOfBands", "compute/src/grids/operation_implementations.cpp"},   // lane route-products-2: the quadrature planes of a map's bands, run as a step
     {"TS CPU", "flowEnergy", ""},
     {"TS CPU", "scaleEnergies / currentFloor", ""},
     {"TS CPU", "jointPower", ""},
@@ -3658,6 +3659,37 @@ const std::vector<std::pair<std::string, OperationSignature>>& signatureTable() 
                             statistic("quadrature", "time_members*graph_members*kinds", "{spectra} tile quadrature fraction", ""),
                             statistic("histogram", "speeds*graph_members*kinds", "{spectra} energy over speed", "{spectra.unit}")}};
       s.faces = {{"speed_spectrum", "", {}}};
+      t.push_back({"L-ME06", s});
+    }
+    // lane route-products-2. L-ME06 THE QUADRATURE PLANES OF A MAP'S BANDS: a cross-spectrum on M x M x bands (dense values, complex) read through a dense operator
+    // from M (a kernel, `orientations` rows a cell of its `to`): a band's factor S = L L^H mapped F = K L, never a matrix of the map's cells; per band the
+    // quadrature fraction ||Im C||_F / ||C||_F, the factor's rank, the energy a cell (sum over the others of (Im C)^2, its rows summed), the `pairs` strongest
+    // quadrature pairs (p leads q a quarter cycle: their patterns on the map's rows, p's then q's components as channels), each pair's sigma, share and rotary power,
+    // and the pairs' cumulative share. A band with fewer pairs than `pairs` holds NaN in the slots left.
+    {
+      OperationObject slots = givesManifold("slots", "line", {}, {"pairs"}, "");
+      slots.spacing = "1";
+      slots.origin = "1";
+      slots.dimension = "pair rank";
+      slots.name = "{spectrum} quadrature pair ranks";
+      const auto on_bands = [](const std::string& role, const std::string& on, const std::string& name, const std::string& channels) {
+        OperationObject o = givesField(role, on, "0", "scalar");
+        o.name = name;
+        o.channels = channels;
+        return o;
+      };
+      OperationObject kernel = reads("kernel", "operator", {"values"}, "spectrum.on.0");
+      OperationSignature s{"quadraturePlanesOfBands",
+                           {{"pairs", "whole", "3", "the strongest quadrature pairs kept a band"}},
+                           {reads("spectrum", "field", {"values"}), kernel},
+                           {slots,
+                            on_bands("energy", "kernel.to*spectrum.on.2", "{spectrum} quadrature energy through {kernel}", ""),
+                            on_bands("fraction", "spectrum.on.2", "{spectrum} quadrature fraction through {kernel}", ""),
+                            on_bands("rank", "spectrum.on.2", "{spectrum} factor rank", ""),
+                            on_bands("cumulative_share", "spectrum.on.2", "{spectrum} quadrature pairs' cumulative share", ""),
+                            on_bands("pairs", "kernel.to*slots*spectrum.on.2", "{spectrum} quadrature pairs through {kernel}", "2 * kernel_rows / kernel_to_cells0"),
+                            on_bands("pair_measures", "slots*spectrum.on.2", "{spectrum} quadrature pairs' sigma, share, rotary sense, power at +f and at -f", "5")}};
+      s.faces = {{"source_planes", "", {}}};
       t.push_back({"L-ME06", s});
     }
     return t;
