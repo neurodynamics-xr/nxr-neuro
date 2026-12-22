@@ -2599,11 +2599,19 @@ const std::vector<std::pair<std::string, OperationSignature>>& signatureTable() 
       cross.pieces = "finish";
       cross.name = "{x} cross-spectral density";
       cross.unit = "{x.unit}^2/Hz@scaling=density|{x.unit}^2";
+      cross.when = "!+weights";
+      OperationObject cross_of_rows = cross;   // the spectra of an operator's rows applied to the recording (the modes' cross-spectra: a band a bin)
+      cross_of_rows.on = "weights.to*weights.to*bands";
+      cross_of_rows.when = "+weights";
+      cross_of_rows.name = "{x} through {weights} cross-spectral density";
+      OperationObject weights = reads("weights", "operator", {"values"});
+      weights.optional = true;
       OperationSignature cross_of = power;
       cross_of.function = "welchCrossOfPieces";
       cross_of.finish = "welchCrossFinish";
       cross_of.parameters.insert(cross_of.parameters.begin() + 1, {"bands", "intervals", "", "the bands, one [lo, hi] in Hz each: a band holds the bins from lo to hi inclusive, its value their mean"});
-      cross_of.gives = {bands, cross};
+      cross_of.reads.push_back(weights);
+      cross_of.gives = {bands, cross, cross_of_rows};
       cross_of.piece_bytes = "8 * (pieces_width + 2 * pieces_overlap) * x_channels * x_cells0 / pieces_cells + 16 * segment_samples * x_channels * x_cells0 / pieces_cells";
       cross_of.faces = {{"welch_cross_spectrum", "", {}, {}, "x.on.1", "samples_a_chunk", "segment_samples - 1"}};
       t.push_back({"L-ME04", cross_of});

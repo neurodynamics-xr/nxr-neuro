@@ -641,6 +641,35 @@ int main() {
           CHECK(values.size() == static_cast<std::size_t>(2 * C * C) && worst < 1e-12 * scale && field->property("unit") == "V^2/Hz");
         }
         CHECK(refused(s, "welch_cross_spectrum", {{"x", recording->id()}, {"samples_a_chunk", chunk}, {"segment_samples", n}, {"bands", Json::array({Json::array({200.0, 210.0})})}}, "holds no bin"));
+        // through an operator's rows (spectral.mode_cross_spectra: the modes' cross-spectra a bin): three rows of a [3 x 2] operator, two one-bin bands
+        std::vector<double> w{1.0, 0.5, -0.3, 2.0, 0.7, 0.7};
+        const auto rows = cl::Manifold::points(cl::memory_source(std::vector<double>(9, 0.0), {3, 3}), "three rows");
+        const auto weights = cl::Operator::made(sensors, rows, cl::memory_source(w, {3, 2}), "weights");
+        s.put_made(rows);
+        s.put_made(weights);
+        const double df = rate / n;
+        const std::vector<nw::BinGroup> one_bin{{5, 5, true}, {20, 20, true}};
+        nw::CrossWelch through(3, o, one_bin, true);
+        Eigen::MatrixXd W(3, 2);
+        W << 1.0, 0.5, -0.3, 2.0, 0.7, 0.7;
+        through.add(Eigen::MatrixXd(W * whole));
+        const nw::CrossWelchResult t = through.result();
+        const Operation ms = s.run("welch_cross_spectrum", {{"x", recording->id()}, {"samples_a_chunk", chunk}, {"segment_samples", n}, {"weights", weights->id()},
+                                                            {"bands", Json::array({Json::array({5 * df, 5 * df}), Json::array({20 * df, 20 * df})})}});
+        CHECK(ms.applied());
+        if (ms.applied()) {
+          const auto values = values_of<std::complex<double>>(*std::dynamic_pointer_cast<cl::Field>(s.object(ms.arguments["made"]["spectrum"]))->array("values"));
+          double worst = 0, scale = 0;
+          for (std::int64_t b = 0; b < 2; ++b)
+            for (std::int64_t y = 0; y < 3; ++y)
+              for (std::int64_t x = 0; x < 3; ++x) {
+                const std::complex<double> want(t.S[b](x, y), t.Sq[b](x, y));
+                worst = std::max(worst, std::abs(values[static_cast<std::size_t>((b * 3 + y) * 3 + x)] - want));
+                scale = std::max(scale, std::abs(want));
+              }
+          std::printf("welch_cross_spectrum through 3 rows, 2 bins: largest difference from CrossWelch of the rows %.2e of %.3g\n", worst, scale);
+          CHECK(values.size() == 18 && worst < 1e-12 * scale);
+        }
       }
       for (const bool remove_mean : {true, false}) {
         const Operation cv = s.run("covariance", {{"x", recording->id()}, {"samples_a_chunk", chunk}, {"remove_mean", remove_mean}});

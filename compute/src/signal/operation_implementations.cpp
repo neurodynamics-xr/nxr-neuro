@@ -526,7 +526,18 @@ ops::OperationArrays welchCrossOfPieces(const ops::OperationArrays& reads, const
                                   right = ops::integersOf(reads.at("pieces/right"), "pieces/right");
   const std::int64_t pieces = static_cast<std::int64_t>(own.size()), span = 2 * overlap + width;
   const std::int64_t channels = pieces ? static_cast<std::int64_t>(values.size()) / (pieces * span) : 0;
-  welch::CrossWelch estimate(static_cast<int>(channels), options, groups, true);
+  // the optional `weights` [rows x channels]: an operator from the recording's channels whose rows are the series (a kernel's, the modes' weights), applied
+  // to each block before its segments are transformed (the spectra of the rows, never a channels x channels spectrum carried through the operator)
+  Eigen::MatrixXd weights;
+  if (const auto w = reads.find("weights/values"); w != reads.end()) {
+    if (w->second.shape.size() != 2 || w->second.shape[1] != channels)
+      throw std::invalid_argument(what + "`weights` is an operator from the recording's " + std::to_string(channels) + " channels ([rows x channels]), not of shape " +
+                                  (w->second.shape.size() == 2 ? std::to_string(w->second.shape[0]) + " x " + std::to_string(w->second.shape[1]) : std::string("other")));
+    const std::vector<double> wv = ops::realsOf(w->second, "the weights");
+    weights = Eigen::Map<const Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>>(wv.data(), w->second.shape[0], channels);
+  }
+  const std::int64_t C = weights.size() ? weights.rows() : channels;
+  welch::CrossWelch estimate(static_cast<int>(C), options, groups, true);
   for (std::int64_t j = 0; j < pieces; ++j) {
     const std::int64_t first = index[j] * width, columns = own[j] + std::min(right[j], n - 1);
     Eigen::MatrixXd block(channels, columns);
@@ -535,10 +546,11 @@ ops::OperationArrays welchCrossOfPieces(const ops::OperationArrays& reads, const
     std::vector<std::uint8_t> good(static_cast<std::size_t>(columns), 1);
     for (const auto& [b0, b1] : bad)
       for (std::int64_t t = std::max(b0, first); t < std::min(b1, first + columns); ++t) good[static_cast<std::size_t>(t - first)] = 0;
-    estimate.add(block, good, first, own[j]);
+    if (weights.size()) estimate.add(Eigen::MatrixXd(weights * block), good, first, own[j]);
+    else estimate.add(block, good, first, own[j]);
   }
   const welch::CrossWelchResult r = estimate.result();
-  const std::int64_t B = static_cast<std::int64_t>(groups.size()), C = channels;
+  const std::int64_t B = static_cast<std::int64_t>(groups.size());
   std::vector<std::complex<double>> sum(static_cast<std::size_t>(B * C * C));
   for (std::int64_t b = 0; b < B; ++b)
     for (std::int64_t y = 0; y < C; ++y)
