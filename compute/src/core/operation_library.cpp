@@ -1314,6 +1314,7 @@ std::vector<OperationDeclaration> kLibrary = {
    {{"cells", "a local optimum (Adam on the analytic gradient); the starts searched are stated options", {{"registerAffine", "compute/include/nxr/geometry/volume_registration.h"}}}},
    {{"C++", "registerAffine", "compute/include/nxr/geometry/volume_registration.h"},
     {"C++", "affineLossGradient", "compute/include/nxr/geometry/volume_registration.h"},
+    {"C++", "registerVolumeAffine", "compute/src/geometry/volume_operation_implementations.cpp"},   // lane route-inputs-2
     {"C++", "geometry_registerAffine", "bindings/python/src/geometry.cpp"}}},
   {"L-M29", "self-intersections and crossings of surfaces: the faces that cross (detect), a step limited so that no crossing appears (the non-crossing barrier: conservative advancement of point-face and edge-edge pairs, per-vertex shares of the step), and the vertices moved apart by a gap (repair; a white and pial pair kept in order, the pial regrown from the white under the barrier, or a list of nested closed surfaces each with its own faces: repair_shells, and check_shells for their closedness, Betti numbers, crossings and exact least gaps)", "map", 1, "geometry",
    {"anatomy"},
@@ -2407,6 +2408,42 @@ void addRouteInputs2Signatures(std::vector<std::pair<std::string, OperationSigna
                          gives};
     s.faces = {{"surface_fit", "", {}}};
     t.push_back({"L-C07", s});
+  }
+  // L-M28 a volume registered affinely to a template volume: a made transition from the template's millimetres to the moving volume's (its record the stated
+  // options, its producer the convention) and a record of the fit
+  {
+    OperationObject moving = reads("moving", "field", {"values"}), templ = reads("template", "field", {"values"}), brain = reads("brain", "field", {"values"});
+    moving.attributes = templ.attributes = brain.attributes = {"name", "manifold"};
+    OperationObject transition = givesOperator("transition", "transition", "template.on", "0", "moving.on", "0");
+    transition.arrays = {"values"};
+    transition.name = "{moving} from {template} registered";
+    transition.record = {"levels=@levels", "iterations=@iterations", "learning_rate=@learning_rate", "foreground=@foreground", "start_pitches=@start_pitches",
+                         "start_rises=@start_rises", "head_level=@head_level", "max_cut=@max_cut"};
+    transition.producer = {"library='L-M28'",
+                           "convention='moving_mm = values @ [x y z 1], with [x y z] in the template volume's millimetres: the template's point p is the moving volume's point A p'",
+                           "from_unit='mm'", "output_unit='mm'", "method='registerAffine'"};
+    OperationObject record = givesManifold("record", "points", {"positions"}, {"1"}, "");
+    record.name = "registration";
+    std::vector<OperationObject> gives{transition, record};
+    for (const auto& [role, unit] : std::vector<std::pair<std::string, std::string>>{{"loss", "1"}, {"start_pitch", "deg"}, {"start_rise", "mm"}, {"cut_fraction", "1"}}) {
+      OperationObject number = givesField(role, "record", "0", "scalar");
+      number.name = "registration " + role;
+      number.unit = unit;
+      gives.push_back(number);
+    }
+    OperationSignature s{"registerVolumeAffine",
+                         {{"levels", "numbers", "[4, 2, 1]", "the block sizes, coarse to fine, in voxels (whole numbers of at least 1)"},
+                          {"iterations", "numbers", "[200, 100, 50]", "the Adam steps at each level (one a level)"},
+                          {"learning_rate", "number", "0.01", "Adam's learning rate, above 0"},
+                          {"foreground", "number", "0.05", "the template's points read: values above this share of its maximum"},
+                          {"start_pitches", "numbers", "[-30, -15, 0, 15, 30]", "the starts' pitches about the left-right axis, degrees"},
+                          {"start_rises", "numbers", "[0, 20, 40]", "the starts' rises along the third axis above the centroids' offset, mm"},
+                          {"head_level", "number", "0.05", "the moving volume's dark voxels for its head: at most this share of its 99.9th percentile"},
+                          {"max_cut", "number", "0.01", "refused above this share of the template's brain outside the moving volume's head"}},
+                         {moving, templ, brain},
+                         gives};
+    s.faces = {{"register_affine", "", {}}};
+    t.push_back({"L-M28", s});
   }
 }
 

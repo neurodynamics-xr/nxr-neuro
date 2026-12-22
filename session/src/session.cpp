@@ -173,9 +173,6 @@ Operation Session::propose(std::string name, Json arguments) const {
   if (const auto roles = makes::roles(op.name, op.arguments, [this](const std::string& id) { return object(id); }); !roles.empty() && !op.arguments.contains("made")) {
     op.arguments["made"] = Json::object();
     for (const auto& r : roles) op.arguments["made"][r] = io::uuid7();
-    if (op.name == "register_affine") {   // the same inputs and options make the same objects: ids from the derivation (the inputs' ids and the options with their defaults stated)
-      try { Json given = op.arguments; given.erase("made"); op.arguments["made"] = makes::register_affine_ids(given); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
-    }
     if (op.name == "repair_white_pial") {
       try { op.arguments["made"] = makes::repair_white_pial_ids(op.arguments); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
     }
@@ -739,21 +736,6 @@ bool Session::dispatch(const Operation& op, State& s) {
   }
 
   // ── operations that make operators (makes.h): the made objects are held by this copy (put_made), never in the undo state; storing them is `store` ──
-  if (n == "register_affine") {
-    const Json ids = a.value("made", Json::object());
-    if (ids.empty()) throw Refused(n + ": its made objects have no ids (propose it)");
-    bool held = true;   // the same inputs and options made them before, or the sequencer's echo brought them
-    for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
-    if (held) return false;
-    const auto field = [&](const char* key) {
-      const auto f = std::dynamic_pointer_cast<cl::Field>(object(text_of(a, key)));
-      if (!f) throw Refused(n + ": no field " + text_of(a, key) + " (`" + key + "`) in this copy");
-      return f;
-    };
-    // the image may be stored in another subject than the template (a released package opened by reference): read as made, as the pipeline node reads it
-    for (auto& m : makes::register_affine(detached_field(field("moving")), field("template"), field("brain"), a)) put_made(std::move(m));
-    return false;
-  }
   if (n == "run_stored_composition") {
     // A STORED COMPOSITION RUN BY NAME (nxr/session/stored_composition.h): `subject` (an open subject: a released model package), `composition` (the definition's name,
     // default "composition"), `inputs` {name: field id} (the fields the run gives), `moving` (the input a registration moved), `transition` (the id of the made or stored

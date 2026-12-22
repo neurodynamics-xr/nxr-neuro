@@ -236,28 +236,6 @@ Realisation product_node(const std::string& library_id, const std::string& make)
   return r;
 }
 
-// REGISTER_AFFINE (L-M28): the session's make; the node's inputs and options are its arguments, its outputs the make's roles in order
-Realisation register_affine_node() {
-  Realisation r;
-  r.library_id = "L-M28";
-  r.run_ordered = [](const PortObjects& in, const Json& with, const std::vector<std::pair<std::string, std::string>>& outs) {
-    Json a = with.is_object() ? with : Json::object();
-    const auto moving = detached_field(as<cl::Field>(in, "moving"));
-    a["moving"] = as<cl::Field>(in, "moving")->id();   // the ids the make derives are the stored image's
-    a["template"] = as<cl::Field>(in, "template")->id();
-    a["brain"] = as<cl::Field>(in, "brain")->id();
-    const std::vector<std::string> roles = makes::roles("register_affine", a);
-    Json made = Json::object();
-    for (std::size_t k = 0; k < roles.size(); ++k) made[roles[k]] = k < outs.size() ? outs[k].second : io::uuid7();
-    a["made"] = made;
-    const makes::Made objects = makes::register_affine(moving, as<cl::Field>(in, "template"), as<cl::Field>(in, "brain"), a);
-    PortObjects out;
-    for (std::size_t k = 0; k < roles.size() && k < objects.size(); ++k) out[k < outs.size() ? outs[k].first : roles[k]] = objects[k];
-    return out;
-  };
-  return r;
-}
-
 // SAMPLE_AT_POINTS (L-M25): the form of that name as an Operator from the field's volume to the target, run by the session's engine
 Realisation sample_at_points_node() {
   Realisation r;
@@ -352,7 +330,7 @@ const std::map<std::string, Realisation>& realisations() {
               if (id == o->id()) out[port_of_role.at(role)] = o;
           return out;
         }}},
-      {"geometry.register_affine", register_affine_node()},
+      {"geometry.register_affine", product_node("L-M28", "register_affine")},   // the generic route by the face's name (lane route-inputs-2)
       {"geometry.sample_at_points", sample_at_points_node()},
       {"operators.run_stored_composition", run_stored_composition_node()},
       {"geometry.lattice_fourier_forward", lattice_node("L-B01", "lattice_fourier", Json{{"direction", "forward"}})},

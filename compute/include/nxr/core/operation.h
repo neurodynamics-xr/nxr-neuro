@@ -195,6 +195,10 @@ struct OperationObject {
   //              parameter's text (e.g. "positions.on;unit=@positions_unit").
   bool names = false;
   std::vector<std::string> attributes;
+  // lane route-inputs-2: A MADE TRANSITION (layout "transition"): an operator mapping points of its `from` manifold (`on`) to points of its `to` manifold by
+  // one affine [3 x 4] the implementation gives as `values` (io's Operator::transition); its `record` is its parameters, `producer` (the record's syntax) what
+  // its numbers mean (convention, units, method).
+  std::vector<std::string> producer;
 };
 
 /** A FACE'S NAME of an implementation run as a step: the name the faces (command line, Python, WebAssembly, a pipeline) apply it by, declared in the library row

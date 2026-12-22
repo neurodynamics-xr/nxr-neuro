@@ -64,7 +64,7 @@ std::vector<std::int64_t> members_of(const Json& a, std::int64_t size) {
 }  // namespace
 
 std::vector<std::string> make_names() {
-  std::vector<std::string> names{"eigensolve", "filterbank_design", "exterior_calculus", "parametric", "register_affine", "repair_white_pial", "repair_shells",
+  std::vector<std::string> names{"eigensolve", "filterbank_design", "exterior_calculus", "parametric", "repair_white_pial", "repair_shells",
                                  "check_shells", "thickness", "run_stored_composition"};
   for (auto* part : {&product_operations::unlisted_operation_names, &library_callable_names}) {
     const auto more = (*part)();
@@ -113,7 +113,6 @@ std::vector<std::string> roles(const std::string& operation, const Json& argumen
     return r;
   }
   if (operation == "thickness") return {"thickness"};
-  if (operation == "register_affine") return {"transition", "record", "loss", "start_pitch", "start_rise", "cut_fraction"};
   return {};
 }
 
@@ -265,80 +264,6 @@ std::string unit_of(const std::shared_ptr<cl::Manifold>& surface) {
 Json frame_of(const std::shared_ptr<cl::Manifold>& surface) {
   const Json cs = surface->property("coordinate_system");
   return cs.is_object() && cs.contains("name") ? cs : Json();
-}
-
-// REGISTER_AFFINE (L-M28): every option of AffineOptions, stated back in the parameters with the function's value when not given
-Json register_affine_parameters(const Json& a) {
-  const std::string op = "register_affine: ";
-  const geometry::AffineOptions defaults;
-  std::vector<double> levels = numbers_argument(a, "levels", op, std::vector<double>(defaults.levels.begin(), defaults.levels.end()));
-  std::vector<double> iterations = numbers_argument(a, "iterations", op, std::vector<double>(defaults.iterations.begin(), defaults.iterations.end()));
-  for (const auto& list : {&levels, &iterations})
-    for (const double v : *list)
-      if (v < 1 || v != std::floor(v)) throw std::invalid_argument(op + "`levels` and `iterations` are whole numbers of at least 1, not " + Json(v).dump());
-  if (levels.size() != iterations.size()) throw std::invalid_argument(op + "`levels` and `iterations` have one entry for each level (" + std::to_string(levels.size()) + " levels, " + std::to_string(iterations.size()) + " counts of steps)");
-  const double rate = number_argument(a, "learning_rate", op, defaults.learning_rate), foreground = number_argument(a, "foreground", op, defaults.foreground),
-               head = number_argument(a, "head_level", op, defaults.head_level), cut = number_argument(a, "max_cut", op, defaults.max_cut);
-  if (rate <= 0) throw std::invalid_argument(op + "`learning_rate` is above 0");
-  if (foreground < 0 || foreground >= 1) throw std::invalid_argument(op + "`foreground` is a share of the template's maximum, from 0 up to 1");
-  if (head < 0 || head >= 1) throw std::invalid_argument(op + "`head_level` is a share of the volume's 99.9th percentile, from 0 up to 1");
-  if (cut < 0 || cut > 1) throw std::invalid_argument(op + "`max_cut` is a share of the template's brain, from 0 to 1");
-  return Json{{"levels", levels}, {"iterations", iterations}, {"learning_rate", rate}, {"foreground", foreground},
-              {"start_pitches", numbers_argument(a, "start_pitches", op, defaults.start_pitches)}, {"start_rises", numbers_argument(a, "start_rises", op, defaults.start_rises)},
-              {"head_level", head}, {"max_cut", cut}};
-}
-
-Json register_affine_ids(const Json& a) {
-  const std::string op = "register_affine";
-  const io::Inputs inputs{{"moving", {text_argument(a, "moving", op)}}, {"template", {text_argument(a, "template", op)}}, {"brain", {text_argument(a, "brain", op)}}};
-  const Json derived = derived_ids("L-M28", inputs, register_affine_parameters(a), "register_affine 1", op);
-  if (a.contains("made") && a["made"].is_object()) {   // a pipeline names the ids itself (the ids its step's derivation gives), as the lattice and product makes do
-    bool every = true;
-    for (const auto& [role, id] : derived.items()) every = every && a["made"].contains(role) && a["made"][role].is_string();
-    if (every) return a["made"];
-  }
-  return derived;
-}
-
-Made register_affine(const std::shared_ptr<cl::Field>& moving, const std::shared_ptr<cl::Field>& templ, const std::shared_ptr<cl::Field>& brain, const Json& a) {
-  const std::string op = "register_affine: ";
-  const Json parameters = register_affine_parameters(a);
-  geometry::AffineOptions options;
-  options.levels.clear();
-  options.iterations.clear();
-  for (const auto& v : parameters["levels"]) options.levels.push_back(v.get<int>());
-  for (const auto& v : parameters["iterations"]) options.iterations.push_back(v.get<int>());
-  options.learning_rate = parameters["learning_rate"].get<double>();
-  options.foreground = parameters["foreground"].get<double>();
-  options.start_pitches = parameters["start_pitches"].get<std::vector<double>>();
-  options.start_rises = parameters["start_rises"].get<std::vector<double>>();
-  options.head_level = parameters["head_level"].get<double>();
-  options.max_cut = parameters["max_cut"].get<double>();
-  const VolumeField moved = volume_of_field(moving, "register_affine", "moving"), fixed = volume_of_field(templ, "register_affine", "template");
-  if (!brain) throw std::invalid_argument(op + "`brain` is a field on the template's lattice");
-  if (std::get<std::shared_ptr<cl::Manifold>>(brain->relation("manifold"))->id() != fixed.lattice->id())
-    throw std::invalid_argument(op + "`brain` (" + brain->name() + ") lies on another lattice than the template's (" + fixed.lattice->name() + ")");
-  const auto mask = doubles_of(*brain->array("values"));
-  if (mask.size() != fixed.volume.values.size()) throw std::invalid_argument(op + "`brain` has " + std::to_string(mask.size()) + " values, one on each of the template's " + std::to_string(fixed.volume.values.size()) + " voxels");
-  std::vector<bool> inside(mask.size());
-  for (std::size_t k = 0; k < mask.size(); ++k) inside[k] = mask[k] != 0;
-  geometry::AffineResult result;
-  try {
-    result = geometry::registerAffine(moved.volume, fixed.volume, inside, options);
-  } catch (const std::invalid_argument& e) {
-    throw std::invalid_argument(op + e.what());   // a refusal (the cut share above `max_cut`) names its reason
-  }
-  const Json ids = register_affine_ids(a);
-  std::vector<double> affine(12);
-  for (std::size_t k = 0; k < 12; ++k) affine[k] = result.template_to_moving[k];   // the first three rows of the [4 x 4]
-  Made made;
-  made.push_back(cl::Operator::transition(
-      fixed.lattice, moved.lattice, cl::memory_source(std::move(affine), {3, 4}), parameters,
-      Json{{"library", "L-M28"}, {"convention", "moving_mm = values @ [x y z 1], with [x y z] in the template volume's millimetres: the template's point p is the moving volume's point A p"},
-           {"from_unit", "mm"}, {"output_unit", "mm"}, {"method", "registerAffine"}},
-      moving->name() + " from " + templ->name() + " registered", ids["transition"].get<std::string>()));
-  put_record(made, ids, "registration", {{"loss", result.loss, "1"}, {"start_pitch", result.start_pitch, "deg"}, {"start_rise", result.start_rise, "mm"}, {"cut_fraction", result.cut_fraction, "1"}});
-  return made;
 }
 
 // REPAIR_WHITE_PIAL (L-M29)

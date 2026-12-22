@@ -14,5 +14,7 @@ void bindGeometryImplementations();
 void bindSurfaceImplementations();
 /** lane route-inputs-2 (homology_operation_implementations.cpp): L-ME19 bettiOfManifold and bettiOfMaskAbove (once; again does nothing) */
 void bindHomologyImplementations();
+/** lane route-inputs-2 (volume_operation_implementations.cpp): L-M28 registerVolumeAffine (once; again does nothing) */
+void bindVolumeImplementations();
 
 }  // namespace nxr::geometry

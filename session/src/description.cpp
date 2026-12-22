@@ -1818,6 +1818,7 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
     };
     const std::string name = !g.name.empty() ? named_by(per_entry(g.name), p, roles, params) : stem + " " + role;
     Json entry{{"role", role}, {"class", g.object}, {"id", id}, {"name", name}, {"record", g.record}, {"homology", g.homology}};
+    if (!g.producer.empty()) entry["producer"] = g.producer;   // lane route-inputs-2: what a made transition's numbers mean (its producer record)
     if (g.object == "manifold") {
       Json cells = Json::array();
       for (const auto& formula_text : g.cells) {
@@ -2037,13 +2038,14 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
         }
       };
       const Json cols = count_on(from, from_ranks), rows = count_on(to, to_ranks);
-      const std::string form = g.layout == "dense" ? "dense" : g.layout == "function" ? g.form : "sparse";
+      const std::string form = g.layout == "dense" ? "dense" : g.layout == "function" ? g.form : g.layout == "transition" ? "" : "sparse";   // lane route-inputs-2: a transition has no form
       if (g.layout == "function" && !ops::findOperationOfForm(form)) fail("its " + role + " applies the form '" + form + "', which no operation of the library declares");
       Json doc{{"id", id}, {"name", name}, {"form", form}, {"from", from}, {"to", to}, {"linear", true}, {"n_rows", rows}, {"n_cols", cols}, {"from_cells", from_ranks},
                {"to_cells", to_ranks}, {"to_value_type", "scalar"}, {"arrays", Json::object()}};
       const std::string value_dtype = !g.dtype.empty() && g.dtype[0] == '@' ? params.at(g.dtype.substr(1)).get<std::string>() : "float64";
       for (const auto& a : g.arrays) {
-        const Json shape = a == "values" && rows.is_number() && cols.is_number() ? Json::array({rows, cols})
+        const Json shape = g.layout == "transition" && a == "values" ? Json::array({3, 4})   // lane route-inputs-2: one affine [3 x 4]
+                           : a == "values" && rows.is_number() && cols.is_number() ? Json::array({rows, cols})
                            : a == "indptr" && rows.is_number()                   ? Json::array({rows.get<std::int64_t>() + 1})
                                                                                  : Json();
         const Json dtype = a == "values" || a == "data" ? Json(value_dtype) : Json("int64");

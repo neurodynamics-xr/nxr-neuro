@@ -2,6 +2,7 @@
 // order on the C++ engine. Nothing here knows an operation: what is read, stated and made comes from the description's entry (the plan of description.cpp,
 // made from the library's signatures and the objects' attributes).
 #include "dispatch.h"
+#include "nxr/session/stored_composition.h"   // lane route-inputs-2: detached_lattice
 
 #include <algorithm>
 #include <chrono>
@@ -45,6 +46,7 @@ void bind_implementations() {
   nxr::meeg::bindSensorSelectionImplementations();   // lane route-inputs
   nxr::geometry::bindSurfaceImplementations();         // lane route-inputs
   nxr::geometry::bindHomologyImplementations();        // lane route-inputs-2
+  nxr::geometry::bindVolumeImplementations();          // lane route-inputs-2
   nxr::geometry::bindAnatomyImplementations();
 }
 
@@ -565,9 +567,13 @@ Json run_operation(const Json& entry, std::map<std::string, std::shared_ptr<cl::
       if (made.at("kind") == "spans") object = cl::Selection::spans(on, given(role, "values"), labels_given(made), name, made_id);
       else object = cl::Selection::cells(on, given(role, "values"), ranks_in_key(made.at("cell")).at(0), name, made_id);
     } else {
-      const auto from = as<cl::Manifold>(objects, made.at("from"), "manifold"), to = as<cl::Manifold>(objects, made.at("to"), "manifold");
+      const auto from = as<cl::Manifold>(objects, made.at("from"), "manifold");
+      auto to = as<cl::Manifold>(objects, made.at("to"), "manifold");
+      if (from->holder() && to->holder() && from->holder() != to->holder()) to = detached_lattice(to);   // lane route-inputs-2: io keeps an operator's ends in one subject: a lattice of another read as made (its id kept)
       const std::string from_cell = made.at("from_cell"), to_cell = made.at("to_cell");
-      if (made.at("layout") == "function") object = cl::Operator::function(made.at("form"), from, to, record, {}, name, from_cell, to_cell, made_id);   // no array: its record is its parameters
+      if (made.at("layout") == "transition")   // lane route-inputs-2: points of `from` to points of `to` by one affine [3 x 4]; its record its parameters, `producer` what its numbers mean
+        object = cl::Operator::transition(from, to, given(role, "values"), record, record_of(made.value("producer", Json::array()), role), name, made_id);
+      else if (made.at("layout") == "function") object = cl::Operator::function(made.at("form"), from, to, record, {}, name, from_cell, to_cell, made_id);   // no array: its record is its parameters
       else if (made.at("layout") == "dense") object = cl::Operator::made(from, to, given(role, "values"), name, from_cell, to_cell, "scalar", made_id, record.empty() ? Json() : record);
       else object = cl::Operator::csr(from, to, given(role, "data"), given(role, "indices"), given(role, "indptr"), name, from_cell, to_cell, "scalar", made_id);
     }
