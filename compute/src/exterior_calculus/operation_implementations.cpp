@@ -897,6 +897,24 @@ ops::OperationArrays mapDrawsOfPieces(const ops::OperationArrays& reads, const o
   out["mapped/draws"] = ops::OperationArray::of(std::move(mapped), {pieces, bins, rows});
   return out;
 }
+
+// lane route-products-2. L-M41 diagonalOfPieces: the diagonal of a cross-spectrum held as its draws (one a piece, with a frequency factor), summed over a batch:
+// power(x, f) = sum over the batch's draws of |l(x, f)|^2, in double, [bins x cells] (cells fastest). Right draws or weights are refused. Cost: O(pieces bins cells).
+ops::OperationArrays diagonalOfPieces(const ops::OperationArrays& reads, const ops::OperationParameters&) {
+  const std::string op = "spectrum_power: ";
+  if (reads.count("spectrum/right_draws") || reads.count("spectrum/weights"))
+    throw std::invalid_argument(op + "`spectrum` holds right draws or weights: only a Hermitian field of unit weights is read draw by draw");
+  const auto& draws = reads.at("spectrum/draws");
+  if (draws.dtype != "complex64" || draws.shape.size() != 3) throw std::invalid_argument(op + "`spectrum` is held as its draws [pieces x bins x cells], complex64");
+  const std::int64_t pieces = draws.shape[0], per_piece = draws.shape[1] * draws.shape[2];
+  const auto* values = static_cast<const std::complex<float>*>(draws.data);
+  std::vector<double> power(static_cast<std::size_t>(per_piece), 0.0);
+  for (std::int64_t d = 0; d < pieces; ++d)
+    for (std::int64_t k = 0; k < per_piece; ++k) power[static_cast<std::size_t>(k)] += std::norm(std::complex<double>(values[d * per_piece + k]));
+  ops::OperationArrays out;
+  out["power/values"] = ops::OperationArray::of(std::move(power), {per_piece});
+  return out;
+}
 }  // namespace
 
 void bindExteriorCalculusImplementations() {
@@ -910,6 +928,7 @@ void bindExteriorCalculusImplementations() {
     bind("L-M06", "assembleDECOperators", assembleDEC);
     bind("L-M40", "cross_spectrum", crossSpectrum);
     bind("L-M16", "mapDrawsOfPieces", mapDrawsOfPieces);   // lane route-products-2
+    bind("L-M41", "diagonalOfPieces", diagonalOfPieces);   // lane route-products-2
     bind("L-E14", "product_swap", productSwap);
     bind("L-M41", "diagonal_pullback", diagonalPullback);
     bind("L-D12", "phase_current", phaseCurrent);

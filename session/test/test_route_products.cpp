@@ -17,7 +17,8 @@
 //       q p^T)), its second slot NaN; band 1 is real: fraction 0, no pair (NaN slots)
 //   (f) lane route-products-2. L-M16 mapDrawsOfPieces (face apply_to_spectra): a recording's spectrum (recording_spectrum, one draw a piece) mapped by a dense
 //       [3 x 2] map: every draw is the map times the stored draw (to float rounding), the mapped field lies on map.to x map.to x frequency and keeps the
-//       partition, so the shared filterbank analysis runs over it
+//       partition, so the shared filterbank analysis runs over it; L-M41 diagonalOfPieces (face spectrum_power) of the mapped spectrum: each target's power a bin,
+//       summed over the pieces, equals the sum over the draws of |O x|^2 (to float rounding)
 #include <cmath>
 #include <complex>
 #include <cstdio>
@@ -366,6 +367,27 @@ void map_of_spectrum_draws() {
   // the shared filterbank analysis runs over the mapped spectrum's pieces
   const Operation analysis = session.run("filterbank_analysis", {{"spectrum", mapped_id}, {"bands", Json::array({Json::array({8.0, 12.0})})}, {"shape", "morlet"}, {"decimation", 2}});
   CHECK(!made_of(analysis, "envelope").empty());
+  // the diagonal summed over the pieces: the power of each target a bin
+  const Operation power_run = session.run("spectrum_power", {{"spectrum", mapped_id}});
+  const std::string power_id = made_of(power_run, "power");
+  if (power_id.empty()) return;
+  const auto power = values_of<double>(session.object(power_id));
+  CHECK(power.size() == static_cast<std::size_t>(bins * rows));
+  double worst_power = 0, largest = 0;
+  for (std::int64_t f = 0; f < bins && power.size() == static_cast<std::size_t>(bins * rows); ++f)
+    for (std::int64_t r = 0; r < rows; ++r) {
+      double want = 0;
+      for (std::int64_t d = 0; d < pieces; ++d) {
+        std::complex<double> z = 0;
+        for (std::int64_t c = 0; c < channels; ++c) z += map_values[static_cast<std::size_t>(r * channels + c)] * std::complex<double>(in[static_cast<std::size_t>((d * bins + f) * channels + c)]);
+        want += std::norm(z);
+      }
+      worst_power = std::max(worst_power, std::abs(power[static_cast<std::size_t>(f * rows + r)] - want));
+      largest = std::max(largest, want);
+    }
+  CHECK(largest > 0 && worst_power <= 1e-5 * largest);
+  const auto power_factors = cl::factor(std::get<std::shared_ptr<cl::Manifold>>(std::dynamic_pointer_cast<cl::Field>(session.object(power_id))->relation("manifold")));
+  CHECK(power_factors.size() == 2 && power_factors[0]->id() == targets->id() && power_factors[1]->id() == spectrum_factors.at(2)->id());
 }
 }  // namespace
 

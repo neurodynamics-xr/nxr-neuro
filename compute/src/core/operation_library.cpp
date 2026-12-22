@@ -2104,6 +2104,7 @@ std::vector<OperationDeclaration> kLibrary = {
    {{"cells", "exact: factored, the readout applied to the draws once, then sum w |z|^2 (O(n K D)); in modes, diag(Phi A Phi^T) (O(n K^2))",
      {{"diagonal", "compute/include/nxr/exterior_calculus/product_fields.h"}}}},
    {{"C++", "diagonal_pullback", "compute/src/exterior_calculus/operation_implementations.cpp"},
+    {"C++", "diagonalOfPieces", "compute/src/exterior_calculus/operation_implementations.cpp"},   // lane route-products-2: with a frequency factor, over pieces
     {"C++", "diagonal", "compute/include/nxr/exterior_calculus/product_fields.h"}}},
   {"L-D12", "transverse derivative at the diagonal: the phase current of a cross-spectrum, j = Im iota*[(d (x) 1) C], Im C(tip, tail) on each oriented edge = A^2 d theta to first order (proposal 2026-12-18; L-D09 on the product)", "differential", 0, "signal processing",
    {"flow", "exterior calculus"},
@@ -3709,6 +3710,22 @@ const std::vector<std::pair<std::string, OperationSignature>>& signatureTable() 
       s.piece_bytes = "spectrum_factor_cells2 * 24 * (spectrum_factor_cells0 + map_rows)";
       s.faces = {{"apply_to_spectra", "", {}}};
       t.push_back({"L-M16", s});
+    }
+    // lane route-products-2. L-M41 THE DIAGONAL OF A CROSS-SPECTRUM HELD AS ITS DRAWS, one draw a piece, with a frequency factor: C(x, x, f) = sum over the draws of
+    // |l(x, f)|^2, summed over the pieces (a measurement over the partition: the mean over pieces is this over the partition's count, derived at read). On the
+    // spectrum's first factor x its third (cells first, fastest).
+    {
+      OperationObject spectrum = reads("spectrum", "field", {"draws", "right_draws?", "weights?"});
+      spectrum.pieces = "each";
+      OperationObject power = givesField("power", "spectrum.on.0*spectrum.on.2", "0", "scalar");
+      power.pieces = "sum";
+      power.name = "{spectrum} power";
+      power.unit = "{spectrum.unit}";
+      OperationSignature s{"diagonalOfPieces", {}, {spectrum}, {power}};
+      s.pieces = "spectrum";
+      s.piece_bytes = "spectrum_factor_cells2 * spectrum_factor_cells0 * 24";
+      s.faces = {{"spectrum_power", "", {}}};
+      t.push_back({"L-M41", s});
     }
     return t;
   }();
