@@ -2353,6 +2353,23 @@ const std::vector<std::pair<std::string, OperationSignature>>& signatureTable() 
                            {{"rank", "whole", "", "the rank of the cells the field is made on (0, 1 or 2)"}},
                            {reads("modes", "operator", {"values"}, "", "0", "0+1+2")},
                            {givesOperator("synthesis", "dense", "modes.from", "0", "modes.to", "{rank}")}}});
+    // lane wire-spectral: L-B05 with a source operator (modeAnalysisOfComponents; face spectral.mode_analysis): the analysis rows of the chosen modes composed with an
+    // operator whose rows are `components` values a vertex (a free-orientation kernel), the rows' line (mu, repeated for each component, known when the step runs)
+    {
+      OperationSignature s{"modeAnalysisOfComponents",
+                           {{"modes", "text", "", "which modes: exact | coexact | all | exact_and_constant (the constant, then the exact modes)"},
+                            {"normalisation", "text", "", "unit_mass (each mode at unit mass norm) | as_stored"},
+                            {"mode_count", "whole", "null", "the first modes of the solve read; not stated: all"},
+                            {"components", "whole", "3", "the values a vertex in the rows of `source` (vertex-major)"}},
+                           {reads("eigenvectors", "operator", {"values"}, "", "0"), reads("eigenvalues", "field", {"values"}, "eigenvectors.from", "0"),
+                            reads("kinds", "field", {"values"}, "eigenvectors.from", "0"), reads("mass", "operator", {"data", "indices", "indptr"}, "", "0", "0"),
+                            reads("source", "operator", {"values"})},
+                           {givesManifold("modes", "points", {"positions"}, {}, "=mu"), givesOperator("analysis", "dense", "source.from", "0", "modes", "0")}};
+      s.gives[0].name = "{source} modes";
+      s.gives[1].name = "{source} analysis";
+      s.faces = {{"spectral.mode_analysis", "", {}}};
+      t.push_back({"L-B05", s});
+    }
     // L-M13: a gain of the gain library on a coordinate (a field on a line: the eigenvalues), a diagonal operator on that line
     t.push_back({"L-M13", {"gain",
                            {{"shape", "text", "", "a shape of the gain library (nxr/signal/shapes.h): heat, green, meyer_band, ..."},
