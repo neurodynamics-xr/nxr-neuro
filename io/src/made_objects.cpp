@@ -152,6 +152,11 @@ void keep_points(const std::string& id, const MadeArray& positions, const Json& 
   keep_positions(id, positions.shape.at(0), positions, coordinate_system, Json());
 }
 
+void keep_graph(const std::string& id, std::int64_t n_vertices, const MadeArray& positions, const MadeArray& edges, const Json& coordinate_system) {
+  keep_manifold(id, Json{{"n0", n_vertices}, {"n1", edges.shape.at(0)}}, {array_row(id, MadeArray{"cells_1", edges.dtype, edges.shape})});
+  keep_positions(id, n_vertices, positions, coordinate_system, Json());
+}
+
 void keep_tetrahedral(const std::string& id, const std::array<std::int64_t, 4>& counts, const MadeArray& positions, const MadeArray& tetrahedra, const Json& coordinate_system) {
   // its cells: the tetrahedra (cells_3) stored, the edges and faces found from them (their counts here); no grid (a volume mesh has no dyadic tree yet)
   keep_manifold(id, Json{{"n0", counts[0]}, {"n1", counts[1]}, {"n2", counts[2]}, {"n3", counts[3]}}, {array_row(id, MadeArray{"cells_3", tetrahedra.dtype, tetrahedra.shape})});

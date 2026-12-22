@@ -2527,6 +2527,35 @@ std::shared_ptr<Manifold> Manifold::points(std::shared_ptr<const ArraySource> po
   return m;
 }
 
+std::shared_ptr<Manifold> Manifold::graph(std::shared_ptr<const ArraySource> positions, std::shared_ptr<const ArraySource> edges, const std::string& name, Json coordinate_system,
+                                          const std::string& id) {
+  if (!positions || !edges) throw Error(code::invalid_argument, "a graph is made from its vertices' positions and its edges");
+  const auto ps = positions->shape(), es = edges->shape();
+  if (ps.size() != 2 || ps[1] != 3 || ps[0] < 1) throw Error(code::invalid_argument, "a graph's positions are [n x 3]");
+  if (es.size() != 2 || es[1] != 2) throw Error(code::invalid_argument, "a graph's edges are [m x 2], tail and tip (0-based)");
+  if (!is_real(positions->dtype())) throw Error(code::invalid_argument, "a graph's positions are float32 or float64");
+  if (edges->dtype() != "int32" && edges->dtype() != "int64") throw Error(code::invalid_argument, "a graph's edges are int32 or int64");
+  const std::int64_t nv = ps[0], ne = es[0];
+  for (const double x : as_vector<double>(*positions, "positions"))
+    if (!std::isfinite(x)) throw Error(code::invalid_argument, "a graph's positions are finite");
+  const auto E = as_vector<std::int64_t>(*edges, "edges");
+  for (std::int64_t e = 0; e < ne; ++e) {
+    const std::int64_t a = E[static_cast<std::size_t>(2 * e)], b = E[static_cast<std::size_t>(2 * e + 1)];
+    if (a < 0 || a >= nv || b < 0 || b >= nv) throw Error(code::invalid_argument, "an edge names a vertex outside 0 .. " + std::to_string(nv - 1));
+    if (a == b) throw Error(code::invalid_argument, "edge " + std::to_string(e) + " joins vertex " + std::to_string(a) + " to itself");
+  }
+  Json row{{"id", id.empty() ? uuid7() : id}, {"name", name}, {"type", "graph"}, {"n_vertices", nv}, {"n_edges", ne}, {"is_primary", 0}};
+  Json own{{"kind", "graph"}, {"topology_kind", no_value()}, {"rank", 1}, {"n_components", no_value()}, {"closed", no_value()}, {"orientable", no_value()},
+           {"winding", no_value()}, {"form", "stored"}, {"coordinate_system", made_coordinate_system(coordinate_system)}, {"origin", no_value()}, {"spacing", no_value()},
+           {"unit", no_value()}, {"measure", no_value()}, {"bounding_box", no_value()}, {"dimensions", no_value()}, {"factors_", Json::array()}};
+  auto m = std::make_shared<Manifold>(std::move(row), std::move(own), nullptr);
+  m->sources_["positions"] = std::move(positions);
+  m->sources_["edges"] = std::move(edges);
+  m->stored_ = false;
+  keep_graph(m->id(), nv, made_array("positions", *m->sources_.at("positions")), made_array("cells_1", *m->sources_.at("edges")), made_coordinate_system(coordinate_system));
+  return m;
+}
+
 // ── Field: a recording's time line and channels ──
 std::shared_ptr<Manifold> Field::time_line() const {
   const Related r = relation("manifold");

@@ -89,6 +89,14 @@ struct Design {
 /** The filter the options describe. Invalid edges (not 0 < edge < Nyquist, lower >= upper, ...) throw std::invalid_argument. */
 Design design(const FilterOptions& options);
 
+/** A NOTCH AT A LINE FREQUENCY AND ITS HARMONICS: k `line` for k = 1 .. `harmonics` (-1: every one) while k line < sfreq / 2 - `bandwidth` (each notch's width
+ *  inside Nyquist); `harmonics` 0: the line alone. Cost: O(harmonics). */
+std::vector<double> notchHarmonics(double line, int harmonics, double sfreq, double bandwidth);
+
+/** THE ZERO-PHASE GAIN of a design on the bins of a frequency line (the spectral form of `filter`): at f_k = origin + k spacing, k < bins, the response's real
+ *  part (FIR: the delay-compensated H(f_k); IIR forward-backward: |H(f_k)|^2). A reader multiplies a chunk's bins by it and inverts. Cost: O(bins x taps). */
+std::vector<double> gainOnLine(const Design& design, double sfreq, double origin, double spacing, std::int64_t bins);
+
 /** THE PURE FILTER (zero-phase: forward-backward IIR, centred FIR; Brainstorm's process_bandpass / process_notch): one window of a record, `w` [channels x width], whose OWN columns
  *  are [left, left + own); returns those own columns filtered. `atStart` / `atEnd`: the window reaches the record's first / last sample (its ends are padded as the option set says).
  *  With an overlap of design.lookBehind on the left and design.lookAhead on the right (or an end of the record) the own columns are what the whole record gives there (FIR: to rounding of the

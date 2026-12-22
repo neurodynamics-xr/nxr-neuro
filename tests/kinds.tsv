@@ -198,6 +198,7 @@ test_spectral_forms	unit
 test_end_to_end	unit
 test_generic_route	unit
 test_grid_loop	unit
+test_route_products	unit
 test_form_convolution	golden
 test_form_reduce	golden
 test_form_sample_at_points	golden

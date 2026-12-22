@@ -56,16 +56,6 @@ std::vector<std::string> make_names();
  *  uniform, `ratio`, `grid_cell_vertices`, `grid_cell_samples`) and `half_width` (octaves; no default: the bank refuses without it). std::invalid_argument with the reason. */
 Made filterbank_design(const std::shared_ptr<io::classes::Manifold>& manifold, const std::vector<std::shared_ptr<io::classes::Instance>>& lines, const Json& arguments);
 
-/** A SLICE OF A VOLUME: `volume` a volume manifold, `axis` the name of one of its axes, `index` the voxel along it (whole voxel steps: moving a slice is a new
- *  index). Made, needs first: the slice's two factor lines (roles "first_line", "second_line": the later remaining axis, then the earlier, a product's first
- *  factor fastest), the slice manifold (role "manifold": their product, placed in millimetres, carrying what it is the slice of: Manifold::slice) and the
- *  operator (role "operator"), a `restriction` (L-M14, the identity on the two remaining lines Kronecker the restriction to the one cell of the fixed axis'
- *  line) from the volume to the slice, whose parameters are the axis, its position and the index. Every id is derived from the volume's id, the axis and
- *  the index: the same slice, the same ids. std::invalid_argument with the reason: not a volume, an axis it lacks, an index outside it. */
-Made slice(const std::shared_ptr<io::classes::Manifold>& volume, const Json& arguments);
-/** the ids slice makes, by role (the volume's attributes only: no array is read) */
-Json slice_ids(const std::shared_ptr<io::classes::Manifold>& volume, const Json& arguments);
-
 /** REGISTER_AFFINE (L-M28, nxr::geometry::registerAffine): `moving` and `template`, fields (one channel) on volumes, and `brain`, a field on the template's lattice
  *  (non-zero where its brain is: the share of it outside the moving volume's head is refused above `max_cut`); the options of AffineOptions, each stated back in the
  *  made objects' derivation with the function's value when not given: `levels`, `iterations` (one count a level), `learning_rate`, `foreground`, `start_pitches`

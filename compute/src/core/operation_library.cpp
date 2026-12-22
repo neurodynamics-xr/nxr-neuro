@@ -671,8 +671,10 @@ std::vector<OperationDeclaration> kLibrary = {
    {"time-frequency"},
    {"line", "0", "real"}, {"line", "0", "real"}, true, "L-F02",
    {{"cells", "exact for its taps; edges need the overlap", {{"filter", "compute/include/nxr/signal/filters.h"}}},
-    {"spectral", "exact (the overlap of half a chunk each side)", {{"spectral.filter_gain", "pipelines/src/meeg_steps.cpp"}}}},
+    {"spectral", "exact (the overlap of half a chunk each side)", {{"gainOnLine", "compute/include/nxr/signal/filters.h"}, {"spectral.filter_gain", "pipelines/src/meeg_steps.cpp"}}}},
    {{"C++", "filter", "compute/include/nxr/signal/filters.h"},
+    {"C++", "filterGainOnLine", "compute/src/signal/operation_implementations.cpp"},   // lane route-products: the gain on a frequency line, run as a step
+    {"C++", "gainOnLine", "compute/include/nxr/signal/filters.h"},
     {"C++", "lowpass", "compute/include/nxr/signal/filters.h"},
     {"C++", "highpass", "compute/include/nxr/signal/filters.h"},
     {"C++", "bandpass", "compute/include/nxr/signal/filters.h"},
@@ -1096,6 +1098,7 @@ std::vector<OperationDeclaration> kLibrary = {
    {{"cells", "exact: a slice of a volume (the cells with one axis at one voxel) is the identity on the other two axes' lines Kronecker the restriction to one cell of the fixed axis' line, run as a gather", {{"restriction", "compute/include/nxr/linear_algebra/linear_operator.h"}}, "restriction"},
     {"spectral", "exact", {{"restriction", "compute/include/nxr/linear_algebra/linear_operator.h"}}}},
    {{"C++", "restrict_to_mesh", "session/src/view_fields.cpp"},
+    {"C++", "sliceOfVolume", "compute/src/grids/operation_implementations.cpp"},   // lane route-products: a volume's slice, its objects io's (attributes only)
     {"C++", "restriction", "compute/include/nxr/linear_algebra/linear_operator.h"},
     {"C++", "embedding", "compute/include/nxr/linear_algebra/linear_operator.h"},
     {"C++", "restrictionOfCodes", "compute/include/nxr/linear_algebra/linear_operator.h"},
@@ -3554,6 +3557,54 @@ const std::vector<std::pair<std::string, OperationSignature>>& signatureTable() 
                   "hole_triangles=hole_triangles", "edges=edges", "boundary_loops=boundary_loops", "euler_characteristic=euler_characteristic"};
       s.faces = {{"point_set_mesh", "", {}}};
       t.push_back({"L-M07", s});
+    }
+    // lane route-products. L-M14: A VOLUME'S SLICE, the lattice's cells with one axis at one voxel: the slice manifold and its two factor lines are io's, made from the
+    // volume's attributes alone (kinds slice and factor: their ids io's, the same slice wherever it is made), the restriction a function operator whose parameters
+    // are the slice's (read from the made slice's `slice_of` when planned). No array is computed.
+    {
+      OperationObject slice = givesManifold("manifold", "slice", {}, {}, "");
+      slice.on = "volume";
+      OperationObject first_line = givesManifold("first_line", "factor", {}, {}, "");
+      first_line.on = "manifold.0";
+      OperationObject second_line = givesManifold("second_line", "factor", {}, {}, "");
+      second_line.on = "manifold.1";
+      OperationObject restriction = givesOperator("operator", "function", "volume", "0", "manifold", "0");
+      restriction.arrays = {};
+      restriction.form = "restriction";
+      restriction.name = "{manifold} restriction";
+      restriction.record = {"axis=@manifold.slice_of.axis", "axis_position=@manifold.slice_of.axis_position", "index=@manifold.slice_of.index"};
+      OperationSignature s{"sliceOfVolume",
+                           {{"axis", "text", "", "the name of one of the volume's axes"}, {"index", "whole", "", "the voxel along the axis (whole voxel steps: moving a slice is a new index)"}},
+                           {reads("volume", "manifold", {})},
+                           {slice, first_line, second_line, restriction}};
+      s.faces = {{"slice", "", {}}};
+      t.push_back({"L-M14", s});
+    }
+    // lane route-products. L-T01 in its spectral form: a zero-phase filter's gain on a frequency line (its points origin + k spacing), the line a chunk transform's
+    // of `transform_samples` with `overlap_samples` on each side (the sampling rate is the spacing times the transform's length). Every option of the design stated.
+    {
+      OperationObject gain = givesField("gain", "line", "0", "scalar");
+      gain.name = "{line} filter gain";
+      OperationSignature s{"filterGainOnLine",
+                           {{"kind", "text", "", "lowpass, highpass, bandpass, bandstop or notch"},
+                            {"lower", "number", "null", "Hz: the highpass edge, the bandpass lower passband edge, the bandstop lower stopband edge"},
+                            {"upper", "number", "null", "Hz: the lowpass edge, the bandpass upper passband edge, the bandstop upper stopband edge"},
+                            {"frequencies", "numbers", "null", "Hz: a notch's line frequency (and its harmonics)"},
+                            {"harmonics", "whole", "0", "a notch at one frequency: its harmonics below Nyquist up to this many (-1: every one; 0: none)"},
+                            {"method", "text", "null", "fir or iir; not stated: the reference's (FIR, but IIR for bandstop and notch)"},
+                            {"ripple", "number", "0.001", "FIR: the passband and stopband deviation (linear)"},
+                            {"transition", "number", "null", "Hz, FIR: each transition band; not stated: the reference's rule"},
+                            {"design", "text", "\"brainstorm\"", "FIR: the transition rule, brainstorm (the current release) or brainstorm_2018 (the release of 2018-10-12)"},
+                            {"notch_bandwidth", "number", "null", "Hz, IIR notch: each notch's 3-dB bandwidth; not stated: 1 Hz"},
+                            {"bandstop_order", "whole", "4", "IIR bandstop: the Butterworth prototype's order"},
+                            {"tolerance", "number", "1e-15", "IIR: the decayed tail the look-behind and look-ahead may leave out"},
+                            {"transform_samples", "whole", "", "the chunk transform's length in samples (the line's spacing is the sampling rate over it)"},
+                            {"overlap_samples", "whole", "", "the chunk transform's overlap on each side in samples: the design reaches no further"}},
+                           {reads("line", "manifold", {})},
+                           {gain}};
+      s.answer = {"look_behind=look_behind", "look_ahead=look_ahead", "iir=iir"};
+      s.faces = {{"filter_gain", "", {}}};
+      t.push_back({"L-T01", s});
     }
     return t;
   }();

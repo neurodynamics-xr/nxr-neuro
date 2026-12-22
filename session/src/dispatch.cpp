@@ -416,10 +416,24 @@ Json run_operation(const Json& entry, std::map<std::string, std::shared_ptr<cl::
     return record;
   };
   // WHAT IT GIVES, in the signature's order, by the ids and attributes the plan gave them
+  std::map<std::string, std::shared_ptr<cl::Manifold>> derived;   // lane route-products: the made manifolds io derives from what the step reads (made again here: io's ids)
+  for (const auto& made : entry.at("gives"))
+    if (made.value("io", false)) {
+      derived = io_derived_manifolds(*signature, entry.at("reads"), entry.at("params"), [&](const std::string& id) { return objects.count(id) ? objects.at(id) : nullptr; });
+      break;
+    }
   for (const auto& made : entry.at("gives")) {
     const std::string role = made.at("role"), kind = made.at("class"), made_id = made.at("id"), name = made.at("name");
-    const Json record = record_of(made.value("record", Json::array()), role);
+    Json record = record_of(made.value("record", Json::array()), role);
+    if (made.contains("record_attributes")) record.update(made.at("record_attributes"));   // lane route-products: entries read from the step's objects' attributes when planned
     std::shared_ptr<cl::Instance> object;
+    if (made.value("io", false)) {   // lane route-products: io's own manifold, with the id the plan took from io
+      const auto it = derived.find(role);
+      if (it == derived.end() || it->second->id() != made_id)
+        throw std::invalid_argument(where + "its " + role + " is io's '" + (it == derived.end() ? std::string("none") : it->second->id()) + "', not the planned '" + made_id + "'");
+      objects[made_id] = it->second;
+      continue;
+    }
     if (kind == "manifold") {
       std::map<std::string, std::shared_ptr<const cl::ArraySource>> arrays;
       for (const auto& [array_name, from] : made.at("arrays").items())
@@ -530,7 +544,7 @@ std::map<std::string, std::shared_ptr<cl::Instance>> execute_staged(const Compos
     const ops::OperationSignature* signature = !d ? nullptr : signature_named(s);
     if (signature)
       for (const auto& [made, role] : made_roles(*signature, s))
-        if (s.outputs[role].empty()) s.outputs[role] = io::uuid7();
+        if (s.outputs[role].empty() && !io_derived(*made)) s.outputs[role] = io::uuid7();   // a manifold io derives takes io's id when planned
   }
   const Description description = describe(c);   // the plan: refused here, before anything runs, when a step does not fit
   const Json& document = description.document;
@@ -701,7 +715,50 @@ std::vector<std::pair<const ops::OperationObject*, std::string>> made_roles(cons
   return out;
 }
 
-Json made_ids(const ops::OperationSignature& signature, const Step& step) {
+// ── lane route-products: MADE MANIFOLDS IO DERIVES (io_derived_manifolds) ──
+bool io_derived(const ops::OperationObject& made) { return made.object == "manifold" && (made.kind == "slice" || made.kind == "factor"); }
+
+std::map<std::string, std::shared_ptr<cl::Manifold>> io_derived_manifolds(const ops::OperationSignature& signature, const Json& reads, const Json& params,
+                                                                           const ObjectLookup& object) {
+  const std::string where = signature.function + ": ";
+  std::map<std::string, std::shared_ptr<cl::Manifold>> out;
+  const auto manifold_of_role = [&](const std::string& role) -> std::shared_ptr<cl::Manifold> {
+    if (const auto it = out.find(role); it != out.end()) return it->second;
+    if (!reads.contains(role) || !reads[role].is_string()) throw std::invalid_argument(where + "its '" + role + "' is no manifold it reads or made before");
+    const std::string id = reads[role];
+    if (!object) throw std::invalid_argument(where + "its made manifolds are io's, derived from the manifold '" + id + "' it reads: name the objects of this copy");
+    const auto m = std::dynamic_pointer_cast<cl::Manifold>(object(id));
+    if (!m) throw std::invalid_argument(where + "`" + role + "` is a manifold of this copy; '" + id + "' is none");
+    return m;
+  };
+  for (const auto& g : signature.gives) {
+    if (!io_derived(g)) continue;
+    try {
+      if (g.kind == "slice") {   // a volume's slice: the lattice's cells with `axis` at voxel `index` (io's Manifold::slice; its id io's, from the volume, the axis, the index)
+        const auto volume = manifold_of_role(g.on);
+        if (!cl::is_lattice_volume(*volume)) throw std::invalid_argument(where + "`" + g.on + "` is a volume manifold (a lattice), not '" + volume->name() + "'");
+        if (!params.contains("axis") || !params["axis"].is_string() || !params.contains("index") || !params["index"].is_number_integer())
+          throw std::invalid_argument(where + "a slice is made at the stated `axis` (a text) and `index` (a whole number)");
+        out[g.role] = cl::Manifold::slice(volume, params["axis"].get<std::string>(), params["index"].get<std::int64_t>());
+      } else {   // a factor of a product: `on` "role.N"
+        const auto dot = g.on.rfind('.');
+        if (dot == std::string::npos) throw std::invalid_argument(where + "its '" + g.role + "' names a factor as role.N, not '" + g.on + "'");
+        const auto product = manifold_of_role(g.on.substr(0, dot));
+        const std::size_t n = static_cast<std::size_t>(std::stoul(g.on.substr(dot + 1)));
+        const auto factors = product->made_by() ? cl::factor(product) : std::vector<std::shared_ptr<cl::Manifold>>{};
+        if (n >= factors.size()) throw std::invalid_argument(where + "'" + product->name() + "' is no product of more than " + std::to_string(n) + " factors (" + g.on + ")");
+        out[g.role] = factors[n];
+      }
+    } catch (const io::Error& e) {
+      throw std::invalid_argument(where + e.what());
+    }
+  }
+  return out;
+}
+
+Json made_ids(const ops::OperationSignature& signature, const Step& step) { return made_ids(signature, step, ObjectLookup()); }
+
+Json made_ids(const ops::OperationSignature& signature, const Step& step, const ObjectLookup& object) {
   const std::string where = step.operation + " " + signature.function + ": ";
   for (const auto& [key, value] : step.params.items()) {
     bool declared = false;
@@ -722,7 +779,16 @@ Json made_ids(const ops::OperationSignature& signature, const Step& step) {
   if (!step.over.empty()) inputs["over"] = {step.over};   // the partition a step runs over is part of how its objects are made
   const std::string derivation = io::derivation_id(step.operation, inputs, stated, signature.function + " 1");
   Json ids = Json::object();
-  for (const auto& [made, role] : made_roles(signature, step)) ids[role] = io::made_id(derivation, role);
+  bool derived_by_io = false;
+  for (const auto& [made, role] : made_roles(signature, step)) {
+    ids[role] = io::made_id(derivation, role);
+    derived_by_io = derived_by_io || io_derived(*made);
+  }
+  if (derived_by_io) {   // lane route-products: a made manifold io derives keeps io's id
+    Json reads = Json::object();
+    for (const auto& [role, id] : step.inputs) reads[role] = id;
+    for (const auto& [role, manifold] : io_derived_manifolds(signature, reads, stated, object)) ids[role] = manifold->id();
+  }
   return ids;
 }
 
@@ -869,7 +935,7 @@ Step face_step(const std::string& name, const Json& arguments) {
   return step;
 }
 
-Json face_ids(const std::string& name, const Json& arguments) {
+Json face_ids(const std::string& name, const Json& arguments, const ObjectLookup& object) {
   Json given = arguments;
   given.erase("made");
   const Step step = face_step(name, given);
@@ -879,7 +945,7 @@ Json face_ids(const std::string& name, const Json& arguments) {
       throw std::invalid_argument(name + ": `" + r.role + "` names the " + r.object + " it reads (it has no default)");
   if (signature.answer.empty() && !signature.gives.empty() && made_roles(signature, step).empty())
     throw std::invalid_argument(name + ": nothing to make: none of the objects it makes follows an object it is given (" + signature.function + ")");
-  return made_ids(signature, step);
+  return made_ids(signature, step, object);
 }
 
 std::vector<std::string> face_roles(const std::string& name, const Json& arguments) {
@@ -962,7 +1028,7 @@ std::shared_ptr<cl::Selection> face_partition(const std::string& name, const Ste
 
 FaceRun run_face(const std::string& name, const Json& arguments, const std::function<std::shared_ptr<cl::Instance>(const std::string&)>& object) {
   Json named = arguments;
-  if (!named.contains("made") || !named["made"].is_object() || named["made"].empty()) named["made"] = face_ids(name, arguments);
+  if (!named.contains("made") || !named["made"].is_object() || named["made"].empty()) named["made"] = face_ids(name, arguments, object);
   Step step = face_step(name, named);
   std::shared_ptr<cl::Selection> made_partition;   // lane loop-wiring: a partition the face made, held with what it makes
   if (const auto partition = face_partition(name, step, object)) {

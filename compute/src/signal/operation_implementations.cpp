@@ -12,6 +12,7 @@
 #include "nxr/core/operation.h"
 #include "nxr/signal/aperiodic.h"
 #include "nxr/signal/cross_spectrum_row.h"
+#include "nxr/signal/filters.h"
 #include "nxr/signal/filters_fir.h"
 #include "nxr/signal/fourier.h"
 #include "nxr/signal/shapes.h"
@@ -327,6 +328,58 @@ ops::OperationArrays bandCoefficientsOfPieces(const ops::OperationArrays& reads,
   return out;
 }
 
+// lane route-products. L-T01 filterGainOnLine: A ZERO-PHASE FILTER'S GAIN ON A FREQUENCY LINE (the spectral form of the band filter in time): the design
+// (filters.h, from the stated options; the sampling rate the line's spacing times the chunk transform's length) evaluated at the line's points (gainOnLine).
+// Refused when the design reaches further than the chunk transform's overlap (its circular transform would wrap into the chunk's own samples). Cost: O(bins x taps).
+ops::OperationArrays filterGainOnLine(const ops::OperationArrays&, const ops::OperationParameters& parameters) {
+  namespace flt = filters;
+  const std::string op = "filter_gain: ";
+  const double spacing = ops::numberOf(parameters, "line_spacing"), origin = ops::numberOf(parameters, "line_origin");
+  const auto bins = static_cast<std::int64_t>(ops::numbersOf(parameters, "line_cells")[0]);
+  const auto transform = static_cast<std::int64_t>(ops::numberOf(parameters, "transform_samples")), overlap = static_cast<std::int64_t>(ops::numberOf(parameters, "overlap_samples"));
+  if (!(spacing > 0)) throw std::invalid_argument(op + "the line's spacing is above 0 Hz");
+  if (transform < 1 || overlap < 0 || transform <= 2 * overlap) throw std::invalid_argument(op + "2 x overlap_samples < transform_samples, both whole numbers");
+  const double rate = spacing * static_cast<double>(transform);
+  flt::FilterOptions o = flt::brainstormFilterOptions(rate);   // time-domain: the design's options only: its frequency response is read on the line (the spectral form)
+  const std::string& kind = ops::textOf(parameters, "kind");
+  o.kind = kind == "lowpass" ? flt::Kind::Lowpass : kind == "highpass" ? flt::Kind::Highpass : kind == "bandpass" ? flt::Kind::Bandpass : kind == "bandstop" ? flt::Kind::Bandstop
+           : kind == "notch" ? flt::Kind::Notch : throw std::invalid_argument(op + "`kind` is lowpass, highpass, bandpass, bandstop or notch, not '" + kind + "'");
+  if (ops::hasParameter(parameters, "lower")) o.lowerEdge = ops::numberOf(parameters, "lower");
+  if (ops::hasParameter(parameters, "upper")) o.upperEdge = ops::numberOf(parameters, "upper");
+  if (ops::hasParameter(parameters, "frequencies")) o.frequencies = ops::numbersOf(parameters, "frequencies");
+  if (ops::hasParameter(parameters, "method")) {
+    const std::string& method = ops::textOf(parameters, "method");
+    if (method != "fir" && method != "iir") throw std::invalid_argument(op + "`method` is fir or iir, not '" + method + "'");
+    o.method = method == "iir" ? flt::Method::Iir : flt::Method::Fir;
+  }
+  o.ripple = ops::numberOf(parameters, "ripple");
+  if (ops::hasParameter(parameters, "transition")) o.transitionBandwidth = ops::numberOf(parameters, "transition");
+  const std::string& rule = ops::textOf(parameters, "design");
+  if (rule != "brainstorm" && rule != "brainstorm_2018") throw std::invalid_argument(op + "`design` is brainstorm or brainstorm_2018, not '" + rule + "'");
+  if (rule == "brainstorm_2018") o.transitionRule = flt::TransitionRule::Brainstorm2018;
+  if (ops::hasParameter(parameters, "notch_bandwidth")) o.notchBandwidth = ops::numberOf(parameters, "notch_bandwidth");
+  o.bandstopOrder = static_cast<int>(ops::numberOf(parameters, "bandstop_order"));
+  o.tolerance = ops::numberOf(parameters, "tolerance");
+  const int harmonics = static_cast<int>(ops::numberOf(parameters, "harmonics"));
+  flt::Design d;
+  try {
+    if (harmonics != 0 && o.kind == flt::Kind::Notch && o.frequencies.size() == 1) o.frequencies = flt::notchHarmonics(o.frequencies[0], harmonics, rate, o.notchBandwidth.value_or(1.0));
+    d = flt::design(o);
+  } catch (const std::invalid_argument& e) {
+    throw std::invalid_argument(op + e.what());
+  }
+  const auto reach = static_cast<std::int64_t>(std::max(d.lookBehind, d.lookAhead));
+  if (reach > overlap)
+    throw std::invalid_argument(op + "the design reaches " + std::to_string(reach) + " samples on each side, more than the overlap of " + std::to_string(overlap) +
+                                " (the chunk's circular transform would wrap into its own samples): a larger overlap, or the filter in time");
+  ops::OperationArrays out;
+  out["gain/values"] = ops::OperationArray::of(flt::gainOnLine(d, rate, origin, spacing, bins), {bins});
+  out["answer/look_behind"] = ops::OperationArray::of(std::vector<double>{static_cast<double>(d.lookBehind)}, {1});
+  out["answer/look_ahead"] = ops::OperationArray::of(std::vector<double>{static_cast<double>(d.lookAhead)}, {1});
+  out["answer/iir"] = ops::OperationArray::of(std::vector<double>{d.method == flt::Method::Iir ? 1.0 : 0.0}, {1});
+  return out;
+}
+
 }  // namespace
 
 void bindSignalImplementations() {
@@ -350,6 +403,9 @@ void bindSignalImplementations() {
     auto analysis = std::make_shared<ops::ArrayCallable>();   // lane loop-wiring
     analysis->call = &bandCoefficientsOfPieces;
     ops::bindOperationCallable("L-B02", "C++", "bandCoefficientsOfPieces", std::move(analysis));
+    auto filter_gain = std::make_shared<ops::ArrayCallable>();   // lane route-products
+    filter_gain->call = filterGainOnLine;
+    ops::bindOperationCallable("L-T01", "C++", "filterGainOnLine", std::move(filter_gain));
   });
 }
 

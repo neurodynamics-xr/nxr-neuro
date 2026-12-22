@@ -42,6 +42,33 @@ int main() {
   const Json pp = pts->properties(), pr = attributes(pts->id());
   for (const char* p : {"kind", "n_vertices", "rank"}) CHECK(same(pp, pr, p));
 
+  // A GRAPH (Manifold::graph): a triangle with a tail, four vertices and four edges; its kind, counts and rank read the same from the class and from its rows
+  // (rank 1 with edges kept as its cells of rank 1: kind graph, as a stored graph's); its edges are its array; refusals with the reason
+  {
+    const auto corners = memory_source(std::vector<double>{0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0, 0}, {4, 3});
+    const auto links = memory_source(std::vector<std::int32_t>{0, 1, 1, 2, 2, 0, 1, 3}, {4, 2});
+    const auto net = Manifold::graph(corners, links, "network", Json{{"name", "scs"}, {"unit", "mm"}});
+    const Json np = net->properties(), nr = attributes(net->id());
+    CHECK_EQ(np.value("kind", Json()), Json("graph"));
+    CHECK_EQ(nr.value("kind", Json()), Json("graph"));
+    for (const char* p : {"n_vertices", "n_edges", "rank"}) CHECK(same(np, nr, p));
+    CHECK_EQ(np.value("n_vertices", Json()), Json(4));
+    CHECK_EQ(np.value("n_edges", Json()), Json(4));
+    CHECK_EQ(np.value("rank", Json()), Json(1));
+    CHECK(net->cells(0) && *net->cells(0) == 4 && net->cells(1) && *net->cells(1) == 4);
+    CHECK(net->array("edges") && net->array("edges")->shape() == (std::vector<std::int64_t>{4, 2}));
+    CHECK(net->array("positions") && net->array("positions")->shape() == (std::vector<std::int64_t>{4, 3}));
+    CHECK_EQ(net->property("coordinate_system").value("name", Json()), Json("scs"));
+    const auto refused_graph = [](auto&& make, const std::string& words) {
+      try { make(); } catch (const Error& e) { return std::string(e.what()).find(words) != std::string::npos; }
+      return false;
+    };
+    CHECK(refused_graph([&] { Manifold::graph(corners, memory_source(std::vector<std::int32_t>{0, 4}, {1, 2})); }, "outside 0 .. 3"));
+    CHECK(refused_graph([&] { Manifold::graph(corners, memory_source(std::vector<std::int32_t>{2, 2}, {1, 2})); }, "joins vertex 2 to itself"));
+    CHECK(refused_graph([&] { Manifold::graph(corners, memory_source(std::vector<std::int32_t>{0, 1, 2}, {1, 3})); }, "[m x 2]"));
+    CHECK(refused_graph([&] { Manifold::graph(corners, memory_source(std::vector<double>{0, 1}, {1, 2})); }, "int32 or int64"));
+  }
+
   // a field on the points, and a complex one
   const auto gain = Field::made(pts, memory_source(std::vector<double>{1, 2, 3}, {3}), "gain", "scalar", "V");
   const Json gp = gain->properties(), gr = attributes(gain->id());

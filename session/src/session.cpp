@@ -156,14 +156,14 @@ Operation Session::propose(std::string name, Json arguments) const {
     if (!op.arguments.contains("made")) {
       op.arguments["made"] = Json::object();
       for (const auto& r : run.callable->roles(op.arguments)) op.arguments["made"][r] = io::uuid7();
-      try { Json given = op.arguments; given.erase("made"); op.arguments["made"] = run.callable->ids(given); } catch (const std::invalid_argument&) {}
+      try { Json given = op.arguments; given.erase("made"); op.arguments["made"] = run.callable->ids([this](const std::string& id) { return object(id); }, given); } catch (const std::invalid_argument&) {}
     }
     return op;
   }
   // an operation a face calls by an older name, run as its library row (dispatch.h): its objects' ids from the derivation; arguments that do not fit get
   // none and are refused when applied, with the reason
   if (dispatch::is_face_name(op.name)) {
-    if (!op.arguments.contains("made")) try { op.arguments["made"] = dispatch::face_ids(op.name, op.arguments); } catch (const std::invalid_argument&) {}
+    if (!op.arguments.contains("made")) try { op.arguments["made"] = dispatch::face_ids(op.name, op.arguments, [this](const std::string& id) { return object(id); }); } catch (const std::invalid_argument&) {}
     return op;
   }
   // a stored composition run by name (stored_composition.h): its held outputs' ids from the derivation, the same in every copy
@@ -175,10 +175,6 @@ Operation Session::propose(std::string name, Json arguments) const {
   if (const auto roles = makes::roles(op.name, op.arguments, [this](const std::string& id) { return object(id); }); !roles.empty() && !op.arguments.contains("made")) {
     op.arguments["made"] = Json::object();
     for (const auto& r : roles) op.arguments["made"][r] = io::uuid7();
-    if (op.name == "slice") {   // the same volume, axis and index make the same slice: its ids are derived from them (the volume's attributes only)
-      try { op.arguments["made"] = makes::slice_ids(std::dynamic_pointer_cast<cl::Manifold>(object(op.arguments.value("volume", std::string()))), op.arguments); }
-      catch (const std::invalid_argument&) {}   // refused when applied, with the reason
-    }
     if (op.name == "register_affine") {   // the same inputs and options make the same objects: ids from the derivation (the inputs' ids and the options with their defaults stated)
       try { Json given = op.arguments; given.erase("made"); op.arguments["made"] = makes::register_affine_ids(given); } catch (const std::invalid_argument&) {}   // refused when applied, with the reason
     }
@@ -676,7 +672,7 @@ bool Session::dispatch(const Operation& op, State& s) {
       return false;
     }
     if (ids.empty()) {
-      (void)run.callable->ids(a);   // arguments that do not fit are refused here with their reason (std::invalid_argument)
+      (void)run.callable->ids([this](const std::string& id) { return object(id); }, a);   // arguments that do not fit are refused here with their reason (std::invalid_argument)
       throw Refused(n + ": its computed objects have no ids (propose it)");
     }
     bool held = true;   // the same inputs computed them before, or the sequencer's echo brought them
@@ -690,7 +686,7 @@ bool Session::dispatch(const Operation& op, State& s) {
   if (dispatch::is_face_name(n)) {
     const Json ids = a.value("made", Json::object());
     if (ids.empty()) {
-      (void)dispatch::face_ids(n, a);   // arguments that do not fit are refused here with their reason (std::invalid_argument)
+      (void)dispatch::face_ids(n, a, [this](const std::string& id) { return object(id); });   // arguments that do not fit are refused here with their reason (std::invalid_argument)
       throw Refused(n + ": its made objects have no ids (propose it)");
     }
     bool held = true;   // the same inputs made them before, or the sequencer's echo brought them
@@ -701,15 +697,6 @@ bool Session::dispatch(const Operation& op, State& s) {
   }
 
   // ── operations that make operators (makes.h): the made objects are held by this copy (put_made), never in the undo state; storing them is `store` ──
-  if (n == "slice") {
-    const Json ids = a.value("made", Json::object());
-    if (ids.empty()) throw Refused("slice: its made objects have no ids (propose it)");
-    bool held = true;   // the same slice was made before, or the sequencer's echo brought it
-    for (const auto& [role, id] : ids.items()) held = held && id.is_string() && made_objects_.count(id.get<std::string>());
-    if (held) return false;
-    for (auto& m : makes::slice(manifold(text_of(a, "volume"), s), a)) put_made(std::move(m));
-    return false;
-  }
   if (n == "register_affine") {
     const Json ids = a.value("made", Json::object());
     if (ids.empty()) throw Refused(n + ": its made objects have no ids (propose it)");

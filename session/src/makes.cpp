@@ -66,7 +66,7 @@ std::vector<std::int64_t> members_of(const Json& a, std::int64_t size) {
 }  // namespace
 
 std::vector<std::string> make_names() {
-  std::vector<std::string> names{"eigensolve", "filterbank_design", "exterior_calculus", "parametric", "slice", "register_affine", "repair_white_pial", "repair_shells",
+  std::vector<std::string> names{"eigensolve", "filterbank_design", "exterior_calculus", "parametric", "register_affine", "repair_white_pial", "repair_shells",
                                  "check_shells", "thickness", "interpolate_sensors", "homology", "run_stored_composition"};
   for (auto* part : {&product_operations::unlisted_operation_names, &library_callable_names, &surface_fit_make_names}) {
     const auto more = (*part)();
@@ -93,7 +93,6 @@ std::vector<std::string> roles(const std::string& operation, const Json& argumen
     for (const auto k : members) r.push_back("filter_" + std::to_string(k));
     return r;
   }
-  if (operation == "slice") return {"first_line", "second_line", "manifold", "operator"};
   if (operation == "repair_white_pial") return {"white", "pial", "record", "white_crossing_before", "pial_crossing_before", "white_outside_before", "pial_inside_before",
                                                 "white_crossing_after", "pial_crossing_after", "white_outside_after", "pial_inside_after",
                                                 "white_pial_crossing_before", "white_pial_crossing_after", "untangle_rounds", "smoothing_time", "smoothed_vertices", "fold_time", "fold_vertices",
@@ -174,62 +173,6 @@ Made filterbank_design(const std::shared_ptr<cl::Manifold>& manifold, const std:
     made.push_back(cl::Operator::csr(points, points, cl::memory_source(std::move(gains), {n}), cl::memory_source(diagonal, {n}), cl::memory_source(pointer, {n + 1}),
                                      manifold->name() + " filter " + std::to_string(members[j]), "0", "0", "scalar", id_of(a, "filter_" + std::to_string(members[j]))));
   }
-  return made;
-}
-
-namespace {
-const char* kSlice = "slice: ";
-
-// the axis and the voxel of a slice's arguments, checked in text only (the volume refuses an axis it lacks and an index outside it)
-std::pair<std::string, std::int64_t> slice_of_arguments(const Json& a) {
-  if (!a.contains("axis") || !a["axis"].is_string()) throw std::invalid_argument(std::string(kSlice) + "`axis` is the name of one of the volume's axes");
-  if (!a.contains("index") || !a["index"].is_number_integer()) throw std::invalid_argument(std::string(kSlice) + "`index` is a whole number of voxels along the axis");
-  return {a["axis"].get<std::string>(), a["index"].get<std::int64_t>()};
-}
-// the parameters that make the operator: the volume, the axis and the index (the operator's id is the derivation's, made_id(derivation_id(L-M14, ...)))
-Json slice_parameters(const std::shared_ptr<cl::Manifold>& volume, const std::string& axis, std::int64_t index) {
-  return Json{{"volume", volume->id()}, {"axis", axis}, {"index", index}};
-}
-std::string slice_operator_id(const std::shared_ptr<cl::Manifold>& volume, const std::string& axis, std::int64_t index) {
-  return io::made_id(io::derivation_id("L-M14", {}, slice_parameters(volume, axis, index), "slice 1"), "operator");
-}
-std::shared_ptr<cl::Manifold> volume_of(const std::shared_ptr<cl::Manifold>& volume) {
-  if (!volume || !cl::is_lattice_volume(*volume)) throw std::invalid_argument(std::string(kSlice) + "`volume` is a volume manifold");
-  return volume;
-}
-}  // namespace
-
-Json slice_ids(const std::shared_ptr<cl::Manifold>& volume, const Json& a) {
-  volume_of(volume);
-  const auto [axis, index] = slice_of_arguments(a);
-  std::shared_ptr<cl::Manifold> plane;
-  try {
-    plane = cl::Manifold::slice(volume, axis, index);
-  } catch (const io::Error& e) {
-    throw std::invalid_argument(std::string(kSlice) + e.what());
-  }
-  const auto lines = plane->made_by()->of;
-  return Json{{"first_line", lines[0]->id()}, {"second_line", lines[1]->id()}, {"manifold", plane->id()}, {"operator", slice_operator_id(volume, axis, index)}};
-}
-
-Made slice(const std::shared_ptr<cl::Manifold>& volume, const Json& a) {
-  volume_of(volume);
-  const auto [axis, index] = slice_of_arguments(a);
-  std::shared_ptr<cl::Manifold> plane;
-  try {
-    plane = cl::Manifold::slice(volume, axis, index);
-  } catch (const io::Error& e) {
-    throw std::invalid_argument(std::string(kSlice) + e.what());
-  }
-  const Json of = plane->property("slice_of");
-  const auto lines = plane->made_by()->of;
-  auto restriction = cl::Operator::function("restriction", volume, plane, Json{{"axis", axis}, {"axis_position", of["axis_position"]}, {"index", index}}, {},
-                                            plane->name() + " restriction", "0", "0", slice_operator_id(volume, axis, index));
-  Made made;
-  made.push_back(lines[0]);
-  made.push_back(lines[1]);
-  made.push_back(plane);
-  made.push_back(restriction);
   return made;
 }
 

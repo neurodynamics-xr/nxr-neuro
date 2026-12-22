@@ -33,8 +33,8 @@ ObjectCallable face_callable(const std::string& name) {
       return std::vector<std::string>();
     }
   };
-  c.ids = [name](const io::Json& a) {
-    io::Json made = dispatch::face_ids(name, a);
+  c.ids = [name](const ObjectFinder& object, const io::Json& a) {
+    io::Json made = dispatch::face_ids(name, a, object);
     if (a.contains("made") && a["made"].is_object()) {   // a proposal that names every role's id keeps its own
       bool every = true;
       for (const auto& [role, made_id] : made.items()) every = every && a["made"].contains(role) && a["made"][role].is_string();

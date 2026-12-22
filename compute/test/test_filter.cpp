@@ -216,7 +216,25 @@ static void refusals() {
     EXPECT(throws([&] { design(w); }), "a low-pass edge whose transition band passes Nyquist");
 }
 
+// THE GAIN ON A FREQUENCY LINE (gainOnLine) and a notch's harmonics (notchHarmonics), exact: an IIR notch's forward-backward gain is 0 at the notch and 1 at DC
+// (its zeros on the unit circle, unit gain at DC); every bin is the response at origin + k spacing; the harmonics below Nyquist less the bandwidth
+static void gainOnLineAndHarmonics() {
+    std::cout << "=== the gain on a frequency line, a notch's harmonics ===\n";
+    FilterOptions o = brainstormFilterOptions(1000); o.kind = Kind::Notch; o.frequencies = {50};
+    const Design d = design(o);
+    const std::vector<double> g = gainOnLine(d, 1000, 0, 25, 5);   // 0, 25, 50, 75, 100 Hz
+    EXPECT(g.size() == 5, "five bins");
+    EXPECT(std::abs(g[0] - 1) < 1e-12, "unit gain at DC");
+    EXPECT(std::abs(g[2]) < 1e-12, "no gain at the notch");
+    for (std::size_t k = 0; k < g.size(); ++k) EXPECT(g[k] == d.response(25.0 * static_cast<double>(k), 1000).real(), "the response at origin + k spacing");
+    EXPECT(notchHarmonics(50, 3, 1000, 1) == std::vector<double>({50, 100, 150}), "three harmonics");
+    EXPECT(notchHarmonics(50, -1, 400, 1) == std::vector<double>({50, 100, 150}), "every harmonic below 199 Hz");
+    EXPECT(notchHarmonics(50, 0, 400, 1) == std::vector<double>({50}), "none: the line alone");
+    EXPECT(throws([&] { notchHarmonics(0, 1, 400, 1); }), "a line at 0 Hz");
+}
+
 int main() {
+    gainOnLineAndHarmonics();
     responses();
     chunkInvariance();
     refusals();

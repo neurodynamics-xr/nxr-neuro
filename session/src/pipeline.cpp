@@ -151,7 +151,7 @@ Realisation lattice_node(const std::string& library_id, const std::string& funct
       by_id[object->id()] = object;
     }
     const std::vector<std::string> roles = run.callable->roles(a);
-    if (roles.empty()) run.callable->ids(a);   // arguments that do not fit: refused with the reason
+    if (roles.empty()) run.callable->ids([&](const std::string& id) { return by_id.count(id) ? by_id.at(id) : nullptr; }, a);   // arguments that do not fit: refused with the reason
     Json made = Json::object();
     for (std::size_t k = 0; k < roles.size(); ++k) made[roles[k]] = k < outs.size() ? outs[k].second : io::uuid7();
     a["made"] = made;
