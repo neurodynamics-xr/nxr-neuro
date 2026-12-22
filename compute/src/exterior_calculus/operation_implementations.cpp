@@ -25,6 +25,7 @@
 #include "nxr/geometry/surface_arrays.h"
 #include "nxr/exterior_calculus/product_complex.h"
 #include "nxr/linear_algebra/crossspectral_decomposition.h"
+#include "nxr/statistics/lagfree.h"
 
 namespace nxr::geometry {
 
@@ -306,6 +307,23 @@ ops::OperationArrays nearDiagonal(const ops::OperationArrays& reads, const ops::
     ops::OperationArrays out;
     out["pairs/positions"] = ops::OperationArray::of(std::move(positions), {count, 3});
     out["values/values"] = ops::OperationArray::of(std::vector<std::complex<double>>(values.data(), values.data() + count), {count});
+    return out;
+  });
+}
+
+// L-M24 zero_lag_mixing: the symmetric square root of the real part of a cross-spectrum at unit mean channel variance, a dense operator on the spectrum's factor
+// (a surrogate's unmixed draw awaits it). The cross-spectrum is formed densely [n x n]: for the channels of a sensor array, not for a cortex.
+ops::OperationArrays zeroLagMixingOfSpectrum(const ops::OperationArrays& reads, const ops::OperationParameters&) {
+  return refusingAs("zero_lag_mixing", [&] {
+    const pr::ProductField field = productFieldOf(reads, "spectrum");
+    const std::vector<pr::MatrixXcd> dense = pr::denseValues(field);
+    if (dense.size() != 1) throw std::invalid_argument("`spectrum` holds one cross-spectrum on its cells (no rest cells)");
+    const Eigen::MatrixXd mixing = nxr::statistics::zeroLagMixing(dense[0].real());
+    std::vector<double> values(static_cast<std::size_t>(mixing.size()));
+    for (Eigen::Index row = 0; row < mixing.rows(); ++row)
+      for (Eigen::Index column = 0; column < mixing.cols(); ++column) values[static_cast<std::size_t>(row * mixing.cols() + column)] = mixing(row, column);   // row-major
+    ops::OperationArrays out;
+    out["mixing/values"] = ops::OperationArray::of(std::move(values), {mixing.rows(), mixing.cols()});
     return out;
   });
 }
@@ -874,6 +892,7 @@ void bindExteriorCalculusImplementations() {
     bind("L-E15", "product_gain", productGain);
     bind("L-E13", "product_laplacian", productLaplacian);
     bind("L-M42", "near_diagonal", nearDiagonal);
+    bind("L-M24", "zero_lag_mixing", zeroLagMixingOfSpectrum);
     bind("L-M40", "product_complex", productComplexOfFactors);
     bind("L-M04", "standing_patterns", standingPatterns);
     bind("L-E09", "conductionOnLattice", conductionOnLattice);

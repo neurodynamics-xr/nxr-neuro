@@ -684,6 +684,36 @@ void point_set_mesh() {
   CHECK(direct.boundary_loops == 1 && direct.euler_characteristic == 1);
   CHECK(values_of<double>(made, "positions") == at);
 }
+
+// (m) A TABLE OF MEMBERS x FEATURES, a field on the product of two manifolds (the first factor fastest), through a made line and made products: L-M04
+// principal_components of four members (-3, 0), (-1, 0), (1, 0), (3, 0): the first component (1, 0) on the made components x features product, the scores the
+// members' x on members x components, the singular value sqrt(20) on the made components line; the mean (0, 0) on the features
+void principal_components() {
+  std::printf("(m) principal components of a table on members x features\n");
+  const auto members = cl::Manifold::points(cl::memory_source(std::vector<double>{0, 1, 2, 3}, {4}), "members");
+  const auto features = cl::Manifold::points(cl::memory_source(std::vector<double>{0, 1}, {2}), "features");
+  const auto product = cl::product({members, features});
+  auto held = std::make_shared<std::vector<double>>(std::vector<double>{-3, -1, 1, 3, 0, 0, 0, 0});
+  const auto table = cl::Field::made(product, cl::memory_source(held, held->data(), "float64", {8}), "table", "scalar", "", "", 0);
+  Step step;
+  step.operation = "L-M04";
+  step.function = "principal_components";
+  step.inputs = {{"members", members->id()}, {"features", features->id()}, {"table", table->id()}};
+  step.params = Json{{"scale", "none"}};
+  std::map<std::string, std::string> ids;
+  for (const char* role : {"component_axis", "components", "scores", "singular_values", "explained_variance", "explained_variance_ratio", "mean", "divisor"}) ids[role] = nxr::io::uuid7();
+  for (const auto& [role, id] : ids) step.outputs[role] = id;
+  const auto out = execute(Composition{{table}, {step}, {ids["components"], ids["scores"], ids["singular_values"], ids["mean"], ids["component_axis"]}, {members, features}});
+  const auto components = values_of<double>(out.at(ids["components"])), scores = values_of<double>(out.at(ids["scores"])), singular = values_of<double>(out.at(ids["singular_values"]));
+  const auto axis = std::dynamic_pointer_cast<cl::Manifold>(out.at(ids["component_axis"]));
+  const auto on = std::get<std::shared_ptr<cl::Manifold>>(std::dynamic_pointer_cast<cl::Field>(out.at(ids["components"]))->relation("manifold"));
+  std::printf("  %zu component values, %zu scores, singular value %.12g (sqrt 20 = %.12g), components on %s\n", components.size(), scores.size(), singular[0], std::sqrt(20.0),
+              on->id() == cl::product_id({axis->id(), features->id()}) ? "the derived product" : "OTHER");
+  CHECK(std::abs(components[0] - 1) < 1e-12 && std::abs(singular[0] - std::sqrt(20.0)) < 1e-12 && scores.size() >= 4);
+  CHECK(std::abs(scores[0] + 3) < 1e-12 && std::abs(scores[3] - 3) < 1e-12);
+  CHECK(on->id() == cl::product_id({axis->id(), features->id()}));
+  CHECK(std::abs(values_of<double>(out.at(ids["mean"]))[0]) < 1e-12);
+}
 }  // namespace
 
 int main() {
@@ -701,6 +731,7 @@ int main() {
   mode_analysis_components();
   connectome();
   point_set_mesh();
+  principal_components();
   if (failures == 0) std::printf("PASS test_generic_route\n");
   else std::printf("FAIL test_generic_route (%d)\n", failures);
   return failures == 0 ? 0 : 1;

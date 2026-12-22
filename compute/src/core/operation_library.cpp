@@ -895,6 +895,7 @@ std::vector<OperationDeclaration> kLibrary = {
     {"spectral", "n.a.", {{"statistics.pca", "pipelines/src/pca_steps.cpp"}}}},
    {{"C++", "pca", "compute/include/nxr/linear_algebra/pca.h"},
     {"C++", "reconstruct", "compute/include/nxr/linear_algebra/pca.h"},
+    {"C++", "principal_components", "compute/src/statistics/operation_implementations.cpp"},
     {"C++", "statistics.pca", "pipelines/src/pca_steps.cpp"},
     {"C++", "pca", "pipelines/definitions/pca.yaml"},
     {"C++", "statistics_pca", "bindings/python/src/compute.cpp"},
@@ -1273,6 +1274,7 @@ std::vector<OperationDeclaration> kLibrary = {
     {"C++", "standingSurrogate", "compute/include/nxr/signal/complex_signal.h"},
     {"C++", "lagfreeSecondMomentDraw", "compute/include/nxr/statistics/lagfree.h"},
     {"C++", "zeroLagMixing", "compute/include/nxr/statistics/lagfree.h"},
+    {"C++", "zero_lag_mixing", "compute/src/exterior_calculus/operation_implementations.cpp"},
     {"C++", "statistics.lagfree", "pipelines/src/surrogate_steps.cpp"},
     {"C++", "statistics.lagfree_mixing", "pipelines/src/surrogate_steps.cpp"},
     {"TS CPU", "phaseSurrogate", ""},
@@ -1547,6 +1549,7 @@ std::vector<OperationDeclaration> kLibrary = {
    {{"cells", "exact", {{"statistics.cov", "pipelines/src/fingerprint_steps.cpp"}}}},
    {{"C++", "cov", "compute/include/nxr/statistics/covariance.h"},
     {"C++", "correlation", "compute/include/nxr/statistics/covariance.h"},
+    {"C++", "correlation_of_covariance", "compute/src/statistics/operation_implementations.cpp"},
     {"C++", "statistics.correlation", "pipelines/src/fingerprint_steps.cpp"},
     {"C++", "statistics.cov", "pipelines/src/fingerprint_steps.cpp"},
     {"C++", "meeg.noise_covariance", "pipelines/src/meeg_steps.cpp"},
@@ -1591,6 +1594,7 @@ std::vector<OperationDeclaration> kLibrary = {
     {"spectral", "n.a.", {{"statistics.aperiodic_fit", "pipelines/src/sensor_flow_steps.cpp"}}}},
    {{"C++", "fitAperiodic", "compute/include/nxr/signal/aperiodic.h"},
     {"C++", "evaluateAperiodic", "compute/include/nxr/signal/aperiodic.h"},
+    {"C++", "aperiodic_fit", "compute/src/signal/operation_implementations.cpp"},
     {"C++", "statistics.aperiodic_fit", "pipelines/src/sensor_flow_steps.cpp"},
     {"TS CPU", "fitAperiodic / splitGains / binPower", ""},
     {"numpy", "spectral.aperiodic.fit / evaluate / gains", ""}}},
@@ -2194,6 +2198,32 @@ std::vector<OperationDeclaration> kLibrary = {
    {{"C++", "facingGaps", "compute/include/nxr/geometry/surface_measures.h"},
     {"C++", "surface_facing_gaps", "session/src/makes_surface_fit.cpp"},
     {"C++", "geometry.surface_facing_gaps", "pipelines/src/surface_fit_steps.cpp"}}},
+  // ── lane wire-selection-statistics: the identification of a cohort's members (proposals: the fingerprint operations had no row) ──
+  {"L-ME23", "feature vectors of a cohort's members from their stored features: each member's values laid out as a vector (flattened, or the upper triangle with the diagonal of a square per trailing slice), the targets' rows then the database's (proposed)", "measure", 0, "statistics",
+   {"statistics"},
+   {"product", "0", "real"}, {"product", "0", "real"}, false, "",
+   {{"cells", "exact: a copy of the stored values in a stated layout", {{"featureTable", "compute/include/nxr/statistics/identification.h"}}}},
+   {{"C++", "feature_table", "compute/src/statistics/operation_implementations.cpp"},
+    {"C++", "featureTable", "compute/include/nxr/statistics/identification.h"},
+    {"C++", "spectral_feature", "compute/src/statistics/operation_implementations.cpp"},
+    {"C++", "connectome_feature", "compute/src/statistics/operation_implementations.cpp"},
+    {"C++", "statistics.spectralFeature", "pipelines/src/fingerprint_steps.cpp"},
+    {"C++", "statistics.connectomeFeature", "pipelines/src/fingerprint_steps.cpp"},
+    {"C++", "statistics.featureTable", "pipelines/src/identification_steps.cpp"}}},
+  {"L-ME24", "identification of a cohort's members from two feature vectors each (Finn et al. 2015; Amico and Goni 2018): Pearson's r of every target with every database vector, the accuracy both ways, self-identifiability, and per feature ICC(1,1), differential power and group consistency (proposed)", "measure", 0, "statistics",
+   {"statistics"},
+   {"product", "0", "real"}, {"product", "0", "real"}, false, "",
+   {{"cells", "exact", {{"identification", "compute/src/statistics/operation_implementations.cpp"}, {"identificationCorrelation", "compute/include/nxr/statistics/identification.h"}}}},
+   {{"C++", "identification", "compute/src/statistics/operation_implementations.cpp"},
+    {"C++", "identificationCorrelation", "compute/include/nxr/statistics/identification.h"},
+    {"C++", "statistics.identification", "pipelines/src/identification_steps.cpp"}}},
+  {"L-ME25", "identification of the PCA reconstructions of a cohort's stacked feature table at increasing numbers of components, and the best one's self-identifiability and edgewise reliability (Amico and Goni 2018) (proposed)", "measure", 0, "statistics",
+   {"statistics"},
+   {"product", "0", "real"}, {"points", "0", "real"}, false, "",
+   {{"cells", "exact", {{"identificationCurve", "compute/include/nxr/statistics/identification.h"}}}},
+   {{"C++", "identification_curve", "compute/src/statistics/operation_implementations.cpp"},
+    {"C++", "identificationCurve", "compute/include/nxr/statistics/identification.h"},
+    {"C++", "statistics.identificationCurve", "pipelines/src/identification_steps.cpp"}}},
   {"L-C07", "the generative surface fit (composite): white and pial surfaces placed in a volume by the forward model of their interiors (L-B10, L-M35 spectral form, L-F02 gains: point spread and band) with tissue levels and a smooth bias (L-O03, L-P11), the shape derivative read at the vertices (L-B10 type 2), a Gauss-Newton step smoothed on the surface (L-E06), the pial re-grown from the white (L-M36), crossings repaired (L-M29), facing gaps measured (L-ME22) (proposed)", "composite", 2, "anatomy",
    {"geometry"},
    {"volume", "0", "real"}, {"surface", "0", "manifold"}, false, "",
@@ -2562,6 +2592,152 @@ const std::vector<std::pair<std::string, OperationSignature>>& signatureTable() 
                            {reads("manifold", "manifold", {})},
                            {givesField("delta", "manifold", "{rank}", "scalar")}}});
     t.back().second.faces = {{"delta_field", "", {}}};
+    // ── lane wire-selection-statistics: the statistics and selection operations ──
+    // L-ME10: Pearson's correlation of the rows from their covariance (a field on the product of the rows' manifold with itself, one value a pair)
+    {
+      OperationObject correlation = givesField("correlation", "covariance.on", "0", "scalar");
+      correlation.name = "{covariance} correlation";
+      correlation.unit = "1";
+      t.push_back({"L-ME10", OperationSignature{"correlation_of_covariance", {}, {reads("covariance", "field", {"values"})}, {correlation}}});
+      t.back().second.faces = {{"correlation", "", {}}};
+    }
+    // L-M04: the principal components across the members of a table (a field on members x features; the product's first factor varies fastest)
+    {
+      const auto named = [](OperationObject o, const std::string& name, const std::string& unit) {
+        o.name = name;
+        o.unit = unit;
+        return o;
+      };
+      OperationObject axis = givesManifold("component_axis", "points", {"positions"}, {}, "");
+      axis.name = "{table} components";
+      OperationObject mean = named(givesField("mean", "features", "0", "scalar"), "{table} centring: mean", "{table.unit}");
+      t.push_back({"L-M04", OperationSignature{"principal_components",
+                                               {{"scale", "text", "\"none\"", "none: the features keep their units (the covariance's components); unit-variance: each divided by its standard deviation (the correlation's)"}},
+                                               {reads("members", "manifold", {}), reads("features", "manifold", {}), reads("table", "field", {"values"}, "members*features", "0")},
+                                               {axis, named(givesField("components", "component_axis*features", "0", "scalar"), "{table}: principal components (unit rows)", "1"),
+                                                named(givesField("scores", "members*component_axis", "0", "scalar"), "{table}: scores on the components", "1@scale=unit-variance|{table.unit}"),
+                                                named(givesField("singular_values", "component_axis", "0", "scalar"), "{table}: singular values", "{table.unit}@scale=none|1"),
+                                                named(givesField("explained_variance", "component_axis", "0", "scalar"), "{table}: explained variance", ""),
+                                                named(givesField("explained_variance_ratio", "component_axis", "0", "scalar"), "{table}: explained variance ratio", "1"),
+                                                mean,
+                                                named(givesField("divisor", "features", "0", "scalar"), "{table} centring: divisor", "{table.unit}")}}});
+      t.back().second.faces = {{"principal_components", "", {}}};
+    }
+    // L-ME23: the stacked feature table [targets; database] from the cohort's stored features (each a field on members x the stored values' axis)
+    {
+      OperationObject measurements = givesManifold("measurements", "points", {"positions"}, {}, "");
+      measurements.name = "{target} and {database}: the targets then the database";
+      OperationObject features = givesManifold("table_features", "points", {"positions"}, {}, "");
+      features.name = "{target}: feature vector";
+      OperationObject table = givesField("table", "measurements*table_features", "0", "scalar");
+      table.name = "{target} ; {database}";
+      table.unit = "{target.unit}";
+      t.push_back({"L-ME23", OperationSignature{"feature_table",
+                                                {{"vector", "text", "\"flatten\"", "flatten: the values as stored, C order over member_shape; upper-triangle: per trailing slice the upper triangle with the diagonal of the leading square, the slices concatenated"},
+                                                 {"member_shape", "numbers", "", "the shape of one member's stored values, in C order (their product is the stored axis's cells)"}},
+                                                {reads("members", "manifold", {}), reads("values_axis", "manifold", {}), reads("target", "field", {"values"}, "members*values_axis", "0"),
+                                                 reads("database", "field", {"values"}, "members*values_axis", "0")},
+                                                {measurements, features, table}}});
+      t.back().second.faces = {{"feature_table", "", {}}};
+    }
+    // L-ME23: a member's spectral feature (each band's spectrum cut to its band, side by side) and connectome feature (one matrix a band, bands last)
+    {
+      OperationObject spectra = reads("spectra", "field", {"values"}, "frequencies*regions", "0");
+      spectra.count = "*";
+      OperationObject kept = givesManifold("kept", "points", {"positions"}, {}, "");
+      kept.name = "{spectra[]}: kept bins";
+      OperationObject feature = givesField("feature", "kept*regions", "0", "scalar");
+      feature.name = "spectral feature";
+      feature.unit = "{spectra_0.unit}";
+      t.push_back({"L-ME23", OperationSignature{"spectral_feature",
+                                                {{"band_edges", "numbers", "", "the bands' lower and upper frequencies, Hz, both ends included: lo, hi for each spectrum in turn"}},
+                                                {reads("regions", "manifold", {}), reads("frequencies", "manifold", {"positions"}), spectra},
+                                                {kept, feature}}});
+      t.back().second.faces = {{"spectral_feature", "", {}}};
+      OperationObject matrices = reads("matrices", "field", {"values"}, "regions*regions", "0");
+      matrices.count = "*";
+      OperationObject axis = givesManifold("feature_axis", "points", {"positions"}, {}, "");
+      axis.name = "connectome feature";
+      OperationObject connectome = givesField("feature", "feature_axis", "0", "scalar");
+      connectome.name = "connectome feature";
+      connectome.unit = "{matrices_0.unit}";
+      t.push_back({"L-ME23", OperationSignature{"connectome_feature", {}, {reads("regions", "manifold", {}), matrices}, {axis, connectome}}});
+      t.back().second.faces = {{"connectome_feature", "", {}}};
+    }
+    // L-ME24: the identification of a cohort's members from the table [targets; database]
+    {
+      const auto on = [](const std::string& role, const std::string& manifold, const std::string& name, const std::string& unit) {
+        OperationObject o = givesField(role, manifold, "0", "scalar");
+        o.name = name;
+        o.unit = unit;
+        return o;
+      };
+      OperationObject members = givesManifold("members", "points", {"positions"}, {}, "");
+      members.name = "{table}: members";
+      OperationObject kinds = givesManifold("accuracy_kinds", "points", {"positions"}, {"3"}, "");
+      kinds.name = "{table}: accuracies (target from database, database from target, chance)";
+      t.push_back({"L-ME24", OperationSignature{"identification",
+                                                {{"self_identifiability", "text", "\"all\"", "all: each correlation row z-scored over all its entries, the member included (the release's notebooks); others: the paper's formula, over the other members"}},
+                                                {reads("measurements", "manifold", {}), reads("features", "manifold", {}), reads("table", "field", {"values"}, "measurements*features", "0")},
+                                                {members, kinds, on("correlation", "members*members", "{table}: Pearson's r, target member by database member", "1"),
+                                                 on("accuracy", "accuracy_kinds", "{table}: identification accuracy", "1"),
+                                                 on("self_correlation", "members", "{table}: self-correlation", "1"), on("self_identifiability", "members", "{table}: self-identifiability", "1"),
+                                                 on("icc", "features", "{table}: ICC(1,1) a feature", "1"), on("differential_power", "features", "{table}: differential power a feature", "1"),
+                                                 on("group_consistency", "features", "{table}: group consistency a feature", "1")}}});
+      t.back().second.faces = {{"identification", "", {}}};
+    }
+    // L-ME25: the identification of the PCA reconstructions at increasing numbers of components (the components, scores and centring of L-M04 on the stacked table)
+    {
+      const auto on = [](const std::string& role, const std::string& manifold, const std::string& name) {
+        OperationObject o = givesField(role, manifold, "0", "scalar");
+        o.name = name;
+        o.unit = "1";
+        return o;
+      };
+      OperationObject steps = givesManifold("steps", "points", {"positions"}, {}, "");
+      steps.name = "{scores}: components asked";
+      OperationObject members = givesManifold("members", "points", {"positions"}, {}, "");
+      members.name = "{scores}: members";
+      OperationSignature s{"identification_curve",
+                           {{"steps", "numbers", "null", "the numbers of components, each from 1 to min(2n, features); not stated: the notebooks' 2, 5, then 10, 20, ... below 2n"},
+                            {"self_identifiability", "text", "\"all\"", "all: each correlation row z-scored over all its entries; others: the paper's formula"}},
+                           {reads("measurements", "manifold", {}), reads("component_axis", "manifold", {}), reads("features", "manifold", {}),
+                            reads("components", "field", {"values"}, "component_axis*features", "0"), reads("scores", "field", {"values"}, "measurements*component_axis", "0"),
+                            reads("mean", "field", {"values"}, "features", "0"), reads("divisor", "field", {"values"}, "features", "0")},
+                           {steps, members, on("used", "steps", "{scores}: components used"), on("accuracy_target_from_database", "steps", "{scores}: accuracy, target from database"),
+                            on("accuracy_database_from_target", "steps", "{scores}: accuracy, database from target"), on("mean_self_identifiability", "steps", "{scores}: mean self-identifiability"),
+                            on("reconstructed_self_correlation", "members", "{scores}: self-correlation at the best number of components"),
+                            on("reconstructed_self_identifiability", "members", "{scores}: self-identifiability at the best number of components"),
+                            on("reconstructed_icc", "features", "{scores}: ICC(1,1) at the best number of components"),
+                            on("reconstructed_differential_power", "features", "{scores}: differential power at the best number of components"),
+                            on("reconstructed_group_consistency", "features", "{scores}: group consistency at the best number of components")}};
+      s.answer = {"best_components=best_components"};
+      s.faces = {{"identification_curve", "", {}}};
+      t.push_back({"L-ME25", s});
+    }
+    // L-ME12: the aperiodic background of each row's spectrum (the power a field on frequencies x rows, the frequencies varying fastest); one field a parameter of the fit on the rows
+    {
+      OperationSignature s{"aperiodic_fit",
+                           {{"knee", "flag", "", "true: offset - log10(knee + f^exponent); false: offset - exponent log10 f (no default)"},
+                            {"fit_range", "numbers", "", "[low, high] the frequencies fitted, Hz (no default)", 2},
+                            {"iterations", "whole", "", "the fit's passes, points above the fit dropped between them (no default)"},
+                            {"threshold", "number", "", "a point above the fit by more than this many standard deviations is dropped (no default)"}},
+                           {reads("rows", "manifold", {}), reads("frequencies", "manifold", {"positions"}), reads("power", "field", {"values"}, "frequencies*rows", "0")},
+                           {}};
+      for (const auto& [role, name] : std::vector<std::pair<std::string, std::string>>{{"offset", "offset"}, {"exponent", "exponent"}, {"knee", "knee"}, {"r2", "r squared"}, {"points_used", "points used"}}) {
+        s.gives.push_back(givesField(role, "rows", "0", "scalar"));
+        s.gives.back().name = "{power}: aperiodic " + name;
+      }
+      s.faces = {{"aperiodic_fit", "", {}}};
+      t.push_back({"L-ME12", s});
+    }
+    // L-M24: the zero-lag mixing of a band: sqrt(Re C / (trace Re C / M)) of a cross-spectrum (a field on M x M held as its draws), a dense operator on the factor
+    {
+      OperationObject mixing = givesOperator("mixing", "dense", "spectrum.on.0", "0", "spectrum.on.0", "0");
+      mixing.name = "{spectrum} zero-lag mixing";
+      t.push_back({"L-M24", OperationSignature{"zero_lag_mixing", {}, {reads("spectrum", "field", {"draws", "right_draws?", "weights?"})}, {mixing}}});
+      t.back().second.faces = {{"zero_lag_mixing", "", {}}};
+    }
     // L-E09: the conduction of a current dipole on a lattice, its conductivity from the LIST of the cubes' inside fractions of nested surfaces (innermost
     // first), or, mixing cut_cell, from the LIST of those surfaces; every field on the volume's cells; the solve as the answer
     {

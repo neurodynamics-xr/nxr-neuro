@@ -12,6 +12,7 @@
 
 #include "nxr/core/operation.h"
 #include "nxr/exterior_calculus/operation_implementations.h"
+#include "nxr/signal/operation_implementations.h"
 #include "nxr/spectral_geometry/operation_implementations.h"
 #include "nxr/statistics/operation_implementations.h"
 #include "nxr/statistics/seeded_values.h"
@@ -42,6 +43,7 @@ std::string refusal(const std::function<void()>& run) {
 int main() {
   nxr::statistics::bindStatisticsImplementations();
   nxr::spectral::bindSpectralGeometryImplementations();
+  nxr::spectral::bindSignalImplementations();
   nxr::geometry::bindExteriorCalculusImplementations();
 
   // ── seeded values: the same seed the same values; the stated distribution's moments; a delta exactly ──
@@ -178,6 +180,121 @@ int main() {
     ops::OperationArrays real_draws;
     real_draws["draws/values"] = ops::OperationArray::of(std::vector<double>{1, 2, 3}, {n});
     CHECK(refusal([&] { callableOf("L-M40", "cross_spectrum").call(real_draws, {}); }).find("complex") != std::string::npos);
+  }
+
+  // ── L-ME10 correlation_of_covariance: C = [[4, 3], [3, 9]] has correlation 3 / (2 * 3) = 0.5 off the diagonal and 1 on it; a row with no variance is refused ──
+  {
+    const auto& correlation = callableOf("L-ME10", "correlation_of_covariance");
+    ops::OperationArrays held;
+    held["covariance/values"] = ops::OperationArray::of(std::vector<double>{4, 3, 3, 9}, {4});
+    const auto out = correlation.call(held, {});
+    CHECK(ops::realsOf(out.at("correlation/values"), "correlation") == std::vector<double>({1, 0.5, 0.5, 1}));
+    held["covariance/values"] = ops::OperationArray::of(std::vector<double>{4, 3, 3, 0}, {4});
+    CHECK(!refusal([&] { correlation.call(held, {}); }).empty());
+    held["covariance/values"] = ops::OperationArray::of(std::vector<double>{1, 2, 3}, {3});
+    CHECK(refusal([&] { correlation.call(held, {}); }).find("square") != std::string::npos);
+  }
+
+  // ── the fingerprint family on tables of members x features (a field on the product, the first factor fastest: the table's columns one after another) ──
+  {
+    // L-M04 principal_components: four members on a line, (-3, 0), (-1, 0), (1, 0), (3, 0): the first component (1, 0), scores the members' x, singular value sqrt(20)
+    const auto& pca = callableOf("L-M04", "principal_components");
+    ops::OperationArrays held;
+    held["table/values"] = ops::OperationArray::of(std::vector<double>{-3, -1, 1, 3, 0, 0, 0, 0}, {8});
+    ops::OperationParameters p{{"scale", std::string("none")}, {"members_cells", std::vector<double>{4, 0, 0, 0}}};
+    const auto out = pca.call(held, p);
+    const auto components = ops::realsOf(out.at("components/values"), "components"), scores = ops::realsOf(out.at("scores/values"), "scores");
+    CHECK(std::abs(components[0] - 1) < 1e-12 && std::abs(ops::realsOf(out.at("singular_values/values"), "sv")[0] - std::sqrt(20.0)) < 1e-12);
+    CHECK(std::abs(scores[0] + 3) < 1e-12 && std::abs(scores[3] - 3) < 1e-12);
+    CHECK(std::abs(ops::realsOf(out.at("explained_variance/values"), "ev")[0] - 20.0 / 3.0) < 1e-12);
+    p["scale"] = std::string("cubic");
+    CHECK(refusal([&] { pca.call(held, p); }).find("unit-variance") != std::string::npos);
+
+    // L-ME23 feature_table: two members of 2 x 2 values, the upper triangle with the diagonal keeps (a00, a01, a11); the database is ten times the target
+    const auto& featureTable = callableOf("L-ME23", "feature_table");
+    ops::OperationArrays stored;
+    stored["target/values"] = ops::OperationArray::of(std::vector<double>{1, 5, 2, 6, 3, 7, 4, 8}, {8});
+    stored["database/values"] = ops::OperationArray::of(std::vector<double>{10, 50, 20, 60, 30, 70, 40, 80}, {8});
+    const auto table = featureTable.call(stored, {{"vector", std::string("upper-triangle")}, {"member_shape", std::vector<double>{2, 2}}, {"members_cells", std::vector<double>{2, 0, 0, 0}}});
+    CHECK(ops::realsOf(table.at("table/values"), "table") == std::vector<double>({1, 5, 10, 50, 2, 6, 20, 60, 4, 8, 40, 80}));
+    CHECK(table.at("measurements/positions").shape == std::vector<std::int64_t>{4} && table.at("table_features/positions").shape == std::vector<std::int64_t>{3});
+
+    // L-ME24 identification: the database equal to the target: Pearson's r of a member with itself is 1, both accuracies 1, chance 1/3
+    const auto& identification = callableOf("L-ME24", "identification");
+    const std::vector<std::vector<double>> members{{1, 3, 2, 5}, {5, 1, 4, 2}, {2, 5, 1, 3}};
+    std::vector<double> stacked(24);
+    for (int copy = 0; copy < 2; ++copy)
+      for (int m = 0; m < 3; ++m)
+        for (int f = 0; f < 4; ++f) stacked[static_cast<std::size_t>((copy * 3 + m) + 6 * f)] = members[m][f];
+    ops::OperationArrays cohort;
+    cohort["table/values"] = ops::OperationArray::of(stacked, {24});
+    const ops::OperationParameters cohortParameters{{"self_identifiability", std::string("all")}, {"measurements_cells", std::vector<double>{6, 0, 0, 0}}};
+    const auto identified = identification.call(cohort, cohortParameters);
+    const auto correlation = ops::realsOf(identified.at("correlation/values"), "r"), accuracy = ops::realsOf(identified.at("accuracy/values"), "accuracy");
+    CHECK(std::abs(correlation[0] - 1) < 1e-12 && std::abs(correlation[4] - 1) < 1e-12 && std::abs(correlation[8] - 1) < 1e-12);
+    CHECK(accuracy == std::vector<double>({1, 1, 1.0 / 3.0}));
+    CHECK(identified.at("icc/values").shape == std::vector<std::int64_t>{4} && identified.at("members/positions").shape == std::vector<std::int64_t>{3});
+
+    // L-ME25 identification_curve: the PCA of the same stacked table (rank 4), reconstructed at 4 components, identifies every member
+    ops::OperationArrays pcaHeld;
+    pcaHeld["table/values"] = ops::OperationArray::of(stacked, {24});
+    const auto decomposition = pca.call(pcaHeld, {{"scale", std::string("none")}, {"members_cells", std::vector<double>{6, 0, 0, 0}}});
+    ops::OperationArrays curveReads;
+    for (const char* name : {"components", "scores", "mean", "divisor"}) curveReads[std::string(name) + "/values"] = decomposition.at(std::string(name) + "/values");
+    const auto rank = static_cast<double>(decomposition.at("component_axis/positions").shape[0]);
+    const auto curve = callableOf("L-ME25", "identification_curve")
+                           .call(curveReads, {{"steps", std::vector<double>{1, rank}}, {"self_identifiability", std::string("all")}, {"measurements_cells", std::vector<double>{6, 0, 0, 0}},
+                                              {"component_axis_cells", std::vector<double>{rank, 0, 0, 0}}});
+    CHECK(ops::realsOf(curve.at("accuracy_target_from_database/values"), "a").back() == 1.0);
+    CHECK(ops::realsOf(curve.at("answer/best_components"), "best")[0] == rank);
+  }
+
+  // ── L-ME12 aperiodic_fit: two rows of power 10^(offset - exponent log10 f) on 1..40 Hz (frequencies the fastest axis), fitted without a knee ──
+  {
+    std::vector<double> frequencies, power;
+    for (int f = 1; f <= 40; ++f) frequencies.push_back(f);
+    for (const auto& [offset, exponent] : std::vector<std::pair<double, double>>{{1.0, 2.0}, {0.5, 1.0}})
+      for (const double f : frequencies) power.push_back(std::pow(10.0, offset - exponent * std::log10(f)));
+    ops::OperationArrays held;
+    held["frequencies/positions"] = ops::OperationArray::of(frequencies, {40});
+    held["power/values"] = ops::OperationArray::of(power, {80});
+    const auto fit = callableOf("L-ME12", "aperiodic_fit").call(held, {{"knee", false}, {"fit_range", std::vector<double>{1, 40}}, {"iterations", 1.0}, {"threshold", 2.0}});
+    const auto offsets = ops::realsOf(fit.at("offset/values"), "offset"), exponents = ops::realsOf(fit.at("exponent/values"), "exponent");
+    CHECK(std::abs(offsets[0] - 1.0) < 1e-9 && std::abs(exponents[0] - 2.0) < 1e-9 && std::abs(offsets[1] - 0.5) < 1e-9 && std::abs(exponents[1] - 1.0) < 1e-9);
+    CHECK(ops::realsOf(fit.at("points_used/values"), "used")[0] == 40);
+    CHECK(refusal([&] { callableOf("L-ME12", "aperiodic_fit").call(held, {{"knee", false}, {"fit_range", std::vector<double>{5, 1}}, {"iterations", 1.0}, {"threshold", 2.0}}); }).find("low below high") != std::string::npos);
+  }
+
+  // ── L-M24 zero_lag_mixing: two draws (2, 1) and (0, 2) on two cells give C = [[4, 2], [2, 5]]; the mixing squared is Re C / (trace / 2) ──
+  {
+    ops::OperationArrays held;   // draws [D x cells]
+    held["spectrum/draws"] = ops::OperationArray::of(std::vector<std::complex<double>>{{2, 0}, {1, 0}, {0, 0}, {2, 0}}, {2, 2});
+    const auto out = callableOf("L-M24", "zero_lag_mixing").call(held, {});
+    const auto b = ops::realsOf(out.at("mixing/values"), "mixing");
+    const double square[4] = {b[0] * b[0] + b[1] * b[2], b[0] * b[1] + b[1] * b[3], b[2] * b[0] + b[3] * b[2], b[2] * b[1] + b[3] * b[3]};
+    const double expected[4] = {4 / (9.0 / 2), 2 / (9.0 / 2), 2 / (9.0 / 2), 5 / (9.0 / 2)};
+    double worst = 0;
+    for (int k = 0; k < 4; ++k) worst = std::max(worst, std::abs(square[k] - expected[k]));
+    CHECK(worst < 1e-10 && std::abs(b[1] - b[2]) < 1e-12);
+  }
+
+  // ── L-ME23 spectral_feature and connectome_feature ──
+  {
+    // two bands over bins 0, 1, ..., 5 Hz of two regions (the bins the fastest): band 0 [1, 2], band 1 [4, 5]: each band cut from its own spectrum, side by side
+    ops::OperationArrays held;
+    held["frequencies/positions"] = ops::OperationArray::of(std::vector<double>{0, 1, 2, 3, 4, 5}, {6});
+    held["spectra_0/values"] = ops::OperationArray::of(std::vector<double>{0, 1, 2, 3, 4, 5, 10, 11, 12, 13, 14, 15}, {12});
+    held["spectra_1/values"] = ops::OperationArray::of(std::vector<double>{100, 101, 102, 103, 104, 105, 110, 111, 112, 113, 114, 115}, {12});
+    const auto out = callableOf("L-ME23", "spectral_feature").call(held, {{"spectra_count", 2.0}, {"band_edges", std::vector<double>{1, 2, 4, 5}}});
+    CHECK(ops::realsOf(out.at("kept/positions"), "kept") == std::vector<double>({1, 2, 4, 5}));
+    CHECK(ops::realsOf(out.at("feature/values"), "feature") == std::vector<double>({1, 2, 104, 105, 11, 12, 114, 115}));
+    CHECK(refusal([&] { callableOf("L-ME23", "spectral_feature").call(held, {{"spectra_count", 2.0}, {"band_edges", std::vector<double>{1, 2}}}); }).find("band_edges") != std::string::npos);
+    // two bands of 2 x 2 matrices stacked on a trailing band axis: value (i r + j) B + b
+    ops::OperationArrays matrices;
+    matrices["matrices_0/values"] = ops::OperationArray::of(std::vector<double>{1, 3, 2, 4}, {4});   // [[1, 2], [3, 4]] column-major
+    matrices["matrices_1/values"] = ops::OperationArray::of(std::vector<double>{5, 7, 6, 8}, {4});   // [[5, 6], [7, 8]]
+    const auto stacked = callableOf("L-ME23", "connectome_feature").call(matrices, {{"matrices_count", 2.0}, {"regions_cells", std::vector<double>{2, 0, 0, 0}}});
+    CHECK(ops::realsOf(stacked.at("feature/values"), "feature") == std::vector<double>({1, 5, 2, 6, 3, 7, 4, 8}));
   }
 
   std::printf(failures ? "FAIL test_step_implementations (%d)\n" : "PASS test_step_implementations\n", failures);
