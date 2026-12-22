@@ -2,6 +2,7 @@
 // (seeded_values.h) on the cells of a manifold, whose count the session states from the manifold's attributes (`manifold_cells`).
 #include "nxr/statistics/operation_implementations.h"
 
+#include <array>
 #include <cmath>
 #include <mutex>
 #include <stdexcept>
@@ -257,6 +258,58 @@ ops::OperationArrays identificationCurve(const ops::OperationArrays& reads, cons
   });
 }
 
+// L-ME23 spectral_feature: each band's spectrum [regions x bins] cut to its band, the bands side by side. A spectrum is a field on frequencies x regions (the bins the
+// fastest: [regions x bins] row-major); the bands are the pairs of `band_edges` (lo, hi in Hz, both ends included). Gives the kept bins as a line (their frequencies) and the
+// feature on kept bins x regions
+ops::OperationArrays spectralFeature(const ops::OperationArrays& reads, const ops::OperationParameters& parameters) {
+  return refusingAs("spectral_feature", [&] {
+    const std::vector<double> frequencies = ops::realsOf(reads.at("frequencies/positions"), "the frequencies");
+    const auto bins = static_cast<std::int64_t>(frequencies.size());
+    if (bins < 2) throw std::invalid_argument("the frequencies are a line of at least two bins");
+    const double resolution = (frequencies.back() - frequencies.front()) / static_cast<double>(bins - 1);
+    for (std::int64_t k = 1; k < bins; ++k)
+      if (std::abs(frequencies[static_cast<std::size_t>(k)] - frequencies[static_cast<std::size_t>(k - 1)] - resolution) > 1e-9 * std::abs(resolution))
+        throw std::invalid_argument("the frequencies are not evenly spaced (the feature cuts bins by their frequency)");
+    const auto count = static_cast<std::int64_t>(ops::numberOf(parameters, "spectra_count"));
+    const auto& edges = ops::numbersOf(parameters, "band_edges");
+    if (edges.size() != static_cast<std::size_t>(2 * count)) throw std::invalid_argument("`band_edges` states one (lo, hi) a spectrum: " + std::to_string(2 * count) + " numbers, not " + std::to_string(edges.size()));
+    std::vector<Eigen::MatrixXd> spectra;
+    std::vector<std::array<double, 2>> bands;
+    for (std::int64_t b = 0; b < count; ++b) {
+      const std::vector<double> values = ops::realsOf(reads.at("spectra_" + std::to_string(b) + "/values"), "spectra_" + std::to_string(b));
+      if (values.size() % static_cast<std::size_t>(bins) != 0) throw std::invalid_argument("spectra_" + std::to_string(b) + " holds " + std::to_string(values.size()) + " values, not a whole number of spectra of " + std::to_string(bins) + " bins");
+      const auto regions = static_cast<std::int64_t>(values.size()) / bins;
+      spectra.push_back(Eigen::Map<const Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>>(values.data(), regions, bins));
+      bands.push_back({edges[static_cast<std::size_t>(2 * b)], edges[static_cast<std::size_t>(2 * b + 1)]});
+    }
+    const nxr::statistics::SpectralFeature feature = nxr::statistics::spectralFeature(spectra, resolution, frequencies.front(), bands);
+    const Eigen::Index regions = feature.values.rows(), kept = feature.values.cols();
+    std::vector<double> values(static_cast<std::size_t>(regions * kept));
+    for (Eigen::Index region = 0; region < regions; ++region)
+      for (Eigen::Index bin = 0; bin < kept; ++bin) values[static_cast<std::size_t>(region * kept + bin)] = feature.values(region, bin);   // the kept bins fastest
+    ops::OperationArrays out;
+    out["kept/positions"] = ops::OperationArray::of(std::vector<double>(feature.frequencies), {kept});
+    out["feature/values"] = ops::OperationArray::of(std::move(values), {regions * kept});
+    return out;
+  });
+}
+
+// L-ME23 connectome_feature: one [r x r] matrix a band (a field on regions x regions) stacked on a trailing band axis: [r x r x bands] in C order, a flat axis
+// of r r bands cells, what feature_table reads (member_shape [r, r, bands]) with the upper triangle layout
+ops::OperationArrays connectomeFeature(const ops::OperationArrays& reads, const ops::OperationParameters& parameters) {
+  return refusingAs("connectome_feature", [&] {
+    const std::int64_t regions = cellsOfManifold(parameters, "regions");
+    const auto count = static_cast<std::int64_t>(ops::numberOf(parameters, "matrices_count"));
+    std::vector<Eigen::MatrixXd> matrices;
+    for (std::int64_t b = 0; b < count; ++b) matrices.push_back(tableOf(reads, "matrices_" + std::to_string(b) + "/values", regions, "matrices_" + std::to_string(b)));
+    const std::vector<double> stacked = nxr::statistics::connectomeFeature(matrices);
+    ops::OperationArrays out;
+    out["feature_axis/positions"] = numberedPoints(static_cast<std::int64_t>(stacked.size()));
+    out["feature/values"] = ops::OperationArray::of(std::vector<double>(stacked), {static_cast<std::int64_t>(stacked.size())});
+    return out;
+  });
+}
+
 void bindCallable(const char* id, const char* function, decltype(&correlationOfCovariance) call) {
   auto callable = std::make_shared<ops::ArrayCallable>();
   callable->call = call;
@@ -276,6 +329,8 @@ void bindStatisticsImplementations() {
     bindCallable("L-ME10", "correlation_of_covariance", &correlationOfCovariance);
     bindCallable("L-M04", "principal_components", &principalComponents);
     bindCallable("L-ME23", "feature_table", &featureTable);
+    bindCallable("L-ME23", "spectral_feature", &spectralFeature);
+    bindCallable("L-ME23", "connectome_feature", &connectomeFeature);
     bindCallable("L-ME24", "identification", &identificationOfTable);
     bindCallable("L-ME25", "identification_curve", &identificationCurve);
   });

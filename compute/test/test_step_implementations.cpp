@@ -278,6 +278,25 @@ int main() {
     CHECK(worst < 1e-10 && std::abs(b[1] - b[2]) < 1e-12);
   }
 
+  // ── L-ME23 spectral_feature and connectome_feature ──
+  {
+    // two bands over bins 0, 1, ..., 5 Hz of two regions (the bins the fastest): band 0 [1, 2], band 1 [4, 5]: each band cut from its own spectrum, side by side
+    ops::OperationArrays held;
+    held["frequencies/positions"] = ops::OperationArray::of(std::vector<double>{0, 1, 2, 3, 4, 5}, {6});
+    held["spectra_0/values"] = ops::OperationArray::of(std::vector<double>{0, 1, 2, 3, 4, 5, 10, 11, 12, 13, 14, 15}, {12});
+    held["spectra_1/values"] = ops::OperationArray::of(std::vector<double>{100, 101, 102, 103, 104, 105, 110, 111, 112, 113, 114, 115}, {12});
+    const auto out = callableOf("L-ME23", "spectral_feature").call(held, {{"spectra_count", 2.0}, {"band_edges", std::vector<double>{1, 2, 4, 5}}});
+    CHECK(ops::realsOf(out.at("kept/positions"), "kept") == std::vector<double>({1, 2, 4, 5}));
+    CHECK(ops::realsOf(out.at("feature/values"), "feature") == std::vector<double>({1, 2, 104, 105, 11, 12, 114, 115}));
+    CHECK(refusal([&] { callableOf("L-ME23", "spectral_feature").call(held, {{"spectra_count", 2.0}, {"band_edges", std::vector<double>{1, 2}}}); }).find("band_edges") != std::string::npos);
+    // two bands of 2 x 2 matrices stacked on a trailing band axis: value (i r + j) B + b
+    ops::OperationArrays matrices;
+    matrices["matrices_0/values"] = ops::OperationArray::of(std::vector<double>{1, 3, 2, 4}, {4});   // [[1, 2], [3, 4]] column-major
+    matrices["matrices_1/values"] = ops::OperationArray::of(std::vector<double>{5, 7, 6, 8}, {4});   // [[5, 6], [7, 8]]
+    const auto stacked = callableOf("L-ME23", "connectome_feature").call(matrices, {{"matrices_count", 2.0}, {"regions_cells", std::vector<double>{2, 0, 0, 0}}});
+    CHECK(ops::realsOf(stacked.at("feature/values"), "feature") == std::vector<double>({1, 5, 2, 6, 3, 7, 4, 8}));
+  }
+
   std::printf(failures ? "FAIL test_step_implementations (%d)\n" : "PASS test_step_implementations\n", failures);
   return failures ? 1 : 0;
 }

@@ -2197,6 +2197,10 @@ std::vector<OperationDeclaration> kLibrary = {
    {{"cells", "exact: a copy of the stored values in a stated layout", {{"featureTable", "compute/include/nxr/statistics/identification.h"}}}},
    {{"C++", "feature_table", "compute/src/statistics/operation_implementations.cpp"},
     {"C++", "featureTable", "compute/include/nxr/statistics/identification.h"},
+    {"C++", "spectral_feature", "compute/src/statistics/operation_implementations.cpp"},
+    {"C++", "connectome_feature", "compute/src/statistics/operation_implementations.cpp"},
+    {"C++", "statistics.spectralFeature", "pipelines/src/fingerprint_steps.cpp"},
+    {"C++", "statistics.connectomeFeature", "pipelines/src/fingerprint_steps.cpp"},
     {"C++", "statistics.featureTable", "pipelines/src/identification_steps.cpp"}}},
   {"L-ME24", "identification of a cohort's members from two feature vectors each (Finn et al. 2015; Amico and Goni 2018): Pearson's r of every target with every database vector, the accuracy both ways, self-identifiability, and per feature ICC(1,1), differential power and group consistency (proposed)", "measure", 0, "statistics",
    {"statistics"},
@@ -2610,6 +2614,30 @@ const std::vector<std::pair<std::string, OperationSignature>>& signatureTable() 
                                                  reads("database", "field", {"values"}, "members*values_axis", "0")},
                                                 {measurements, features, table}}});
       t.back().second.faces = {{"feature_table", "", {}}};
+    }
+    // L-ME23: a member's spectral feature (each band's spectrum cut to its band, side by side) and connectome feature (one matrix a band, bands last)
+    {
+      OperationObject spectra = reads("spectra", "field", {"values"}, "frequencies*regions", "0");
+      spectra.count = "*";
+      OperationObject kept = givesManifold("kept", "points", {"positions"}, {}, "");
+      kept.name = "{spectra[]}: kept bins";
+      OperationObject feature = givesField("feature", "kept*regions", "0", "scalar");
+      feature.name = "spectral feature";
+      feature.unit = "{spectra_0.unit}";
+      t.push_back({"L-ME23", OperationSignature{"spectral_feature",
+                                                {{"band_edges", "numbers", "", "the bands' lower and upper frequencies, Hz, both ends included: lo, hi for each spectrum in turn"}},
+                                                {reads("regions", "manifold", {}), reads("frequencies", "manifold", {"positions"}), spectra},
+                                                {kept, feature}}});
+      t.back().second.faces = {{"spectral_feature", "", {}}};
+      OperationObject matrices = reads("matrices", "field", {"values"}, "regions*regions", "0");
+      matrices.count = "*";
+      OperationObject axis = givesManifold("feature_axis", "points", {"positions"}, {}, "");
+      axis.name = "connectome feature";
+      OperationObject connectome = givesField("feature", "feature_axis", "0", "scalar");
+      connectome.name = "connectome feature";
+      connectome.unit = "{matrices_0.unit}";
+      t.push_back({"L-ME23", OperationSignature{"connectome_feature", {}, {reads("regions", "manifold", {}), matrices}, {axis, connectome}}});
+      t.back().second.faces = {{"connectome_feature", "", {}}};
     }
     // L-ME24: the identification of a cohort's members from the table [targets; database]
     {
