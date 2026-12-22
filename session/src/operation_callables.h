@@ -25,8 +25,9 @@ using Objects = std::vector<std::shared_ptr<io::classes::Instance>>;
 struct ObjectCallable final : operators::OperationCallable {
   /** the computed objects' roles, in the order they are computed */
   std::function<std::vector<std::string>(const io::Json& arguments)> roles;
-  /** the ids the derivation gives the roles ({role: id}); a proposal that names every role's id keeps its own */
-  std::function<io::Json(const io::Json& arguments)> ids;
+  /** the ids the derivation gives the roles ({role: id}); a proposal that names every role's id keeps its own. `object` finds the objects it reads (a made
+   *  object whose id io derives from their attributes needs them) */
+  std::function<io::Json(const ObjectFinder& object, const io::Json& arguments)> ids;
   /** run it: the computed objects, with the ids of `arguments.made` */
   std::function<Objects(const ObjectFinder& object, const io::Json& arguments)> call;
   /** an implementation whose signature declares an ANSWER (no object: a note the session returns): run it and give the answer; empty for the others */

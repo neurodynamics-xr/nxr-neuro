@@ -128,7 +128,7 @@ void bind_implementations() {
   const std::string name = kMesh;
   ObjectCallable callable;
   callable.roles = [name](const Json& a) { return roles_of(name, a); };
-  callable.ids = [name](const Json& a) { return ids_of(name, a); };
+  callable.ids = [name](const ObjectFinder&, const Json& a) { return ids_of(name, a); };
   callable.call = [name](const Object& object, const Json& a) { return view_call(name, object, a); };
   bind_object_callable(library_row(name), name, std::move(callable));
 }

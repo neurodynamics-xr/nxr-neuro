@@ -3,6 +3,9 @@
 //   (a) A GRAPH MANIFOLD (io's Manifold::graph) read by a step: L-M01 graphHodgeDirac (face graph_hodge_dirac_eigensolve) on a path of three vertices (unit weights:
 //       the Laplacian's eigenvalues 0, 1, 3: two exact modes, mu = 1 and sqrt 3, no cycle) and on a triangle (0, 3, 3: one cycle mode at mu = 0, then two exact
 //       modes at sqrt 3): the made line at mu, the eigenvalues mu^2; each mode's mixed form has unit norm; the same step gives the same ids in two copies
+//   (b) MADE MANIFOLDS IO DERIVES (kinds slice and factor) and a record read from an attribute when planned: L-M14 sliceOfVolume as the first step of a
+//       composition, its made restriction applied by the next step to a field on the volume: the values are the volume's at the fixed index (direct indexing,
+//       exact); the slice and its lines have io's ids (Manifold::slice's); a step that names another id for the slice is refused when planned
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -12,6 +15,7 @@
 #include <vector>
 
 #include "nxr/io/classes/classes.h"
+#include "nxr/session/describe.h"
 #include "nxr/session/session.h"
 
 namespace cl = nxr::io::classes;
@@ -86,11 +90,65 @@ void graph_modes() {
     CHECK(again.applied() && again.arguments["made"] == run.arguments["made"]);
   }
 }
+// (b) a volume's slice made by a step, its restriction applied by the next
+void io_derived_slice() {
+  std::printf("(b) L-M14 sliceOfVolume: io's slice, its lines and the restriction, applied in the same composition\n");
+  const auto volume = cl::Manifold::volume({3, 2, 4}, {}, {"i", "j", "k"}, "box");
+  std::vector<double> values(24);
+  for (std::size_t c = 0; c < 24; ++c) values[c] = static_cast<double>(c);   // flat index (i 2 + j) 4 + k
+  const auto field = cl::Field::made(volume, cl::memory_source(values, {24}), "index", "scalar", "");
+  const auto io_slice = cl::Manifold::slice(volume, "j", 1);   // io's own: the same ids the step must take
+  Step slice;
+  slice.operation = "L-M14";
+  slice.function = "sliceOfVolume";
+  slice.inputs = {{"volume", volume->id()}};
+  slice.params = Json{{"axis", "j"}, {"index", 1}};
+  slice.outputs = {{"operator", "restriction at j=1"}};
+  Step apply;
+  apply.operator_id = "restriction at j=1";
+  apply.inputs = {{"x", field->id()}};
+  apply.output = "at j=1";
+  apply.name = "at j=1";
+  Composition c{{field}, {slice, apply}, {"at j=1", io_slice->id()}, {volume}};
+  try {
+    const auto held = execute(c);
+    const auto out = std::dynamic_pointer_cast<cl::Field>(held.at("at j=1"));
+    CHECK(out && std::get<std::shared_ptr<cl::Manifold>>(out->relation("manifold"))->id() == io_slice->id());
+    if (out) {
+      const auto got = values_of<double>(out);
+      bool all = got.size() == 12;
+      for (std::int64_t i = 0; i < 3 && all; ++i)
+        for (std::int64_t k = 0; k < 4; ++k) all = all && got[static_cast<std::size_t>(i * 4 + k)] == values[static_cast<std::size_t>((i * 2 + 1) * 4 + k)];
+      CHECK(all);
+    }
+    CHECK(held.count(io_slice->id()) == 1);
+  } catch (const std::exception& e) {
+    std::printf("  refused: %s\n", e.what());
+    CHECK(false);
+  }
+  // the lines are the volume's, by io's ids, through the face
+  Session session;
+  session.put_made(volume);
+  const Operation run = session.run("slice", {{"volume", volume->id()}, {"axis", "j"}, {"index", 1}});
+  CHECK(made_of(run, "manifold") == io_slice->id() && made_of(run, "first_line") == volume->id() + "#k" && made_of(run, "second_line") == volume->id() + "#i");
+  // another id for io's slice is refused when planned
+  Step named = slice;
+  named.outputs["manifold"] = "a slice of my own";
+  bool refused = false;
+  try {
+    (void)check_fits(Composition{{field}, {named}, {}, {volume}});
+  } catch (const std::invalid_argument& e) {
+    refused = std::string(e.what()).find("is io's manifold " + io_slice->id()) != std::string::npos;
+    if (!refused) std::printf("  refused, but: %s\n", e.what());
+  }
+  CHECK(refused);
+}
 }  // namespace
 
 int main() {
   std::setvbuf(stdout, nullptr, _IONBF, 0);
   graph_modes();
+  io_derived_slice();
   if (failures == 0) std::printf("PASS test_route_products\n");
   else std::printf("FAIL test_route_products (%d)\n", failures);
   return failures == 0 ? 0 : 1;

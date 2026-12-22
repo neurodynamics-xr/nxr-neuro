@@ -1577,8 +1577,47 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
   }
   const std::string stem = s.name.empty() ? sig->function : s.name;
   Json makes = Json::array(), made_ids = Json::array();
+  // lane route-products: THE MADE MANIFOLDS IO DERIVES from the attributes of what the step reads (a volume's slice, a product's factor): made here by io, known
+  // whole before anything runs, with io's ids (a step that names another id for one is refused)
+  std::map<std::string, std::shared_ptr<cl::Manifold>> derived_by_io;
+  for (const auto& [declaration, role] : made)
+    if (dispatch::io_derived(*declaration)) {
+      derived_by_io = dispatch::io_derived_manifolds(*sig, reads, params, [&](const std::string& id) { return p.given.count(id) ? p.given.at(id) : nullptr; });
+      break;
+    }
+  // lane route-products: A MADE OBJECT'S RECORD ENTRY "key=@role.attribute.key...": an attribute of an object of the step (read, or a manifold io derives), read when planned
+  const auto record_attributes = [&](const ops::OperationObject& g) {
+    Json out = Json::object();
+    for (const auto& text : g.record) {
+      const auto at = text.find("=@");
+      if (at == std::string::npos) continue;
+      const std::string key = text.substr(0, at), path = text.substr(at + 2);
+      const auto dot = path.find('.');
+      const std::string role = path.substr(0, dot);
+      if (!roles.count(role) || !p.given.count(roles.at(role))) fail("its record's '" + key + "' reads an attribute of '" + role + "', which is no object known before it runs");
+      Json value = p.given.at(roles.at(role))->property(path.substr(dot + 1, path.find('.', dot + 1) - dot - 1));
+      for (std::size_t from = path.find('.', dot + 1); from != std::string::npos && !value.is_null(); from = path.find('.', from + 1)) {
+        const std::string part = path.substr(from + 1, path.find('.', from + 1) - from - 1);
+        value = value.is_object() && value.contains(part) ? value[part] : Json();
+      }
+      if (value.is_null()) fail("its record's '" + key + "' reads '" + path + "', which that object does not state");
+      out[key] = value;
+    }
+    return out;
+  };
   for (const auto& [declaration, role] : made) {
     const ops::OperationObject& g = *declaration;
+    if (dispatch::io_derived(g)) {   // lane route-products: io's own object, its id io's
+      const auto& m = derived_by_io.at(role);
+      if (const auto named = s.outputs.find(role); named != s.outputs.end() && !named->second.empty() && named->second != m->id())
+        fail("its '" + role + "' is io's manifold " + m->id() + " (derived from what it reads), not " + named->second);
+      if (p.objects.count(m->id()) && !p.given.count(m->id())) fail("its '" + role + "' (" + m->id() + ") is already an object of the composition");
+      know_manifold(p, m);
+      roles[role] = m->id();
+      makes.push_back(Json{{"role", role}, {"class", "manifold"}, {"id", m->id()}, {"name", m->name()}, {"record", Json::array()}, {"homology", ""}, {"kind", g.kind}, {"io", true}});
+      made_ids.push_back(m->id());
+      continue;
+    }
     const auto named = s.outputs.find(role);
     const std::string id = named != s.outputs.end() && !named->second.empty() ? named->second : io::uuid7();
     if (p.objects.count(id)) fail("its '" + role + "' (" + id + ") is already an object of the composition");
@@ -1780,9 +1819,11 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
       }
       entry.update(Json{{"layout", g.layout}, {"from", from}, {"to", to}, {"from_cell", from_key}, {"to_cell", to_key}});
       if (g.layout == "function") entry["form"] = form;
+      if (g.layout == "function") doc["params"] = record_attributes(g);   // lane route-products: a made function's parameters known when planned, for a later step that applies it
       p.objects[id] = Json{{"class", "operator"}, {"doc", doc}, {"name", name}};
     }
     if (!g.pieces.empty()) entry["pieces"] = g.pieces;
+    if (const Json attributes = record_attributes(g); !attributes.empty()) entry["record_attributes"] = attributes;   // lane route-products
     roles[role] = id;
     makes.push_back(std::move(entry));
     made_ids.push_back(id);
@@ -1819,14 +1860,16 @@ void write_made_matrix(Written& w, const Step& s, const Json& doc, const Json& t
     inputs[name] = id;
   }
   const std::string form = doc.at("form");
+  const bool function = doc.contains("params");   // lane route-products: a made function operator (a declared form, its parameters planned), not a matrix
   w.operators.push_back(Json{{"id", doc.at("id")}, {"name", doc.at("name")}, {"form", form}, {"library", nxr::operators::findOperationOfForm(form)->id}, {"linear", true},
-                             {"stored", false}, {"from", doc.at("from")}, {"to", doc.at("to")}, {"inputs", inputs}, {"params", Json{{"over", "cells"}}}, {"output", output},
-                             {"output_name", s.name}, {"cpu_only", form == "sparse"}});
+                             {"stored", false}, {"from", doc.at("from")}, {"to", doc.at("to")}, {"inputs", inputs}, {"params", function ? doc.at("params") : Json{{"over", "cells"}}},
+                             {"output", output}, {"output_name", s.name}, {"cpu_only", form == "sparse"}});
   w.ops.push_back(nullptr);
   w.to_docs.push_back(to_doc);
   w.from_ids.push_back(doc.at("from"));
-  w.op_docs.push_back(Json{{"n_rows", doc.at("n_rows")}, {"n_cols", doc.at("n_cols")}, {"from_cells", doc.at("from_cells")}, {"to_cells", doc.at("to_cells")},
-                           {"to_value_type", doc.at("to_value_type")}});
+  w.op_docs.push_back(function ? Json()
+                               : Json{{"n_rows", doc.at("n_rows")}, {"n_cols", doc.at("n_cols")}, {"from_cells", doc.at("from_cells")}, {"to_cells", doc.at("to_cells")},
+                                      {"to_value_type", doc.at("to_value_type")}});
 }
 
 // an expression (L-P11) on a surface or points an earlier step makes: the formulas read x y z of its positions

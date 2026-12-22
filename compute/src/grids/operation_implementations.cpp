@@ -62,6 +62,10 @@ ops::OperationArrays intersectionOfPicks(const ops::OperationArrays& reads, cons
   return out;
 }
 
+// lane route-products. L-M14 a volume's slice: its objects are io's, made from the volume's attributes alone (the slice manifold, its two lines, the restriction a
+// function form): nothing to compute, no array given
+ops::OperationArrays sliceOfVolume(const ops::OperationArrays&, const ops::OperationParameters&) { return {}; }
+
 }  // namespace
 
 void bindGridImplementations() {
@@ -73,6 +77,9 @@ void bindGridImplementations() {
     auto intersection = std::make_shared<ops::ArrayCallable>();   // lane grid-loop
     intersection->call = intersectionOfPicks;
     ops::bindOperationCallable("L-S06", "C++", "intersection_of", std::move(intersection));
+    auto slice = std::make_shared<ops::ArrayCallable>();   // lane route-products
+    slice->call = sliceOfVolume;
+    ops::bindOperationCallable("L-M14", "C++", "sliceOfVolume", std::move(slice));
   });
 }
 

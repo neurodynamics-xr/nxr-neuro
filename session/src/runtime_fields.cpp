@@ -317,7 +317,7 @@ void bind_implementations() {
     const std::string function = name;
     ObjectCallable callable;
     callable.roles = [function](const Json&) { return roles_of(function); };
-    callable.ids = [function](const Json& a) { return ids_of(function, a); };
+    callable.ids = [function](const ObjectFinder&, const Json& a) { return ids_of(function, a); };
     callable.call = [call](const Object& object, const Json& a) { return call(object, a); };
     bind_object_callable(library_row(function), function, std::move(callable));
   }

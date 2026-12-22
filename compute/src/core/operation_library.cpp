@@ -1096,6 +1096,7 @@ std::vector<OperationDeclaration> kLibrary = {
    {{"cells", "exact: a slice of a volume (the cells with one axis at one voxel) is the identity on the other two axes' lines Kronecker the restriction to one cell of the fixed axis' line, run as a gather", {{"restriction", "compute/include/nxr/linear_algebra/linear_operator.h"}}, "restriction"},
     {"spectral", "exact", {{"restriction", "compute/include/nxr/linear_algebra/linear_operator.h"}}}},
    {{"C++", "restrict_to_mesh", "session/src/view_fields.cpp"},
+    {"C++", "sliceOfVolume", "compute/src/grids/operation_implementations.cpp"},   // lane route-products: a volume's slice, its objects io's (attributes only)
     {"C++", "restriction", "compute/include/nxr/linear_algebra/linear_operator.h"},
     {"C++", "embedding", "compute/include/nxr/linear_algebra/linear_operator.h"},
     {"C++", "restrictionOfCodes", "compute/include/nxr/linear_algebra/linear_operator.h"},
@@ -3495,6 +3496,28 @@ const std::vector<std::pair<std::string, OperationSignature>>& signatureTable() 
                   "hole_triangles=hole_triangles", "edges=edges", "boundary_loops=boundary_loops", "euler_characteristic=euler_characteristic"};
       s.faces = {{"point_set_mesh", "", {}}};
       t.push_back({"L-M07", s});
+    }
+    // lane route-products. L-M14: A VOLUME'S SLICE, the lattice's cells with one axis at one voxel: the slice manifold and its two factor lines are io's, made from the
+    // volume's attributes alone (kinds slice and factor: their ids io's, the same slice wherever it is made), the restriction a function operator whose parameters
+    // are the slice's (read from the made slice's `slice_of` when planned). No array is computed.
+    {
+      OperationObject slice = givesManifold("manifold", "slice", {}, {}, "");
+      slice.on = "volume";
+      OperationObject first_line = givesManifold("first_line", "factor", {}, {}, "");
+      first_line.on = "manifold.0";
+      OperationObject second_line = givesManifold("second_line", "factor", {}, {}, "");
+      second_line.on = "manifold.1";
+      OperationObject restriction = givesOperator("operator", "function", "volume", "0", "manifold", "0");
+      restriction.arrays = {};
+      restriction.form = "restriction";
+      restriction.name = "{manifold} restriction";
+      restriction.record = {"axis=@manifold.slice_of.axis", "axis_position=@manifold.slice_of.axis_position", "index=@manifold.slice_of.index"};
+      OperationSignature s{"sliceOfVolume",
+                           {{"axis", "text", "", "the name of one of the volume's axes"}, {"index", "whole", "", "the voxel along the axis (whole voxel steps: moving a slice is a new index)"}},
+                           {reads("volume", "manifold", {})},
+                           {slice, first_line, second_line, restriction}};
+      s.faces = {{"slice", "", {}}};
+      t.push_back({"L-M14", s});
     }
     return t;
   }();

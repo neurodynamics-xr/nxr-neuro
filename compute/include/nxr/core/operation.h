@@ -134,7 +134,10 @@ struct OperationParameter {
  *
  *  A MADE MANIFOLD'S KIND: surface (positions, faces; edges when named), points (positions [n] or [n x 3]: a line of coordinates is points of one coordinate),
  *  volume (a tetrahedral mesh: positions, volumes [m x 4]), lattice (`cells` the lattice's shape along its three axes, formulas; arrays: voxel_to_mm, the
- *  sixteen numbers row-major, given or "voxel_to_mm=role/voxel_to_mm" a read lattice's). A READ LATTICE states `<role>_shape`, `<role>_spacing` and
+ *  sixteen numbers row-major, given or "voxel_to_mm=role/voxel_to_mm" a read lattice's); and two kinds IO DERIVES from the attributes of what the step reads,
+ *  no array given, their ids io's (the same object wherever it is made; a step naming another id for one is refused): slice (io's Manifold::slice of the read
+ *  lattice `on` at the stated text parameter `axis` and whole parameter `index`) and factor (`on` "role.N": the factor N of a product read or made before it).
+ *  A made object's `record` entry "key=@role.attribute.key": an attribute of an object of the step known when planned (read, or a manifold io derives). A READ LATTICE states `<role>_shape`, `<role>_spacing` and
  *  `<role>_voxel_to_mm` (its transform, sixteen numbers) as parameters; a read field on one states them under its own role. */
 struct OperationObject {
   std::string role;

@@ -1,4 +1,4 @@
-// A VOLUME'S SLICES (session/src/makes.h `slice`; L-M14 restriction, the form `restriction`): a slice is the cells of the lattice with one axis at one voxel,
+// A VOLUME'S SLICES (the face `slice`: L-M14 sliceOfVolume on the generic route, its objects io's; the form `restriction`): a slice is the cells of the lattice with one axis at one voxel,
 // the product of the two remaining factor lines placed in millimetres, and a field on it made from the volume's field by a gather. Synthetic only.
 //   the cell order  a volume's values are [D, H, W] as (i, j, k), the LAST axis fastest (flat index (i H + j) W + k); a slice keeps the other two axes in that
 //                   order, the later one fastest: its value at (a, b) is the volume's, and the slice manifold lists its factors fastest first (the later axis,
@@ -168,7 +168,7 @@ int main() {
     session.put_made(line);
     CHECK(result_of(session, line->id(), "i", 0).find("`volume` is a volume manifold") != std::string::npos);
     CHECK(result_of(session, "no such manifold", "i", 0).find("`volume` is a volume manifold") != std::string::npos || result_of(session, "no such manifold", "i", 0).rfind("refused", 0) == 0);
-    CHECK(session.run("slice", {{"volume", volume->id()}, {"index", 0}}).result.find("`axis` is the name") != std::string::npos);
+    CHECK(session.run("slice", {{"volume", volume->id()}, {"index", 0}}).result.find("the parameter `axis` (the name of one of the volume's axes) is not stated") != std::string::npos);
     CHECK(session.run("slice", {{"volume", volume->id()}, {"axis", "k"}, {"index", 1.5}}).result.find("`index` is a whole number") != std::string::npos);
     CHECK(refused_with([&] { cl::Manifold::slice(volume, "k", 9); }, "not a voxel of axis k"));
     CHECK(refused_with([&] { cl::Manifold::slice(line, "k", 0); }, "slice is of a volume of closed form"));

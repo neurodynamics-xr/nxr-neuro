@@ -14,7 +14,8 @@
 //   made_roles        the roles a step makes, in the signature's order: a list's roles role_0 .. role_{n-1}, its count a formula of the stated whole
 //                     parameters and the read lists' lengths (`<role>_count`), so the roles are known from the step alone
 //   made_ids          THE ONE DERIVATION OF MADE IDS: the made objects' ids from the library row, the objects read (a list in its order), the stated parameters but
-//                     labels and the implementation: the same step gives the same ids in every copy and every run
+//                     labels and the implementation: the same step gives the same ids in every copy and every run. A made manifold io derives from the
+//                     attributes of what the step reads (a volume's slice, a product's factor) keeps io's own id: the same object wherever it is made
 //   THE FACES' NAMES  the names the faces (command line, Python, WebAssembly, a pipeline) apply an implementation by, read from the library rows
 //                     (OperationSignature::faces; no table here): face_step turns a face's arguments into a step (the arguments that name objects become its
 //                     reads by role, a list of ids a list role's entries, the others its parameters; a name with a selector picks the row by the selector's one
@@ -51,7 +52,21 @@ io::Json stated_parameters(const operators::OperationSignature& signature, const
 
 std::vector<std::pair<const operators::OperationObject*, std::string>> made_roles(const operators::OperationSignature& signature, const Step& step);
 
+/** an object found by id (the session's, a composition's); null when there is none */
+using ObjectLookup = std::function<std::shared_ptr<io::classes::Instance>(const std::string& id)>;
+
+/** `object`: how the objects the step reads are found, for a made object whose id io derives from them (io_derived_manifolds); not needed otherwise */
+io::Json made_ids(const operators::OperationSignature& signature, const Step& step, const ObjectLookup& object);
 io::Json made_ids(const operators::OperationSignature& signature, const Step& step);
+
+// ── lane route-products: MADE MANIFOLDS IO DERIVES ──
+/** whether a made object is one io derives from the attributes of the objects the step reads (OperationObject kind "slice" or "factor"): its id is io's */
+bool io_derived(const operators::OperationObject& made);
+/** the made manifolds io derives, by role, in the signature's order: kind "slice" (io's Manifold::slice of the read lattice `on` at the stated text parameter
+ *  `axis` and whole parameter `index`), kind "factor" (`on` "role.N": the factor N of a product read or made before it by the step). `reads` the step's read
+ *  objects' ids by role, `params` its stated parameters, `object` finds the read objects. std::invalid_argument with the reason (io's refusals included). */
+std::map<std::string, std::shared_ptr<io::classes::Manifold>> io_derived_manifolds(const operators::OperationSignature& signature, const io::Json& reads,
+                                                                                     const io::Json& params, const ObjectLookup& object);
 
 /** the signature of the implementation a step names: its function; the row's one signature; or, with several and none named, the one alone whose every read that is
  *  neither optional nor derived the step names. Null when none or several fit */
@@ -63,7 +78,7 @@ bool is_face_name(const std::string& name);
 /** every face name the library rows declare */
 std::vector<std::string> face_names();
 Step face_step(const std::string& name, const io::Json& arguments);
-io::Json face_ids(const std::string& name, const io::Json& arguments);
+io::Json face_ids(const std::string& name, const io::Json& arguments, const ObjectLookup& object = {});
 /** the made objects' roles of a face's call (list roles expanded) */
 std::vector<std::string> face_roles(const std::string& name, const io::Json& arguments);
 struct FaceRun {
