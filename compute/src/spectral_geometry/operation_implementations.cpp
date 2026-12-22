@@ -284,6 +284,72 @@ ops::OperationArrays powerOnModes(const ops::OperationArrays& reads, const ops::
   return out;
 }
 
+// L-B05 modeAnalysisOfComponents: THE ANALYSIS ROWS OF A SURFACE'S STORED MODES COMPOSED WITH A SOURCE OPERATOR whose rows are `components` values a vertex,
+// vertex-major (a free-orientation kernel: x, y, z). The rows of the modes chosen by `modes` (exact | coexact | all | exact_and_constant: the constant, then the
+// exact modes) at the stated `normalisation` (unit_mass | as_stored), the first `mode_count` modes of the solve when stated; `mass`, `eigenvectors` (their first V
+// rows), `eigenvalues` and `kinds` as for the power on modes. COMPOSE FIRST: the rows R [K' x V] are made once and applied to each component's block of the
+// source (modeAnalysisOfComponents): [components K' x channels], component-major (rows c K' .. (c + 1) K' - 1 are component c of mode modes[k]); no [V x V]
+// matrix. Gives the modes' line (the coordinate mu of each row: 0 for the constant, sqrt(lambda) else; repeated for each component) and the operator.
+// Cost: O(K' V channels components).
+ops::OperationArrays modeAnalysisOfComponentsOnModes(const ops::OperationArrays& reads, const ops::OperationParameters& parameters) {
+  const std::string op = "modeAnalysisOfComponents";
+  const std::string& selection = ops::textOf(parameters, "modes");
+  const std::string& normalisation = ops::textOf(parameters, "normalisation");
+  ModeKinds kinds;
+  if (selection == "exact") kinds = ModeKinds::exact;
+  else if (selection == "coexact") kinds = ModeKinds::coexact;
+  else if (selection == "all") kinds = ModeKinds::all;
+  else if (selection == "exact_and_constant") kinds = ModeKinds::exact_and_constant;
+  else throw std::invalid_argument(op + ": modes is exact, coexact, all or exact_and_constant, not " + selection);
+  if (normalisation != "unit_mass" && normalisation != "as_stored") throw std::invalid_argument(op + ": normalisation is unit_mass or as_stored, not " + normalisation);
+  const int components = static_cast<int>(ops::numberOf(parameters, "components"));
+  if (components < 1) throw std::invalid_argument(op + ": components is at least 1");
+  const std::vector<double> mass = ops::realsOf(reads.at("mass/data"), "the mass");
+  const std::vector<std::int64_t> mass_columns = ops::integersOf(reads.at("mass/indices"), "the mass's indices"), mass_rows = ops::integersOf(reads.at("mass/indptr"), "the mass's row pointers");
+  const Eigen::Index vertices = static_cast<Eigen::Index>(mass.size());
+  if (static_cast<Eigen::Index>(mass_rows.size()) != vertices + 1) throw std::invalid_argument(op + ": `mass` is not diagonal: one entry a vertex");
+  for (Eigen::Index v = 0; v < vertices; ++v)
+    if (mass_rows[static_cast<std::size_t>(v)] != v || mass_columns[static_cast<std::size_t>(v)] != v) throw std::invalid_argument(op + ": `mass` is not diagonal: one entry a vertex");
+  const auto& stored = reads.at("eigenvectors/values");
+  if (stored.shape.size() != 2 || stored.shape[0] < vertices) throw std::invalid_argument(op + ": `eigenvectors` is [(V + E + F) x K] mixed forms with V = " + std::to_string(vertices));
+  Eigen::Index count_of_modes = stored.shape[1];
+  const std::vector<double> lambda = ops::realsOf(reads.at("eigenvalues/values"), "the eigenvalues");
+  const std::vector<std::int64_t> kind_values = ops::integersOf(reads.at("kinds/values"), "the kinds");
+  if (static_cast<Eigen::Index>(lambda.size()) != count_of_modes || static_cast<Eigen::Index>(kind_values.size()) != count_of_modes)
+    throw std::invalid_argument(op + ": the eigenvalues and the kinds are one value a mode (" + std::to_string(count_of_modes) + " modes)");
+  if (ops::hasParameter(parameters, "mode_count")) {
+    const auto first = static_cast<Eigen::Index>(ops::numberOf(parameters, "mode_count"));
+    if (first < 1) throw std::invalid_argument(op + ": mode_count is at least 1");
+    count_of_modes = std::min(count_of_modes, first);
+  }
+  const std::vector<double> stacked = ops::realsOf(stored, "the eigenvectors");
+  const std::vector<int> kind(kind_values.begin(), kind_values.begin() + count_of_modes);
+  const Eigen::MatrixXd zero_forms = Eigen::Map<const RowMajor>(stacked.data(), stored.shape[0], stored.shape[1]).topLeftCorner(vertices, count_of_modes);
+  ModeAnalysis read;
+  try {
+    read = modeAnalysis(zero_forms, Eigen::Map<const Eigen::VectorXd>(mass.data(), vertices), kind, kinds,
+                        normalisation == "unit_mass" ? ModeNormalisation::unit_mass : ModeNormalisation::as_stored);
+  } catch (const std::invalid_argument& e) {
+    throw std::invalid_argument(op + ": " + e.what());
+  }
+  const auto& source = reads.at("source/values");
+  if (source.shape.size() != 2 || source.shape[0] != components * vertices)
+    throw std::invalid_argument(op + ": `source` is [" + std::to_string(components * vertices) + " x channels]: " + std::to_string(components) + " rows a vertex of the mass's triangulation, vertex-major");
+  const std::vector<double> source_values = ops::realsOf(source, "the source operator");
+  const Eigen::Index channels = source.shape[1];
+  const Eigen::MatrixXd composed = modeAnalysisOfComponents(read.rows, Eigen::Map<const RowMajor>(source_values.data(), source.shape[0], channels), components);
+  const auto rows = static_cast<std::int64_t>(composed.rows());
+  std::vector<double> values(static_cast<std::size_t>(rows * channels));
+  Eigen::Map<RowMajor>(values.data(), rows, channels) = composed;
+  std::vector<double> mu;
+  for (int c = 0; c < components; ++c)
+    for (const auto m : read.modes) mu.push_back(m < 0 ? 0.0 : std::sqrt(std::max(lambda[static_cast<std::size_t>(m)], 0.0)));
+  ops::OperationArrays out;
+  out["modes/positions"] = ops::OperationArray::of(std::move(mu), {rows});
+  out["analysis/values"] = ops::OperationArray::of(std::move(values), {rows, static_cast<std::int64_t>(channels)});
+  return out;
+}
+
 // L-E10 flow_split: THE HODGE SPLIT OF AN EDGE CURRENT on a surface's stored Hodge-Dirac modes. The complex is rebuilt from the surface with the solve's
 // construction options and must name the current's edges exactly (else refused: another triangulation). The parts from the stored edge rows (L-B05): the
 // coefficients c = 2 X1^T star1 j, the gradient potential alpha and the rotational stream function psi at the vertices (flowSplit); the part beyond the kept modes
@@ -402,6 +468,7 @@ void bindSpectralGeometryImplementations() {
     bindOne("L-F02", "eigenmode_gain", eigenmodeGain);
     bindOne("L-E10", "flow_split", flowSplitParts);
     bindOne("L-ME06", "powerOnModes", powerOnModes);
+    bindOne("L-B05", "modeAnalysisOfComponents", modeAnalysisOfComponentsOnModes);
     bindOne("L-R02", "sharpOnNamedEdges", sharpOfEdgeCurrent);
   });
 }

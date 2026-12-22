@@ -552,6 +552,58 @@ void montage() {
   CHECK(!refused.applied() && refused.result.find("one system") != std::string::npos);
   if (refused.applied()) std::printf("  not refused\n");
 }
+
+// (j) L-B05 modeAnalysisOfComponents (face spectral.mode_analysis): the exact modes' analysis rows composed with a source operator of three values a vertex. The
+// source reads the x component of a vertex field (row 3v of the identity), so component 0's block is the analysis rows R and the other blocks are 0 (exact); the
+// constant's row applied to the constant field is sqrt(area) (unit mass norm: R_0 = M 1 / sqrt(area))
+void mode_analysis_components() {
+  std::printf("(j) L-B05 modeAnalysisOfComponents on a sphere's modes\n");
+  const std::string sphere = nxr::io::uuid7(), triangulation = nxr::io::uuid7(), line = nxr::io::uuid7(), eigenvalues = nxr::io::uuid7(), kinds = nxr::io::uuid7(),
+                    eigenvectors = nxr::io::uuid7(), hodge0 = nxr::io::uuid7();
+  Step make_sphere;
+  make_sphere.operation = "L-M27";
+  make_sphere.params = Json{{"subdivisions", 2}};
+  make_sphere.outputs = {{"surface", sphere}};
+  Step calculus;
+  calculus.operation = "L-M06";
+  calculus.inputs = {{"surface", sphere}};
+  calculus.outputs = {{"triangulation", triangulation}, {"hodge0", hodge0}};
+  Step solve;
+  solve.operation = "L-M01";
+  solve.inputs = {{"surface", sphere}, {"triangulation", triangulation}};
+  solve.params = Json{{"modes", 40}, {"keep", 30}, {"precision", "float64"}};
+  solve.outputs = {{"line", line}, {"eigenvalues", eigenvalues}, {"kinds", kinds}, {"eigenvectors", eigenvectors}};
+  const auto made = execute(Composition{{}, {make_sphere, calculus, solve}, {triangulation, line, eigenvalues, kinds, eigenvectors, hodge0}, {}});
+  const auto surface = std::dynamic_pointer_cast<cl::Manifold>(made.at(triangulation));
+  const std::int64_t V = *surface->cells(0);
+  std::vector<double> pick(static_cast<std::size_t>(3 * V * V), 0.0);
+  for (std::int64_t v = 0; v < V; ++v) pick[static_cast<std::size_t>(3 * v * V + v)] = 1;
+  const auto components = cl::Manifold::points(cl::memory_source(std::vector<double>(static_cast<std::size_t>(3 * V), 0.0), {3 * V}), "three values a vertex");
+  const auto source = cl::Operator::made(surface, components, cl::memory_source(std::move(pick), {3 * V, V}), "x component");
+  Step analysis;
+  analysis.operation = "L-B05";
+  analysis.function = "modeAnalysisOfComponents";
+  analysis.params = Json{{"modes", "exact_and_constant"}, {"normalisation", "unit_mass"}};
+  analysis.inputs = {{"eigenvectors", eigenvectors}, {"eigenvalues", eigenvalues}, {"kinds", kinds}, {"mass", hodge0}, {"source", source->id()}};
+  const std::string modes = nxr::io::uuid7(), rows = nxr::io::uuid7();
+  analysis.outputs = {{"modes", modes}, {"analysis", rows}};
+  const auto out = execute(Composition{{}, {analysis}, {modes, rows}, {made.at(eigenvectors), made.at(eigenvalues), made.at(kinds), made.at(hodge0), source}});
+  const auto values = values_of<double>(out.at(rows));
+  const auto mass = values_of<double>(made.at(hodge0), "data");
+  double area = 0;
+  for (const double m : mass) area += m;
+  const std::int64_t total = static_cast<std::int64_t>(values.size()) / V;
+  const std::int64_t per_component = total / 3;
+  double constant_applied = 0, other_components = 0;
+  for (std::int64_t v = 0; v < V; ++v) constant_applied += values[static_cast<std::size_t>(v)];
+  for (std::int64_t r = per_component; r < total; ++r)
+    for (std::int64_t v = 0; v < V; ++v) other_components = std::max(other_components, std::abs(values[static_cast<std::size_t>(r * V + v)]));
+  std::printf("  %lld rows (3 x %lld modes); constant row on the constant field %.15g against sqrt(area) %.15g; largest y, z entry %.3e\n", static_cast<long long>(total),
+              static_cast<long long>(per_component), constant_applied, std::sqrt(area), other_components);
+  CHECK(total == 3 * per_component && per_component > 1);
+  CHECK(std::abs(constant_applied - std::sqrt(area)) <= 1e-10 * std::sqrt(area) && other_components == 0);
+  CHECK(*std::dynamic_pointer_cast<cl::Manifold>(out.at(modes))->cells(0) == total);
+}
 }  // namespace
 
 int main() {
@@ -565,6 +617,7 @@ int main() {
   derived_ids();
   expand_by_code();
   montage();
+  mode_analysis_components();
   if (failures == 0) std::printf("PASS test_generic_route\n");
   else std::printf("FAIL test_generic_route (%d)\n", failures);
   return failures == 0 ? 0 : 1;
