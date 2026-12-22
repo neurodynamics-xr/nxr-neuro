@@ -1392,7 +1392,17 @@ Json read_attribute(const Planned& p, const std::string& id, const std::string& 
     for (const auto& b : io::vertex_blocks_of(record, on->name())) blocks.push_back(Json{{"mesh", b.mesh}, {"first", b.first}, {"count", b.count}});
     return blocks.empty() ? Json() : blocks;
   }
-  throw std::invalid_argument(where + "its signature asks the attribute '" + attribute + "' of a read object, which the route does not state (name, unit, vertex_blocks)");
+  if (attribute == "intrinsic") {   // lane route-inputs-2: a surface's stated flag that it is an intrinsic triangulation (its edges named, not its faces')
+    if (const auto g = p.given.find(id); g != p.given.end()) {
+      try {
+        return g->second->property("intrinsic");
+      } catch (const std::exception&) {
+        return Json();
+      }
+    }
+    return o.value("doc", Json::object()).value("intrinsic", Json());
+  }
+  throw std::invalid_argument(where + "its signature asks the attribute '" + attribute + "' of a read object, which the route does not state (name, unit, vertex_blocks, intrinsic)");
 }
 
 // lane route-inputs: a made labelling's or selection's names as planned: given by its implementation (`labels` {"&array"}: entry `labels_from`, known when

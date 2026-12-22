@@ -4,6 +4,9 @@
 //       EEG) and quality labelling (good, bad): good_channels_of_type MEG picks 0, 1, 2, 5; good_channels of EEG picks 4; a field with no names is refused
 //       at plan. Names GIVEN BY AN IMPLEMENTATION (`labels` {"&names"}, a text array): the 10-05 montage on a sphere gives its points' names labelling; read
 //       again in the same composition, its names are stated when that step runs: montage_labels gives 21 points of the 10-20 system, 56 more of the 10-10, 268 more.
+//   (2, 3; lane route-inputs-2) KEEPS AND ANSWERS, A SELECTOR BY PRESENCE: homology of 5 points is (5), always a list ("betti[]"), Euler 5, kept on the points;
+//       asked again it is answered from the kept rows (nothing runs: a points manifold whose arrays are gone answers); a product of 3 points and 2 points, neither
+//       kept, runs on each factor first and answers (6) from their rows by Kunneth; homology naming neither `manifold` nor `field` is refused with both names.
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -184,12 +187,52 @@ void frame_unit() {
   std::printf("  refused: %s\n", disagree.result.c_str());
 }
 
+
+// (2, 3) lane route-inputs-2: a step keeps an attribute on what it reads and answers from it; a face's implementation chosen by the arguments it names
+void keeps_and_answers() {
+  std::printf("keeps and answers (lane route-inputs-2)\n");
+  Session session;
+  const auto sphere = [](const std::string& name) {
+    auto cells = nxr::geometry::domain::icosahedral_subdivision(1);
+    const auto V = static_cast<std::int64_t>(cells.points.size() / 3), F = static_cast<std::int64_t>(cells.faces.size() / 3);
+    return cl::Manifold::surface(cl::memory_source(std::vector<double>(cells.points), {V, 3}), cl::memory_source(std::vector<std::int32_t>(cells.faces), {F, 3}), name, nullptr,
+                                 Json(), Json{{"name", "scs"}, {"unit", "m"}});
+  };
+  const auto first_sphere = sphere("first sphere");
+  session.put_made(first_sphere);
+  CHECK(first_sphere->property("betti").is_null());
+  const Operation first = session.run("homology", {{"manifold", first_sphere->id()}});
+  CHECK(first.applied() && Json::parse(first.note) == Json({{"betti", {1, 0, 1}}, {"euler_characteristic", 2}}));
+  if (!first.applied()) std::printf("  %s\n", first.result.c_str());
+  CHECK(first_sphere->property("betti") == Json::array({1, 0, 1}));   // kept on the read manifold
+  // io states the attribute of five points from their kind: answered from it, a list of one value ("betti[]" when run; the attribute as io states it here)
+  std::vector<double> positions(15, 0.0);
+  const auto five = cl::Manifold::points(cl::memory_source(std::move(positions), {5, 3}), "five points", Json());
+  session.put_made(five);
+  const Operation points = session.run("homology", {{"manifold", five->id()}});
+  CHECK(points.applied() && Json::parse(points.note)["betti"] == Json::array({5}));
+  // a product of two spheres, neither kept: each factor first, then the product's from their rows (Kunneth)
+  const auto a = sphere("sphere a"), b = sphere("sphere b");
+  session.put_made(a);
+  session.put_made(b);
+  const auto by = cl::product({a, b});
+  session.put_made(by);
+  const Operation product = session.run("homology", {{"manifold", by->id()}});
+  CHECK(product.applied() && Json::parse(product.note)["betti"] == Json::array({1, 0, 2, 0, 1}) && Json::parse(product.note)["euler_characteristic"] == 4);
+  if (!product.applied()) std::printf("  %s\n", product.result.c_str());
+  CHECK(a->property("betti") == Json::array({1, 0, 1}) && b->property("betti") == Json::array({1, 0, 1}));
+  const Operation neither = session.run("homology", {{"threshold", 0.5}});
+  CHECK(!neither.applied() && neither.result.find("`manifold` or `field`") != std::string::npos);
+  std::printf("  sphere (1, 0, 1) kept; 5 points (5) from io's attribute; sphere x sphere (1, 0, 2, 0, 1) from the factors' rows; refused: %s\n", neither.result.c_str());
+}
+
 }  // namespace
 
 int main() {
   std::setvbuf(stdout, nullptr, _IONBF, 0);
   names();
   frame_unit();
+  keeps_and_answers();
   if (failures == 0) std::printf("PASS test_route_inputs\n");
   else std::printf("FAIL test_route_inputs (%d)\n", failures);
   return failures == 0 ? 0 : 1;

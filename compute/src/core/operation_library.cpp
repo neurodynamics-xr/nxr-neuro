@@ -1662,6 +1662,8 @@ std::vector<OperationDeclaration> kLibrary = {
     {"C++", "verticesInNoFace", "compute/include/nxr/geometry/homology.h"},
     {"C++", "bettiOfTopology", "compute/include/nxr/geometry/homology.h"},
     {"C++", "appendMaskAbove", "compute/include/nxr/geometry/homology.h"},
+    {"C++", "bettiOfManifold", "compute/src/geometry/homology_operation_implementations.cpp"},    // lane route-inputs-2
+    {"C++", "bettiOfMaskAbove", "compute/src/geometry/homology_operation_implementations.cpp"},   // lane route-inputs-2
     {"C++", "betti_of", "io/src/manifold_homology.cpp"},
     {"C++", "betti_of_mask", "io/src/manifold_homology.cpp"},
     {"C++", "geometry_bettiOfTriangleMesh", "bindings/python/src/geometry.cpp"},
@@ -2291,6 +2293,41 @@ OperationObject givesOperator(const std::string& role, const std::string& layout
   o.to = to;
   o.to_cell = to_cell;
   return o;
+}
+
+// lane route-inputs-2: THE SIGNATURES OF THIS LANE (merged into the table below): what a step keeps on what it reads and answers from it, and the operations
+// it unblocks
+void addRouteInputs2Signatures(std::vector<std::pair<std::string, OperationSignature>>& t) {
+  // L-ME19 on a manifold: answered from its kept rows (a product's from its factors', each found first); else found from the arrays its kind stores and kept
+  {
+    OperationObject manifold = reads("manifold", "manifold", {"faces?", "edges?", "volumes?"});
+    manifold.attributes = {"name", "intrinsic"};
+    OperationObject boundary = reads("boundary", "operator", {"indptr", "indices"}, "manifold", "1", "2");
+    boundary.optional = true;
+    OperationSignature s{"bettiOfManifold", {}, {manifold, boundary}, {}};
+    s.answer = {"betti[]=betti", "euler_characteristic=euler_characteristic"};
+    s.answered_by = {"betti=@manifold.betti", "euler_characteristic=@manifold.euler_characteristic"};
+    s.by_factors = "manifold";
+    s.keeps = {"manifold.homology=betti"};
+    s.faces = {{"homology", "+manifold", {}}};
+    t.push_back({"L-ME19", s});
+  }
+  // L-ME19 on a mask: the voxels of a field on a lattice above `threshold`, a property of a selection of its cells, so made: a record with its numbers
+  {
+    OperationObject record = givesManifold("record", "points", {"positions"}, {"1"}, "");
+    record.name = "homology";
+    std::vector<OperationObject> gives{record};
+    for (const char* rank : {"b0", "b1", "b2"}) {
+      OperationObject number = givesField(rank, "record", "0", "scalar");
+      number.name = std::string("homology ") + rank;
+      number.unit = "1";
+      gives.push_back(number);
+    }
+    OperationSignature s{"bettiOfMaskAbove", {{"threshold", "number", "", "a voxel is in the mask when its value is above it (no default)"}}, {reads("field", "field", {"values"})}, gives};
+    s.answer = {"betti[]=betti", "euler_characteristic=euler_characteristic"};
+    s.faces = {{"homology", "+field", {}}};
+    t.push_back({"L-ME19", s});
+  }
 }
 
 // lane route-inputs: THE SIGNATURES OF THIS LANE (merged into the table below): what a step reads about a read object (its names, ...) and the operations it unblocks
@@ -3783,6 +3820,7 @@ const std::vector<std::pair<std::string, OperationSignature>>& signatureTable() 
       t.push_back({"L-T01", s});
     }
     addRouteInputsSignatures(t);   // lane route-inputs
+    addRouteInputs2Signatures(t);   // lane route-inputs-2
     return t;
   }();
   return table;

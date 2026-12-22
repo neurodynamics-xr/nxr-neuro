@@ -44,6 +44,7 @@ void bind_implementations() {
   nxr::meeg::bindSensorImplementations();
   nxr::meeg::bindSensorSelectionImplementations();   // lane route-inputs
   nxr::geometry::bindSurfaceImplementations();         // lane route-inputs
+  nxr::geometry::bindHomologyImplementations();        // lane route-inputs-2
   nxr::geometry::bindAnatomyImplementations();
 }
 
@@ -424,9 +425,16 @@ Json run_operation(const Json& entry, std::map<std::string, std::shared_ptr<cl::
       }
       const auto it = gives.find(array);
       if (it == gives.end()) continue;
+      if ((brace == std::string::npos || brace > eq) && it->second.dtype.rfind("int", 0) == 0) {   // lane route-inputs-2: whole numbers stay whole; "key[]": always a list
+        const std::vector<std::int64_t> whole = ops::integersOf(it->second, array);
+        const bool list = key.size() > 2 && key.compare(key.size() - 2, 2, "[]") == 0;
+        record[list ? key.substr(0, key.size() - 2) : key] = whole.size() == 1 && !list ? Json(whole[0]) : Json(whole);
+        continue;
+      }
       const std::vector<double> values = ops::realsOf(it->second, array);
       if (brace == std::string::npos || brace > eq) {
-        record[key] = values.size() == 1 ? Json(values[0]) : Json(values);
+        const bool list = key.size() > 2 && key.compare(key.size() - 2, 2, "[]") == 0;   // lane route-inputs-2: "key[]": always a list
+        record[list ? key.substr(0, key.size() - 2) : key] = values.size() == 1 && !list ? Json(values[0]) : Json(values);
         continue;
       }
       Json object = Json::object();
@@ -897,6 +905,20 @@ Step face_step(const std::string& name, const Json& arguments) {
   const FaceRow* chosen = rows.size() == 1 && rows[0].face->selector.empty() ? &rows[0] : nullptr;
   std::string selector, key;
   bool by_text = false;
+  // lane route-inputs-2: A SELECTOR BY ARGUMENT PRESENCE ("+argument"): the first row whose argument the arguments name, else the row with no selector
+  if (!chosen && std::any_of(rows.begin(), rows.end(), [](const FaceRow& r) { return !r.face->selector.empty() && r.face->selector[0] == '+'; })) {
+    std::string named;
+    for (const auto& r : rows) {
+      const std::string& sel = r.face->selector;
+      if (sel.empty() || sel[0] != '+') continue;
+      named += (named.empty() ? "`" : " or `") + sel.substr(1) + "`";
+      if (!chosen && arguments.contains(sel.substr(1)) && !arguments.at(sel.substr(1)).is_null()) chosen = &r;
+    }
+    if (!chosen)
+      for (const auto& r : rows)
+        if (r.face->selector.empty()) chosen = &r;
+    if (!chosen) throw std::invalid_argument(name + ": name " + named + " (what it reads decides which implementation runs)");
+  }
   if (!chosen) {
     selector = rows[0].face->selector.substr(0, rows[0].face->selector.find('='));
     std::string keys;
@@ -1067,7 +1089,7 @@ std::shared_ptr<cl::Selection> face_partition(const std::string& name, const Ste
 
 }  // namespace
 
-FaceRun run_face(const std::string& name, const Json& arguments, const std::function<std::shared_ptr<cl::Instance>(const std::string&)>& object) {
+static FaceRun run_face_step(const std::string& name, const Json& arguments, const std::function<std::shared_ptr<cl::Instance>(const std::string&)>& object) {
   Json named = arguments;
   if (!named.contains("made") || !named["made"].is_object() || named["made"].empty()) named["made"] = face_ids(name, arguments, object);
   Step step = face_step(name, named);
@@ -1085,7 +1107,12 @@ FaceRun run_face(const std::string& name, const Json& arguments, const std::func
   if (made_partition) c.objects.push_back(made_partition);
   for (const auto& [role, id] : step.inputs) {
     auto o = object(id);
-    if (!o) throw std::invalid_argument(name + ": no object " + id + " (its " + role + ") in this copy");
+    if (!o) {   // lane route-inputs-2: named by the class the signature reads under the role
+      std::string what = "object";
+      for (const auto& r : signature_of(step).reads)
+        if (r.role == role || (!r.count.empty() && role.rfind(r.role + "_", 0) == 0)) what = r.object;
+      throw std::invalid_argument(name + ": no " + what + " " + id + " (its " + role + ") in this copy");
+    }
     if (const auto f = std::dynamic_pointer_cast<cl::Field>(o)) c.fields.push_back(f);
     else c.objects.push_back(std::move(o));
   }
@@ -1113,6 +1140,77 @@ FaceRun run_face(const std::string& name, const Json& arguments, const std::func
   if (made_partition) out.made.push_back(made_partition);   // lane loop-wiring: the partition the face made, held beside what it made
   for (const auto& stage : record.at("stages"))
     if (stage.contains("answer")) out.answer = stage.at("answer");
+  return out;
+}
+
+
+// lane route-inputs-2: AN ANSWER FROM WHAT THE READS STATE (OperationSignature::answered_by), or null when one of its entries is not stated
+namespace {
+Json answer_from_reads(const ops::OperationSignature& signature, const Step& step, const std::function<std::shared_ptr<cl::Instance>(const std::string&)>& object) {
+  Json answer = Json::object();
+  for (const auto& entry : signature.answered_by) {
+    const auto eq = entry.find("=@"), dot = entry.find('.', eq);
+    if (eq == std::string::npos || dot == std::string::npos) throw std::logic_error(signature.function + ": its answered_by entry '" + entry + "' is not key=@role.attribute");
+    const auto read = step.inputs.find(entry.substr(eq + 2, dot - eq - 2));
+    const auto o = read == step.inputs.end() ? nullptr : object(read->second);
+    if (!o) return Json();
+    Json value;
+    try {
+      value = o->property(entry.substr(dot + 1));
+    } catch (const std::exception&) {
+      return Json();   // a class that states no such attribute
+    }
+    if (value.is_null()) return Json();
+    answer[entry.substr(0, eq)] = value;
+  }
+  return answer;
+}
+// the argument of a face's call that names the read `role` (a face's renames read backwards)
+std::string argument_of_role(const std::string& name, const Step& step, const std::string& role) {
+  for (const auto& row : rows_named(name))
+    if (row.row->id == step.operation && row.signature->function == step.function)
+      for (const auto& [older, renamed] : row.face->renames)
+        if (renamed == role) return older;
+  return role;
+}
+}  // namespace
+
+FaceRun run_face(const std::string& name, const Json& arguments, const std::function<std::shared_ptr<cl::Instance>(const std::string&)>& object) {
+  return run_face(name, arguments, object, Keeper());
+}
+
+FaceRun run_face(const std::string& name, const Json& arguments, const std::function<std::shared_ptr<cl::Instance>(const std::string&)>& object, const Keeper& keep) {
+  Json given = arguments;
+  given.erase("made");
+  const Step step = face_step(name, given);
+  const ops::OperationSignature& signature = signature_of(step);
+  if (!signature.answered_by.empty()) {
+    if (Json answer = answer_from_reads(signature, step, object); !answer.is_null()) return FaceRun{{}, std::move(answer)};   // its rows answer: nothing runs
+    if (!signature.by_factors.empty() && step.inputs.count(signature.by_factors))
+      if (const auto product = std::dynamic_pointer_cast<cl::Manifold>(object(step.inputs.at(signature.by_factors))); product && product->made_by()) {
+        const std::string argument = argument_of_role(name, step, signature.by_factors);
+        const auto by = product->made_by();   // held: a range-for over a temporary's member reads freed memory
+        for (const auto& factor : by->of) {   // each factor first, keeping what it keeps; then the product's from its factors'
+          Json on_factor = given;
+          on_factor[argument] = factor->id();
+          const auto find = [&](const std::string& id) -> std::shared_ptr<cl::Instance> { return id == factor->id() ? factor : object(id); };
+          (void)run_face(name, on_factor, find, keep);
+        }
+        if (Json answer = answer_from_reads(signature, step, object); !answer.is_null()) return FaceRun{{}, std::move(answer)};
+        throw std::invalid_argument(name + ": the product " + product->name() + " states no " + signature.answered_by.front().substr(0, signature.answered_by.front().find('=')) +
+                                    " from its factors' (nothing kept on them)");
+      }
+  }
+  FaceRun out = run_face_step(name, arguments, object);
+  if (keep)
+    for (const auto& entry : signature.keeps) {   // "role.attribute=key": the answer's entry kept on the read object
+      const auto dot = entry.find('.'), eq = entry.find('=');
+      if (dot == std::string::npos || eq == std::string::npos || eq < dot) throw std::logic_error(signature.function + ": its keeps entry '" + entry + "' is not role.attribute=key");
+      const auto read = step.inputs.find(entry.substr(0, dot));
+      const std::string key = entry.substr(eq + 1);
+      if (read == step.inputs.end() || !out.answer.is_object() || !out.answer.contains(key)) continue;
+      keep(object(read->second), entry.substr(dot + 1, eq - dot - 1), out.answer.at(key));
+    }
   return out;
 }
 

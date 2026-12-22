@@ -119,12 +119,4 @@ Made thickness(const std::shared_ptr<io::classes::Manifold>& white, const std::s
 Json thickness_parameters(const Json& arguments);
 Json thickness_ids(const Json& arguments);
 
-/** THE HOMOLOGY OF A MASK (L-ME19): `field`, one channel on a volume, and `threshold` (no default): a voxel is in the mask when its value is above it. The mask is the
- *  closed cubes of its voxels (26-connected set, 6-connected complement; nxr::geometry::homology::bettiOfVoxelMask). It is a property of a selection of the volume's cells,
- *  not of the manifold, so it is Made: a record, a manifold of one point (role "record"), with the scalar fields "b0" (pieces), "b1" (independent loops) and "b2" (cavities),
- *  with ids derived from the field and the threshold. Reads the field's values in slabs of its first axis and holds one byte a voxel. std::invalid_argument with the reason. */
-Made homology_mask(const std::shared_ptr<io::classes::Field>& field, const Json& arguments);
-Json homology_parameters(const Json& arguments);
-Json homology_ids(const Json& arguments);
-
 }  // namespace nxr::session::makes

@@ -66,7 +66,7 @@ std::vector<std::int64_t> members_of(const Json& a, std::int64_t size) {
 
 std::vector<std::string> make_names() {
   std::vector<std::string> names{"eigensolve", "filterbank_design", "exterior_calculus", "parametric", "register_affine", "repair_white_pial", "repair_shells",
-                                 "check_shells", "thickness", "homology", "run_stored_composition"};
+                                 "check_shells", "thickness", "run_stored_composition"};
   for (auto* part : {&product_operations::unlisted_operation_names, &library_callable_names, &surface_fit_make_names}) {
     const auto more = (*part)();
     names.insert(names.end(), more.begin(), more.end());
@@ -115,7 +115,6 @@ std::vector<std::string> roles(const std::string& operation, const Json& argumen
     return r;
   }
   if (operation == "thickness") return {"thickness"};
-  if (operation == "homology") return arguments.contains("field") ? std::vector<std::string>{"record", "b0", "b1", "b2"} : std::vector<std::string>{};   // a manifold's numbers are its rows: nothing is made
   if (operation == "register_affine") return {"transition", "record", "loss", "start_pitch", "start_rise", "cut_fraction"};
   return {};
 }
@@ -626,29 +625,6 @@ Made thickness(const std::shared_ptr<cl::Manifold>& white, const std::shared_ptr
   const std::int64_t V = static_cast<std::int64_t>(values.size());
   Made made;
   made.push_back(cl::Field::made(pial, cl::memory_source(std::move(values), {V}), pial->name() + " thickness", "scalar", unit_of(pial), thickness_ids(a)["thickness"].get<std::string>()));
-  return made;
-}
-
-// THE HOMOLOGY OF A MASK (L-ME19): a one-channel field on a volume, the voxels above `threshold` taken as the closed cubes of a set of the lattice
-Json homology_parameters(const Json& a) {
-  const std::string op = "homology: ";
-  if (!a.contains("threshold")) throw std::invalid_argument(op + "`threshold` is a number: a voxel is in the mask when its value is above it (it has no default)");
-  return Json{{"threshold", number_argument(a, "threshold", op, std::nullopt)}, {"in_mask", "value above threshold"}};
-}
-
-Json homology_ids(const Json& a) {
-  const std::string op = "homology";
-  const io::Inputs inputs{{"field", {text_argument(a, "field", op)}}};
-  return derived_ids("L-ME19", inputs, homology_parameters(a), "homology 1", op, a);
-}
-
-Made homology_mask(const std::shared_ptr<cl::Field>& field, const Json& a) {
-  const Json parameters = homology_parameters(a);
-  const std::vector<std::int64_t> betti = io::classes::betti_of_mask(field, parameters["threshold"].get<double>());   // io reads the values; compute finds the numbers
-  const Json ids = homology_ids(a);
-  Made made;
-  const auto count = [](std::int64_t n) { return static_cast<double>(n); };
-  put_record(made, ids, "homology", {{"b0", count(betti[0]), "1"}, {"b1", count(betti[1]), "1"}, {"b2", count(betti[2]), "1"}});
   return made;
 }
 

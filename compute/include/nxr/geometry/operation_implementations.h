@@ -12,5 +12,7 @@ void bindGeometryImplementations();
 /** lane route-inputs (surface_operation_implementations.cpp): the white and pial surfaces' steps, in millimetres read from each surface's frame unit:
  *  L-M36 regrowPial, L-M29 keepFromCrossing and crossingFaces, L-ME22 facingGapOfSurface (once; again does nothing) */
 void bindSurfaceImplementations();
+/** lane route-inputs-2 (homology_operation_implementations.cpp): L-ME19 bettiOfManifold and bettiOfMaskAbove (once; again does nothing) */
+void bindHomologyImplementations();
 
 }  // namespace nxr::geometry
