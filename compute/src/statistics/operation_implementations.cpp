@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "nxr/core/operation.h"
+#include "nxr/statistics/covariance.h"
 #include "nxr/statistics/seeded_values.h"
 
 namespace nxr::statistics {
@@ -60,6 +61,29 @@ ops::OperationArrays deltaField(const ops::OperationArrays&, const ops::Operatio
   return out;
 }
 
+// L-ME10 secondMoment over the pieces of a partition (lane grid-loop, #491): one batch, x/values [pieces x (overlap + width + overlap) x values a cell] and
+// pieces/left, own; the batch's S = sum over each piece's OWN cells of x x^T (cov without the mean, divided by the samples, times them: the raw sum), one
+// [values a cell x values a cell] matrix (sums of squares on the diagonal, cross-sums off it), the session adding the batches' S
+ops::OperationArrays secondMoment(const ops::OperationArrays& reads, const ops::OperationParameters& parameters) {
+  const auto& x = reads.at("x/values");
+  const std::vector<double> values = ops::realsOf(x, "the field `x`");
+  const std::vector<std::int64_t> left = ops::integersOf(reads.at("pieces/left"), "pieces/left"), own = ops::integersOf(reads.at("pieces/own"), "pieces/own");
+  const std::int64_t width = static_cast<std::int64_t>(ops::numberOf(parameters, "pieces_width")), overlap = static_cast<std::int64_t>(ops::numberOf(parameters, "pieces_overlap"));
+  const std::int64_t pieces = static_cast<std::int64_t>(own.size()), span = overlap + width + overlap;
+  const std::int64_t per_cell = pieces ? static_cast<std::int64_t>(values.size()) / (pieces * span) : 0;
+  Eigen::MatrixXd sum = Eigen::MatrixXd::Zero(per_cell, per_cell);
+  for (std::int64_t j = 0; j < pieces; ++j) {
+    if (own[j] < 1) continue;
+    // the piece's own cells as [values a cell x own] (column-major: a cell's values contiguous, as they are laid)
+    const Eigen::Map<const Eigen::MatrixXd> cells(values.data() + (j * span + overlap) * per_cell, per_cell, own[j]);
+    sum += cov(cells, CovarianceOptions{false, CovarianceDivisor::Samples}) * static_cast<double>(own[j]);
+  }
+  (void)left;
+  ops::OperationArrays out;
+  out["moment/values"] = ops::OperationArray::of(std::vector<double>(sum.data(), sum.data() + sum.size()), {per_cell * per_cell});
+  return out;
+}
+
 }  // namespace
 
 void bindStatisticsImplementations() {
@@ -70,6 +94,9 @@ void bindStatisticsImplementations() {
       callable->call = call;
       ops::bindOperationCallable("L-C04", "C++", function, std::move(callable));
     }
+    auto moment = std::make_shared<ops::ArrayCallable>();   // lane grid-loop
+    moment->call = &secondMoment;
+    ops::bindOperationCallable("L-ME10", "C++", "secondMoment", std::move(moment));
   });
 }
 

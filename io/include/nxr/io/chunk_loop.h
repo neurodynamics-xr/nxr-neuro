@@ -42,6 +42,7 @@
 #include "nxr/io/store.h"
 
 namespace nxr::core { struct LowRankComplement; }   // compute's factored projection (nxr/linear_algebra/projection.h)
+namespace nxr::io::classes { class ArraySource; }
 
 namespace nxr::io {
 
@@ -207,5 +208,11 @@ struct OverlappedChunk {
  *  nowhere"; nxr's runner, chunk k read as [s0 − H, s1 + H)): each chunk of the span handed to `visit` once, in order, with `overlap` samples on each side.
  *  Every chunk is still read once (`chunk_loop` underneath: read-ahead, progress, cancel, the queue); the memory held is one chunk and its two overlaps. */
 ChunkRun overlapped_loop(const ChunkSource& src, const Span& span, std::int64_t overlap, const std::function<void(const OverlappedChunk&)>& visit, const ChunkLoopOptions* opt = nullptr);
+
+/** THE CELLS OF A LINE A PIECE READS (the session's run over a partition Selection, #491): the values of a field whose LAST factor (its values' slowest
+ *  axis) is a line of `line_cells` cells, at the line's cells [first, stop) clipped to [0, line_cells): ONE region read of the array (the first axis of
+ *  `values` holds line_cells x its other cells; the other axes whole), raw bytes in C order. The cells outside the line are not read (the caller places the
+ *  bytes at `first` clipped). std::invalid_argument when the array's first axis is not a multiple of the line's cells. */
+std::vector<std::uint8_t> read_line_cells(const classes::ArraySource& values, std::int64_t line_cells, std::int64_t first, std::int64_t stop);
 
 }  // namespace nxr::io

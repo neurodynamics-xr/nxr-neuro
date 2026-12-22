@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "nxr/core/operation.h"
+#include "nxr/grids/combine.h"
 #include "nxr/grids/levels.h"
 
 namespace nxr::grid {
@@ -45,6 +46,22 @@ ops::OperationArrays expandByLabelling(const ops::OperationArrays& reads, const 
   return out;
 }
 
+// L-S06 intersection_of (lane grid-loop: a step reads and gives selections): the cells two picks of the same manifold share, a pick of its cells
+ops::OperationArrays intersectionOfPicks(const ops::OperationArrays& reads, const ops::OperationParameters&) {
+  const auto pick = [&](const char* role) {
+    nxr::selection::Selection s;
+    s.type = nxr::selection::Type::indices;
+    for (const auto c : ops::integersOf(reads.at(std::string(role) + "/values"), std::string("the cells of `") + role + "`")) s.indices.push_back(static_cast<std::int32_t>(c));
+    return s;
+  };
+  const nxr::selection::Selection both = intersection_of(pick("a"), pick("b"));
+  std::vector<std::int64_t> cells(both.indices.begin(), both.indices.end());
+  const auto n = static_cast<std::int64_t>(cells.size());
+  ops::OperationArrays out;
+  out["intersection/values"] = ops::OperationArray::of(std::move(cells), {n});
+  return out;
+}
+
 }  // namespace
 
 void bindGridImplementations() {
@@ -53,6 +70,9 @@ void bindGridImplementations() {
     auto callable = std::make_shared<ops::ArrayCallable>();
     callable->call = expandByLabelling;
     ops::bindOperationCallable("L-M15", "C++", "expandByLabelling", std::move(callable));
+    auto intersection = std::make_shared<ops::ArrayCallable>();   // lane grid-loop
+    intersection->call = intersectionOfPicks;
+    ops::bindOperationCallable("L-S06", "C++", "intersection_of", std::move(intersection));
   });
 }
 

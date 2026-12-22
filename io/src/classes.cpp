@@ -2652,6 +2652,52 @@ std::shared_ptr<Selection> Selection::spans(std::shared_ptr<Manifold> on, std::s
   return s;
 }
 
+std::shared_ptr<Selection> Selection::pieces(std::shared_ptr<Manifold> line, std::int64_t width, std::int64_t overlap, const std::string& name, const std::string& id) {
+  if (!line || line->kind() != std::optional<std::string>("line"))
+    throw Error(code::invalid_argument, "a partition into pieces lies on a line" + (line ? ": '" + line->name() + "' is a " + line->kind().value_or("manifold made by a product") : std::string()));
+  if (width < 1) throw Error(code::invalid_argument, "a piece holds at least one cell of the line, not " + std::to_string(width));
+  if (overlap < 0) throw Error(code::invalid_argument, "a piece's overlap is a whole number of cells of at least 0, not " + std::to_string(overlap));
+  const Json spacing = line->property("spacing"), origin = line->property("origin"), n = line->property("n_vertices");
+  if (!spacing.is_number() || !(spacing.get<double>() > 0) || !n.is_number_integer())
+    throw Error(code::invalid_argument, "the line '" + line->name() + "' states no spacing or count of cells: its pieces are placed by them");
+  const double h = spacing.get<double>(), o = origin.is_number() ? origin.get<double>() : 0.0;
+  const std::int64_t cells = n.get<std::int64_t>(), count = (cells + width - 1) / width;
+  std::vector<double> own(static_cast<std::size_t>(2 * count));   // each piece's own span, in the line's unit
+  for (std::int64_t k = 0; k < count; ++k) {
+    own[static_cast<std::size_t>(2 * k)] = o + static_cast<double>(k * width) * h;
+    own[static_cast<std::size_t>(2 * k + 1)] = o + static_cast<double>(std::min((k + 1) * width, cells)) * h;
+  }
+  Json row{{"id", id.empty() ? uuid7() : id}, {"name", name}, {"type", "spans"}, {"manifold_id", line->id()}, {"subject_id", subject_id(line->holder())}, {"cell", "0"},
+           {"n_members", count}, {"unit", line->property("unit")},
+           {"params", Json{{"tiling", Json{{"origin", o}, {"width", static_cast<double>(width) * h}, {"hop", static_cast<double>(width) * h}, {"count", count}}},
+                           {"overlap", static_cast<double>(overlap) * h}}}};
+  auto s = std::make_shared<Selection>(std::move(row), Json::array(), line->holder());
+  s->on_ = std::move(line);
+  s->sources_["values"] = memory_source(std::move(own), {count, 2});
+  s->stored_ = false;
+  return s;
+}
+
+std::optional<Selection::Pieces> Selection::pieces() const {
+  const Json params = row().value("params", Json());
+  if (row().value("type", std::string()) != "spans" || !params.is_object() || !params.contains("tiling") || !params.contains("overlap")) return std::nullopt;
+  const Json& t = params["tiling"];
+  if (t.value("hop", 0.0) != t.value("width", -1.0)) return std::nullopt;   // a family with gaps or overlapping members is no partition
+  const Related related = relation("manifold");
+  const auto on = std::get_if<std::shared_ptr<Manifold>>(&related);
+  if (!on || !*on) return std::nullopt;
+  const Json spacing = (*on)->property("spacing"), n = (*on)->property("n_vertices");
+  if (!spacing.is_number() || !n.is_number_integer()) return std::nullopt;
+  const double h = spacing.get<double>();
+  Pieces p;
+  p.width = std::llround(t["width"].get<double>() / h);
+  p.overlap = std::llround(params["overlap"].get<double>() / h);
+  p.count = t.value("count", std::int64_t(0));
+  p.cells = n.get<std::int64_t>();
+  p.line = (*on)->id();
+  return p;
+}
+
 Related Selection::relation(const std::string& name) const {
   if (on_ && name == "manifold") return on_;
   return Node::relation(name);
