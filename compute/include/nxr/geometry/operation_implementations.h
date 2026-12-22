@@ -9,5 +9,8 @@ namespace nxr::geometry {
 
 /** bind this toolbox's implementations into the operations library (once; again does nothing) */
 void bindGeometryImplementations();
+/** lane route-inputs (surface_operation_implementations.cpp): the white and pial surfaces' steps, in millimetres read from each surface's frame unit:
+ *  L-M36 regrowPial, L-M29 keepFromCrossing and crossingFaces, L-ME22 facingGapOfSurface (once; again does nothing) */
+void bindSurfaceImplementations();
 
 }  // namespace nxr::geometry

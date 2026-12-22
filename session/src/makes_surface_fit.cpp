@@ -11,8 +11,6 @@
 #include <stdexcept>
 
 #include "nxr/geometry/surface_fit.h"
-#include "nxr/geometry/surface_measures.h"
-#include "nxr/geometry/surface_repair.h"
 #include "nxr/io/classes/made_objects.h"
 #include "nxr/io/identity.h"
 
@@ -20,16 +18,11 @@ namespace nxr::session::makes {
 
 namespace cl = io::classes;
 namespace sf = geometry::surface_fit;
-namespace sm = geometry::surface_measures;
 using Object = std::function<std::shared_ptr<cl::Instance>(const std::string&)>;
 
 namespace {
 
-const char* kFit = "surface_fit";
-const char* kRegrow = "surface_regrow";
-const char* kNoncrossing = "surface_noncrossing";
-const char* kGaps = "surface_facing_gaps";
-const char* kCrossings = "surface_crossings";
+const char* kFit = "surface_fit";   // its steps (regrow, noncrossing, facing gaps, crossings) run on the generic route: compute/src/geometry/surface_operation_implementations.cpp
 
 [[noreturn]] void refuse(const std::string& operation, const std::string& why) { throw std::invalid_argument(operation + ": " + why); }
 
@@ -135,21 +128,6 @@ sf::Options fit_options(const Json& p) {
   o.fit_pial = p["fit_pial"].get<bool>();
   return o;
 }
-Json regrow_parameters(const Json& a) {
-  Json p = options_of(a, kRegrow, {{"offset", 2.0}, {"surface_unit", ""}});
-  p["strategy"] = choice_of(a, "strategy", kRegrow, {"white_first_regrow", "joint"});
-  return p;
-}
-Json noncrossing_parameters(const Json& a) {
-  Json p = options_of(a, kNoncrossing, {{"gap", 0.01}, {"max_rounds", 100}, {"smoothing_times", Json::array({1, 2, 4, 8, 16, 32, 64})}, {"smoothing_rings", 2}, {"gap_within_surface", true}, {"band", 1e-6}, {"resolution", 0.0}, {"surface_unit", ""}});
-  p["method"] = choice_of(a, "method", kNoncrossing, {"repair", "none"});
-  return p;
-}
-Json gaps_parameters(const Json& a) {
-  const sm::FacingGapOptions d;
-  return options_of(a, kGaps, {{"reach", d.reach}, {"facing_cosine", d.facing_cosine}, {"clearance", d.clearance}, {"geodesic_minimum", d.geodesic_minimum}, {"geodesic_factor", d.geodesic_factor}, {"surface_unit", ""}});
-}
-
 const std::vector<std::string> kFitNumbers{"level_outside", "level_grey_step", "level_white_step", "normalisation", "iterations_run", "iterations_rejected", "energy_first",
                                            "energy_last", "seconds", "weighted_voxels", "kappa"};
 
@@ -162,13 +140,6 @@ std::vector<std::string> roles_of(const std::string& name, const Json& a) {
     roles.push_back("record");
     roles.insert(roles.end(), kFitNumbers.begin(), kFitNumbers.end());
     return roles;
-  }
-  if (name == kRegrow) return {"pial"};
-  if (name == kNoncrossing) return {"white", "pial", "record", "white_crossing_after", "pial_crossing_after", "white_pial_crossing_after"};
-  if (name == kGaps) return {"gap"};
-  if (name == kCrossings) {
-    if (a.contains("partner") && a["partner"].is_string()) return {"self", "partner", "record", "self_count", "partner_count"};
-    return {"self", "record", "self_count"};
   }
   return {};
 }
@@ -184,21 +155,6 @@ Json derived_ids(const std::string& name, const Json& a) {
     if (a.contains("weights") && a["weights"].is_string()) inputs["weights"] = {a["weights"].get<std::string>()};
     if (a.contains("transition") && a["transition"].is_string()) inputs["transition"] = {a["transition"].get<std::string>()};
     parameters = fit_parameters(a);
-  } else if (name == kRegrow) {
-    inputs["white"] = {id_of(a, "white", name)};
-    inputs["pial"] = {id_of(a, "pial", name)};
-    parameters = regrow_parameters(a);
-  } else if (name == kNoncrossing) {
-    inputs["white"] = {id_of(a, "white", name)};
-    inputs["pial"] = {id_of(a, "pial", name)};
-    parameters = noncrossing_parameters(a);
-  } else if (name == kGaps) {
-    inputs["surface"] = {id_of(a, "surface", name)};
-    parameters = gaps_parameters(a);
-  } else if (name == kCrossings) {
-    inputs["surface"] = {id_of(a, "surface", name)};
-    if (a.contains("partner") && a["partner"].is_string()) inputs["partner"] = {a["partner"].get<std::string>()};
-    parameters = options_of(a, kCrossings, {{"surface_unit", ""}});
   } else {
     throw std::invalid_argument(name + " is no surface fit make");
   }
@@ -336,119 +292,16 @@ Made fit_make(const Object& object, const Json& a) {
   return made;
 }
 
-Made regrow_make(const Object& object, const Json& a) {
-  const Json p = regrow_parameters(a);
-  const Json ids = surface_fit_ids(kRegrow, a);
-  const Surface white = surface_of(object(id_of(a, "white", kRegrow)), kRegrow, "white", p), pial = surface_of(object(id_of(a, "pial", kRegrow)), kRegrow, "pial", p);
-  if (white.faces != pial.faces || white.positions.size() != pial.positions.size()) refuse(kRegrow, "the white and the pial are not of one topology");
-  std::vector<double> out = p["strategy"] == "joint" ? pial.positions : sf::offsetAlongNormals(white.positions, white.faces, p["offset"].get<double>());
-  return {made_surface(pial, std::move(out), pial.manifold->name() + " regrown", ids["pial"].get<std::string>())};
-}
-
-std::int64_t count_of(const std::vector<std::uint8_t>& marks) { return std::count_if(marks.begin(), marks.end(), [](std::uint8_t m) { return m != 0; }); }
-
-Made noncrossing_make(const Object& object, const Json& a) {
-  const Json p = noncrossing_parameters(a);
-  const Json ids = surface_fit_ids(kNoncrossing, a);
-  const Surface white = surface_of(object(id_of(a, "white", kNoncrossing)), kNoncrossing, "white", p), pial = surface_of(object(id_of(a, "pial", kNoncrossing)), kNoncrossing, "pial", p);
-  if (white.faces != pial.faces || white.positions.size() != pial.positions.size()) refuse(kNoncrossing, "the white and the pial are not of one topology");
-  std::vector<double> w = white.positions, q = pial.positions;
-  double white_after = 0, pial_after = 0, between_after = 0;
-  if (p["method"] == "repair") {
-    geometry::surface_repair::Smoothing smoothing;
-    smoothing.times = p["smoothing_times"].get<std::vector<double>>();
-    smoothing.rings = p["smoothing_rings"].get<std::int64_t>();
-    geometry::surface_repair::RepairFlow flow;
-    flow.gapWithinSurface = p["gap_within_surface"].get<bool>();
-    flow.band = p["band"].get<double>();
-    flow.resolution = p["resolution"].get<double>();
-    geometry::surface_repair::RepairedPair repaired;
-    try {
-      repaired = geometry::surface_repair::repairWhitePial(w, q, white.faces, p["gap"].get<double>(), p["max_rounds"].get<std::int64_t>(), smoothing, flow);
-    } catch (const std::invalid_argument& e) {
-      refuse(kNoncrossing, e.what());
-    }
-    w = std::move(repaired.white);
-    q = std::move(repaired.pial);
-    white_after = static_cast<double>(repaired.whiteCrossingAfter);
-    pial_after = static_cast<double>(repaired.pialCrossingAfter);
-    between_after = static_cast<double>(repaired.betweenCrossingAfter);
-  } else {
-    white_after = static_cast<double>(count_of(sm::selfIntersections(w, white.faces)));
-    pial_after = static_cast<double>(count_of(sm::selfIntersections(q, white.faces)));
-    between_after = -1;   // not measured without the repair
-  }
-  Made made{made_surface(white, std::move(w), white.manifold->name() + " noncrossing", ids["white"].get<std::string>()),
-            made_surface(pial, std::move(q), pial.manifold->name() + " noncrossing", ids["pial"].get<std::string>())};
-  put_record(made, ids, "noncrossing", {{"white_crossing_after", white_after, "1"}, {"pial_crossing_after", pial_after, "1"}, {"white_pial_crossing_after", between_after, "1"}});
-  return made;
-}
-
-Made gaps_make(const Object& object, const Json& a) {
-  const Json p = gaps_parameters(a);
-  const Json ids = surface_fit_ids(kGaps, a);
-  const Surface s = surface_of(object(id_of(a, "surface", kGaps)), kGaps, "surface", p);
-  sm::FacingGapOptions o;
-  o.reach = p["reach"].get<double>();
-  o.facing_cosine = p["facing_cosine"].get<double>();
-  o.clearance = p["clearance"].get<double>();
-  o.geodesic_minimum = p["geodesic_minimum"].get<double>();
-  o.geodesic_factor = p["geodesic_factor"].get<double>();
-  std::vector<double> n, area;
-  sf::normalsAndAreas(s.positions, s.faces, n, area);
-  sm::FacingGaps g;
-  try {
-    g = sm::facingGaps(s.positions, s.faces, n, o);
-  } catch (const std::invalid_argument& e) {
-    refuse(kGaps, e.what());
-  }
-  const auto nv = static_cast<std::int64_t>(g.distance.size());
-  return {cl::Field::made(s.manifold, cl::memory_source(std::move(g.distance), {nv}), s.manifold->name() + " facing gap", "scalar", "mm", ids["gap"].get<std::string>())};
-}
-
-Made crossings_make(const Object& object, const Json& a) {
-  const Json p = options_of(a, kCrossings, {{"surface_unit", ""}});
-  const Json ids = surface_fit_ids(kCrossings, a);
-  const Surface s = surface_of(object(id_of(a, "surface", kCrossings)), kCrossings, "surface", p);
-  const auto own = sm::selfIntersections(s.positions, s.faces);
-  const auto nf = static_cast<std::int64_t>(own.size());
-  auto field = [&](const std::vector<std::uint8_t>& marks, const std::string& name, const std::string& id) {
-    std::vector<double> values(marks.begin(), marks.end());
-    return cl::Field::made(s.manifold, cl::memory_source(std::move(values), {nf}), name, "scalar", "1", id, 2);
-  };
-  Made made{field(own, s.manifold->name() + " self crossing", ids["self"].get<std::string>())};
-  std::vector<std::tuple<std::string, double, std::string>> numbers{{"self_count", static_cast<double>(count_of(own)), "1"}};
-  if (a.contains("partner") && a["partner"].is_string()) {
-    const Surface t = surface_of(object(a["partner"].get<std::string>()), kCrossings, "partner", p);
-    // both surfaces as one: a face crossing a face of the other and none of its own
-    std::vector<double> both = s.positions;
-    both.insert(both.end(), t.positions.begin(), t.positions.end());
-    std::vector<std::int32_t> faces = s.faces;
-    const auto offset = static_cast<std::int32_t>(s.positions.size() / 3);
-    for (const auto f : t.faces) faces.push_back(f + offset);
-    const auto any = sm::selfIntersections(both, faces);
-    std::vector<std::uint8_t> partner(static_cast<std::size_t>(nf));
-    for (std::size_t f = 0; f < partner.size(); ++f) partner[f] = any[f] && !own[f] ? 1 : 0;
-    numbers.emplace_back("partner_count", static_cast<double>(count_of(partner)), "1");
-    made.push_back(field(partner, s.manifold->name() + " partner crossing", ids["partner"].get<std::string>()));
-  }
-  put_record(made, ids, "crossings", numbers);
-  return made;
-}
-
 }  // namespace
 
-bool is_surface_fit_make(const std::string& name) { return name == kFit || name == kRegrow || name == kNoncrossing || name == kGaps || name == kCrossings; }
+bool is_surface_fit_make(const std::string& name) { return name == kFit; }
 
-std::vector<std::string> surface_fit_make_names() { return {kFit, kRegrow, kNoncrossing, kGaps, kCrossings}; }
+std::vector<std::string> surface_fit_make_names() { return {kFit}; }
 
 std::vector<std::string> surface_fit_roles(const std::string& name, const Json& a) { return roles_of(name, a); }
 
 std::string surface_fit_library_row(const std::string& name) {
   if (name == kFit) return "L-C07";
-  if (name == kRegrow) return "L-M36";
-  if (name == kNoncrossing || name == kCrossings) return "L-M29";
-  if (name == kGaps) return "L-ME22";
   throw std::invalid_argument(name + " is no surface fit make");
 }
 
@@ -464,10 +317,6 @@ Json surface_fit_ids(const std::string& name, const Json& a) {
 
 Made surface_fit_make(const std::string& name, const Object& object, const Json& a) {
   if (name == kFit) return fit_make(object, a);
-  if (name == kRegrow) return regrow_make(object, a);
-  if (name == kNoncrossing) return noncrossing_make(object, a);
-  if (name == kGaps) return gaps_make(object, a);
-  if (name == kCrossings) return crossings_make(object, a);
   throw std::invalid_argument(name + " is no surface fit make");
 }
 

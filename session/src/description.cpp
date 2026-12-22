@@ -1196,7 +1196,7 @@ Json stated(const nxr::operators::OperationParameter& d, const Json& params, con
   std::string kind = d.kind;
   if (d.kind == "number") fits = v.is_number();
   else if (d.kind == "whole") fits = whole(v), kind = "a whole number";
-  else if (d.kind == "flag") fits = v.is_boolean();
+  else if (d.kind == "flag") fits = v.is_boolean(), kind = "true or false";   // lane route-inputs: the refusal says what a flag is
   else if (d.kind == "text" || d.kind == "label") fits = v.is_string();
   else if (d.kind == "texts" || d.kind == "formulas") fits = all([](const Json& e) { return e.is_string(); });
   else if (d.kind == "numbers") fits = all([](const Json& e) { return e.is_number(); });
@@ -1472,11 +1472,19 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
       } else if (const auto g = p.given.find(id); g != p.given.end()) {
         const auto node = std::dynamic_pointer_cast<cl::Node>(g->second);
         const auto names = node ? node->array_names() : std::vector<std::string>();
-        if (std::find(names.begin(), names.end(), name) == names.end()) {
+        std::shared_ptr<const cl::ArraySource> src;
+        if (std::find(names.begin(), names.end(), name) != names.end()) {
+          src = node->array(name);
+        } else if (node) {   // lane route-inputs: a stored made object answers arrays its row does not list (a stored derived surface's positions): asked of io by name (rows only)
+          try {
+            src = node->array(name);
+          } catch (const std::exception&) {
+          }
+        }
+        if (!src) {
           if (optional_array) continue;
           fail("its '" + key + "' holds no array '" + name + "'");
         }
-        const auto src = node->array(name);
         array_id = id + "/" + name;
         list_array(p.w, array_id, src);
       } else {
@@ -1500,6 +1508,8 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
     const auto frame_name = [&](const std::string& manifold_id) {   // the name of the coordinate system the manifold is in, when it states one
       const Json frame = p.objects.at(manifold_id).value("frame", Json());
       if (frame.is_object() && frame.contains("name") && frame["name"].is_string() && !frame["name"].get<std::string>().empty()) params[key + "_frame"] = frame["name"];
+      // lane route-inputs: ITS FRAME'S UNIT (`<key>_frame_unit`), when the coordinate system states one: the unit its positions are in
+      if (frame.is_object() && frame.contains("unit") && frame["unit"].is_string() && !frame["unit"].get<std::string>().empty()) params[key + "_frame_unit"] = frame["unit"];
     };
     if (r.object == "manifold") {
       params[key + "_cells"] = counts_of(doc);
@@ -1658,7 +1668,7 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
       } else if (!g.frame.empty() && g.frame[0] == '=') {
         frame = Json{{"name", g.frame.find(':') != std::string::npos ? named_by(g.frame.substr(1), p, roles, params) : g.frame.substr(1) + ":" + id}};
       } else if (!g.frame.empty()) {
-        const Json f = p.objects.at(roles.at(g.frame)).value("frame", Json());
+        const Json f = p.objects.at(roles.at(per_entry(g.frame))).value("frame", Json());   // lane route-inputs: a made list's entry k in the frame of the read list's entry k ("whites[]")
         if (f.is_object() && f.contains("name")) frame = f;
       }
       bool intrinsic = false;

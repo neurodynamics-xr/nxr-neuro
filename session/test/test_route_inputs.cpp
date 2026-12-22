@@ -124,11 +124,72 @@ void names() {
   }
 }
 
+// an octahedron of `radius` about the origin (6 vertices, 8 faces outward), in the frame given
+std::shared_ptr<cl::Manifold> octahedron(double radius, const Json& frame, const std::string& name) {
+  std::vector<double> p{radius, 0, 0, -radius, 0, 0, 0, radius, 0, 0, -radius, 0, 0, 0, radius, 0, 0, -radius};
+  std::vector<std::int32_t> f{0, 2, 4, 2, 1, 4, 1, 3, 4, 3, 0, 4, 2, 0, 5, 1, 2, 5, 3, 1, 5, 0, 3, 5};
+  return cl::Manifold::surface(cl::memory_source(std::move(p), {6, 3}), cl::memory_source(std::move(f), {8, 3}), name, nullptr, Json(), frame);
+}
+std::vector<double> reals_of(const std::shared_ptr<cl::Instance>& object, const std::string& array = "values") {
+  const auto node = std::dynamic_pointer_cast<cl::Node>(object);
+  const auto source = node->array(array);
+  const auto bytes = source->read(std::vector<std::int64_t>(source->shape().size(), 0), source->shape());
+  std::vector<double> v(bytes.size() / sizeof(double));
+  std::memcpy(v.data(), bytes.data(), bytes.size());
+  return v;
+}
+
+// (4) a read surface's frame unit stated to the implementation: the white and pial steps work in millimetres and give back in the surface's unit
+void frame_unit() {
+  std::printf("(4) frame unit: a surface in metres read in millimetres and given back in metres\n");
+  const Json metres{{"name", "head"}, {"unit", "m"}};
+  const auto white = octahedron(0.010, metres, "white"), pial = octahedron(0.011, metres, "pial");
+  const auto unitless = octahedron(10.0, Json{{"name", "head"}}, "no unit"), inner = octahedron(9.0, Json{{"name", "head"}}, "inner no unit");
+  Session session;
+  for (const auto& o : std::vector<std::shared_ptr<cl::Instance>>{white, pial, unitless, inner}) session.put_made(o);
+  // L-M36: re-grown 2 mm along the normals (radial on the octahedron by its symmetry): every vertex at 0.012 m, in the pial's frame, metres
+  const Operation regrown = session.run("surface_regrow", {{"white", white->id()}, {"pial", pial->id()}, {"strategy", "white_first_regrow"}, {"offset", 2.0}});
+  CHECK(regrown.applied());
+  if (!regrown.applied()) std::printf("  %s\n", regrown.result.c_str());
+  else {
+    const auto made = std::dynamic_pointer_cast<cl::Manifold>(session.object(regrown.arguments["made"]["pial"].get<std::string>()));
+    const auto p = reals_of(made, "positions");
+    double worst = 0;
+    for (std::size_t v = 0; v < 6; ++v) worst = std::max(worst, std::abs(std::sqrt(p[3 * v] * p[3 * v] + p[3 * v + 1] * p[3 * v + 1] + p[3 * v + 2] * p[3 * v + 2]) - 0.012));
+    std::printf("  regrown: every vertex 0.012 m from the centre to %.1e m; its frame %s\n", worst, made->property("coordinate_system").dump().c_str());
+    CHECK(p.size() == 18 && worst < 1e-15 && made->property("coordinate_system").value("unit", std::string()) == "m");
+  }
+  // L-M29 crossings: an octahedron crosses nothing of its own, and its partner inside it nothing either (counts 0, exact)
+  const Operation crossings = session.run("surface_crossings", {{"surface", pial->id()}, {"partner", white->id()}});
+  CHECK(crossings.applied());
+  if (!crossings.applied()) std::printf("  %s\n", crossings.result.c_str());
+  else {
+    const Json& made = crossings.arguments["made"];
+    CHECK(made.contains("partner_crossing") && made.contains("partner_count"));
+    CHECK(reals_of(session.object(made["self_count"].get<std::string>())) == std::vector<double>{0});
+    CHECK(reals_of(session.object(made["partner_count"].get<std::string>())) == std::vector<double>{0});
+    CHECK(reals_of(session.object(made["self"].get<std::string>())).size() == 8);
+  }
+  const Operation alone = session.run("surface_crossings", {{"surface", pial->id()}});
+  CHECK(alone.applied() && !alone.arguments["made"].contains("partner_crossing"));
+  // a frame with no unit: refused unless `surface_unit` gives one; a unit that disagrees with the frame's is refused
+  const Operation unstated = session.run("surface_regrow", {{"white", inner->id()}, {"pial", unitless->id()}, {"strategy", "joint"}});
+  CHECK(!unstated.applied() && unstated.result.find("states no length unit") != std::string::npos);
+  std::printf("  refused: %s\n", unstated.result.c_str());
+  const Operation given = session.run("surface_regrow", {{"white", inner->id()}, {"pial", unitless->id()}, {"strategy", "joint"}, {"surface_unit", "mm"}});
+  CHECK(given.applied());
+  if (given.applied()) CHECK(reals_of(session.object(given.arguments["made"]["pial"].get<std::string>()), "positions")[0] == 10.0);
+  const Operation disagree = session.run("surface_regrow", {{"white", white->id()}, {"pial", pial->id()}, {"strategy", "joint"}, {"surface_unit", "mm"}});
+  CHECK(!disagree.applied() && disagree.result.find("states its unit 'm'") != std::string::npos);
+  std::printf("  refused: %s\n", disagree.result.c_str());
+}
+
 }  // namespace
 
 int main() {
   std::setvbuf(stdout, nullptr, _IONBF, 0);
   names();
+  frame_unit();
   if (failures == 0) std::printf("PASS test_route_inputs\n");
   else std::printf("FAIL test_route_inputs (%d)\n", failures);
   return failures == 0 ? 0 : 1;

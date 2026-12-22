@@ -167,6 +167,9 @@ struct OperationObject {
   //              a labelling's names of its codes, a selection's names of its codes, a manifold's names of its cells (a channels manifold's channels);
   //              refused when the object states none. A made labelling or selection whose names its implementation gives: `labels` {"&array"} (the given
   //              array `<role>/<array>` of dtype "text"); its names are then known when the step runs, and a later read of them is stated then.
+  //   frame unit a read manifold (or a read field's manifold) whose coordinate system states its unit states it as the text `<role>_frame_unit` beside
+  //              `<role>_frame` (the unit its positions are in: an implementation that works in another unit converts and gives back in this one); a made
+  //              list's entry takes its `frame` per entry ("whites[]": the frame of the read list's entry of the same index).
   bool names = false;
 };
 

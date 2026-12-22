@@ -43,6 +43,7 @@ void bind_implementations() {
   nxr::grid::bindGridImplementations();
   nxr::meeg::bindSensorImplementations();
   nxr::meeg::bindSensorSelectionImplementations();   // lane route-inputs
+  nxr::geometry::bindSurfaceImplementations();         // lane route-inputs
   nxr::geometry::bindAnatomyImplementations();
 }
 

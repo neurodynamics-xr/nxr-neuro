@@ -1331,8 +1331,8 @@ std::vector<OperationDeclaration> kLibrary = {
     {"C++", "geometry_selfIntersections", "bindings/python/src/geometry.cpp"},
     {"C++", "geometry_removeSelfIntersections", "bindings/python/src/geometry.cpp"},
     {"C++", "geometry_repairWhitePial", "bindings/python/src/geometry.cpp"},
-    {"C++", "surface_noncrossing", "session/src/makes_surface_fit.cpp"},
-    {"C++", "surface_crossings", "session/src/makes_surface_fit.cpp"},
+    {"C++", "keepFromCrossing", "compute/src/geometry/surface_operation_implementations.cpp"},
+    {"C++", "crossingFaces", "compute/src/geometry/surface_operation_implementations.cpp"},
     {"C++", "geometry.surface_noncrossing", "pipelines/src/surface_fit_steps.cpp"},
     {"C++", "geometry.surface_crossings", "pipelines/src/surface_fit_steps.cpp"}}},
   {"L-M30", "a current dipole in an unbounded homogeneous medium: its potential phi = Q.d / (4 pi sigma |d|^3), its electric field E = -grad phi and the primary current's magnetic field B0 = mu_0 Q x d / (4 pi |d|^3), d = r - r0 (the free-space Green's function of the Laplacian applied to a dipole; Plonsey and Barr; Hamalainen et al. 1993); a named realisation of L-M17", "map", 1, "exterior calculus",
@@ -2195,14 +2195,14 @@ std::vector<OperationDeclaration> kLibrary = {
    {"surface", "0", "manifold"}, {"surface", "0", "manifold"}, false, "",
    {{"cells", "exact (area-weighted vertex normals)", {{"offsetAlongNormals", "compute/include/nxr/geometry/surface_fit.h"}}}},
    {{"C++", "offsetAlongNormals", "compute/include/nxr/geometry/surface_fit.h"},
-    {"C++", "surface_regrow", "session/src/makes_surface_fit.cpp"},
+    {"C++", "regrowPial", "compute/src/geometry/surface_operation_implementations.cpp"},
     {"C++", "geometry.surface_regrow", "pipelines/src/surface_fit_steps.cpp"}}},
   {"L-ME22", "facing-bank gap of a surface: for each vertex the least distance to a face of the sheet across a narrow gap (opposing normals, each in front of the other, a path along the surface longer than a multiple of the distance) (proposed)", "measure", 1, "geometry",
    {"anatomy"},
    {"surface", "0", "manifold"}, {"surface", "0", "real"}, false, "",
    {{"cells", "exact point-to-triangle distance among the facing vertices' faces within the reach; the geodesic test by a bounded Dijkstra on the edges", {{"facingGaps", "compute/include/nxr/geometry/surface_measures.h"}}}},
    {{"C++", "facingGaps", "compute/include/nxr/geometry/surface_measures.h"},
-    {"C++", "surface_facing_gaps", "session/src/makes_surface_fit.cpp"},
+    {"C++", "facingGapOfSurface", "compute/src/geometry/surface_operation_implementations.cpp"},
     {"C++", "geometry.surface_facing_gaps", "pipelines/src/surface_fit_steps.cpp"}}},
   // ── lane wire-selection-statistics: the identification of a cohort's members (proposals: the fingerprint operations had no row) ──
   {"L-ME23", "feature vectors of a cohort's members from their stored features: each member's values laid out as a vector (flattened, or the upper triangle with the diagonal of a square per trailing slice), the targets' rows then the database's (proposed)", "measure", 0, "statistics",
@@ -2340,6 +2340,90 @@ void addRouteInputsSignatures(std::vector<std::pair<std::string, OperationSignat
     OperationSignature s{"montageSystems", {}, {names}, {system}};
     s.faces = {{"montage_labels", "", {}}};
     t.push_back({"L-S05", s});
+  }
+  // THE WHITE AND PIAL SURFACES' STEPS (surface_operation_implementations.cpp): each surface's positions read in its coordinate system's unit (`<role>_frame_unit`,
+  // stated by the route), or in `surface_unit` when its system states none; computed in millimetres; made surfaces given back in the unit and frame of the surface
+  // they come from, with its faces, under the role of the surface they replace (white, pial). A record of numbers is a points manifold of one point and a field of one value each.
+  const OperationParameter surface_unit{"surface_unit", "text", "\"\"", "the length unit of the surfaces' positions when their coordinate system states none (m, cm, mm or um); empty: the coordinate system's, refused when it states none"};
+  const auto surface_like = [](const std::string& role, const std::string& like, const std::string& name) {
+    OperationObject made = givesManifold(role, "surface", {"positions", "faces=" + like + "/faces"}, {like + "_cells0", like + "_cells1", like + "_cells2"}, like);
+    made.name = name;
+    return made;
+  };
+  const auto record_of = [](const std::string& title) {
+    OperationObject record = givesManifold("record", "points", {"positions"}, {"1"}, "");
+    record.name = title;
+    return record;
+  };
+  const auto number_of = [](const std::string& role, const std::string& title) {
+    OperationObject number = givesField(role, "record", "0", "scalar");
+    number.name = title + " " + role;
+    number.unit = "1";
+    return number;
+  };
+  // L-M36: the pial re-grown from the white along its normals (white_first_regrow) or kept (joint)
+  {
+    OperationSignature s{"regrowPial",
+                         {{"strategy", "text", "", "white_first_regrow (the pial re-grown from the white, `offset` along its vertex normals) or joint (the pial kept as it is); no default"},
+                          {"offset", "number", "2.0", "the distance the pial is re-grown from the white along its normals, in millimetres"},
+                          surface_unit},
+                         {reads("white", "manifold", {"positions", "faces"}), reads("pial", "manifold", {"positions", "faces"})},
+                         {surface_like("pial", "pial", "{pial} regrown")}};
+    s.faces = {{"surface_regrow", "", {}}};
+    t.push_back({"L-M36", s});
+  }
+  // L-M29: the white and the pial kept from crossing (repair) or measured as they are (none); the faces crossing after it, a record
+  {
+    OperationSignature s{"keepFromCrossing",
+                         {{"method", "text", "", "repair (the white untangled, the pair moved apart by `gap` under the non-crossing barrier) or none (measured as they are); no default"},
+                          {"gap", "number", "0.01", "the separation kept between the surfaces, in millimetres"},
+                          {"max_rounds", "whole", "100", "the most rounds of the repair"},
+                          {"smoothing_times", "numbers", "[1, 2, 4, 8, 16, 32, 64]", "the implicit smoothing's times of the white's crossing patch, mm^2, coarse to fine"},
+                          {"smoothing_rings", "whole", "2", "the rings of neighbours around a crossing patch that the smoothing takes in"},
+                          {"gap_within_surface", "flag", "true", "true: the gap is kept by every pair (within the white, within the pial, between them); false: between the white and the pial only"},
+                          {"band", "number", "1e-6", "the barrier's relative band at the gap: a pair within it counts as at the gap"},
+                          {"resolution", "number", "0.0", "the barrier's resolution in millimetres: a pair closer is not brought closer (0: none)"},
+                          surface_unit},
+                         {reads("white", "manifold", {"positions", "faces"}), reads("pial", "manifold", {"positions", "faces"})},
+                         {surface_like("white", "white", "{white} noncrossing"), surface_like("pial", "pial", "{pial} noncrossing"), record_of("noncrossing"),
+                          number_of("white_crossing_after", "noncrossing"), number_of("pial_crossing_after", "noncrossing"), number_of("white_pial_crossing_after", "noncrossing")}};
+    s.faces = {{"surface_noncrossing", "", {}}};
+    t.push_back({"L-M29", s});
+  }
+  // L-ME22: each vertex's least distance to a face across a narrow facing gap, in millimetres
+  {
+    OperationObject gap = givesField("gap", "surface", "0", "scalar");
+    gap.name = "{surface} facing gap";
+    gap.unit = "mm";
+    OperationSignature s{"facingGapOfSurface",
+                         {{"reach", "number", "3.5", "the farthest a facing face is looked for, in millimetres"},
+                          {"facing_cosine", "number", "-0.25", "two normals face each other when their cosine is below this"},
+                          {"clearance", "number", "0.05", "a face nearer than this along the surface's own sheet is not across the gap, in millimetres"},
+                          {"geodesic_minimum", "number", "3.0", "the least path along the surface between the two banks, in millimetres"},
+                          {"geodesic_factor", "number", "3.0", "the path along the surface is longer than this multiple of the distance"},
+                          surface_unit},
+                         {reads("surface", "manifold", {"positions", "faces"})},
+                         {gap}};
+    s.faces = {{"surface_facing_gaps", "", {}}};
+    t.push_back({"L-ME22", s});
+  }
+  // L-M29: the faces crossing their own surface and, with a partner, the faces crossing the partner and none of their own; the counts, a record
+  {
+    OperationObject partner = reads("partner", "manifold", {"positions", "faces"});
+    partner.optional = true;
+    OperationObject self = givesField("self", "surface", "2", "scalar");
+    self.name = "{surface} self crossing";
+    self.unit = "1";
+    OperationObject crossing = givesField("partner_crossing", "surface", "2", "scalar");
+    crossing.name = "{surface} partner crossing";
+    crossing.unit = "1";
+    crossing.when = "+partner";
+    OperationObject partner_count = number_of("partner_count", "crossings");
+    partner_count.when = "+partner";
+    OperationSignature s{"crossingFaces", {surface_unit}, {reads("surface", "manifold", {"positions", "faces"}), partner},
+                         {self, crossing, record_of("crossings"), number_of("self_count", "crossings"), partner_count}};
+    s.faces = {{"surface_crossings", "", {}}};
+    t.push_back({"L-M29", s});
   }
 }
 
