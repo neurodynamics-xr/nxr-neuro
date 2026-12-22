@@ -682,6 +682,24 @@ int main() {
         std::printf("covariance (mean %s) over %lld chunks: largest difference from statistics::cov %.2e of %.3g\n", remove_mean ? "removed" : "kept", static_cast<long long>((T + chunk - 1) / chunk), worst, reference.cwiseAbs().maxCoeff());
         CHECK(values.size() == static_cast<std::size_t>(C * C) && worst < 1e-12 * reference.cwiseAbs().maxCoeff());
       }
+      {   // mean_of piece: each chunk a block with its own mean removed (meeg.noise_covariance), against CovarianceEstimate fed the same blocks
+        nxr::statistics::CovarianceEstimate blocks(static_cast<int>(C), nxr::statistics::CovarianceOptions{true, nxr::statistics::CovarianceDivisor::SamplesMinusBlocks});
+        for (std::int64_t k = 0; k * chunk < T; ++k) {
+          if (k > 0) blocks.beginBlock();
+          blocks.add(Eigen::MatrixXd(whole.middleCols(k * chunk, std::min(chunk, T - k * chunk))));
+        }
+        const Eigen::MatrixXd reference = blocks.covariance();
+        const Operation cv = s.run("covariance", {{"x", recording->id()}, {"samples_a_chunk", chunk}, {"mean_of", "piece"}, {"divisor", "samples_minus_blocks"}});
+        CHECK(cv.applied());
+        if (cv.applied()) {
+          const auto values = field_values(s, cv.arguments["made"]["covariance"]);
+          double worst = 0;
+          for (std::int64_t i = 0; i < C; ++i) for (std::int64_t j = 0; j < C; ++j) worst = std::max(worst, std::abs(values[static_cast<std::size_t>(i * C + j)] - reference(i, j)));
+          std::printf("covariance, each of 4 chunks its own mean: largest difference from CovarianceEstimate %.2e of %.3g\n", worst, reference.cwiseAbs().maxCoeff());
+          CHECK(worst < 1e-12 * reference.cwiseAbs().maxCoeff());
+        }
+        CHECK(refused(s, "covariance", {{"x", recording->id()}, {"samples_a_chunk", chunk}, {"mean_of", "piece"}, {"remove_mean", false}}, "mean_of line"));
+      }
       (void)time_line;
     }
   }

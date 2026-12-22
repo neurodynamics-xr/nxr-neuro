@@ -2620,8 +2620,9 @@ const std::vector<std::pair<std::string, OperationSignature>>& signatureTable() 
       covariance.name = "{x} covariance";
       covariance.unit = "{x.unit}^2";
       OperationSignature covariance_of{"covarianceOfPieces",
-                                       {{"remove_mean", "flag", "true", "remove the line's mean (false: the raw second moment, divided as stated)"},
-                                        {"divisor", "text", "\"samples_minus_one\"", "what the sum of squares is divided by: samples_minus_one or samples"},
+                                       {{"remove_mean", "flag", "true", "remove the line's mean (false: the raw second moment, divided as stated); with mean_of piece, each piece's"},
+                                        {"mean_of", "text", "\"line\"", "line: one mean over the line | piece: each piece a block with its own mean removed (a noise covariance's blocks)"},
+                                        {"divisor", "text", "\"samples_minus_one\"", "what the sum of squares is divided by: samples_minus_one, samples or samples_minus_blocks (N - the pieces holding samples; N - 1 for one mean over the line)"},
                                         {"samples_a_chunk", "whole", "null", "the pieces the face cuts the time line into, when no partition is given (`over`)"}},
                                        {x},
                                        {covariance}};

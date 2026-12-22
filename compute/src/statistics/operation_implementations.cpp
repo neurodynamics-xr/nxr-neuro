@@ -363,6 +363,25 @@ ops::OperationArrays covarianceOfPieces(const ops::OperationArrays& reads, const
   Eigen::MatrixXd moment = Eigen::MatrixXd::Zero(rows, rows);
   Eigen::VectorXd shifted = Eigen::VectorXd::Zero(rows);
   std::int64_t samples = 0;
+  if (ops::textOf(parameters, "mean_of") == "piece" && !ops::flagOf(parameters, "remove_mean"))
+    throw std::invalid_argument("covariance: mean_of piece removes each piece's mean; the raw second moment is mean_of line with remove_mean false");
+  if (ops::textOf(parameters, "mean_of") == "piece") {   // each piece a block with its own mean removed (the reference's DC offset a file): the closed sums
+    std::int64_t blocks = 0;
+    for (std::int64_t j = 0; j < pieces; ++j) {
+      if (own[j] < 1) continue;
+      const Eigen::Map<const Eigen::MatrixXd> raw(values.data() + (j * span + overlap) * rows, rows, own[j]);
+      const Eigen::MatrixXd cells = raw.colwise() - Eigen::VectorXd(raw.col(0));   // shifted by the block's first sample, as CovarianceEstimate keeps a block
+      const Eigen::VectorXd sum = cells.rowwise().sum();
+      moment += cov(cells, CovarianceOptions{false, CovarianceDivisor::Samples}) * static_cast<double>(own[j]) - sum * sum.transpose() / static_cast<double>(own[j]);
+      samples += own[j];
+      ++blocks;
+    }
+    ops::OperationArrays out;
+    out["sum/closed"] = ops::OperationArray::of(std::vector<double>(moment.data(), moment.data() + moment.size()), {rows * rows});
+    out["sum/samples"] = ops::OperationArray::of(std::vector<double>{static_cast<double>(samples)}, {1});
+    out["sum/blocks"] = ops::OperationArray::of(std::vector<double>{static_cast<double>(blocks)}, {1});
+    return out;
+  }
   for (std::int64_t j = 0; j < pieces; ++j) {
     if (own[j] < 1) continue;
     const Eigen::MatrixXd cells = Eigen::Map<const Eigen::MatrixXd>(values.data() + (j * span + overlap) * rows, rows, own[j]).colwise() - pivot;
@@ -381,9 +400,23 @@ ops::OperationArrays covarianceOfPieces(const ops::OperationArrays& reads, const
 // its finish: C = (S - s s^T / N) / divisor with the mean removed (S / divisor without), the divisor N - 1 or N
 ops::OperationArrays covarianceFinish(const ops::OperationArrays& reads, const ops::OperationParameters& parameters) {
   const double samples = ops::realsOf(reads.at("sum/samples"), "sum/samples").at(0);
-  const std::string divisor = ops::textOf(parameters, "divisor");
-  if (divisor != "samples_minus_one" && divisor != "samples") throw std::invalid_argument("covariance: `divisor` is samples_minus_one or samples (got '" + divisor + "')");
+  const std::string divisor = ops::textOf(parameters, "divisor"), mean_of = ops::textOf(parameters, "mean_of");
+  if (divisor != "samples_minus_one" && divisor != "samples" && divisor != "samples_minus_blocks")
+    throw std::invalid_argument("covariance: `divisor` is samples_minus_one, samples or samples_minus_blocks (got '" + divisor + "')");
+  if (mean_of != "line" && mean_of != "piece") throw std::invalid_argument("covariance: `mean_of` is line or piece (got '" + mean_of + "')");
   if (samples < 2) throw std::invalid_argument("covariance: the line holds fewer than 2 samples");
+  if (mean_of == "piece") {
+    const double blocks = ops::realsOf(reads.at("sum/blocks"), "sum/blocks").at(0);
+    const double by = divisor == "samples" ? samples : divisor == "samples_minus_one" ? samples - 1 : samples - blocks;
+    if (!(by > 0)) throw std::invalid_argument("covariance: the divisor (" + divisor + ") is not positive: " + std::to_string(static_cast<std::int64_t>(samples)) + " samples in " +
+                                               std::to_string(static_cast<std::int64_t>(blocks)) + " pieces");
+    std::vector<double> c = ops::realsOf(reads.at("sum/closed"), "sum/closed");
+    for (double& v : c) v /= by;
+    const std::int64_t count = static_cast<std::int64_t>(c.size());
+    ops::OperationArrays out;
+    out["covariance/values"] = ops::OperationArray::of(std::move(c), {count});
+    return out;
+  }
   const std::vector<double> m = ops::realsOf(reads.at("sum/shifted_moment"), "sum/shifted_moment"), s = ops::realsOf(reads.at("sum/shifted"), "sum/shifted");
   const Eigen::Index rows = static_cast<Eigen::Index>(s.size());
   Eigen::MatrixXd c = Eigen::Map<const Eigen::MatrixXd>(m.data(), rows, rows);
@@ -394,7 +427,7 @@ ops::OperationArrays covarianceFinish(const ops::OperationArrays& reads, const o
     const Eigen::Map<const Eigen::VectorXd> pivot(p.data(), rows);
     c += sum * pivot.transpose() + pivot * sum.transpose() + samples * pivot * pivot.transpose();
   }
-  c /= divisor == "samples" ? samples : samples - 1;
+  c /= divisor == "samples" ? samples : samples - 1;   // one block (the line): samples_minus_blocks is N - 1
   ops::OperationArrays out;
   out["covariance/values"] = ops::OperationArray::of(std::vector<double>(c.data(), c.data() + c.size()), {rows * rows});
   return out;
