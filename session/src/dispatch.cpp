@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "nxr/core/operation.h"
+#include "nxr/anatomy/operation_implementations.h"
 #include "nxr/exterior_calculus/operation_implementations.h"
 #include "nxr/geometry/operation_implementations.h"
 #include "nxr/io/identity.h"
@@ -37,6 +38,7 @@ void bind_implementations() {
   nxr::spectral::bindSignalImplementations();
   nxr::statistics::bindStatisticsImplementations();
   nxr::grid::bindGridImplementations();
+  nxr::geometry::bindAnatomyImplementations();
 }
 
 namespace {

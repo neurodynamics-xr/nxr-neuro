@@ -1556,6 +1556,10 @@ std::vector<OperationDeclaration> kLibrary = {
    {{"cells", "exact", {{"geometry.partition_counts", "pipelines/src/connectome_steps.cpp"}}}},
    {{"C++", "partitionCounts", "compute/include/nxr/anatomy/connectome.h"},
     {"C++", "endConnectome", "compute/include/nxr/anatomy/connectome.h"},
+    {"C++", "fiberEnds", "compute/include/nxr/anatomy/connectome.h"},
+    {"C++", "withinGate", "compute/include/nxr/anatomy/connectome.h"},
+    {"C++", "smoothMemberships", "compute/include/nxr/anatomy/connectome.h"},
+    {"C++", "largestComponent", "compute/include/nxr/anatomy/connectome.h"},
     {"C++", "geometry.end_connectome", "pipelines/src/connectome_steps.cpp"},
     {"C++", "geometry.partition_counts", "pipelines/src/connectome_steps.cpp"},
     {"C++", "connectome", "pipelines/definitions/connectome.yaml"},
@@ -3066,6 +3070,124 @@ const std::vector<std::pair<std::string, OperationSignature>>& signatureTable() 
                            {chart}};
       s.faces = {{"log_map", "", {}}};
       t.push_back({"L-M21", s});
+    }
+    // wire-geometry: THE STRUCTURAL CONNECTOME (L-ME11 and L-M19, compute/src/anatomy/operation_implementations.cpp). The ends of fibers are a points manifold, a
+    // vertex of the end surface a code of a labelling on it, a gate a labelling on a line of the fibers' ordinals, a partition's memberships and counts and the vertex
+    // matrix operators (CSR) on the surface's vertices or on a line of the regions' ordinals.
+    {
+      OperationObject ends = givesManifold("ends", "points", {"positions"}, {"2 * fibers_cells0 / points_per_fiber"}, "");
+      ends.name = "ends of {fibers}";
+      OperationSignature s{"fiberEnds",
+                           {{"points_per_fiber", "whole", "", "the points of each fiber, 2 or more"},
+                            {"precision", "text", "\"stored\"", "stored (the bundle's), float64 or float32: the ends in that precision, an explicit conversion of the 2nF ends"}},
+                           {reads("fibers", "field", {"values"})},
+                           {ends}};
+      s.faces = {{"fiber_ends", "", {}}};
+      t.push_back({"L-ME11", s});
+    }
+    {
+      OperationObject vertex = givesField("vertex", "points", "0", "labelling");
+      vertex.name = "nearest vertex of {points}";
+      OperationObject distance = givesField("distance", "points", "0", "scalar");
+      distance.name = "distance to the nearest vertex of {points}";
+      distance.unit = "{points.unit}";
+      OperationSignature s{"nearestVertices", {}, {reads("points", "manifold", {"positions"}), reads("positions", "manifold", {"positions"})}, {vertex, distance}};
+      s.faces = {{"nearest_vertex", "", {}}};
+      t.push_back({"L-M19", s});
+    }
+    {
+      OperationObject fibers = givesManifold("fibers", "points", {"positions"}, {"distance_cells0 / 2"}, "");
+      fibers.name = "fibers of {distance}";
+      OperationObject keep = givesField("keep", "fibers", "0", "labelling");
+      keep.name = "fibers kept";
+      OperationSignature s{"withinGate",
+                           {{"max_end_distance_mm", "number", "null", "the largest distance of an end from the end surface, in millimetres, at least 0; not stated: every fiber is kept"}},
+                           {reads("distance", "field", {"values"}, "", "0")},
+                           {fibers, keep}};
+      s.answer = {"n_fibers=n_fibers", "n_left_out=n_left_out"};
+      s.faces = {{"end_gate", "", {}}};
+      t.push_back({"L-ME11", s});
+    }
+    {
+      OperationObject match = givesField("match", "template_sphere", "0", "labelling");
+      match.name = "subject vertex of each vertex of {template_sphere}";
+      OperationSignature s{"registrationMatch",
+                           {{"neighbours", "whole", "8", "the nearest template vertices of each subject vertex that share its weight, 2 or more"},
+                            {"template_pieces", "numbers", "", "[first vertex, count] of each piece (hemisphere) of the template's sphere, in order"},
+                            {"subject_pieces", "numbers", "", "[first vertex, count] of each piece of the subject's sphere, in the same order"}},
+                           {reads("template_sphere", "manifold", {"positions"}), reads("subject_sphere", "manifold", {"positions"})},
+                           {match}};
+      s.answer = {"empty_columns=empty_columns"};
+      s.faces = {{"registration_match", "", {}}};
+      t.push_back({"L-M19", s});
+    }
+    {
+      OperationObject carried = givesField("carried", "end_vertex.on", "0", "labelling");
+      carried.name = "{end_vertex} on the subject";
+      OperationSignature s{"carryEnds", {}, {reads("end_vertex", "field", {"values"}, "", "0"), reads("match", "field", {"values"}, "", "0")}, {carried}};
+      s.faces = {{"carry_ends", "", {}}};
+      t.push_back({"L-M19", s});
+    }
+    {
+      OperationObject regions = givesManifold("regions", "points", {"positions"}, {"regions"}, "");
+      regions.name = "regions of {label}";
+      OperationObject memberships = givesOperator("memberships", "csr", "regions", "0", "surface", "0");
+      memberships.name = "memberships of {label}";
+      OperationSignature s{"smoothMemberships",
+                           {{"regions", "whole", "null", "the number of regions, 1 or more; not stated: the largest code of the labelling + 1"},
+                            {"hops", "whole", "3", "the times the mesh's smoothing step is applied, 0 or more (0: the one-hot memberships)"}},
+                           {reads("surface", "manifold", {"positions", "faces"}), reads("label", "field", {"values"}, "surface", "0")},
+                           {regions, memberships}};
+      s.faces = {{"smooth_memberships", "", {}}};
+      t.push_back({"L-ME11", s});
+    }
+    {
+      OperationObject keep = reads("keep", "field", {"values"});
+      keep.optional = true;
+      OperationObject counts = givesOperator("counts", "csr", "memberships.from", "0", "memberships.from", "0");
+      counts.name = "fiber counts over {memberships}";
+      OperationSignature s{"partitionCounts", {}, {reads("end_vertex", "field", {"values"}, "", "0"), keep, reads("memberships", "operator", {"data", "indices", "indptr"})}, {counts}};
+      s.faces = {{"partition_counts", "", {}}};
+      t.push_back({"L-ME11", s});
+    }
+    {
+      OperationObject keep = reads("keep", "field", {"values"});
+      keep.optional = true;
+      OperationObject counts = givesOperator("fiber_counts", "csr", "surface", "0", "surface", "0");
+      counts.name = "fiber counts on {surface}";
+      OperationSignature s{"endConnectome", {}, {reads("end_vertex", "field", {"values"}, "", "0"), keep, reads("surface", "manifold", {"positions"})}, {counts}};
+      s.faces = {{"end_connectome", "", {}}};
+      t.push_back({"L-ME11", s});
+    }
+    {
+      OperationObject weights = givesOperator("connection_weights", "csr", "fiber_counts.from", "0", "fiber_counts.from", "0");
+      weights.name = "connection weights of {fiber_counts}";
+      OperationSignature s{"connectionWeights",
+                           {{"smooth_hops", "whole", "3", "the times the mesh's smoothing step is applied to each side of the counts, 0 or more"}},
+                           {reads("fiber_counts", "operator", {"data", "indices", "indptr"}), reads("surface", "manifold", {"faces"}, "fiber_counts.from")},
+                           {weights}};
+      s.faces = {{"connection_weights", "", {}}};
+      t.push_back({"L-ME11", s});
+    }
+    {
+      OperationObject pruned = givesOperator("pruned", "csr", "weights.from", "0", "weights.from", "0");
+      pruned.name = "{weights} pruned";
+      OperationSignature s{"pruneBelow",
+                           {{"prune_below", "number", "1e-4", "the fraction of the strongest weight below which an entry is removed from the pattern, at least 0 (0: none)"}},
+                           {reads("weights", "operator", {"data", "indices", "indptr"})},
+                           {pruned}};
+      s.faces = {{"prune_below", "", {{"connection_weights", "weights"}}}};
+      t.push_back({"L-ME11", s});
+    }
+    {
+      OperationObject component = givesField("component", "weights.from", "0", "labelling");
+      component.name = "connected component of each vertex of {weights}";
+      OperationObject largest = givesField("largest", "weights.from", "0", "labelling");
+      largest.name = "vertices of the biggest component of {weights}";
+      OperationSignature s{"largestComponent", {}, {reads("weights", "operator", {"data", "indices", "indptr"})}, {component, largest}};
+      s.answer = {"component_sizes=component_sizes"};
+      s.faces = {{"largest_component", "", {{"connection_weights", "weights"}}}};
+      t.push_back({"L-ME11", s});
     }
     return t;
   }();

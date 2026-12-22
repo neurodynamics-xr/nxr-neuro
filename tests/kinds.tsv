@@ -66,6 +66,7 @@ test_compile	integration
 test_connectome	unit
 test_connectome_definition	integration
 test_connectome_gate	unit
+test_anatomy_implementations	unit
 test_connectome_golden	golden
 test_connectome_nodes	integration
 test_connectome_partition	unit

@@ -15,6 +15,10 @@
 //       draws', "a.u.^2"); L-R02 sharpOnNamedEdges; L-M21 logMapChart (a made field of two channels in the surface's unit)
 //   (h) A MADE FIELD ON THE CELLS OF A READ FIELD AND A UNIT NAMED BY A READ FIELD'S UNIT: L-M15 expandByLabelling of the codes 0, 1, 2, -1 with the values 10, 20, 30: 10, 20,
 //       30 and NaN (exact), on the cells of the codes, in the unit stated; the older face name runs the same implementation
+//   (i) THE STRUCTURAL CONNECTOME BY ITS FACES' NAMES (L-ME11, L-M19): two fibers of two points over a surface of four vertices: their ends (a made points manifold),
+//       the nearest vertex of each end (a labelling) and its distance, the gate at 100 millimetres (keeps the first fiber: the second's last end lies 0.5 away),
+//       the vertex matrix of counts (entries (0,1) and (1,0) of the kept fiber), its weights without smoothing, the pruning, the components (0 and 1 joined: 2, 1, 1;
+//       the biggest marked), and the counts over two regions (one-hot memberships): 2 at the first region's diagonal
 // The made ids are derived (the same step, the same ids, in two copies).
 #include <algorithm>
 #include <cmath>
@@ -498,9 +502,52 @@ void expand_by_code() {
   const Operation refused = session.run("expand_labelling", {{"labelling", codes->id()}, {"unit", "K"}});
   CHECK(!refused.applied() && refused.result.find("the parameter `values`") != std::string::npos);
 }
+
+// (i) the structural connectome, each step by its face's name, each made object read by the next
+void connectome() {
+  std::printf("(i) L-ME11 / L-M19: the structural connectome by faces' names\n");
+  const auto surface = cl::Manifold::surface(cl::memory_source(std::vector<double>{0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0}, {4, 3}), cl::memory_source(std::vector<std::int64_t>{0, 1, 2, 1, 3, 2}, {2, 3}), "cortex");
+  const auto fibre_points = cl::Manifold::points(cl::memory_source(std::vector<double>{0.05, 0, 0, 0.95, 0.02, 0, 0.02, 0.98, 0, 1, 1, 0.5}, {4, 3}), "fibre points");
+  const auto fibers = cl::Field::made(fibre_points, cl::memory_source(std::vector<double>{0.05, 0, 0, 0.95, 0.02, 0, 0.02, 0.98, 0, 1, 1, 0.5}, {4, 3}), "fibers", "vector3", "");
+  const auto label = cl::Field::labelling(surface, cl::memory_source(std::vector<std::int32_t>{0, 0, 1, 1}, {4}), {"first", "second"}, 0, "regions");
+  Session session;
+  for (const auto& object : std::vector<std::shared_ptr<cl::Instance>>{surface, fibre_points, fibers, label}) session.put_made(object);
+  const auto made = [&](const Operation& run, const char* role) {
+    if (!run.applied()) std::printf("  %s\n", run.result.c_str());
+    CHECK(run.applied());
+    return run.applied() ? run.arguments["made"][role].get<std::string>() : std::string();
+  };
+  const auto ends = made(session.run("fiber_ends", {{"fibers", fibers->id()}, {"points_per_fiber", 2}}), "ends");
+  if (ends.empty()) return;
+  const auto nearest = session.run("nearest_vertex", {{"points", ends}, {"positions", surface->id()}});
+  const auto vertex = made(nearest, "vertex"), distance = made(nearest, "distance");
+  const auto gate = session.run("end_gate", {{"distance", distance}, {"max_end_distance_mm", 100}});
+  const auto keep = made(gate, "keep");
+  if (vertex.empty() || keep.empty()) return;
+  const auto codes = integers_of(session.object(vertex), "values");
+  CHECK(codes == std::vector<std::int64_t>({0, 2, 1, 3}));   // block order: the first ends (vertices 0 and 2), then the last ends (1 and 3)
+  CHECK(integers_of(session.object(keep), "values") == std::vector<std::int64_t>({1, 0}));
+  const auto vertex_counts = session.run("end_connectome", {{"end_vertex", vertex}, {"keep", keep}, {"surface", surface->id()}});
+  const auto counts = made(vertex_counts, "fiber_counts");
+  CHECK(dense_of(session.object(counts), 4) == std::vector<std::vector<double>>({{0, 1, 0, 0}, {1, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}}));
+  const auto weights = made(session.run("connection_weights", {{"fiber_counts", counts}, {"smooth_hops", 0}}), "connection_weights");
+  CHECK(dense_of(session.object(weights), 4) == dense_of(session.object(counts), 4));
+  const auto pruned = made(session.run("prune_below", {{"connection_weights", weights}}), "pruned");
+  const auto components = session.run("largest_component", {{"connection_weights", pruned}});
+  const auto component = made(components, "component"), largest = made(components, "largest");
+  if (component.empty()) return;
+  CHECK(integers_of(session.object(component), "values") == std::vector<std::int64_t>({0, 0, 1, 2}));
+  CHECK(integers_of(session.object(largest), "values") == std::vector<std::int64_t>({1, 1, 0, 0}));
+  const auto smooth = session.run("smooth_memberships", {{"surface", surface->id()}, {"label", label->id()}, {"hops", 0}});
+  const auto memberships = made(smooth, "memberships");
+  if (memberships.empty()) return;
+  const auto partition = made(session.run("partition_counts", {{"end_vertex", vertex}, {"keep", keep}, {"memberships", memberships}}), "counts");
+  CHECK(dense_of(session.object(partition), 2) == std::vector<std::vector<double>>({{2, 0}, {0, 0}}));
+}
 }  // namespace
 
 int main() {
+  std::setvbuf(stdout, nullptr, _IONBF, 0);
   conduction();
   tetrahedron();
   mode_power();
@@ -510,6 +557,7 @@ int main() {
   views();
   derived_ids();
   expand_by_code();
+  connectome();
   if (failures == 0) std::printf("PASS test_generic_route\n");
   else std::printf("FAIL test_generic_route (%d)\n", failures);
   return failures == 0 ? 0 : 1;
