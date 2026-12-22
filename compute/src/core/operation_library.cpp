@@ -1271,6 +1271,7 @@ std::vector<OperationDeclaration> kLibrary = {
     {"C++", "standingSurrogate", "compute/include/nxr/signal/complex_signal.h"},
     {"C++", "lagfreeSecondMomentDraw", "compute/include/nxr/statistics/lagfree.h"},
     {"C++", "zeroLagMixing", "compute/include/nxr/statistics/lagfree.h"},
+    {"C++", "zero_lag_mixing", "compute/src/exterior_calculus/operation_implementations.cpp"},
     {"C++", "statistics.lagfree", "pipelines/src/surrogate_steps.cpp"},
     {"C++", "statistics.lagfree_mixing", "pipelines/src/surrogate_steps.cpp"},
     {"TS CPU", "phaseSurrogate", ""},
@@ -2676,6 +2677,13 @@ const std::vector<std::pair<std::string, OperationSignature>>& signatureTable() 
       }
       s.faces = {{"aperiodic_fit", "", {}}};
       t.push_back({"L-ME12", s});
+    }
+    // L-M24: the zero-lag mixing of a band: sqrt(Re C / (trace Re C / M)) of a cross-spectrum (a field on M x M held as its draws), a dense operator on the factor
+    {
+      OperationObject mixing = givesOperator("mixing", "dense", "spectrum.on.0", "0", "spectrum.on.0", "0");
+      mixing.name = "{spectrum} zero-lag mixing";
+      t.push_back({"L-M24", OperationSignature{"zero_lag_mixing", {}, {reads("spectrum", "field", {"draws", "right_draws?", "weights?"})}, {mixing}}});
+      t.back().second.faces = {{"zero_lag_mixing", "", {}}};
     }
     // L-E09: the conduction of a current dipole on a lattice, its conductivity from the LIST of the cubes' inside fractions of nested surfaces (innermost
     // first), or, mixing cut_cell, from the LIST of those surfaces; every field on the volume's cells; the solve as the answer

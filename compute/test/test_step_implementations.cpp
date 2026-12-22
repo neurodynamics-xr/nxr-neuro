@@ -265,6 +265,19 @@ int main() {
     CHECK(refusal([&] { callableOf("L-ME12", "aperiodic_fit").call(held, {{"knee", false}, {"fit_range", std::vector<double>{5, 1}}, {"iterations", 1.0}, {"threshold", 2.0}}); }).find("low below high") != std::string::npos);
   }
 
+  // ── L-M24 zero_lag_mixing: two draws (2, 1) and (0, 2) on two cells give C = [[4, 2], [2, 5]]; the mixing squared is Re C / (trace / 2) ──
+  {
+    ops::OperationArrays held;   // draws [D x cells]
+    held["spectrum/draws"] = ops::OperationArray::of(std::vector<std::complex<double>>{{2, 0}, {1, 0}, {0, 0}, {2, 0}}, {2, 2});
+    const auto out = callableOf("L-M24", "zero_lag_mixing").call(held, {});
+    const auto b = ops::realsOf(out.at("mixing/values"), "mixing");
+    const double square[4] = {b[0] * b[0] + b[1] * b[2], b[0] * b[1] + b[1] * b[3], b[2] * b[0] + b[3] * b[2], b[2] * b[1] + b[3] * b[3]};
+    const double expected[4] = {4 / (9.0 / 2), 2 / (9.0 / 2), 2 / (9.0 / 2), 5 / (9.0 / 2)};
+    double worst = 0;
+    for (int k = 0; k < 4; ++k) worst = std::max(worst, std::abs(square[k] - expected[k]));
+    CHECK(worst < 1e-10 && std::abs(b[1] - b[2]) < 1e-12);
+  }
+
   std::printf(failures ? "FAIL test_step_implementations (%d)\n" : "PASS test_step_implementations\n", failures);
   return failures ? 1 : 0;
 }
