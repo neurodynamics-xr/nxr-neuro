@@ -347,6 +347,9 @@ Json run_operation(const Json& entry, std::map<std::string, std::shared_ptr<cl::
     if (const auto field = std::dynamic_pointer_cast<cl::Field>(object); field && name != "values") {   // a part of values kept as their parts (the plan listed it)
       for (const auto& [part, source] : field->array("values")->parts())
         if (part == name) src = source;
+    } else if (const auto manifold = std::dynamic_pointer_cast<cl::Manifold>(object); manifold && name == "coordinates") {   // lane route-products-2: a line's points
+      std::string why;
+      src = line_coordinates(*manifold, why);
     } else {
       src = std::dynamic_pointer_cast<cl::Field>(object) ? object->array("values") : object->array(name);
     }
@@ -759,6 +762,25 @@ std::vector<std::pair<const ops::OperationObject*, std::string>> made_roles(cons
 // ── lane route-products: MADE MANIFOLDS IO DERIVES (io_derived_manifolds) ──
 bool io_derived(const ops::OperationObject& made) { return made.object == "manifold" && (made.kind == "slice" || made.kind == "factor"); }
 
+// lane route-products-2: a line's coordinates as an array (dispatch.h)
+std::shared_ptr<const cl::ArraySource> line_coordinates(const cl::Manifold& manifold, std::string& why) {
+  if (manifold.kind() == std::optional<std::string>("line")) {
+    const Json n = manifold.property("n_vertices"), spacing = manifold.property("spacing"), origin = manifold.property("origin");
+    if (n.is_number_integer() && spacing.is_number()) {
+      const std::int64_t count = n.get<std::int64_t>();
+      const double step = spacing.get<double>(), first = origin.is_number() ? origin.get<double>() : 0.0;
+      std::vector<double> values(static_cast<std::size_t>(count));
+      for (std::int64_t k = 0; k < count; ++k) values[static_cast<std::size_t>(k)] = first + static_cast<double>(k) * step;
+      return cl::memory_source(std::move(values), {count});
+    }
+  }
+  if (manifold.kind() == std::optional<std::string>("points"))
+    if (const auto positions = manifold.array("positions"); positions && (positions->shape().size() == 1 || (positions->shape().size() == 2 && positions->shape()[1] == 1)))
+      return positions;
+  why = "is no line and no points of one coordinate";
+  return nullptr;
+}
+
 std::map<std::string, std::shared_ptr<cl::Manifold>> io_derived_manifolds(const ops::OperationSignature& signature, const Json& reads, const Json& params,
                                                                            const ObjectLookup& object) {
   const std::string where = signature.function + ": ";
@@ -841,6 +863,7 @@ const ops::OperationSignature* signature_named(const Step& step) {
   // SEVERAL IMPLEMENTATIONS AND NONE NAMED: the one whose every read that is neither optional nor derived the step names (a list by its first entry), when one alone does
   const ops::OperationSignature* found = nullptr;
   for (const auto& g : d->signatures) {
+    if (g.pieces.empty() != step.over.empty()) continue;   // lane route-products-2: one run over pieces fits a step naming a partition (`over`), another one not
     bool fits = true;
     for (const auto& r : g.reads) {
       if (r.optional || (r.object == "manifold" && !r.on.empty())) continue;

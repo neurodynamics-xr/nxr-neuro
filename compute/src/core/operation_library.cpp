@@ -1135,6 +1135,7 @@ std::vector<OperationDeclaration> kLibrary = {
     {"C++", "operators.apply_kernel", "pipelines/src/registry.cpp"},
     {"C++", "operators.linear_map", "pipelines/src/welch_steps.cpp"},
     {"C++", "spectral.apply_to_spectra", "pipelines/src/sensor_flow_steps.cpp"},
+    {"C++", "mapDrawsOfPieces", "compute/src/exterior_calculus/operation_implementations.cpp"},   // lane route-products-2: applied to a cross-spectrum's draws, run as a step
     {"C++", "spectral.source_mode_operator", "pipelines/src/source_flow_steps.cpp"},
     {"C++", "hodgeWeights", "compute/include/nxr/spectral_geometry/hodge_synthesis_weights.h"},
     {"C++", "spectral.hodge_weights", "pipelines/src/meeg_steps.cpp"},
@@ -1483,6 +1484,8 @@ std::vector<OperationDeclaration> kLibrary = {
     {"C++", "spectral.speed_spectrum", "pipelines/src/meeg_steps.cpp"},
     {"C++", "speedspectrum", "pipelines/definitions/flow/speedspectrum.yaml"},
     {"C++", "speedspectrum::compute", "compute/include/nxr/signal/speedspectrum.h"},
+    {"C++", "speedSpectrumOfModes", "compute/src/signal/operation_implementations.cpp"},   // lane route-products-2: the speed spectrum run as a step
+    {"C++", "quadraturePlanesOfBands", "compute/src/grids/operation_implementations.cpp"},   // lane route-products-2: the quadrature planes of a map's bands, run as a step
     {"TS CPU", "flowEnergy", ""},
     {"TS CPU", "scaleEnergies / currentFloor", ""},
     {"TS CPU", "jointPower", ""},
@@ -2105,6 +2108,7 @@ std::vector<OperationDeclaration> kLibrary = {
    {{"cells", "exact: factored, the readout applied to the draws once, then sum w |z|^2 (O(n K D)); in modes, diag(Phi A Phi^T) (O(n K^2))",
      {{"diagonal", "compute/include/nxr/exterior_calculus/product_fields.h"}}}},
    {{"C++", "diagonal_pullback", "compute/src/exterior_calculus/operation_implementations.cpp"},
+    {"C++", "diagonalOfPieces", "compute/src/exterior_calculus/operation_implementations.cpp"},   // lane route-products-2: with a frequency factor, over pieces
     {"C++", "diagonal", "compute/include/nxr/exterior_calculus/product_fields.h"}}},
   {"L-D12", "transverse derivative at the diagonal: the phase current of a cross-spectrum, j = Im iota*[(d (x) 1) C], Im C(tip, tail) on each oriented edge = A^2 d theta to first order (proposal 2026-12-18; L-D09 on the product)", "differential", 0, "signal processing",
    {"flow", "exterior calculus"},
@@ -2233,6 +2237,15 @@ std::vector<OperationDeclaration> kLibrary = {
    {{"C++", "identification_curve", "compute/src/statistics/operation_implementations.cpp"},
     {"C++", "identificationCurve", "compute/include/nxr/statistics/identification.h"},
     {"C++", "statistics.identificationCurve", "pipelines/src/identification_steps.cpp"}}},
+  // lane route-products-2: a proposal (no row covered the test of the flow cells)
+  {"L-ME26", "sign-flip (time-reversal) consistency of a direction over time cells: per element the resultant R1 of the cells' unit vectors against the null of random sign patterns over the cells, a family-wise maximum, the median's null, neighbouring cells' correlation (proposed)", "measure", 0, "statistics",
+   {"statistics", "flow"},
+   {"product", "0", "real"}, {"product", "0", "real"}, false, "L-M24",
+   {{"cells", "exact for the drawn patterns (the null by the generator's draws)", {{"signFlipConsistency", "compute/include/nxr/statistics/sign_flip.h"}}}},
+   {{"C++", "signFlipConsistency", "compute/include/nxr/statistics/sign_flip.h"},
+    {"C++", "drawSigns", "compute/include/nxr/statistics/sign_flip.h"},
+    {"C++", "signFlipOfCells", "compute/src/grids/operation_implementations.cpp"},
+    {"C++", "statistics.sign_flip_consistency", "pipelines/src/sensor_flow_steps.cpp"}}},
   {"L-C07", "the generative surface fit (composite): white and pial surfaces placed in a volume by the forward model of their interiors (L-B10, L-M35 spectral form, L-F02 gains: point spread and band) with tissue levels and a smooth bias (L-O03, L-P11), the shape derivative read at the vertices (L-B10 type 2), a Gauss-Newton step smoothed on the surface (L-E06), the pial re-grown from the white (L-M36), crossings repaired (L-M29), facing gaps measured (L-ME22) (proposed)", "composite", 2, "anatomy",
    {"geometry"},
    {"volume", "0", "real"}, {"surface", "0", "manifold"}, false, "",
@@ -3781,6 +3794,146 @@ const std::vector<std::pair<std::string, OperationSignature>>& signatureTable() 
       s.answer = {"look_behind=look_behind", "look_ahead=look_ahead", "iir=iir"};
       s.faces = {{"filter_gain", "", {}}};
       t.push_back({"L-T01", s});
+    }
+    // lane route-products-2. L-ME06 THE SPEED SPECTRUM: a cross-spectrum on modes x modes x frequency (dense values, complex; its frequency line's points read as
+    // an array) read through a joint bank (a graph bank over the modes' eigenvalues mu^2 x a time bank over the frequency line): per kind of mode (exact,
+    // coexact) and tile its energy, speed and quadrature fraction, and the energy over log-spaced speed bins. The statistics are fields on products of the
+    // made members (the kinds present, the graph members at their centre wavenumbers, the time members at their centre frequencies, the speed bins at their
+    // centres), the first factor fastest. The rate is the frequency line's spacing times `transform_samples`.
+    {
+      OperationObject frequency = reads("frequency", "manifold", {"coordinates"});
+      frequency.on = "spectra.on.2";   // derived: the cross-spectrum's frequency line
+      OperationObject kinds = givesManifold("kinds", "points", {"positions"}, {"=positions"}, "");
+      kinds.name = "{spectra} mode kinds";
+      OperationObject graph = givesManifold("graph_members", "points", {"positions"}, {"=positions"}, "");
+      graph.name = "{spectra} graph members";
+      OperationObject time = givesManifold("time_members", "points", {"positions"}, {"=positions"}, "");
+      time.name = "{spectra} time members";
+      OperationObject speeds = givesManifold("speeds", "points", {"positions"}, {"=positions"}, "");
+      speeds.name = "{spectra} speed bins";
+      speeds.record = {"edges=edges"};
+      const auto statistic = [](const std::string& role, const std::string& on, const std::string& name, const std::string& unit) {
+        OperationObject o = givesField(role, on, "0", "scalar");
+        o.name = name;
+        o.unit = unit;
+        return o;
+      };
+      OperationObject energy = statistic("energy", "time_members*graph_members*kinds", "{spectra} tile energy", "{spectra.unit}");
+      energy.record = {"power=power", "modes=modes"};
+      OperationSignature s{"speedSpectrumOfModes",
+                           {{"graph_family", "text", "", "the graph bank over lambda = mu^2: mexhat, heat, itersine or logitersine"},
+                            {"graph_voices", "whole", "3", "graph members per octave"},
+                            {"graph_filters", "whole", "0", "graph member count; 0: from the voices"},
+                            {"family", "text", "", "the time bank: itersine, meyer, morlet, morse, amor or bump"},
+                            {"gain", "number", "", "the time bank's peak in-band gain"},
+                            {"sides", "text", "", "analytic or two_sided"},
+                            {"centres", "numbers", "[]", "Hz, Morlet, Morse, Amor, Bump: the members' centres"},
+                            {"cycles", "number", "6", "Morlet: the width as centre / cycles"},
+                            {"voices", "whole", "4", "Itersine: voices per octave"},
+                            {"anchor", "number", "1", "Hz, Itersine: the anchor frequency"},
+                            {"limits", "numbers", "null", "Hz, Itersine, Meyer: the bank's frequency limits [lo, hi]", 2},
+                            {"half_width", "number", "null", "octaves, Meyer: the transition half-width (Meyer refuses it missing)"},
+                            {"gamma", "number", "3", "Morse: gamma"},
+                            {"time_bandwidth", "number", "60", "Morse: the time-bandwidth product"},
+                            {"speed_bins", "whole", "40", "log-spaced speed bins"},
+                            {"speed_min", "number", "0", "length/s: the lowest speed; 0: the smallest 2 pi f / mu over the modes and bins"},
+                            {"speed_max", "number", "0", "length/s: the highest speed; 0: the largest 2 pi f / mu over the modes and bins"},
+                            {"transform_samples", "whole", "", "the transform's length the cross-spectrum's bins come from (the rate is the line's spacing times it)"}},
+                           {reads("spectra", "field", {"values"}), reads("wavenumbers", "field", {"values"}, "spectra.on.0"), reads("mode_kinds", "field", {"values"}, "spectra.on.0"),
+                            frequency},
+                           {kinds, graph, time, speeds, energy,
+                            statistic("tile_speed", "time_members*graph_members*kinds", "{spectra} tile speed", ""),
+                            statistic("quadrature", "time_members*graph_members*kinds", "{spectra} tile quadrature fraction", ""),
+                            statistic("histogram", "speeds*graph_members*kinds", "{spectra} energy over speed", "{spectra.unit}")}};
+      s.faces = {{"speed_spectrum", "", {}}};
+      t.push_back({"L-ME06", s});
+    }
+    // lane route-products-2. L-ME06 THE QUADRATURE PLANES OF A MAP'S BANDS: a cross-spectrum on M x M x bands (dense values, complex) read through a dense operator
+    // from M (a kernel, `orientations` rows a cell of its `to`): a band's factor S = L L^H mapped F = K L, never a matrix of the map's cells; per band the
+    // quadrature fraction ||Im C||_F / ||C||_F, the factor's rank, the energy a cell (sum over the others of (Im C)^2, its rows summed), the `pairs` strongest
+    // quadrature pairs (p leads q a quarter cycle: their patterns on the map's rows, p's then q's components as channels), each pair's sigma, share and rotary power,
+    // and the pairs' cumulative share. A band with fewer pairs than `pairs` holds NaN in the slots left.
+    {
+      OperationObject slots = givesManifold("slots", "line", {}, {"pairs"}, "");
+      slots.spacing = "1";
+      slots.origin = "1";
+      slots.dimension = "pair rank";
+      slots.name = "{spectrum} quadrature pair ranks";
+      const auto on_bands = [](const std::string& role, const std::string& on, const std::string& name, const std::string& channels) {
+        OperationObject o = givesField(role, on, "0", "scalar");
+        o.name = name;
+        o.channels = channels;
+        return o;
+      };
+      OperationObject kernel = reads("kernel", "operator", {"values"}, "spectrum.on.0");
+      OperationSignature s{"quadraturePlanesOfBands",
+                           {{"pairs", "whole", "3", "the strongest quadrature pairs kept a band"}},
+                           {reads("spectrum", "field", {"values"}), kernel},
+                           {slots,
+                            on_bands("energy", "kernel.to*spectrum.on.2", "{spectrum} quadrature energy through {kernel}", ""),
+                            on_bands("fraction", "spectrum.on.2", "{spectrum} quadrature fraction through {kernel}", ""),
+                            on_bands("rank", "spectrum.on.2", "{spectrum} factor rank", ""),
+                            on_bands("cumulative_share", "spectrum.on.2", "{spectrum} quadrature pairs' cumulative share", ""),
+                            on_bands("pairs", "kernel.to*slots*spectrum.on.2", "{spectrum} quadrature pairs through {kernel}", "2 * kernel_rows / kernel_to_cells0"),
+                            on_bands("pair_measures", "slots*spectrum.on.2", "{spectrum} quadrature pairs' sigma, share, rotary sense, power at +f and at -f", "5")}};
+      s.faces = {{"source_planes", "", {}}};
+      t.push_back({"L-ME06", s});
+    }
+    // lane route-products-2. L-M16 ITS APPLICATION TO A CROSS-SPECTRUM HELD AS ITS DRAWS: a dense map O [N x M] from the spectrum's first factor applied to every
+    // draw, bin by bin (C' = O C O^T, never formed: the draws are mapped, compose first), over the pieces the draws were made over, one draw a piece kept; the
+    // mapped field lies on map.to x map.to x the spectrum's third factor (its frequency line), complex64 as the stored draws.
+    {
+      OperationObject spectrum = reads("spectrum", "field", {"draws", "right_draws?", "weights?"});
+      spectrum.pieces = "each";
+      OperationObject mapped = givesField("mapped", "map.to*map.to*spectrum.on.2", "0", "complex");
+      mapped.arrays = {"draws"};
+      mapped.pieces = "each";
+      mapped.dtype = "complex64";
+      mapped.name = "{spectrum} through {map}";
+      OperationSignature s{"mapDrawsOfPieces", {}, {spectrum, reads("map", "operator", {"values"}, "spectrum.on.0")}, {mapped}};
+      s.pieces = "spectrum";
+      s.piece_bytes = "spectrum_factor_cells2 * 24 * (spectrum_factor_cells0 + map_rows)";
+      s.faces = {{"apply_to_spectra", "", {}}};
+      t.push_back({"L-M16", s});
+    }
+    // lane route-products-2. L-M41 THE DIAGONAL OF A CROSS-SPECTRUM HELD AS ITS DRAWS, one draw a piece, with a frequency factor: C(x, x, f) = sum over the draws of
+    // |l(x, f)|^2, summed over the pieces (a measurement over the partition: the mean over pieces is this over the partition's count, derived at read). On the
+    // spectrum's first factor x its third (cells first, fastest).
+    {
+      OperationObject spectrum = reads("spectrum", "field", {"draws", "right_draws?", "weights?"});
+      spectrum.pieces = "each";
+      OperationObject power = givesField("power", "spectrum.on.0*spectrum.on.2", "0", "scalar");
+      power.pieces = "sum";
+      power.name = "{spectrum} power";
+      power.unit = "{spectrum.unit}";
+      OperationSignature s{"diagonalOfPieces", {}, {spectrum}, {power}};
+      s.pieces = "spectrum";
+      s.piece_bytes = "spectrum_factor_cells2 * spectrum_factor_cells0 * 24";
+      s.faces = {{"spectrum_power", "", {}}};
+      t.push_back({"L-M41", s});
+    }
+    // lane route-products-2. L-ME26 THE SIGN-FLIP CONSISTENCY OF STORED TIME CELLS (capability 5: the "stored cells" are a Field on a product of the grid's factors,
+    // no class of their own): `cells` on elements x tiles x groups (tiles: a line of the time grid's tiles, its origin a whole number of tiles from 0; groups:
+    // any manifold, one member a group, e.g. atom x band), the measures as its channels. Each group's own cells are 2^level consecutive tiles (`cell_levels`, a
+    // field on the groups), aligned at multiples of it from tile 0 and whole on the line (the grid's roll-up, coarser_groups); the stated `channels` (one, or a
+    // vector's three) are tested, the signs drawn in the groups' order from one generator. Gives per element and group R1, p and family-wise p, and per group
+    // the threshold, median R1, its null 95th percentile, its p, the neighbouring cells' correlation, the cells and the sign groups.
+    {
+      OperationObject consistency = givesField("consistency", "cells.on.0*cells.on.2", "0", "scalar");
+      consistency.channels = "3";
+      consistency.name = "{cells} sign-flip consistency (R1, p, family-wise p)";
+      OperationObject summary = givesField("summary", "cells.on.2", "0", "scalar");
+      summary.channels = "7";
+      summary.name = "{cells} sign-flip summary (threshold, median R1, median null 95th percentile, median p, neighbour correlation, cells, sign groups)";
+      OperationSignature s{"signFlipOfCells",
+                           {{"channels", "numbers", "", "the cells' channels tested: one (a component) or three (a vector's x y z), as whole numbers"},
+                            {"patterns", "whole", "", "the random sign patterns over the cells"},
+                            {"seed", "whole", "", "the seed of the generator (numpy's default_rng), created once and drawn in the groups' order"},
+                            {"cells_per_flip", "whole", "", "consecutive cells one sign flips together"}},
+                           {reads("cells", "field", {"values"}), reads("cell_levels", "field", {"values"}, "cells.on.2")},
+                           {consistency, summary}};
+      s.faces = {{"sign_flip_consistency", "", {}}};
+      t.push_back({"L-ME26", s});
     }
     addRouteInputsSignatures(t);   // lane route-inputs
     return t;

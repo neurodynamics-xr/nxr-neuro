@@ -15,7 +15,9 @@
 #include "nxr/signal/filters.h"
 #include "nxr/signal/filters_fir.h"
 #include "nxr/signal/fourier.h"
+#include "nxr/signal/graphfilterbank.h"
 #include "nxr/signal/shapes.h"
+#include "nxr/signal/speedspectrum.h"
 #include "nxr/signal/timefilterbank.h"
 #include "nxr/signal/wavelet.h"
 
@@ -380,6 +382,109 @@ ops::OperationArrays filterGainOnLine(const ops::OperationArrays&, const ops::Op
   return out;
 }
 
+// lane route-products-2. L-ME06 speedSpectrumOfModes: THE SPEED SPECTRUM of a cross-spectrum on modes x modes x frequency (speedspectrum::compute): the joint
+// bank's graph factor designed over the modes' eigenvalues mu^2, its time factor on the transform of `transform_samples` at the rate the frequency line's spacing
+// times it, evaluated at the line's bins above 0 Hz (the one-sided bins; the bin at 0 Hz has no speed). The values are read in place, one [modes x modes] matrix a
+// bin (the first factor fastest). Gives the kinds present, the members' centres, the speed bins, and the four statistics [kinds x graph x time (or speed)] in C
+// order (the product's first factor, time or speed, fastest). Cost: O(bins x modes^2 + kinds x graph x time x modes^2).
+ops::OperationArrays speedSpectrumOfModes(const ops::OperationArrays& reads, const ops::OperationParameters& parameters) {
+  namespace tb = timefilterbank;
+  namespace gb = graphfilterbank;
+  namespace ss = speedspectrum;
+  const std::string what = "speed_spectrum: ";
+  const std::vector<double> mu_values = ops::realsOf(reads.at("wavenumbers/values"), "the wavenumbers");
+  const std::vector<std::int64_t> kind_values = ops::integersOf(reads.at("mode_kinds/values"), "the mode kinds");
+  const std::vector<double> frequencies = ops::realsOf(reads.at("frequency/coordinates"), "the frequency line's points");
+  const auto modes = static_cast<std::int64_t>(mu_values.size()), bins = static_cast<std::int64_t>(frequencies.size());
+  if (static_cast<std::int64_t>(kind_values.size()) != modes) throw std::invalid_argument(what + "the mode kinds and the wavenumbers differ in length");
+  const auto& spectra = reads.at("spectra/values");
+  if (spectra.dtype != "complex128" || spectra.size() != modes * modes * bins)
+    throw std::invalid_argument(what + "`spectra` is complex on modes x modes x frequency (" + std::to_string(modes * modes * bins) + " values), not " + spectra.dtype + " of " +
+                                std::to_string(spectra.size()));
+  const auto* values = static_cast<const std::complex<double>*>(spectra.data);
+  ss::ModeSpectra mode_spectra;
+  std::vector<double> kept;
+  for (std::int64_t b = 0; b < bins; ++b) {
+    if (!(frequencies[static_cast<std::size_t>(b)] > 0)) continue;
+    kept.push_back(frequencies[static_cast<std::size_t>(b)]);
+    Eigen::MatrixXd real_part(modes, modes), imaginary_part(modes, modes);
+    for (std::int64_t j = 0; j < modes; ++j)
+      for (std::int64_t i = 0; i < modes; ++i) {
+        const std::complex<double> v = values[(b * modes + j) * modes + i];
+        real_part(i, j) = v.real();
+        imaginary_part(i, j) = v.imag();
+      }
+    mode_spectra.S.push_back(std::move(real_part));
+    mode_spectra.Sq.push_back(std::move(imaginary_part));
+  }
+  if (kept.empty()) throw std::invalid_argument(what + "the frequency line has no bin above 0 Hz");
+  mode_spectra.frequencies = Eigen::Map<const Eigen::VectorXd>(kept.data(), static_cast<Eigen::Index>(kept.size()));
+  const std::vector<double>& frequency_spacing = ops::numbersOf(parameters, "spectra_factor_spacing");
+  if (frequency_spacing.size() != 3 || !(frequency_spacing[2] > 0)) throw std::invalid_argument(what + "`spectra` lies on no product whose third factor is a frequency line with a spacing");
+  const std::int64_t transform = wholeOf(parameters, "transform_samples");
+  if (transform < 2) throw std::invalid_argument(what + "transform_samples is at least 2");
+  const double rate = frequency_spacing[2] * static_cast<double>(transform);
+  tb::Design design(tb::familyOf(ops::textOf(parameters, "family")), ops::numberOf(parameters, "gain"), tb::sidesOf(ops::textOf(parameters, "sides")));
+  design.voices = static_cast<int>(wholeOf(parameters, "voices"));
+  design.anchor = ops::numberOf(parameters, "anchor");
+  design.cycles = ops::numberOf(parameters, "cycles");
+  design.gamma = ops::numberOf(parameters, "gamma");
+  design.timeBandwidth = ops::numberOf(parameters, "time_bandwidth");
+  design.centres = ops::numbersOf(parameters, "centres");
+  if (ops::hasParameter(parameters, "half_width")) design.halfWidth = ops::numberOf(parameters, "half_width");
+  if (ops::hasParameter(parameters, "limits")) {
+    const auto& limits = ops::numbersOf(parameters, "limits");
+    design.limits = std::make_pair(limits.at(0), limits.at(1));
+  }
+  gb::DesignOptions graph_options;
+  graph_options.voices = static_cast<int>(wholeOf(parameters, "graph_voices"));
+  graph_options.numFilters = static_cast<int>(wholeOf(parameters, "graph_filters"));
+  const Eigen::VectorXd mu = Eigen::Map<const Eigen::VectorXd>(mu_values.data(), static_cast<Eigen::Index>(modes));
+  ss::Options options;
+  options.speedBins = static_cast<int>(wholeOf(parameters, "speed_bins"));
+  options.speedMin = ops::numberOf(parameters, "speed_min");
+  options.speedMax = ops::numberOf(parameters, "speed_max");
+  ss::Result result;
+  try {
+    const gb::GraphFilterbank graph = gb::design(gb::familyOf(ops::textOf(parameters, "graph_family")), gb::Range::fromSpectrum(mu.array().square().matrix()), graph_options);
+    const tb::TimeFilterbank time = tb::timeBank(design, static_cast<std::size_t>(transform), rate);
+    result = ss::compute(graph, time, mu, std::vector<int>(kind_values.begin(), kind_values.end()), mode_spectra, options);
+  } catch (const std::invalid_argument& e) {
+    throw std::invalid_argument(what + e.what());
+  }
+  const auto kinds = static_cast<std::int64_t>(result.parts.size()), graph_count = static_cast<std::int64_t>(result.graphCentres.size()),
+             time_count = static_cast<std::int64_t>(result.timeCentres.size()), speed_count = static_cast<std::int64_t>(result.speedCentres.size());
+  const auto vector_of = [](const Eigen::VectorXd& v) { return std::vector<double>(v.data(), v.data() + v.size()); };
+  const auto statistic = [&](auto pick, std::int64_t columns) {   // [kinds x graph x columns], C order
+    std::vector<double> out(static_cast<std::size_t>(kinds * graph_count * columns));
+    for (std::int64_t k = 0; k < kinds; ++k) {
+      const Eigen::MatrixXd& m = pick(result.parts[static_cast<std::size_t>(k)]);
+      for (std::int64_t g = 0; g < graph_count; ++g)
+        for (std::int64_t c = 0; c < columns; ++c) out[static_cast<std::size_t>((k * graph_count + g) * columns + c)] = m(g, c);
+    }
+    return ops::OperationArray::of(std::move(out), {kinds * graph_count * columns});
+  };
+  std::vector<double> kind_codes, power, mode_counts;
+  for (const auto& part : result.parts) {
+    kind_codes.push_back(part.kind);
+    power.push_back(part.power);
+    mode_counts.push_back(part.modes);
+  }
+  ops::OperationArrays out;
+  out["kinds/positions"] = ops::OperationArray::of(std::move(kind_codes), {kinds});
+  out["graph_members/positions"] = ops::OperationArray::of(vector_of(result.graphCentres), {graph_count});
+  out["time_members/positions"] = ops::OperationArray::of(vector_of(result.timeCentres), {time_count});
+  out["speeds/positions"] = ops::OperationArray::of(vector_of(result.speedCentres), {speed_count});
+  out["speeds/edges"] = ops::OperationArray::of(vector_of(result.speedEdges), {speed_count + 1});
+  out["energy/values"] = statistic([](const ss::Part& p) -> const Eigen::MatrixXd& { return p.tileEnergy; }, time_count);
+  out["energy/power"] = ops::OperationArray::of(std::move(power), {kinds});
+  out["energy/modes"] = ops::OperationArray::of(std::move(mode_counts), {kinds});
+  out["tile_speed/values"] = statistic([](const ss::Part& p) -> const Eigen::MatrixXd& { return p.tileSpeed; }, time_count);
+  out["quadrature/values"] = statistic([](const ss::Part& p) -> const Eigen::MatrixXd& { return p.quadrature; }, time_count);
+  out["histogram/values"] = statistic([](const ss::Part& p) -> const Eigen::MatrixXd& { return p.histogram; }, speed_count);
+  return out;
+}
+
 }  // namespace
 
 void bindSignalImplementations() {
@@ -406,6 +511,9 @@ void bindSignalImplementations() {
     auto filter_gain = std::make_shared<ops::ArrayCallable>();   // lane route-products
     filter_gain->call = filterGainOnLine;
     ops::bindOperationCallable("L-T01", "C++", "filterGainOnLine", std::move(filter_gain));
+    auto speed_spectrum = std::make_shared<ops::ArrayCallable>();   // lane route-products-2
+    speed_spectrum->call = speedSpectrumOfModes;
+    ops::bindOperationCallable("L-ME06", "C++", "speedSpectrumOfModes", std::move(speed_spectrum));
   });
 }
 
