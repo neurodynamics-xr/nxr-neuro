@@ -1462,7 +1462,7 @@ std::vector<OperationDeclaration> kLibrary = {
    {"product", "0", "complex"}, {"product", "0", "complex"}, true, "",
    {{"cells", "exact: the sums of the stored draws over the cell (a band's bins weighted by g^2, an event's chunks or the time cells of an analysis), read by region; never a dense cross-spectrum a bin",
      {{"reduceRest", "compute/include/nxr/exterior_calculus/product_fields.h"}, {"factoredField", "compute/include/nxr/exterior_calculus/product_fields.h"}}}},
-   {{"C++", "cross_spectrum_band", "session/src/product_operations.cpp"},
+   {{"C++", "crossSpectrumOverCell", "compute/src/exterior_calculus/operation_implementations.cpp"},   // lane loop-wiring-2: on the generic route (face cross_spectrum_band)
     {"C++", "reduceRest", "compute/include/nxr/exterior_calculus/product_fields.h"},
     {"C++", "factoredField", "compute/include/nxr/exterior_calculus/product_fields.h"}}},
   {"L-ME06", "band power over a cell (diagonal of L-ME04) and power per mode / spatial spectrum", "measure", 0, "signal processing",
@@ -2553,6 +2553,40 @@ const std::vector<std::pair<std::string, OperationSignature>>& signatureTable() 
       analysis.piece_bytes = "spectrum_factor_cells0 * (8 * spectrum_factor_cells2 + 32 * pieces_width * bands_count)";
       analysis.faces = {{"filterbank_analysis", "", {}}};
       t.push_back({"L-B02", analysis});
+    }
+    // lane loop-wiring-2: L-ME04, a cross-spectrum summed over a cell, read by region: a band of the bins of a spectrum held as its draws (`spectrum`), or a member of
+    // an analysis's bank over its own time cells (`coefficients`); with `events` (spans), one cross-spectrum an event, on M x M x members
+    {
+      OperationObject spectrum = reads("spectrum", "field", {"draws", "right_draws?", "weights?"}, "spectrum.on.0*spectrum.on.0*spectrum.on.2");
+      spectrum.optional = true;
+      spectrum.regions = {"draws", "right_draws"};
+      OperationObject coefficients = reads("coefficients", "field", {"values"}, "coefficients.on.0*coefficients.on.1");
+      coefficients.optional = true;
+      coefficients.regions = {"values"};
+      OperationObject events = reads("events", "selection", {"values"});
+      events.optional = true;
+      OperationObject members = givesManifold("members", "points", {"positions"}, {"events_members"}, "");
+      members.when = "+events";
+      members.name = "the events of {events}";
+      const auto band = [](const std::string& read, const std::string& unit, const std::string& name) {
+        OperationObject o = givesField("band", read + ".on.0*" + read + ".on.0*members?", "0", "complex");
+        o.arrays = {"draws", "right_draws?", "weights?", "members?"};
+        o.when = "+" + read;
+        o.unit = unit;
+        o.name = name;
+        return o;
+      };
+      OperationSignature over_cell{"crossSpectrumOverCell",
+                                   {{"bin", "whole", "null", "the band: one bin of the spectrum (gain 1 there)"},
+                                    {"gains", "numbers", "null", "the band: one gain a bin of the spectrum"},
+                                    {"shape", "text", "null", "the band: a shape of the gain library read at each bin's frequency"},
+                                    {"parameters", "named", "null", "the shape's parameters by name"},
+                                    {"event_chunks", "text", "null", "with `events` and `spectrum`, the chunks an event holds: centre, overlapping or inside (no default)"},
+                                    {"member", "whole", "null", "with `coefficients`, the band of the analysis's bank (no default)"}},
+                                   {spectrum, coefficients, events},
+                                   {members, band("spectrum", "{spectrum.unit}", "{spectrum} band"), band("coefficients", "{coefficients.unit}^2 s", "{coefficients} band")}};
+      over_cell.faces = {{"cross_spectrum_band", "", {}}};
+      t.push_back({"L-ME04", over_cell});
     }
     // A FIELD ON A PRODUCT M x M held as its parts: the draws, the right draws when not Hermitian, the weights when not 1 each (read and given as those arrays)
     {
