@@ -1135,6 +1135,7 @@ std::vector<OperationDeclaration> kLibrary = {
     {"C++", "operators.apply_kernel", "pipelines/src/registry.cpp"},
     {"C++", "operators.linear_map", "pipelines/src/welch_steps.cpp"},
     {"C++", "spectral.apply_to_spectra", "pipelines/src/sensor_flow_steps.cpp"},
+    {"C++", "mapDrawsOfPieces", "compute/src/exterior_calculus/operation_implementations.cpp"},   // lane route-products-2: applied to a cross-spectrum's draws, run as a step
     {"C++", "spectral.source_mode_operator", "pipelines/src/source_flow_steps.cpp"},
     {"C++", "hodgeWeights", "compute/include/nxr/spectral_geometry/hodge_synthesis_weights.h"},
     {"C++", "spectral.hodge_weights", "pipelines/src/meeg_steps.cpp"},
@@ -3691,6 +3692,23 @@ const std::vector<std::pair<std::string, OperationSignature>>& signatureTable() 
                             on_bands("pair_measures", "slots*spectrum.on.2", "{spectrum} quadrature pairs' sigma, share, rotary sense, power at +f and at -f", "5")}};
       s.faces = {{"source_planes", "", {}}};
       t.push_back({"L-ME06", s});
+    }
+    // lane route-products-2. L-M16 ITS APPLICATION TO A CROSS-SPECTRUM HELD AS ITS DRAWS: a dense map O [N x M] from the spectrum's first factor applied to every
+    // draw, bin by bin (C' = O C O^T, never formed: the draws are mapped, compose first), over the pieces the draws were made over, one draw a piece kept; the
+    // mapped field lies on map.to x map.to x the spectrum's third factor (its frequency line), complex64 as the stored draws.
+    {
+      OperationObject spectrum = reads("spectrum", "field", {"draws", "right_draws?", "weights?"});
+      spectrum.pieces = "each";
+      OperationObject mapped = givesField("mapped", "map.to*map.to*spectrum.on.2", "0", "complex");
+      mapped.arrays = {"draws"};
+      mapped.pieces = "each";
+      mapped.dtype = "complex64";
+      mapped.name = "{spectrum} through {map}";
+      OperationSignature s{"mapDrawsOfPieces", {}, {spectrum, reads("map", "operator", {"values"}, "spectrum.on.0")}, {mapped}};
+      s.pieces = "spectrum";
+      s.piece_bytes = "spectrum_factor_cells2 * 24 * (spectrum_factor_cells0 + map_rows)";
+      s.faces = {{"apply_to_spectra", "", {}}};
+      t.push_back({"L-M16", s});
     }
     return t;
   }();

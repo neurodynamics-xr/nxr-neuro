@@ -874,6 +874,29 @@ ops::OperationArrays calculusOfTetrahedra(const ops::OperationArrays& reads, con
 pr::ProductField productFieldOfParts(const ops::OperationArrays& reads, const std::string& role) { return productFieldOf(reads, role); }
 
 namespace {
+// lane route-products-2. L-M16 mapDrawsOfPieces: a dense map O [N x M] applied to every draw of a batch of pieces, bin by bin: draws [pieces x bins x M]
+// complex64 -> [pieces x bins x N] complex64, as ONE product [(pieces bins) x M] O^T in double (C' = O C O^T is never formed). Right draws or weights are
+// refused (the map of their layouts is not written yet). Cost: O(pieces bins M N).
+ops::OperationArrays mapDrawsOfPieces(const ops::OperationArrays& reads, const ops::OperationParameters&) {
+  const std::string op = "apply_to_spectra: ";
+  if (reads.count("spectrum/right_draws") || reads.count("spectrum/weights"))
+    throw std::invalid_argument(op + "`spectrum` holds right draws or weights: only a Hermitian field of unit weights is mapped draw by draw");
+  const auto& draws = reads.at("spectrum/draws");
+  if (draws.dtype != "complex64" || draws.shape.size() != 3) throw std::invalid_argument(op + "`spectrum` is held as its draws [pieces x bins x cells], complex64");
+  const auto& map = reads.at("map/values");
+  const std::int64_t pieces = draws.shape[0], bins = draws.shape[1], cells = draws.shape[2];
+  if (map.shape.size() != 2 || map.shape[1] != cells) throw std::invalid_argument(op + "`map` is a dense [rows x " + std::to_string(cells) + "] matrix: one column a cell of the spectrum's factor");
+  const std::int64_t rows = map.shape[0];
+  const std::vector<double> map_values = ops::realsOf(map, "`map`");
+  using ComplexRowMajor = Eigen::Matrix<std::complex<float>, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
+  const Eigen::Map<const ComplexRowMajor> in(static_cast<const std::complex<float>*>(draws.data), pieces * bins, cells);
+  const Eigen::MatrixXcd transposed_map = Eigen::Map<const RowMajor>(map_values.data(), rows, cells).transpose().cast<std::complex<double>>();
+  std::vector<std::complex<float>> mapped(static_cast<std::size_t>(pieces * bins * rows));
+  Eigen::Map<ComplexRowMajor>(mapped.data(), pieces * bins, rows) = (in.cast<std::complex<double>>() * transposed_map).cast<std::complex<float>>();
+  ops::OperationArrays out;
+  out["mapped/draws"] = ops::OperationArray::of(std::move(mapped), {pieces, bins, rows});
+  return out;
+}
 }  // namespace
 
 void bindExteriorCalculusImplementations() {
@@ -886,6 +909,7 @@ void bindExteriorCalculusImplementations() {
     };
     bind("L-M06", "assembleDECOperators", assembleDEC);
     bind("L-M40", "cross_spectrum", crossSpectrum);
+    bind("L-M16", "mapDrawsOfPieces", mapDrawsOfPieces);   // lane route-products-2
     bind("L-E14", "product_swap", productSwap);
     bind("L-M41", "diagonal_pullback", diagonalPullback);
     bind("L-D12", "phase_current", phaseCurrent);

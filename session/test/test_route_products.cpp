@@ -15,6 +15,9 @@
 //   (e) lane route-products-2. L-ME06 quadraturePlanesOfBands (face source_planes) on a cross-spectrum on M x M x bands through a dense map: band 0 is a a^H with
 //       a = (1, -i) (C(0, 1) = i): quadrature fraction 1/sqrt 2, rank 1, energy 1 a cell, one pair of sigma 1 and share 1 (orthonormal patterns, Im C = sigma (p q^T -
 //       q p^T)), its second slot NaN; band 1 is real: fraction 0, no pair (NaN slots)
+//   (f) lane route-products-2. L-M16 mapDrawsOfPieces (face apply_to_spectra): a recording's spectrum (recording_spectrum, one draw a piece) mapped by a dense
+//       [3 x 2] map: every draw is the map times the stored draw (to float rounding), the mapped field lies on map.to x map.to x frequency and keeps the
+//       partition, so the shared filterbank analysis runs over it
 #include <cmath>
 #include <complex>
 #include <cstdio>
@@ -311,6 +314,59 @@ void quadrature_planes_of_bands() {
   const auto factors = cl::factor(pairs_on);
   CHECK(factors.size() == 3 && factors[0]->id() == sources->id() && factors[2]->id() == bands->id());
 }
+// (f) a map applied to a cross-spectrum held as its draws, over its pieces
+void map_of_spectrum_draws() {
+  std::printf("(f) L-M16 mapDrawsOfPieces: a recording's spectrum through a map, over its pieces\n");
+  const std::int64_t samples = 1000, channels = 2, chunk = 256, overlap = 128, transform = 512, rows = 3;
+  const double rate = 250, pi = 3.141592653589793;
+  const auto line = cl::Manifold::line(samples, 1 / rate, "s", 0, "time", "time");
+  const auto sensors = cl::Manifold::points(cl::memory_source(std::vector<double>{0, 0, 0, 1, 0, 0}, {channels, 3}), "two sensors");
+  const auto targets = cl::Manifold::points(cl::memory_source(std::vector<double>{0, 0, 1, 1, 0, 1, 2, 0, 1}, {rows, 3}), "three targets");
+  std::vector<double> both(static_cast<std::size_t>(samples * channels));
+  for (std::int64_t t = 0; t < samples; ++t) {
+    both[static_cast<std::size_t>(t * channels)] = 2 * std::cos(2 * pi * 10 * static_cast<double>(t) / rate);
+    both[static_cast<std::size_t>(t * channels + 1)] = std::sin(2 * pi * 40 * static_cast<double>(t) / rate);
+  }
+  const auto recording = cl::Field::made(cl::product({sensors, line}), cl::memory_source(both, {samples * channels}), "recording", "scalar", "V");
+  const std::vector<double> map_values{1, 0, 0, 1, 0.5, -2};   // [3 x 2] row-major
+  const auto map = cl::Operator::made(sensors, targets, cl::memory_source(map_values, {rows, channels}), "a map");
+  Session session;
+  for (const auto& o : std::vector<std::shared_ptr<cl::Instance>>{recording, map}) session.put_made(o);
+  const Operation spectrum_run = session.run("recording_spectrum", {{"field", recording->id()}, {"samples_a_chunk", chunk}, {"overlap_samples", overlap}, {"transform_samples", transform}});
+  const std::string spectrum_id = made_of(spectrum_run, "spectrum");
+  if (spectrum_id.empty()) return;
+  const Operation mapped_run = session.run("apply_to_spectra", {{"spectrum", spectrum_id}, {"map", map->id()}});
+  const std::string mapped_id = made_of(mapped_run, "mapped");
+  if (mapped_id.empty()) return;
+  const auto spectrum = std::dynamic_pointer_cast<cl::Field>(session.object(spectrum_id)), mapped = std::dynamic_pointer_cast<cl::Field>(session.object(mapped_id));
+  const auto stored = spectrum->array("values")->parts().at(0).second, made = mapped->array("values")->parts().at(0).second;
+  const std::int64_t pieces = stored->shape()[0], bins = stored->shape()[1];
+  CHECK(made->shape() == std::vector<std::int64_t>({pieces, bins, rows}));
+  const auto read_all = [](const std::shared_ptr<const cl::ArraySource>& a) {
+    const auto bytes = a->read(std::vector<std::int64_t>(a->shape().size(), 0), a->shape());
+    std::vector<std::complex<float>> v(bytes.size() / sizeof(std::complex<float>));
+    std::memcpy(v.data(), bytes.data(), bytes.size());
+    return v;
+  };
+  const auto in = read_all(stored), out = read_all(made);
+  double worst = 0, scale = 0;
+  for (std::int64_t d = 0; d < pieces * bins && out.size() == static_cast<std::size_t>(pieces * bins * rows); ++d)
+    for (std::int64_t r = 0; r < rows; ++r) {
+      std::complex<double> want = 0;
+      for (std::int64_t c = 0; c < channels; ++c) want += map_values[static_cast<std::size_t>(r * channels + c)] * std::complex<double>(in[static_cast<std::size_t>(d * channels + c)]);
+      worst = std::max(worst, std::abs(std::complex<double>(out[static_cast<std::size_t>(d * rows + r)]) - want));
+      scale = std::max(scale, std::abs(want));
+    }
+  CHECK(scale > 0 && worst <= 1e-6 * scale);
+  const auto factors = cl::factor(std::get<std::shared_ptr<cl::Manifold>>(mapped->relation("manifold")));
+  const auto spectrum_factors = cl::factor(std::get<std::shared_ptr<cl::Manifold>>(spectrum->relation("manifold")));
+  CHECK(factors.size() == 3 && factors[0]->id() == targets->id() && factors[1]->id() == targets->id() && factors[2]->id() == spectrum_factors.at(2)->id());
+  const auto kept = cl::partition_of(*mapped->array("values")), made_over = cl::partition_of(*spectrum->array("values"));
+  CHECK(kept && made_over && kept->id() == made_over->id());
+  // the shared filterbank analysis runs over the mapped spectrum's pieces
+  const Operation analysis = session.run("filterbank_analysis", {{"spectrum", mapped_id}, {"bands", Json::array({Json::array({8.0, 12.0})})}, {"shape", "morlet"}, {"decimation", 2}});
+  CHECK(!made_of(analysis, "envelope").empty());
+}
 }  // namespace
 
 int main() {
@@ -320,6 +376,7 @@ int main() {
   filter_gain_on_line();
   speed_spectrum_on_products();
   quadrature_planes_of_bands();
+  map_of_spectrum_draws();
   if (failures == 0) std::printf("PASS test_route_products\n");
   else std::printf("FAIL test_route_products (%d)\n", failures);
   return failures == 0 ? 0 : 1;
