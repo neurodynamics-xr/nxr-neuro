@@ -4,6 +4,7 @@
 #include "dispatch.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <complex>
@@ -47,6 +48,14 @@ void bind_implementations() {
 
 namespace {
 
+std::atomic<std::int64_t> bytes_read_total{0};   // lane loop-wiring-2: every byte the route read from a source not in memory, and every region read
+
+}  // namespace
+
+std::int64_t bytes_read() { return bytes_read_total.load(); }
+
+namespace {
+
 // an array source as the implementation reads it: in place when it is in memory, else read once whole
 ops::OperationArray array_of(const std::shared_ptr<const cl::ArraySource>& src) {
   ops::OperationArray a;
@@ -59,8 +68,29 @@ ops::OperationArray array_of(const std::shared_ptr<const cl::ArraySource>& src) 
   }
   std::vector<std::int64_t> start(a.shape.size(), 0);
   auto bytes = std::make_shared<std::vector<std::uint8_t>>(src->read(start, a.shape));
+  bytes_read_total += static_cast<std::int64_t>(bytes->size());   // lane loop-wiring-2
   a.data = bytes->data();
   a.owner = std::move(bytes);
+  return a;
+}
+
+// lane loop-wiring-2: AN ARRAY READ BY REGION (OperationObject::regions): its dtype and shape, no values; each region the implementation asks for read from the
+// source once (counted: dispatch::bytes_read, and the step's record)
+ops::OperationArray regions_of(const std::shared_ptr<const cl::ArraySource>& src) {
+  ops::OperationArray a;
+  a.dtype = src->dtype();
+  a.shape = src->shape();
+  const std::string dtype = a.dtype;
+  a.region = [src, dtype](const std::vector<std::int64_t>& start, const std::vector<std::int64_t>& stop) {
+    auto bytes = std::make_shared<std::vector<std::uint8_t>>(src->read(start, stop));
+    bytes_read_total += static_cast<std::int64_t>(bytes->size());
+    ops::OperationArray out;
+    out.dtype = dtype;
+    for (std::size_t k = 0; k < start.size(); ++k) out.shape.push_back(stop[k] - start[k]);
+    out.data = bytes->data();
+    out.owner = std::move(bytes);
+    return out;
+  };
   return a;
 }
 
@@ -336,6 +366,8 @@ Json run_operation(const Json& entry, std::map<std::string, std::shared_ptr<cl::
   std::map<std::string, std::shared_ptr<const cl::ArraySource>> read_sources;
   std::set<std::string> optional;   // parts of a field an earlier step made, given only when its implementation gave them: read when present
   for (const auto& k : entry.value("optional_arrays", Json::array())) optional.insert(k.get<std::string>());
+  std::set<std::string> by_region;   // lane loop-wiring-2: the arrays read by region
+  for (const auto& k : entry.value("regions", Json::array())) by_region.insert(k.get<std::string>());
   for (const auto& [key, array_id] : entry.at("arrays").items()) {
     const std::string role = key.substr(0, key.find('/')), name = key.substr(key.find('/') + 1);
     const auto object = std::dynamic_pointer_cast<cl::Node>(objects.at(entry.at("reads").at(role).get<std::string>()));
@@ -351,6 +383,10 @@ Json run_operation(const Json& entry, std::map<std::string, std::shared_ptr<cl::
     if (!src) throw std::invalid_argument(where + "its '" + role + "' holds no array '" + name + "'");
     read_sources[key] = src;
     if (entry.contains("over") && entry.at("over").value("cuts", true) && key == entry.at("over").at("role").get<std::string>() + "/values") continue;   // the cut field: read a batch at a time, never whole
+    if (by_region.count(key)) {   // lane loop-wiring-2: read by region, never whole
+      reads[key] = regions_of(src);
+      continue;
+    }
     reads[key] = array_of(src);
   }
   // ATTRIBUTES LEFT TO THE RUN: a count of cells an earlier step's made object did not know when planned (null) is read now from the object itself
@@ -502,7 +538,9 @@ Json run_operation(const Json& entry, std::map<std::string, std::shared_ptr<cl::
           return gives.count(role + "/" + name) ? source_of(gives.at(role + "/" + name)) : nullptr;
         };
         if (made.contains("partition"))   // lane loop-wiring: one draw a piece of the partition it was made over, kept with it
-          values = cl::factored_source(given(role, "draws"), part("right_draws"), part("weights"), as<cl::Selection>(objects, made.at("partition"), "partition"));
+          values = cl::factored_source(given(role, "draws"), part("right_draws"), part("weights"), as<cl::Selection>(objects, made.at("partition"), "partition"), part("members"));
+        else if (const auto members = part("members"))   // lane loop-wiring-2: one cross-spectrum a member
+          values = cl::factored_source(given(role, "draws"), part("right_draws"), part("weights"), nullptr, members);
         else
           values = cl::factored_source(given(role, "draws"), part("right_draws"), part("weights"));
       }
@@ -589,10 +627,11 @@ std::map<std::string, std::shared_ptr<cl::Instance>> execute_staged(const Compos
     const auto stage_started = std::chrono::steady_clock::now();
     if (!c.steps[i].operation.empty()) {
       Json pieces;
+      const std::int64_t bytes_before = bytes_read();   // lane loop-wiring-2: the bytes this step reads (in one thread's run)
       const Json answer = run_operation(operation_of.at(i), objects, &pieces);
       if (record) {
         stages.push_back(Json{{"operation", c.steps[i].operation}, {"function", operation_of.at(i).at("function")}, {"step", i},
-                              {"seconds", std::chrono::duration<double>(std::chrono::steady_clock::now() - stage_started).count()}});
+                              {"seconds", std::chrono::duration<double>(std::chrono::steady_clock::now() - stage_started).count()}, {"bytes_read", bytes_read() - bytes_before}});
         if (!answer.is_null()) stages.back()["answer"] = answer;
         if (!pieces.is_null()) stages.back()["pieces"] = pieces;
       }

@@ -1098,6 +1098,23 @@ std::string partition_of_field(const Planned& p, const std::string& id) {
   return {};
 }
 
+// lane loop-wiring-2: THE PARTITION A READ FIELD WAS MADE OVER, stated as numbers (<key>_partition_width, _overlap, _count, _cells, _spacing, _origin): a
+// given field's (io partition_of, known here as a selection) or one this plan makes (`over`); nothing stated for a field made over none
+void partition_attributes(Planned& p, const std::string& id, const std::string& key, Json& params) {
+  std::string partition;
+  if (const auto planned = p.objects.find(id); planned != p.objects.end() && planned->second.contains("over")) partition = planned->second.at("over");
+  else if (const auto g = p.given.find(id); g != p.given.end())
+    if (const auto f = std::dynamic_pointer_cast<cl::Field>(g->second))
+      if (const auto values = f->array("values"))
+        if (const auto kept = cl::partition_of(*values)) {
+          know_selection(p, kept);
+          partition = kept->id();
+        }
+  if (partition.empty() || !p.objects.count(partition) || !p.objects.at(partition).contains("pieces")) return;
+  const Json& pieces = p.objects.at(partition).at("pieces");
+  for (const char* a : {"width", "overlap", "count", "cells", "spacing", "origin"}) params[key + "_partition_" + a] = pieces.value(a, Json());
+}
+
 // the field steps' outputs read by the check so far, as objects
 void know_step_outputs(Planned& p) {
   if (p.fields_known) return;
@@ -1128,7 +1145,16 @@ std::string manifold_named(Planned& p, const std::map<std::string, std::string>&
     std::size_t at = 0;
     while (true) {
       const std::size_t next = spec.find('*', at);
-      const std::string id = manifold_named(p, roles, spec.substr(at, next == std::string::npos ? std::string::npos : next - at), where);
+      std::string part = spec.substr(at, next == std::string::npos ? std::string::npos : next - at);
+      if (!part.empty() && part.back() == '?') {   // lane loop-wiring-2: an optional factor, left out when the step neither reads nor makes its role
+        part.pop_back();
+        if (!roles.count(part.substr(0, part.find('.')))) {
+          if (next == std::string::npos) break;
+          at = next + 1;
+          continue;
+        }
+      }
+      const std::string id = manifold_named(p, roles, part, where);
       const auto g = p.given.find(id);
       const auto m = g == p.given.end() ? nullptr : std::dynamic_pointer_cast<cl::Manifold>(g->second);
       if (!m && (!p.objects.count(id) || p.objects.at(id).at("class") != "manifold" || p.objects.at(id).contains("factors")))
@@ -1399,6 +1425,7 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
     if (!declared) fail("it reads no '" + role + "'");
   }
   Json reads = Json::object(), arrays_read = Json::object(), optional_arrays = Json::array();
+  Json regions = Json::array();   // lane loop-wiring-2: the arrays read by region (OperationObject::regions)
   std::vector<std::pair<const ops::OperationObject*, std::string>> entries;   // every object it reads: (its role's declaration, its role or list entry)
   const auto derived = [](const nxr::operators::OperationObject& r) { return r.object == "manifold" && !r.on.empty(); };
   const auto take = [&](const ops::OperationObject& r, const std::string& key, const std::string& id) {
@@ -1522,6 +1549,7 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
         array_id = arrays[name];
       }
       arrays_read[key + "/" + name] = array_id;
+      if (std::find(r.regions.begin(), r.regions.end(), name) != r.regions.end()) regions.push_back(key + "/" + name);   // lane loop-wiring-2: read by region
     }
     // ITS ATTRIBUTES, stated to the implementation as parameters: counts of cells, a lattice's shape and spacing, a matrix's ends' counts
     const auto lattice = [&](const Json& manifold_id) {
@@ -1553,6 +1581,7 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
       }
       lattice(doc.at("manifold").at("id"));
       frame_name(doc.at("manifold").at("id").get<std::string>());
+      partition_attributes(p, id, key, params);   // lane loop-wiring-2: the partition it was made over, one draw a piece
     } else if (r.object == "selection") {   // a selection read: its type, its count of members and its manifold's counts of cells
       params[key + "_type"] = doc.value("type", Json());
       params[key + "_members"] = doc.value("count", Json());
@@ -1943,6 +1972,7 @@ void plan_operation(Planned& p, const Step& s, std::size_t index) {
   p.operations.push_back(Json{{"step", index}, {"operation", s.operation}, {"function", sig->function}, {"engine", "C++"}, {"params", params}, {"reads", reads},
                               {"arrays", arrays_read}, {"gives", makes}});
   if (!optional_arrays.empty()) p.operations.back()["optional_arrays"] = optional_arrays;
+  if (!regions.empty()) p.operations.back()["regions"] = regions;   // lane loop-wiring-2
   if (!over.is_null()) p.operations.back()["over"] = over;
   if (!sig->answer.empty()) {   // entries "key=array" are read from the arrays given; entries "key:=text" are texts of the step (a name's substitutions), stated here
     Json numbers = Json::array(), texts = Json::object();

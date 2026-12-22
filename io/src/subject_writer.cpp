@@ -750,15 +750,16 @@ std::string SubjectWriter::field(FieldSpec spec) {
     const ArrayView* draws = nullptr;
     Json parts = Json::object();
     for (const auto& [part, arr] : spec.factored->parts) {
-      if (part != "draws" && part != "right_draws" && part != "weights") throw value_error("field '" + spec.name + "': a factored field's parts are draws, right_draws and weights, not '" + part + "'");
+      if (part != "draws" && part != "right_draws" && part != "weights" && part != "members")   // lane loop-wiring-2: members, one a draw
+        throw value_error("field '" + spec.name + "': a factored field's parts are draws, right_draws, weights and members, not '" + part + "'");
       if (parts.contains(part)) throw value_error("field '" + spec.name + "': part '" + part + "' given twice");
       parts[part] = *spec.path + "/" + part;
       if (part == "draws") draws = &arr;
       if (part == "weights" && arr.dtype != DType::Float64) throw value_error("field '" + spec.name + "': a factored field's weights are float64, one a draw");
     }
     if (!draws) throw value_error("field '" + spec.name + "': a factored field needs its draws");
-    Json ordered = Json::object();   // recorded in the layout's order: draws · right_draws · weights
-    for (const char* part : {"draws", "right_draws", "weights"}) if (parts.contains(part)) ordered[part] = parts[part];
+    Json ordered = Json::object();   // recorded in the layout's order: draws · right_draws · weights · members
+    for (const char* part : {"draws", "right_draws", "weights", "members"}) if (parts.contains(part)) ordered[part] = parts[part];
     parts = std::move(ordered);
     allow_factored_layout(*db_);   // an older database: its layout list and the parts column added in place, once
     cols.set("layout", "factored").set("data_type", dtype_to_string(draws->dtype)).json("parts_json", parts);
@@ -793,7 +794,7 @@ std::string SubjectWriter::field(FieldSpec spec) {
   if (spec.factored) {
     // each part an array under the field's path, in the order draws · right_draws · weights (the parts' own dtype and shape: the draws keep the input's precision)
     SparseArrays fp;
-    for (const char* part : {"draws", "right_draws", "weights"})
+    for (const char* part : {"draws", "right_draws", "weights", "members"})
       for (const auto& p : spec.factored->parts) if (p.first == part) fp.parts.push_back(p);
     return node("field", fid, rows, Populate([this, spec_path = *spec.path, fp](Store&, const std::string&) { write_sparse(spec_path, fp); }));
   }

@@ -2,6 +2,7 @@
 #include "nxr/core/operation.h"
 
 #include <algorithm>
+#include <cstring>
 #include <mutex>
 #include <sstream>
 #include <stdexcept>
@@ -3835,6 +3836,47 @@ std::vector<std::int64_t> integersOf(const OperationArray& a, const std::string&
   if (a.dtype == "int64") { const auto* p = static_cast<const std::int64_t*>(a.data); return std::vector<std::int64_t>(p, p + n); }
   if (a.dtype == "int32") { const auto* p = static_cast<const std::int32_t*>(a.data); return std::vector<std::int64_t>(p, p + n); }
   throw std::invalid_argument(what + " holds " + a.dtype + " values, not integers (int32 or int64)");
+}
+
+// lane loop-wiring-2: a region of an array, from its values (a C-order copy, one run of the last axis at a time) or by its region reader
+OperationArray readRegion(const OperationArray& a, const std::vector<std::int64_t>& start, const std::vector<std::int64_t>& stop) {
+  if (start.size() != a.shape.size() || stop.size() != a.shape.size()) throw std::invalid_argument("a region names a start and a stop on each of the array's " + std::to_string(a.shape.size()) + " axes");
+  for (std::size_t k = 0; k < a.shape.size(); ++k)
+    if (start[k] < 0 || stop[k] > a.shape[k] || stop[k] < start[k]) throw std::invalid_argument("a region outside the array (axis " + std::to_string(k) + ")");
+  if (!a.data) {
+    if (!a.region) throw std::invalid_argument("an array with neither its values nor a reader of its regions");
+    return a.region(start, stop);
+  }
+  std::int64_t value = 0;
+  if (a.dtype == "float64" || a.dtype == "int64" || a.dtype == "complex64") value = 8;
+  else if (a.dtype == "float32" || a.dtype == "int32") value = 4;
+  else if (a.dtype == "complex128") value = 16;
+  else throw std::invalid_argument("a region of an array of dtype '" + a.dtype + "' is not read");
+  std::vector<std::int64_t> shape(a.shape.size()), stride(a.shape.size(), 1);
+  std::int64_t count = 1;
+  for (std::size_t k = 0; k < a.shape.size(); ++k) { shape[k] = stop[k] - start[k]; count *= shape[k]; }
+  for (std::size_t k = a.shape.size(); k-- > 1;) stride[k - 1] = stride[k] * a.shape[k];
+  auto held = std::make_shared<std::vector<std::uint8_t>>(static_cast<std::size_t>(count * value));
+  if (count > 0) {
+    const std::size_t last = a.shape.empty() ? 0 : a.shape.size() - 1;
+    const std::int64_t run = a.shape.empty() ? 1 : shape[last], runs = a.shape.empty() ? 1 : count / run;
+    std::vector<std::int64_t> at(a.shape.size(), 0);
+    for (std::int64_t r = 0; r < runs; ++r) {
+      std::int64_t offset = 0;
+      for (std::size_t k = 0; k < a.shape.size(); ++k) offset += (start[k] + at[k]) * stride[k];
+      std::memcpy(held->data() + r * run * value, static_cast<const std::uint8_t*>(a.data) + offset * value, static_cast<std::size_t>(run * value));
+      for (std::size_t k = last; k-- > 0;) {   // the next run: the axes before the last, the slowest first to change last
+        if (++at[k] < shape[k]) break;
+        at[k] = 0;
+      }
+    }
+  }
+  OperationArray out;
+  out.dtype = a.dtype;
+  out.shape = std::move(shape);
+  out.data = held->data();
+  out.owner = std::move(held);
+  return out;
 }
 
 double numberOf(const OperationParameters& p, const std::string& name) { return parameterOf<double>(p, name, "a number"); }

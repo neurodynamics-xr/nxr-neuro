@@ -14,4 +14,10 @@ namespace nxr::signal {
 std::vector<double> factored_cross_spectrum_cells(const std::vector<double>& left, const std::vector<double>& right, const std::vector<double>& weights, std::int64_t draws,
                                                   std::int64_t bins, std::int64_t left_cells, std::int64_t right_cells, std::int64_t first, std::int64_t last);
 
+// lane loop-wiring-2: ONE CROSS-SPECTRUM A MEMBER (a selection's members as the rest axis, as the bins are): `members` [draws] the member each draw belongs to
+// (0 .. member_count - 1), one bin (bins = 1); C(x, y, r) = sum over the draws t of member r of w_t l_t(x) conj(r_t(y)), cell x + n y + n m r of [n m member_count].
+std::vector<double> factored_cross_spectrum_cells(const std::vector<double>& left, const std::vector<double>& right, const std::vector<double>& weights, std::int64_t draws,
+                                                  std::int64_t left_cells, std::int64_t right_cells, const std::vector<std::int64_t>& members, std::int64_t member_count,
+                                                  std::int64_t first, std::int64_t last);
+
 }  // namespace nxr::signal

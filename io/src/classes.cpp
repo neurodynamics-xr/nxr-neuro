@@ -591,6 +591,23 @@ class FactoredValues final : public ArraySource {
     if (weights_ && (weights_->shape() != std::vector<std::int64_t>{d_} || weights_->dtype() != "float64"))
       throw Error(code::invalid_argument, "a factored layout's weights are float64, one a draw");
   }
+  // lane loop-wiring-2: ONE CROSS-SPECTRUM A MEMBER (`members` [draws] int64, the member each draw belongs to; one bin): the values lie on M x N x members,
+  // the members slowest, their count the largest member + 1
+  void keep_members(std::shared_ptr<const ArraySource> members) {
+    if (!members) return;
+    if (f_ != 1) throw Error(code::invalid_argument, "a factored layout's members replace its bins: its draws are [draws x cells]");
+    if (members->shape() != std::vector<std::int64_t>{d_} || (members->dtype() != "int64" && members->dtype() != "int32"))
+      throw Error(code::invalid_argument, "a factored layout's members are integers, one a draw");
+    const auto bytes = members->read();
+    member_of_.resize(static_cast<std::size_t>(d_));
+    for (std::int64_t t = 0; t < d_; ++t) {
+      if (members->dtype() == "int64") std::memcpy(&member_of_[static_cast<std::size_t>(t)], bytes.data() + 8 * t, 8);
+      else { std::int32_t v; std::memcpy(&v, bytes.data() + 4 * t, 4); member_of_[static_cast<std::size_t>(t)] = v; }
+      if (member_of_[static_cast<std::size_t>(t)] < 0) throw Error(code::invalid_argument, "a factored layout's members are at least 0");
+      f_ = std::max(f_, member_of_[static_cast<std::size_t>(t)] + 1);
+    }
+    members_ = std::move(members);
+  }
   std::vector<std::int64_t> shape() const override { return {n_ * m_ * f_}; }
   std::string dtype() const override { return "complex128"; }
   std::vector<std::uint8_t> read(const std::vector<std::int64_t>& start, const std::vector<std::int64_t>& stop) const override {
@@ -603,7 +620,8 @@ class FactoredValues final : public ArraySource {
       w.resize(bytes.size() / 8);
       std::memcpy(w.data(), bytes.data(), bytes.size());
     }
-    const std::vector<double> values = nxr::signal::factored_cross_spectrum_cells(l, r, w, d_, f_, n_, m_, start[0], stop[0]);   // compute's: the sum over the draws for these cells
+    const std::vector<double> values = members_ ? nxr::signal::factored_cross_spectrum_cells(l, r, w, d_, n_, m_, member_of_, f_, start[0], stop[0])   // lane loop-wiring-2
+                                                : nxr::signal::factored_cross_spectrum_cells(l, r, w, d_, f_, n_, m_, start[0], stop[0]);   // compute's: the sum over the draws for these cells
     std::vector<std::uint8_t> out(values.size() * 8);
     std::memcpy(out.data(), values.data(), out.size());
     return out;
@@ -613,6 +631,7 @@ class FactoredValues final : public ArraySource {
     std::vector<std::pair<std::string, std::shared_ptr<const ArraySource>>> out{{"draws", draws_}};
     if (right_) out.emplace_back("right_draws", right_);
     if (weights_) out.emplace_back("weights", weights_);
+    if (members_) out.emplace_back("members", members_);   // lane loop-wiring-2
     return out;
   }
 
@@ -642,6 +661,8 @@ class FactoredValues final : public ArraySource {
   }
   std::shared_ptr<const ArraySource> draws_, right_, weights_;
   std::int64_t d_ = 0, f_ = 1, n_ = 0, m_ = 0;
+  std::shared_ptr<const ArraySource> members_;   // lane loop-wiring-2: one member a draw (null: none)
+  std::vector<std::int64_t> member_of_;
 
  public:
   std::shared_ptr<Selection> partition;   // lane loop-wiring: the partition its draws were made over, one draw a piece (null: none)
@@ -676,6 +697,17 @@ std::shared_ptr<const ArraySource> factored_source(std::shared_ptr<const ArraySo
                                               (shape.empty() ? std::string("none") : std::to_string(shape[0])));
   }
   auto values = std::make_shared<FactoredValues>(std::move(draws), std::move(right_draws), std::move(weights));
+  values->partition = std::move(partition);
+  return values;
+}
+
+// lane loop-wiring-2: a factored layout with one cross-spectrum a member (its `members` part), made over a partition or none
+std::shared_ptr<const ArraySource> factored_source(std::shared_ptr<const ArraySource> draws, std::shared_ptr<const ArraySource> right_draws, std::shared_ptr<const ArraySource> weights,
+                                                   std::shared_ptr<Selection> partition, std::shared_ptr<const ArraySource> members) {
+  if (!members) return factored_source(std::move(draws), std::move(right_draws), std::move(weights), std::move(partition));
+  if (!draws) throw Error(code::invalid_argument, "a factored layout without its draws");
+  auto values = std::make_shared<FactoredValues>(std::move(draws), std::move(right_draws), std::move(weights));
+  values->keep_members(std::move(members));
   values->partition = std::move(partition);
   return values;
 }
@@ -984,11 +1016,12 @@ std::shared_ptr<const ArraySource> Field::array(const std::string& name) const {
       std::shared_ptr<const ArraySource> right, weights;
       if (has("right_draws")) right = array("right_draws");
       if (has("weights")) weights = array("weights");
+      if (has("members")) return sources_[name] = factored_source(array("draws"), std::move(right), std::move(weights), nullptr, array("members"));   // lane loop-wiring-2
       return sources_[name] = factored_values(array("draws"), std::move(right), std::move(weights));
     }
     if (!stored()) return Node::array(name);
     auto src = Node::array(name);
-    if (name != "weights") src = std::make_shared<const ComplexView>(src);
+    if (name != "weights" && name != "members") src = std::make_shared<const ComplexView>(src);
     return sources_[name] = src;
   }
   auto src = Node::array(name);

@@ -39,6 +39,9 @@ namespace dispatch {
 
 /** every toolbox's implementations run as steps, bound into the library (once; again does nothing) */
 void bind_implementations();
+/** lane loop-wiring-2: THE BYTES THE ROUTE HAS READ from arrays not held in memory (a store, a file), and from every region read (OperationObject::regions), since
+ *  the process started: a step's own count is in its record ("bytes_read") */
+std::int64_t bytes_read();
 
 /** returns the step's answer (null when its signature declares none) */
 /** `pieces_record`: for a step over pieces, {partition, pieces, batch, batches, piece_bytes, memory} (left untouched otherwise) */

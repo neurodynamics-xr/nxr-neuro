@@ -173,6 +173,10 @@ struct OperationObject {
   std::string spacing;
   std::string origin;
   std::string dimension;
+  // lane loop-wiring-2: A READ BY REGION: the arrays of a read named here (as in `arrays`, without "?") are handed with their dtype and shape but no values
+  // (OperationArray::region): the implementation reads the regions its parameters choose (readRegion: a band's bins, a member's column), each value of a
+  // region read once; nothing else of the array is read. The bytes read are counted by the session (the step's record, dispatch::bytes_read).
+  std::vector<std::string> regions;
 };
 
 /** A FACE'S NAME of an implementation run as a step: the name the faces (command line, Python, WebAssembly, a pipeline) apply it by, declared in the library row
@@ -228,7 +232,16 @@ struct OperationFace {
  *  of its manifold, null where a factor states none: a line's count, spacing and origin) and `<role>_factor_unit` (texts).
  *  Parameter kinds (OperationParameter): "intervals" (a list of [lo, hi] pairs, handed to the implementation as the numbers lo0, hi0, lo1, ...; its
  *  `<name>_count` the pairs), "whole_or_text" (a whole number or a word, the implementation reads which). A made object's `when` "!parameter": the step
- *  leaves the parameter unstated. */
+ *  leaves the parameter unstated.
+ *
+ *  lane loop-wiring-2:
+ *    - A read field made one draw a piece over a partition (io partition_of; or a field this composition makes so) states its partition's numbers:
+ *      `<role>_partition_width`, `_overlap`, `_count`, `_cells` (in the line's cells), `_spacing`, `_origin` (the line's): piece k owns the line's cells
+ *      [k width, min((k + 1) width, cells)), at origin + cell x spacing. Not stated for a field made over no partition.
+ *    - A made object's `on` that is a product may name an OPTIONAL FACTOR "role?" ("spectrum.on.0*spectrum.on.0*members?"): left out when the step neither
+ *      reads nor makes `role` (one cross-spectrum a member when the members are made, one alone otherwise).
+ *    - A made field kept as its parts may give `members` (int64 [draws], the member of each draw, "members?"): one cross-spectrum a member (io factored_source).
+ *    - A read's `regions` (OperationObject::regions): arrays read by region, never whole. */
 struct OperationSignature {
   std::string function;
   std::vector<OperationParameter> parameters;
@@ -263,6 +276,8 @@ struct OperationArray {
   std::vector<std::int64_t> shape;
   std::shared_ptr<const void> owner;
   const void* data = nullptr;
+  /** lane loop-wiring-2: an array read by region (OperationObject::regions): no `data`; this reads the region [start, stop) of every axis, in C order */
+  std::function<OperationArray(const std::vector<std::int64_t>& start, const std::vector<std::int64_t>& stop)> region;
   std::int64_t size() const;
   /** an array owning `values` (moved in): double, float, std::int32_t, std::int64_t, std::complex<double> or std::complex<float> */
   template <class T>
@@ -288,6 +303,8 @@ const OperationSignature* findSignature(std::string_view id, std::string_view fu
 /** the values of an array as doubles (a real dtype; std::invalid_argument naming `what` otherwise), and as std::int64_t (an integer dtype) */
 std::vector<double> realsOf(const OperationArray& array, const std::string& what);
 std::vector<std::int64_t> integersOf(const OperationArray& array, const std::string& what);
+/** lane loop-wiring-2: THE REGION [start, stop) of every axis of an array, in C order: copied from its values when it holds them, else read by its `region` */
+OperationArray readRegion(const OperationArray& array, const std::vector<std::int64_t>& start, const std::vector<std::int64_t>& stop);
 /** a parameter's value of one kind; std::invalid_argument naming it when it is absent or of another kind */
 double numberOf(const OperationParameters& parameters, const std::string& name);
 const std::string& textOf(const OperationParameters& parameters, const std::string& name);

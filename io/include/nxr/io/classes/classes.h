@@ -138,6 +138,10 @@ std::shared_ptr<const ArraySource> factored_source(std::shared_ptr<const ArraySo
 // line, one draw a piece); the layout keeps the partition, so a later step runs over the same pieces and places them on the line (partition_of)
 std::shared_ptr<const ArraySource> factored_source(std::shared_ptr<const ArraySource> draws, std::shared_ptr<const ArraySource> right_draws, std::shared_ptr<const ArraySource> weights,
                                                    std::shared_ptr<Selection> partition);
+// lane loop-wiring-2: THE SAME WITH ONE CROSS-SPECTRUM A MEMBER: `members` [draws] int64 (null: none), the member each draw belongs to (one bin a draw): the
+// values lie on M x N x members (the members slowest, their count the largest member + 1), and `parts()` names `members` beside the others
+std::shared_ptr<const ArraySource> factored_source(std::shared_ptr<const ArraySource> draws, std::shared_ptr<const ArraySource> right_draws, std::shared_ptr<const ArraySource> weights,
+                                                   std::shared_ptr<Selection> partition, std::shared_ptr<const ArraySource> members);
 // the partition a factored layout was made over (null: made over none)
 std::shared_ptr<Selection> partition_of(const ArraySource& values);
 
