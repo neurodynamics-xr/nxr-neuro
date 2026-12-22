@@ -15,6 +15,9 @@
 //       draws', "a.u.^2"); L-R02 sharpOnNamedEdges; L-M21 logMapChart (a made field of two channels in the surface's unit)
 //   (h) A MADE FIELD ON THE CELLS OF A READ FIELD AND A UNIT NAMED BY A READ FIELD'S UNIT: L-M15 expandByLabelling of the codes 0, 1, 2, -1 with the values 10, 20, 30: 10, 20,
 //       30 and NaN (exact), on the cells of the codes, in the unit stated; the older face name runs the same implementation
+//   (i) THE 10-05 MONTAGE BY ITS FACES' NAMES, L-M23 inionFromLandmarks and tenFivePositions, on a sphere of radius 0.1 m (icosahedral, 3 subdivisions): the inion by the
+//       convention lies at the back of the head (0, -R, 0) within the mesh's facet depth, the montage has 345 points, every one on the scalp within that depth, Cz at the
+//       top (0, 0, R); a scalp and landmarks in two named coordinate systems are refused
 // The made ids are derived (the same step, the same ids, in two copies).
 #include <algorithm>
 #include <cmath>
@@ -29,6 +32,7 @@
 
 #include "nxr/core/operation.h"
 #include "nxr/exterior_calculus/lattice_conduction.h"
+#include "nxr/geometry/cell_domains.h"
 #include "nxr/geometry/lattice_fill.h"
 #include "nxr/io/classes/classes.h"
 #include "nxr/io/classes/made_objects.h"
@@ -498,6 +502,56 @@ void expand_by_code() {
   const Operation refused = session.run("expand_labelling", {{"labelling", codes->id()}, {"unit", "K"}});
   CHECK(!refused.applied() && refused.result.find("the parameter `values`") != std::string::npos);
 }
+
+// (i) the 10-05 montage on a sphere: the inion by the stated convention, then the 345 positions
+void montage() {
+  std::printf("(i) L-M23 inionFromLandmarks and tenFivePositions on a sphere\n");
+  const double radius = 0.1;
+  auto domain = nxr::geometry::domain::icosahedral_subdivision(3);
+  std::vector<double> positions = domain.points;
+  for (auto& x : positions) x *= radius;
+  const std::int64_t vertices = static_cast<std::int64_t>(positions.size() / 3), triangles = static_cast<std::int64_t>(domain.faces.size() / 3);
+  const auto scalp = cl::Manifold::surface(cl::memory_source(positions, {vertices, 3}), cl::memory_source(std::vector<std::int32_t>(domain.faces.begin(), domain.faces.end()), {triangles, 3}),
+                                           "scalp", nullptr, Json(), Json{{"name", "head"}, {"unit", "m"}});
+  const auto landmarks = cl::Manifold::points(cl::memory_source(std::vector<double>{0, radius, 0, -radius, 0, 0, radius, 0, 0}, {3, 3}), "landmarks", Json{{"name", "head"}, {"unit", "m"}});
+  Session session;
+  session.put_made(scalp);
+  session.put_made(landmarks);
+  const Operation found = session.run("inion_from_landmarks", {{"surface", scalp->id()}, {"landmarks", landmarks->id()}});
+  CHECK(found.applied());
+  if (!found.applied()) {
+    std::printf("  %s\n", found.result.c_str());
+    return;
+  }
+  const auto four = std::dynamic_pointer_cast<cl::Manifold>(session.object(found.arguments["made"]["landmarks_with_inion"].get<std::string>()));
+  const auto at = values_of<double>(four, "positions");
+  const double depth = radius * (1 - std::cos(0.35));   // the facets of this mesh lie inside the sphere by far less than this
+  std::printf("  inion (%.5f, %.5f, %.5f) m; order nasion, inion, LPA, RPA: %zu numbers\n", at.size() == 12 ? at[3] : 0, at.size() == 12 ? at[4] : 0, at.size() == 12 ? at[5] : 0, at.size());
+  CHECK(at.size() == 12 && std::abs(at[3]) < depth && std::abs(at[4] + radius) < depth && std::abs(at[5]) < depth);
+  CHECK(at[0] == 0 && at[1] == radius && at[6] == -radius && at[9] == radius);
+  const Operation placed = session.run("eeg_montage_1005", {{"surface", scalp->id()}, {"landmarks", four->id()}});
+  CHECK(placed.applied());
+  if (!placed.applied()) {
+    std::printf("  %s\n", placed.result.c_str());
+    return;
+  }
+  const auto montage_points = std::dynamic_pointer_cast<cl::Manifold>(session.object(placed.arguments["made"]["positions"].get<std::string>()));
+  const auto p = values_of<double>(montage_points, "positions");
+  double worst = 0, top = 1;
+  for (std::size_t k = 0; k + 2 < p.size(); k += 3) {
+    const double r = std::sqrt(p[k] * p[k] + p[k + 1] * p[k + 1] + p[k + 2] * p[k + 2]);
+    worst = std::max(worst, std::abs(r - radius));
+    top = std::min(top, std::sqrt(p[k] * p[k] + p[k + 1] * p[k + 1]));   // the point nearest the vertical axis
+  }
+  std::printf("  %zu positions; farthest from the sphere %.2e m (facet depth bound %.2e); nearest to the vertical axis %.2e m\n", p.size() / 3, worst, depth, top);
+  CHECK(p.size() == 345 * 3 && worst <= depth && top < depth);
+  // a scalp and landmarks that name two systems
+  const auto elsewhere = cl::Manifold::points(cl::memory_source(std::vector<double>{0, radius, 0, -radius, 0, 0, radius, 0, 0}, {3, 3}), "landmarks elsewhere", Json{{"name", "mri"}, {"unit", "m"}});
+  session.put_made(elsewhere);
+  const Operation refused = session.run("inion_from_landmarks", {{"surface", scalp->id()}, {"landmarks", elsewhere->id()}});
+  CHECK(!refused.applied() && refused.result.find("one system") != std::string::npos);
+  if (refused.applied()) std::printf("  not refused\n");
+}
 }  // namespace
 
 int main() {
@@ -510,6 +564,7 @@ int main() {
   views();
   derived_ids();
   expand_by_code();
+  montage();
   if (failures == 0) std::printf("PASS test_generic_route\n");
   else std::printf("FAIL test_generic_route (%d)\n", failures);
   return failures == 0 ? 0 : 1;

@@ -5,6 +5,7 @@
 target_sources(nxr_compute PRIVATE
   src/meeg/sensors/channels.cpp
   src/meeg/sensors/montage.cpp
+  src/meeg/sensors/operation_implementations.cpp
   src/meeg/sensors/spherical_spline.cpp
 )
 
