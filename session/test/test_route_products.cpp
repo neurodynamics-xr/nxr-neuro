@@ -8,7 +8,12 @@
 //       exact); the slice and its lines have io's ids (Manifold::slice's); a step that names another id for the slice is refused when planned
 //   (c) L-T01 filterGainOnLine (face filter_gain): a notch's gain on a given frequency line (its spacing and origin stated by the plan): the same numbers as the
 //       compute function on the same design (the rate the spacing times the transform's length), no gain at the notch; a design reaching past the overlap is refused
+//   (d) lane route-products-2. A CROSS-SPECTRUM ON A PRODUCT read with its frequency line's points as an array, and STATISTICS GIVEN ON PRODUCTS of made members:
+//       L-ME06 speedSpectrumOfModes (face speed_spectrum) on a cross-spectrum on modes x modes x frequency: the same numbers as speedspectrum::compute on the
+//       same bins above 0 Hz (exact equality); each statistic lies on the product of the made members (first factor fastest); a field whose third factor
+//       is no line is refused when planned (it offers no coordinates)
 #include <cmath>
+#include <complex>
 #include <cstdio>
 #include <cstring>
 #include <functional>
@@ -18,6 +23,9 @@
 
 #include "nxr/io/classes/classes.h"
 #include "nxr/signal/filters.h"
+#include "nxr/signal/graphfilterbank.h"
+#include "nxr/signal/speedspectrum.h"
+#include "nxr/signal/timefilterbank.h"
 #include "nxr/session/describe.h"
 #include "nxr/session/session.h"
 
@@ -169,6 +177,99 @@ void filter_gain_on_line() {
   const Operation short_overlap = session.run("filter_gain", {{"line", line->id()}, {"kind", "notch"}, {"frequencies", {50}}, {"transform_samples", transform}, {"overlap_samples", 100}});
   CHECK(!short_overlap.applied() && short_overlap.result.find("more than the overlap of 100") != std::string::npos);
 }
+// (d) a cross-spectrum on a product, its frequency line as an array, statistics on products
+void speed_spectrum_on_products() {
+  std::printf("(d) L-ME06 speedSpectrumOfModes: a cross-spectrum on modes x modes x frequency, statistics on products of made members\n");
+  namespace tb = nxr::spectral::timefilterbank;
+  namespace gb = nxr::spectral::graphfilterbank;
+  namespace ss = nxr::spectral::speedspectrum;
+  const std::int64_t modes = 4, transform = 64, bins = transform / 2 + 1;
+  const double rate = 128, spacing = rate / static_cast<double>(transform);
+  const std::vector<double> mu{0.5, 1, 2, 3};
+  const std::vector<std::int32_t> kind_codes{0, 2, 0, 2};
+  const auto mode_line = cl::Manifold::line(modes, 1, "", 0, "modes", "mode");
+  const auto frequency = cl::Manifold::line(bins, spacing, "Hz", 0, "bins", "frequency");
+  const auto on = cl::product({mode_line, mode_line, frequency});
+  // a Hermitian cross-spectrum a bin: two travelling patterns, a(f) a(f)^H + b(f) b(f)^H, first factor fastest
+  auto values = std::make_shared<std::vector<std::complex<double>>>(static_cast<std::size_t>(modes * modes * bins));
+  ss::ModeSpectra want_spectra;
+  std::vector<double> above;
+  for (std::int64_t f = 0; f < bins; ++f) {
+    Eigen::MatrixXd real_part(modes, modes), imaginary_part(modes, modes);
+    for (std::int64_t j = 0; j < modes; ++j)
+      for (std::int64_t i = 0; i < modes; ++i) {
+        std::complex<double> v = 0;
+        for (int pattern = 0; pattern < 2; ++pattern) {
+          const auto a = [&](std::int64_t k) { return std::polar(1.0 + 0.1 * static_cast<double>(k + pattern), 0.3 * static_cast<double>(k * (pattern + 1)) + 0.05 * static_cast<double>(f)); };
+          v += a(i) * std::conj(a(j));
+        }
+        (*values)[static_cast<std::size_t>((f * modes + j) * modes + i)] = v;
+        real_part(i, j) = v.real();
+        imaginary_part(i, j) = v.imag();
+      }
+    if (f == 0) continue;
+    above.push_back(static_cast<double>(f) * spacing);
+    want_spectra.S.push_back(real_part);
+    want_spectra.Sq.push_back(imaginary_part);
+  }
+  want_spectra.frequencies = Eigen::Map<const Eigen::VectorXd>(above.data(), static_cast<Eigen::Index>(above.size()));
+  const auto spectra = cl::Field::made(on, cl::memory_source(values, values->data(), "complex128", {modes * modes * bins}), "spectra", "complex", "V^2");
+  const auto wavenumbers = cl::Field::made(mode_line, cl::memory_source(mu, {modes}), "wavenumbers", "scalar", "rad/mm");
+  const auto kinds = cl::Field::labelling(mode_line, cl::memory_source(kind_codes, {modes}), {"exact", "harmonic", "coexact"}, 0, "kinds");
+  Session session;
+  for (const auto& o : std::vector<std::shared_ptr<cl::Instance>>{spectra, wavenumbers, kinds}) session.put_made(o);
+  const Json arguments{{"spectra", spectra->id()}, {"wavenumbers", wavenumbers->id()}, {"mode_kinds", kinds->id()}, {"graph_family", "mexhat"}, {"family", "morlet"},
+                       {"gain", 1.0}, {"sides", "analytic"}, {"centres", {8, 16, 32}}, {"speed_bins", 10}, {"transform_samples", transform}};
+  const Operation run = session.run("speed_spectrum", arguments);
+  const std::string energy = made_of(run, "energy"), histogram = made_of(run, "histogram"), quadrature = made_of(run, "quadrature"), graph_members = made_of(run, "graph_members"),
+                    time_members = made_of(run, "time_members"), made_kinds = made_of(run, "kinds"), speeds = made_of(run, "speeds");
+  if (energy.empty() || histogram.empty() || quadrature.empty()) return;
+  // the compute function on the same design, the same bins
+  tb::Design design(tb::Family::Morlet, 1.0, tb::Sides::Analytic);
+  design.centres = {8, 16, 32};
+  const Eigen::VectorXd modes_mu = Eigen::Map<const Eigen::VectorXd>(mu.data(), modes);
+  const gb::GraphFilterbank graph = gb::design(gb::Family::MexHat, gb::Range::fromSpectrum(modes_mu.array().square().matrix()), gb::DesignOptions{});
+  ss::Options options;
+  options.speedBins = 10;
+  const ss::Result want = ss::compute(graph, tb::timeBank(design, static_cast<std::size_t>(transform), rate), modes_mu, {0, 2, 0, 2}, want_spectra, options);
+  const std::int64_t parts = static_cast<std::int64_t>(want.parts.size()), graph_count = want.graphCentres.size(), time_count = want.timeCentres.size();
+  CHECK(parts == 2);
+  CHECK(values_of<double>(session.object(made_kinds), "positions") == std::vector<double>({0, 2}));
+  CHECK(values_of<double>(session.object(graph_members), "positions") == std::vector<double>(want.graphCentres.data(), want.graphCentres.data() + graph_count));
+  CHECK(values_of<double>(session.object(time_members), "positions") == std::vector<double>(want.timeCentres.data(), want.timeCentres.data() + time_count));
+  const auto got_energy = values_of<double>(session.object(energy)), got_histogram = values_of<double>(session.object(histogram)), got_quadrature = values_of<double>(session.object(quadrature));
+  CHECK(got_energy.size() == static_cast<std::size_t>(parts * graph_count * time_count) && got_histogram.size() == static_cast<std::size_t>(parts * graph_count * 10));
+  bool equal = got_energy.size() == static_cast<std::size_t>(parts * graph_count * time_count) && got_histogram.size() == static_cast<std::size_t>(parts * graph_count * 10);
+  for (std::int64_t k = 0; k < parts && equal; ++k)
+    for (std::int64_t g = 0; g < graph_count; ++g) {
+      for (std::int64_t t = 0; t < time_count; ++t) {
+        const std::size_t at = static_cast<std::size_t>((k * graph_count + g) * time_count + t);
+        const double q = want.parts[static_cast<std::size_t>(k)].quadrature(g, t);   // NaN where the tile holds nothing
+        equal = equal && got_energy[at] == want.parts[static_cast<std::size_t>(k)].tileEnergy(g, t) && (got_quadrature[at] == q || (std::isnan(q) && std::isnan(got_quadrature[at])));
+        if (!equal) std::printf("  differs at kind %lld graph %lld time %lld: energy %.17g / %.17g, quadrature %.17g / %.17g\n", static_cast<long long>(k), static_cast<long long>(g),
+                                static_cast<long long>(t), got_energy[at], want.parts[static_cast<std::size_t>(k)].tileEnergy(g, t), got_quadrature[at], q);
+      }
+      for (std::int64_t c = 0; c < 10; ++c) equal = equal && got_histogram[static_cast<std::size_t>((k * graph_count + g) * 10 + c)] == want.parts[static_cast<std::size_t>(k)].histogram(g, c);
+    }
+  CHECK(equal);
+  // each statistic on the product of the made members, the first factor fastest
+  const auto energy_field = std::dynamic_pointer_cast<cl::Field>(session.object(energy));
+  const auto energy_on = std::get<std::shared_ptr<cl::Manifold>>(energy_field->relation("manifold"));
+  const auto factors = cl::factor(energy_on);
+  CHECK(factors.size() == 3 && factors[0]->id() == time_members && factors[1]->id() == graph_members && factors[2]->id() == made_kinds);
+  const auto histogram_on = std::get<std::shared_ptr<cl::Manifold>>(std::dynamic_pointer_cast<cl::Field>(session.object(histogram))->relation("manifold"));
+  CHECK(cl::factor(histogram_on).size() == 3 && cl::factor(histogram_on)[0]->id() == speeds);
+  CHECK(energy_field->property("unit") == Json("V^2"));
+  // a field whose third factor is no line offers no coordinates: refused when planned
+  const auto points = cl::Manifold::points(cl::memory_source(std::vector<double>(static_cast<std::size_t>(3 * bins), 0.0), {bins, 3}), "spread");
+  const auto elsewhere = cl::Field::made(cl::product({mode_line, mode_line, points}), cl::memory_source(values, values->data(), "complex128", {modes * modes * bins}), "elsewhere", "complex", "");
+  session.put_made(elsewhere);
+  Json other = arguments;
+  other["spectra"] = elsewhere->id();
+  const Operation refused = session.run("speed_spectrum", other);
+  CHECK(!refused.applied() && refused.result.find("offers no coordinates") != std::string::npos);
+  if (refused.applied() || refused.result.find("offers no coordinates") == std::string::npos) std::printf("  %s\n", refused.result.c_str());
+}
 }  // namespace
 
 int main() {
@@ -176,6 +277,7 @@ int main() {
   graph_modes();
   io_derived_slice();
   filter_gain_on_line();
+  speed_spectrum_on_products();
   if (failures == 0) std::printf("PASS test_route_products\n");
   else std::printf("FAIL test_route_products (%d)\n", failures);
   return failures == 0 ? 0 : 1;

@@ -1483,6 +1483,7 @@ std::vector<OperationDeclaration> kLibrary = {
     {"C++", "spectral.speed_spectrum", "pipelines/src/meeg_steps.cpp"},
     {"C++", "speedspectrum", "pipelines/definitions/flow/speedspectrum.yaml"},
     {"C++", "speedspectrum::compute", "compute/include/nxr/signal/speedspectrum.h"},
+    {"C++", "speedSpectrumOfModes", "compute/src/signal/operation_implementations.cpp"},   // lane route-products-2: the speed spectrum run as a step
     {"TS CPU", "flowEnergy", ""},
     {"TS CPU", "scaleEnergies / currentFloor", ""},
     {"TS CPU", "jointPower", ""},
@@ -3605,6 +3606,59 @@ const std::vector<std::pair<std::string, OperationSignature>>& signatureTable() 
       s.answer = {"look_behind=look_behind", "look_ahead=look_ahead", "iir=iir"};
       s.faces = {{"filter_gain", "", {}}};
       t.push_back({"L-T01", s});
+    }
+    // lane route-products-2. L-ME06 THE SPEED SPECTRUM: a cross-spectrum on modes x modes x frequency (dense values, complex; its frequency line's points read as
+    // an array) read through a joint bank (a graph bank over the modes' eigenvalues mu^2 x a time bank over the frequency line): per kind of mode (exact,
+    // coexact) and tile its energy, speed and quadrature fraction, and the energy over log-spaced speed bins. The statistics are fields on products of the
+    // made members (the kinds present, the graph members at their centre wavenumbers, the time members at their centre frequencies, the speed bins at their
+    // centres), the first factor fastest. The rate is the frequency line's spacing times `transform_samples`.
+    {
+      OperationObject frequency = reads("frequency", "manifold", {"coordinates"});
+      frequency.on = "spectra.on.2";   // derived: the cross-spectrum's frequency line
+      OperationObject kinds = givesManifold("kinds", "points", {"positions"}, {"=positions"}, "");
+      kinds.name = "{spectra} mode kinds";
+      OperationObject graph = givesManifold("graph_members", "points", {"positions"}, {"=positions"}, "");
+      graph.name = "{spectra} graph members";
+      OperationObject time = givesManifold("time_members", "points", {"positions"}, {"=positions"}, "");
+      time.name = "{spectra} time members";
+      OperationObject speeds = givesManifold("speeds", "points", {"positions"}, {"=positions"}, "");
+      speeds.name = "{spectra} speed bins";
+      speeds.record = {"edges=edges"};
+      const auto statistic = [](const std::string& role, const std::string& on, const std::string& name, const std::string& unit) {
+        OperationObject o = givesField(role, on, "0", "scalar");
+        o.name = name;
+        o.unit = unit;
+        return o;
+      };
+      OperationObject energy = statistic("energy", "time_members*graph_members*kinds", "{spectra} tile energy", "{spectra.unit}");
+      energy.record = {"power=power", "modes=modes"};
+      OperationSignature s{"speedSpectrumOfModes",
+                           {{"graph_family", "text", "", "the graph bank over lambda = mu^2: mexhat, heat, itersine or logitersine"},
+                            {"graph_voices", "whole", "3", "graph members per octave"},
+                            {"graph_filters", "whole", "0", "graph member count; 0: from the voices"},
+                            {"family", "text", "", "the time bank: itersine, meyer, morlet, morse, amor or bump"},
+                            {"gain", "number", "", "the time bank's peak in-band gain"},
+                            {"sides", "text", "", "analytic or two_sided"},
+                            {"centres", "numbers", "[]", "Hz, Morlet, Morse, Amor, Bump: the members' centres"},
+                            {"cycles", "number", "6", "Morlet: the width as centre / cycles"},
+                            {"voices", "whole", "4", "Itersine: voices per octave"},
+                            {"anchor", "number", "1", "Hz, Itersine: the anchor frequency"},
+                            {"limits", "numbers", "null", "Hz, Itersine, Meyer: the bank's frequency limits [lo, hi]", 2},
+                            {"half_width", "number", "null", "octaves, Meyer: the transition half-width (Meyer refuses it missing)"},
+                            {"gamma", "number", "3", "Morse: gamma"},
+                            {"time_bandwidth", "number", "60", "Morse: the time-bandwidth product"},
+                            {"speed_bins", "whole", "40", "log-spaced speed bins"},
+                            {"speed_min", "number", "0", "length/s: the lowest speed; 0: the smallest 2 pi f / mu over the modes and bins"},
+                            {"speed_max", "number", "0", "length/s: the highest speed; 0: the largest 2 pi f / mu over the modes and bins"},
+                            {"transform_samples", "whole", "", "the transform's length the cross-spectrum's bins come from (the rate is the line's spacing times it)"}},
+                           {reads("spectra", "field", {"values"}), reads("wavenumbers", "field", {"values"}, "spectra.on.0"), reads("mode_kinds", "field", {"values"}, "spectra.on.0"),
+                            frequency},
+                           {kinds, graph, time, speeds, energy,
+                            statistic("tile_speed", "time_members*graph_members*kinds", "{spectra} tile speed", ""),
+                            statistic("quadrature", "time_members*graph_members*kinds", "{spectra} tile quadrature fraction", ""),
+                            statistic("histogram", "speeds*graph_members*kinds", "{spectra} energy over speed", "{spectra.unit}")}};
+      s.faces = {{"speed_spectrum", "", {}}};
+      t.push_back({"L-ME06", s});
     }
     return t;
   }();
