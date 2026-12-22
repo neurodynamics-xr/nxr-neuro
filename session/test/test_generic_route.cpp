@@ -18,6 +18,12 @@
 //   (i) THE 10-05 MONTAGE BY ITS FACES' NAMES, L-M23 inionFromLandmarks and tenFivePositions, on a sphere of radius 0.1 m (icosahedral, 3 subdivisions): the inion by the
 //       convention lies at the back of the head (0, -R, 0) within the mesh's facet depth, the montage has 345 points, every one on the scalp within that depth, Cz at the
 //       top (0, 0, R); a scalp and landmarks in two named coordinate systems are refused
+//   (k) THE STRUCTURAL CONNECTOME BY ITS FACES' NAMES (L-ME11, L-M19): two fibers of two points over a surface of four vertices: their ends (a made points manifold),
+//       the nearest vertex of each end (a labelling) and its distance, the gate at 100 millimetres (keeps the first fiber: the second's last end lies 0.5 away),
+//       the vertex matrix of counts (entries (0,1) and (1,0) of the kept fiber), its weights without smoothing, the pruning, the components (0 and 1 joined: 2, 1, 1;
+//       the biggest marked), and the counts over two regions (one-hot memberships): 2 at the first region's diagonal
+//   (l) L-M07 pointSetMesh by its face's name: 60 points on a spherical cap (a spiral), every point a vertex of the made surface, its faces exactly the toolbox's
+//       own (one boundary loop, Euler characteristic 1)
 // The made ids are derived (the same step, the same ids, in two copies).
 #include <algorithm>
 #include <cmath>
@@ -34,6 +40,7 @@
 #include "nxr/exterior_calculus/lattice_conduction.h"
 #include "nxr/geometry/cell_domains.h"
 #include "nxr/geometry/lattice_fill.h"
+#include "nxr/geometry/point_set_mesh.h"
 #include "nxr/io/classes/classes.h"
 #include "nxr/io/classes/made_objects.h"
 #include "nxr/io/uuid.h"
@@ -604,9 +611,83 @@ void mode_analysis_components() {
   CHECK(std::abs(constant_applied - std::sqrt(area)) <= 1e-10 * std::sqrt(area) && other_components == 0);
   CHECK(*std::dynamic_pointer_cast<cl::Manifold>(out.at(modes))->cells(0) == total);
 }
+
+// (k) the structural connectome, each step by its face's name, each made object read by the next
+void connectome() {
+  std::printf("(k) L-ME11 / L-M19: the structural connectome by faces' names\n");
+  const auto surface = cl::Manifold::surface(cl::memory_source(std::vector<double>{0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0}, {4, 3}), cl::memory_source(std::vector<std::int64_t>{0, 1, 2, 1, 3, 2}, {2, 3}), "cortex");
+  const auto fibre_points = cl::Manifold::points(cl::memory_source(std::vector<double>{0.05, 0, 0, 0.95, 0.02, 0, 0.02, 0.98, 0, 1, 1, 0.5}, {4, 3}), "fibre points");
+  const auto fibers = cl::Field::made(fibre_points, cl::memory_source(std::vector<double>{0.05, 0, 0, 0.95, 0.02, 0, 0.02, 0.98, 0, 1, 1, 0.5}, {4, 3}), "fibers", "vector3", "");
+  const auto label = cl::Field::labelling(surface, cl::memory_source(std::vector<std::int32_t>{0, 0, 1, 1}, {4}), {"first", "second"}, 0, "regions");
+  Session session;
+  for (const auto& object : std::vector<std::shared_ptr<cl::Instance>>{surface, fibre_points, fibers, label}) session.put_made(object);
+  const auto made = [&](const Operation& run, const char* role) {
+    if (!run.applied()) std::printf("  %s\n", run.result.c_str());
+    CHECK(run.applied());
+    return run.applied() ? run.arguments["made"][role].get<std::string>() : std::string();
+  };
+  const auto ends = made(session.run("fiber_ends", {{"fibers", fibers->id()}, {"points_per_fiber", 2}}), "ends");
+  if (ends.empty()) return;
+  const auto lengths = made(session.run("fiber_lengths", {{"fibers", fibers->id()}, {"points_per_fiber", 2}}), "lengths");
+  if (!lengths.empty()) {
+    const auto l = values_of<double>(session.object(lengths));
+    CHECK(l.size() == 2 && std::abs(l[0] - std::sqrt(0.9 * 0.9 + 0.02 * 0.02)) < 1e-12 && std::abs(l[1] - std::sqrt(0.98 * 0.98 + 0.02 * 0.02 + 0.5 * 0.5)) < 1e-12);
+  }
+  const auto nearest = session.run("nearest_vertex", {{"points", ends}, {"positions", surface->id()}});
+  const auto vertex = made(nearest, "vertex"), distance = made(nearest, "distance");
+  const auto gate = session.run("end_gate", {{"distance", distance}, {"max_end_distance_mm", 100}});
+  const auto keep = made(gate, "keep");
+  if (vertex.empty() || keep.empty()) return;
+  const auto codes = integers_of(session.object(vertex), "values");
+  CHECK(codes == std::vector<std::int64_t>({0, 2, 1, 3}));   // block order: the first ends (vertices 0 and 2), then the last ends (1 and 3)
+  CHECK(integers_of(session.object(keep), "values") == std::vector<std::int64_t>({1, 0}));
+  const auto vertex_counts = session.run("end_connectome", {{"end_vertex", vertex}, {"keep", keep}, {"surface", surface->id()}});
+  const auto counts = made(vertex_counts, "fiber_counts");
+  CHECK(dense_of(session.object(counts), 4) == std::vector<std::vector<double>>({{0, 1, 0, 0}, {1, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}}));
+  const auto weights = made(session.run("connection_weights", {{"fiber_counts", counts}, {"smooth_hops", 0}}), "connection_weights");
+  CHECK(dense_of(session.object(weights), 4) == dense_of(session.object(counts), 4));
+  const auto pruned = made(session.run("prune_below", {{"connection_weights", weights}}), "pruned");
+  const auto components = session.run("largest_component", {{"connection_weights", pruned}});
+  const auto component = made(components, "component"), largest = made(components, "largest");
+  if (component.empty()) return;
+  CHECK(integers_of(session.object(component), "values") == std::vector<std::int64_t>({0, 0, 1, 2}));
+  CHECK(integers_of(session.object(largest), "values") == std::vector<std::int64_t>({1, 1, 0, 0}));
+  const auto smooth = session.run("smooth_memberships", {{"surface", surface->id()}, {"label", label->id()}, {"hops", 0}});
+  const auto memberships = made(smooth, "memberships");
+  if (memberships.empty()) return;
+  const auto partition = made(session.run("partition_counts", {{"end_vertex", vertex}, {"keep", keep}, {"memberships", memberships}}), "counts");
+  CHECK(dense_of(session.object(partition), 2) == std::vector<std::vector<double>>({{2, 0}, {0, 0}}));
+}
+
+// (l) the triangles of a point set on a cap
+void point_set_mesh() {
+  std::printf("(l) L-M07 pointSetMesh: a cap's points as the vertices of a made surface\n");
+  std::vector<double> at;
+  const int n = 60;
+  for (int k = 0; k < n; ++k) {
+    const double z = 1 - 0.5 * (k + 0.5) / n, r = std::sqrt(1 - z * z), phi = k * 2.399963229728653;
+    at.insert(at.end(), {r * std::cos(phi), r * std::sin(phi), z});
+  }
+  const auto points = cl::Manifold::points(cl::memory_source(at, {n, 3}), "cap");
+  Session session;
+  session.put_made(points);
+  const Operation run = session.run("point_set_mesh", {{"points", points->id()}, {"cut", 2.0}, {"pole", Json::array({0, 0, 1})}, {"orientation", "outward"}, {"repair_passes", 20}});
+  CHECK(run.applied());
+  if (!run.applied()) {
+    std::printf("  %s\n", run.result.c_str());
+    return;
+  }
+  const auto made = std::dynamic_pointer_cast<cl::Manifold>(session.object(run.arguments["made"]["surface"].get<std::string>()));
+  const auto direct = nxr::geometry::pointset::pointSetMesh(at);
+  const auto faces = integers_of(made, "faces");
+  CHECK(faces.size() == direct.faces.size() && std::equal(faces.begin(), faces.end(), direct.faces.begin()));
+  CHECK(direct.boundary_loops == 1 && direct.euler_characteristic == 1);
+  CHECK(values_of<double>(made, "positions") == at);
+}
 }  // namespace
 
 int main() {
+  std::setvbuf(stdout, nullptr, _IONBF, 0);
   conduction();
   tetrahedron();
   mode_power();
@@ -618,6 +699,8 @@ int main() {
   expand_by_code();
   montage();
   mode_analysis_components();
+  connectome();
+  point_set_mesh();
   if (failures == 0) std::printf("PASS test_generic_route\n");
   else std::printf("FAIL test_generic_route (%d)\n", failures);
   return failures == 0 ? 0 : 1;

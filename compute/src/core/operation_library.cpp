@@ -856,6 +856,7 @@ std::vector<OperationDeclaration> kLibrary = {
     {"C++", "hodgeDiracEigensolve", "compute/include/nxr/spectral_geometry/eigen.h"},
     {"C++", "geometry_hodgeDiracEigensolve", "bindings/python/src/operators.cpp"},
     {"C++", "geometry.hodge_dirac_eigensolve", "pipelines/src/eigen_steps.cpp"},
+    {"C++", "graphHodgeDirac", "compute/include/nxr/spectral_geometry/tile_network.h"},
     {"C++", "eigenmodes", "pipelines/definitions/eigensolve.yaml"},
     {"C++", "largestEigensolve", "compute/include/nxr/spectral_geometry/eigen.h"},
     {"C++", "slicedEigensolve", "compute/include/nxr/spectral_geometry/eigen.h"},
@@ -1558,6 +1559,10 @@ std::vector<OperationDeclaration> kLibrary = {
    {{"cells", "exact", {{"geometry.partition_counts", "pipelines/src/connectome_steps.cpp"}}}},
    {{"C++", "partitionCounts", "compute/include/nxr/anatomy/connectome.h"},
     {"C++", "endConnectome", "compute/include/nxr/anatomy/connectome.h"},
+    {"C++", "fiberEnds", "compute/include/nxr/anatomy/connectome.h"},
+    {"C++", "withinGate", "compute/include/nxr/anatomy/connectome.h"},
+    {"C++", "smoothMemberships", "compute/include/nxr/anatomy/connectome.h"},
+    {"C++", "largestComponent", "compute/include/nxr/anatomy/connectome.h"},
     {"C++", "geometry.end_connectome", "pipelines/src/connectome_steps.cpp"},
     {"C++", "geometry.partition_counts", "pipelines/src/connectome_steps.cpp"},
     {"C++", "connectome", "pipelines/definitions/connectome.yaml"},
@@ -1566,6 +1571,7 @@ std::vector<OperationDeclaration> kLibrary = {
     {"C++", "geometry.tile_pairs", "pipelines/src/connectome_flow_steps.cpp"},
     {"C++", "tile_network", "pipelines/definitions/flow/tile_network.yaml"},
     {"C++", "geometry.fiber_lengths", "pipelines/src/connectome_flow_steps.cpp"},
+    {"C++", "fiberLengths", "compute/include/nxr/spectral_geometry/tile_network.h"},
     {"C++", "strongestDestination", "compute/include/nxr/anatomy/connectome.h"},
     {"C++", "pruneBelow", "compute/include/nxr/anatomy/connectome.h"},
     {"C++", "geometry.prune_below", "pipelines/src/connectome_steps.cpp"},
@@ -3113,6 +3119,165 @@ const std::vector<std::pair<std::string, OperationSignature>>& signatureTable() 
                            {chart}};
       s.faces = {{"log_map", "", {}}};
       t.push_back({"L-M21", s});
+    }
+    // wire-geometry: THE STRUCTURAL CONNECTOME (L-ME11 and L-M19, compute/src/anatomy/operation_implementations.cpp). The ends of fibers are a points manifold, a
+    // vertex of the end surface a code of a labelling on it, a gate a labelling on a line of the fibers' ordinals, a partition's memberships and counts and the vertex
+    // matrix operators (CSR) on the surface's vertices or on a line of the regions' ordinals.
+    {
+      OperationObject ends = givesManifold("ends", "points", {"positions"}, {"2 * fibers_cells0 / points_per_fiber"}, "");
+      ends.name = "ends of {fibers}";
+      OperationSignature s{"fiberEnds",
+                           {{"points_per_fiber", "whole", "", "the points of each fiber, 2 or more"},
+                            {"precision", "text", "\"stored\"", "stored (the bundle's), float64 or float32: the ends in that precision, an explicit conversion of the 2nF ends"}},
+                           {reads("fibers", "field", {"values"})},
+                           {ends}};
+      s.faces = {{"fiber_ends", "", {}}};
+      t.push_back({"L-ME11", s});
+    }
+    {
+      OperationObject vertex = givesField("vertex", "points", "0", "labelling");
+      vertex.name = "nearest vertex of {points}";
+      OperationObject distance = givesField("distance", "points", "0", "scalar");
+      distance.name = "distance to the nearest vertex of {points}";
+      distance.unit = "{points.unit}";
+      OperationSignature s{"nearestVertices", {}, {reads("points", "manifold", {"positions"}), reads("positions", "manifold", {"positions"})}, {vertex, distance}};
+      s.faces = {{"nearest_vertex", "", {}}};
+      t.push_back({"L-M19", s});
+    }
+    {
+      OperationObject fibers = givesManifold("fibers", "points", {"positions"}, {"distance_cells0 / 2"}, "");
+      fibers.name = "fibers of {distance}";
+      OperationObject keep = givesField("keep", "fibers", "0", "labelling");
+      keep.name = "fibers kept";
+      OperationSignature s{"withinGate",
+                           {{"max_end_distance_mm", "number", "null", "the largest distance of an end from the end surface, in millimetres, at least 0; not stated: every fiber is kept"}},
+                           {reads("distance", "field", {"values"}, "", "0")},
+                           {fibers, keep}};
+      s.answer = {"n_fibers=n_fibers", "n_left_out=n_left_out"};
+      s.faces = {{"end_gate", "", {}}};
+      t.push_back({"L-ME11", s});
+    }
+    {
+      OperationObject match = givesField("match", "template_sphere", "0", "labelling");
+      match.name = "subject vertex of each vertex of {template_sphere}";
+      OperationSignature s{"registrationMatch",
+                           {{"neighbours", "whole", "8", "the nearest template vertices of each subject vertex that share its weight, 2 or more"},
+                            {"template_pieces", "numbers", "", "[first vertex, count] of each piece (hemisphere) of the template's sphere, in order"},
+                            {"subject_pieces", "numbers", "", "[first vertex, count] of each piece of the subject's sphere, in the same order"}},
+                           {reads("template_sphere", "manifold", {"positions"}), reads("subject_sphere", "manifold", {"positions"})},
+                           {match}};
+      s.answer = {"empty_columns=empty_columns"};
+      s.faces = {{"registration_match", "", {}}};
+      t.push_back({"L-M19", s});
+    }
+    {
+      OperationObject carried = givesField("carried", "end_vertex.on", "0", "labelling");
+      carried.name = "{end_vertex} on the subject";
+      OperationSignature s{"carryEnds", {}, {reads("end_vertex", "field", {"values"}, "", "0"), reads("match", "field", {"values"}, "", "0")}, {carried}};
+      s.faces = {{"carry_ends", "", {}}};
+      t.push_back({"L-M19", s});
+    }
+    {
+      OperationObject regions = givesManifold("regions", "points", {"positions"}, {"regions"}, "");
+      regions.name = "regions of {label}";
+      OperationObject memberships = givesOperator("memberships", "csr", "regions", "0", "surface", "0");
+      memberships.name = "memberships of {label}";
+      OperationSignature s{"smoothMemberships",
+                           {{"regions", "whole", "null", "the number of regions, 1 or more; not stated: the largest code of the labelling + 1"},
+                            {"hops", "whole", "3", "the times the mesh's smoothing step is applied, 0 or more (0: the one-hot memberships)"}},
+                           {reads("surface", "manifold", {"positions", "faces"}), reads("label", "field", {"values"}, "surface", "0")},
+                           {regions, memberships}};
+      s.faces = {{"smooth_memberships", "", {}}};
+      t.push_back({"L-ME11", s});
+    }
+    {
+      OperationObject keep = reads("keep", "field", {"values"});
+      keep.optional = true;
+      OperationObject counts = givesOperator("counts", "csr", "memberships.from", "0", "memberships.from", "0");
+      counts.name = "fiber counts over {memberships}";
+      OperationSignature s{"partitionCounts", {}, {reads("end_vertex", "field", {"values"}, "", "0"), keep, reads("memberships", "operator", {"data", "indices", "indptr"})}, {counts}};
+      s.faces = {{"partition_counts", "", {}}};
+      t.push_back({"L-ME11", s});
+    }
+    {
+      OperationObject keep = reads("keep", "field", {"values"});
+      keep.optional = true;
+      OperationObject counts = givesOperator("fiber_counts", "csr", "surface", "0", "surface", "0");
+      counts.name = "fiber counts on {surface}";
+      OperationSignature s{"endConnectome", {}, {reads("end_vertex", "field", {"values"}, "", "0"), keep, reads("surface", "manifold", {"positions"})}, {counts}};
+      s.faces = {{"end_connectome", "", {}}};
+      t.push_back({"L-ME11", s});
+    }
+    {
+      OperationObject weights = givesOperator("connection_weights", "csr", "fiber_counts.from", "0", "fiber_counts.from", "0");
+      weights.name = "connection weights of {fiber_counts}";
+      OperationSignature s{"connectionWeights",
+                           {{"smooth_hops", "whole", "3", "the times the mesh's smoothing step is applied to each side of the counts, 0 or more"}},
+                           {reads("fiber_counts", "operator", {"data", "indices", "indptr"}), reads("surface", "manifold", {"faces"}, "fiber_counts.from")},
+                           {weights}};
+      s.faces = {{"connection_weights", "", {}}};
+      t.push_back({"L-ME11", s});
+    }
+    {
+      OperationObject pruned = givesOperator("pruned", "csr", "weights.from", "0", "weights.from", "0");
+      pruned.name = "{weights} pruned";
+      OperationSignature s{"pruneBelow",
+                           {{"prune_below", "number", "1e-4", "the fraction of the strongest weight below which an entry is removed from the pattern, at least 0 (0: none)"}},
+                           {reads("weights", "operator", {"data", "indices", "indptr"})},
+                           {pruned}};
+      s.faces = {{"prune_below", "", {{"connection_weights", "weights"}}}};
+      t.push_back({"L-ME11", s});
+    }
+    {
+      OperationObject component = givesField("component", "weights.from", "0", "labelling");
+      component.name = "connected component of each vertex of {weights}";
+      OperationObject largest = givesField("largest", "weights.from", "0", "labelling");
+      largest.name = "vertices of the biggest component of {weights}";
+      OperationSignature s{"largestComponent", {}, {reads("weights", "operator", {"data", "indices", "indptr"})}, {component, largest}};
+      s.answer = {"component_sizes=component_sizes"};
+      s.faces = {{"largest_component", "", {{"connection_weights", "weights"}}}};
+      t.push_back({"L-ME11", s});
+    }
+    // wire-geometry: the lengths of fibers (L-ME11) and the Hodge-Dirac modes of a graph (L-M01 on a graph)
+    {
+      OperationObject of_fibers = givesManifold("of_fibers", "points", {"positions"}, {"fibers_cells0 / points_per_fiber"}, "");
+      of_fibers.name = "fibers of {fibers}";
+      OperationObject lengths = givesField("lengths", "of_fibers", "0", "scalar");
+      lengths.name = "lengths of {fibers}";
+      lengths.unit = "{fibers.unit}";
+      OperationSignature s{"fiberLengths", {{"points_per_fiber", "whole", "", "the points of each fiber, 2 or more"}}, {reads("fibers", "field", {"values"})}, {of_fibers, lengths}};
+      s.faces = {{"fiber_lengths", "", {}}};
+      t.push_back({"L-ME11", s});
+    }
+    {
+      OperationObject eigenvectors = givesOperator("eigenvectors", "dense", "line", "0", "graph", "0+1");
+      eigenvectors.name = "hodgeDirac__{graph}_eigenvectors";
+      OperationSignature s{"graphHodgeDirac",
+                           {{"null_tolerance", "number", "", "an eigenvalue at most this fraction of the largest is a constant (one a connected component), left out"}},
+                           {reads("graph", "manifold", {"edges"}), reads("area", "field", {"values"}, "graph", "0"), reads("conductance", "field", {"values"}, "graph", "1")},
+                           {givesManifold("line", "points", {"positions"}, {}, "=eigenvalue:hodgeDirac__{graph}"), givesField("eigenvalues", "line", "0", "scalar"),
+                            givesField("kinds", "line", "0", "labelling", {"exact", "harmonic"}), eigenvectors}};
+      s.gives[0].name = "hodgeDirac__{graph}";
+      s.gives[1].name = "hodgeDirac__{graph}_eigenvalues";
+      s.gives[2].name = "hodgeDirac__{graph}_kinds";
+      s.faces = {{"graph_hodge_dirac_eigensolve", "", {}}};
+      t.push_back({"L-M01", s});
+    }
+    // wire-geometry: L-M07 the triangles of a point set on a cap, every point a vertex of the made surface
+    {
+      OperationObject surface = givesManifold("surface", "surface", {"positions=points/positions", "faces"}, {"points_cells0"}, "points");
+      surface.name = "{points} mesh";
+      OperationSignature s{"pointSetMesh",
+                           {{"cut", "number", "2.0", "a triangle is kept when all three of its edges are shorter than this multiple of the median edge, above 0"},
+                            {"pole", "numbers", "[0, 0, 1]", "the projection's pole, a direction [x, y, z] from the centroid", 3},
+                            {"orientation", "text", "\"outward\"", "outward (each triangle's normal away from the centroid) or as_triangulated"},
+                            {"repair_passes", "whole", "20", "the most passes the pinch repair makes before refusing, 1 or more"}},
+                           {reads("points", "manifold", {"positions"})},
+                           {surface}};
+      s.answer = {"median_edge=median_edge", "delaunay_triangles=delaunay_triangles", "cut_triangles=cut_triangles", "pinches_closed=pinches_closed", "fans_dropped=fans_dropped",
+                  "hole_triangles=hole_triangles", "edges=edges", "boundary_loops=boundary_loops", "euler_characteristic=euler_characteristic"};
+      s.faces = {{"point_set_mesh", "", {}}};
+      t.push_back({"L-M07", s});
     }
     return t;
   }();

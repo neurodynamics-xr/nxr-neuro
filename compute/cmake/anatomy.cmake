@@ -5,6 +5,7 @@
 target_sources(nxr_compute PRIVATE
   src/anatomy/connectome.cpp
   src/anatomy/glue.cpp
+  src/anatomy/operation_implementations.cpp
   src/anatomy/sphere_registration.cpp
 )
 
@@ -31,4 +32,7 @@ if(NOT EMSCRIPTEN AND NXR_COMPUTE_BUILD_TESTS)
   add_executable(test_connectome_registration test/test_connectome_registration.cpp)
   target_link_libraries(test_connectome_registration PRIVATE nxr_compute)
   add_test(NAME test_connectome_registration COMMAND test_connectome_registration)
+  add_executable(test_anatomy_implementations test/test_anatomy_implementations.cpp)
+  target_link_libraries(test_anatomy_implementations PRIVATE nxr_compute)
+  add_test(NAME test_anatomy_implementations COMMAND test_anatomy_implementations)
 endif()

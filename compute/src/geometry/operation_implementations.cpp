@@ -23,6 +23,7 @@
 #include "nxr/geometry/lattice.h"
 #include "nxr/geometry/lattice_tetrahedra.h"
 #include "nxr/geometry/mesh_checks.h"
+#include "nxr/geometry/point_set_mesh.h"
 #include "nxr/geometry/point_transform.h"
 #include "nxr/geometry/space_time_views.h"
 #include "nxr/optimisation/sphere_fit.h"
@@ -699,6 +700,48 @@ ops::OperationArrays carryByTransition(const ops::OperationArrays& reads, const 
   return out;
 }
 
+// wire-geometry. L-M07 pointSetMesh: the triangles of a point set on a cap, every point a vertex (point_set_mesh.h): the points projected about the pole, the planar
+// Delaunay, the long triangles cut, pinches and holes repaired, each triangle turned outward or left as triangulated. Refused when a point is in no triangle. Gives the
+// faces, and the mesh's topology and what the repair did as an answer.
+ops::OperationArrays meshOfPointSet(const ops::OperationArrays& reads, const ops::OperationParameters& parameters) {
+  const std::string op = "point_set_mesh";
+  const auto& points = reads.at("points/positions");
+  if (points.shape.size() != 2 || points.shape[1] != 3) refuse(op, "the points are not [n x 3]");
+  pointset::PointSetMeshOptions options;
+  options.cut = ops::numberOf(parameters, "cut");
+  if (!(options.cut > 0)) refuse(op, "cut is a positive multiple of the median edge");
+  const auto& pole = ops::numbersOf(parameters, "pole");
+  if (pole.size() != 3) refuse(op, "pole is a direction [x, y, z]");
+  for (std::size_t k = 0; k < 3; ++k) options.pole[k] = pole[k];
+  const std::string& orientation = ops::textOf(parameters, "orientation");
+  if (orientation != "outward" && orientation != "as_triangulated") refuse(op, "orientation is outward or as_triangulated, not '" + orientation + "'");
+  options.orientation = orientation == "outward" ? pointset::Orientation::outward : pointset::Orientation::as_triangulated;
+  options.repair_passes = static_cast<int>(ops::numberOf(parameters, "repair_passes"));
+  if (options.repair_passes < 1) refuse(op, "repair_passes is a whole number of at least 1");
+  pointset::PointSetMesh mesh;
+  try {
+    mesh = pointset::pointSetMesh(ops::realsOf(points, "`points`"), options);
+  } catch (const std::invalid_argument& e) {
+    refuse(op, e.what());
+  }
+  if (!mesh.points_without_face.empty())
+    refuse(op, std::to_string(mesh.points_without_face.size()) + " point(s) are in no triangle (the first: " + std::to_string(mesh.points_without_face.front()) + "): a larger cut, or another pole, keeps them");
+  const auto triangles = static_cast<std::int64_t>(mesh.faces.size() / 3);
+  ops::OperationArrays out;
+  out["surface/faces"] = ops::OperationArray::of(std::move(mesh.faces), {triangles, 3});
+  const auto number = [&](const char* name, double value) { out[std::string("answer/") + name] = ops::OperationArray::of(std::vector<double>{value}, {1}); };
+  number("median_edge", mesh.median_edge);
+  number("delaunay_triangles", static_cast<double>(mesh.delaunay_triangles));
+  number("cut_triangles", static_cast<double>(mesh.cut_triangles));
+  number("pinches_closed", static_cast<double>(mesh.pinches_closed));
+  number("fans_dropped", static_cast<double>(mesh.fans_dropped));
+  number("hole_triangles", static_cast<double>(mesh.hole_triangles));
+  number("edges", static_cast<double>(mesh.edges));
+  number("boundary_loops", static_cast<double>(mesh.boundary_loops));
+  number("euler_characteristic", static_cast<double>(mesh.euler_characteristic));
+  return out;
+}
+
 void bindOne(const char* id, const char* function, ops::OperationArrays (*call)(const ops::OperationArrays&, const ops::OperationParameters&)) {
   auto callable = std::make_shared<ops::ArrayCallable>();
   callable->call = call;
@@ -728,6 +771,7 @@ void bindGeometryImplementations() {
     bindOne("L-DR01", "restrictToGeodesicPath", restrictToPath);
     bindOne("L-M21", "logMapChart", logMapAbout);
     bindOne("L-M23", "carryByTransition", carryByTransition);
+    bindOne("L-M07", "pointSetMesh", meshOfPointSet);
   });
 }
 

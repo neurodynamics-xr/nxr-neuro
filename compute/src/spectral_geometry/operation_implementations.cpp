@@ -24,6 +24,7 @@
 #include "nxr/spectral_geometry/intrinsic_forms.h"
 #include "nxr/spectral_geometry/mode_spectrum.h"
 #include "nxr/spectral_geometry/sharp_on_edges.h"
+#include "nxr/spectral_geometry/tile_network.h"
 
 namespace nxr::spectral {
 
@@ -451,6 +452,66 @@ ops::OperationArrays sharpOfEdgeCurrent(const ops::OperationArrays& reads, const
   return out;
 }
 
+// wire-geometry. L-M01 graphHodgeDirac: the Hodge-Dirac modes of a graph (a 1-complex) under its node weights (the star of rank 0, a field on its vertices) and edge
+// weights (the star of rank 1, a field on its edges): the exact modes of B^T star1 B psi = lambda star0 psi (one dense generalized symmetric solve, the graph is small, the
+// constants out) and the cycle modes (the kernel of B^T star1); each mode's mixed form on the vertices and then the edges, orthonormal under the stars. Gives the
+// eigenvalue line (mu), lambda, the kinds (exact, harmonic) and the modes [(V + E) x K].
+ops::OperationArrays graphHodgeDiracModes(const ops::OperationArrays& reads, const ops::OperationParameters& parameters) {
+  const std::string op = "graph_hodge_dirac_eigensolve: ";
+  const auto edges = indicesOf(reads.at("graph/edges"), "`graph` edges");
+  const auto vertices = static_cast<std::int64_t>(ops::numbersOf(parameters, "graph_cells")[0]);
+  const auto edge_count = static_cast<std::int64_t>(edges.size() / 2);
+  const auto weights = [&](const char* role, std::int64_t n) {
+    const auto v = ops::realsOf(reads.at(std::string(role) + "/values"), role);
+    if (static_cast<std::int64_t>(v.size()) != n) throw std::invalid_argument(op + std::string(role) + " has " + std::to_string(v.size()) + " values, the graph " + std::to_string(n) + " cells of its rank");
+    return Eigen::Map<const Eigen::VectorXd>(v.data(), n).eval();
+  };
+  const Eigen::VectorXd area = weights("area", vertices), conductance = weights("conductance", edge_count);
+  GraphModes modes;
+  try {
+    modes = graphHodgeDirac(edges, vertices, area, conductance, ops::numberOf(parameters, "null_tolerance"));
+  } catch (const std::invalid_argument& e) {
+    throw std::invalid_argument(op + e.what());
+  }
+  const auto kept = static_cast<std::int64_t>(modes.mu.size());
+  if (kept == 0) throw std::invalid_argument(op + "the graph has no mode (no edge)");
+  std::vector<double> mu(modes.mu.data(), modes.mu.data() + kept), lambda(static_cast<std::size_t>(kept));
+  for (std::int64_t k = 0; k < kept; ++k) lambda[static_cast<std::size_t>(k)] = mu[static_cast<std::size_t>(k)] * mu[static_cast<std::size_t>(k)];
+  std::vector<std::int32_t> kinds(modes.kind.begin(), modes.kind.end());
+  const std::int64_t rows = vertices + edge_count;
+  std::vector<double> forms(static_cast<std::size_t>(rows * kept));
+  Eigen::Map<RowMajor>(forms.data(), rows, kept) = modes.forms;
+  ops::OperationArrays out;
+  out["line/positions"] = ops::OperationArray::of(std::move(mu), {kept});
+  out["eigenvalues/values"] = ops::OperationArray::of(std::move(lambda), {kept});
+  out["kinds/values"] = ops::OperationArray::of(std::move(kinds), {kept});
+  out["eigenvectors/values"] = ops::OperationArray::of(std::move(forms), {rows, kept});
+  return out;
+}
+
+// L-ME11 fiberLengths: each fiber's length, the sum of its segments' lengths, in the points' unit. Cost: one pass over the points.
+ops::OperationArrays fiberLengthsOf(const ops::OperationArrays& reads, const ops::OperationParameters& parameters) {
+  const std::string op = "fiber_lengths: ";
+  const auto& fibers = reads.at("fibers/values");
+  const auto per_fiber = static_cast<std::int64_t>(ops::numberOf(parameters, "points_per_fiber"));
+  if (per_fiber < 2) throw std::invalid_argument(op + "points_per_fiber is the points of each fiber, a whole number of at least 2");
+  if (fibers.shape.size() != 2 || fibers.shape[1] != 3 || fibers.shape[0] % per_fiber != 0) throw std::invalid_argument(op + "`fibers` is [nF * " + std::to_string(per_fiber) + " x 3]");
+  std::vector<double> lengths;
+  if (fibers.dtype == "float32") {
+    const auto* v = static_cast<const float*>(fibers.data);
+    lengths = fiberLengths(std::vector<float>(v, v + fibers.size()), per_fiber);
+  } else {
+    lengths = fiberLengths(ops::realsOf(fibers, "`fibers`"), per_fiber);
+  }
+  const auto count = static_cast<std::int64_t>(lengths.size());
+  std::vector<double> ordinal(lengths.size());
+  for (std::size_t i = 0; i < ordinal.size(); ++i) ordinal[i] = static_cast<double>(i);
+  ops::OperationArrays out;
+  out["of_fibers/positions"] = ops::OperationArray::of(std::move(ordinal), {count});
+  out["lengths/values"] = ops::OperationArray::of(std::move(lengths), {count});
+  return out;
+}
+
 void bindOne(const char* id, const char* function, ops::OperationArrays (*call)(const ops::OperationArrays&, const ops::OperationParameters&)) {
   auto callable = std::make_shared<ops::ArrayCallable>();
   callable->call = call;
@@ -470,6 +531,8 @@ void bindSpectralGeometryImplementations() {
     bindOne("L-ME06", "powerOnModes", powerOnModes);
     bindOne("L-B05", "modeAnalysisOfComponents", modeAnalysisOfComponentsOnModes);
     bindOne("L-R02", "sharpOnNamedEdges", sharpOfEdgeCurrent);
+    bindOne("L-M01", "graphHodgeDirac", graphHodgeDiracModes);
+    bindOne("L-ME11", "fiberLengths", fiberLengthsOf);
   });
 }
 
