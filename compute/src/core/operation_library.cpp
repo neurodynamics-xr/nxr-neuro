@@ -1252,7 +1252,7 @@ std::vector<OperationDeclaration> kLibrary = {
     {"C++", "positions_transition", "pipelines/definitions/positions_transition.yaml"},
     {"C++", "carryByTransition", "compute/src/geometry/operation_implementations.cpp"},
     {"C++", "sphericalSplineMatrix", "compute/include/nxr/meeg/sensors/spherical_spline.h"},
-    {"C++", "interpolate_sensors", "session/src/makes.cpp"},
+    {"C++", "sphericalSplineOperator", "compute/src/meeg/sensors/operation_implementations.cpp"},
     {"C++", "fitSphere", "compute/include/nxr/optimisation/sphere_fit.h"},
         {"C++", "sphereThroughPoints", "compute/src/geometry/operation_implementations.cpp"},
     {"C++", "tenFive", "compute/include/nxr/meeg/sensors/montage.h"},
@@ -2438,6 +2438,24 @@ void addRouteInputsSignatures(std::vector<std::pair<std::string, OperationSignat
     OperationSignature s{"rowsOfMeshBlock", {}, {positions, mesh}, {placed}};
     s.faces = {{"restrict_to_mesh", "", {}}};
     t.push_back({"L-M14", s});
+  }
+  // L-M23: the spherical spline of the sensors' points onto a surface's or points manifold's points, an operator [targets x sensors]; its producer records
+  // the method, the reference and the options as stated (`centre` "fitted" when left out)
+  {
+    OperationObject from = reads("from", "manifold", {"positions"});
+    from.kind = "points";
+    OperationObject interpolation = givesOperator("interpolation", "dense", "from", "0", "to", "0");
+    interpolation.name = "{from} to {to} spherical spline";
+    interpolation.record = {"method='spherical_spline'", "reference='Perrin, Pernier, Bertrand and Echallier 1989'", "parameters{stiffness,legendre_terms,regularization,centre|fitted}=@"};
+    OperationSignature s{"sphericalSplineOperator",
+                         {{"stiffness", "number", "4", "m of the kernel's gains 1 / (n (n + 1))^m, the order of the spline; above 0"},
+                          {"legendre_terms", "whole", "50", "the terms of the kernel's Legendre series"},
+                          {"regularization", "number", "1e-5", "added to the sensors' kernel diagonal; not below 0"},
+                          {"centre", "numbers", "null", "the sphere's centre in the points' frame (three numbers); left out: the sphere fitted to the sensors"}},
+                         {from, reads("to", "manifold", {"positions"})},
+                         {interpolation}};
+    s.faces = {{"interpolate_sensors", "", {}}};
+    t.push_back({"L-M23", s});
   }
 }
 

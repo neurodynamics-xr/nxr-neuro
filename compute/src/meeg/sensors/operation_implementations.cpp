@@ -2,6 +2,7 @@
 // arrays their signatures declare.
 #include "nxr/meeg/sensors/operation_implementations.h"
 
+#include <array>
 #include <cmath>
 #include <functional>
 #include <memory>
@@ -13,6 +14,7 @@
 #include "nxr/core/operation.h"
 #include "nxr/meeg/sensors/channels.h"
 #include "nxr/meeg/sensors/montage.h"
+#include "nxr/meeg/sensors/spherical_spline.h"
 
 namespace nxr::meeg {
 
@@ -170,20 +172,52 @@ ops::OperationArrays montageSystems(const ops::OperationArrays& reads, const ops
   return out;
 }
 
+// L-M23 (lane route-inputs): the spherical spline of the sensors' points (`from`) onto another manifold's points (`to`), an operator [targets x sensors]
+// (Perrin, Pernier, Bertrand and Echallier 1989). Both in one coordinate system and unit when both state one; `centre` the sphere's centre in their frame,
+// or none: the sphere fitted to the sensors.
+ops::OperationArrays sphericalSplineOperator(const ops::OperationArrays& reads, const ops::OperationParameters& parameters) {
+  const std::string op = "interpolate_sensors: ";
+  const auto frame = [&](const std::string& role, const char* what) { return ops::hasParameter(parameters, role + what) ? ops::textOf(parameters, role + what) : std::string(); };
+  if (frame("from", "_frame") != frame("to", "_frame") || frame("from", "_frame_unit") != frame("to", "_frame_unit"))
+    throw std::invalid_argument(op + "the sensors and the target are in different coordinate systems ('" + frame("from", "_frame") + "' in '" + frame("from", "_frame_unit") +
+                                "', '" + frame("to", "_frame") + "' in '" + frame("to", "_frame_unit") + "')");
+  const std::string to_kind = ops::textOf(parameters, "to_kind");
+  if (to_kind != "surface" && to_kind != "points") throw std::invalid_argument(op + "`to` is a surface or points manifold (where the values are read), not a " + to_kind);
+  SphericalSplineOptions options;
+  options.stiffness = ops::numberOf(parameters, "stiffness");
+  options.legendreTerms = static_cast<int>(ops::numberOf(parameters, "legendre_terms"));
+  options.regularization = ops::numberOf(parameters, "regularization");
+  if (!(options.stiffness > 0)) throw std::invalid_argument(op + "`stiffness` is above 0");
+  if (!(options.regularization >= 0)) throw std::invalid_argument(op + "`regularization` is not below 0");
+  if (ops::hasParameter(parameters, "centre")) {
+    const auto& c = ops::numbersOf(parameters, "centre");
+    if (c.size() != 3 || !std::isfinite(c[0]) || !std::isfinite(c[1]) || !std::isfinite(c[2]))
+      throw std::invalid_argument(op + "`centre` is three finite numbers (the sphere's centre in the points' frame), or absent: the sphere fitted to the sensors");
+    options.centre = std::array<double, 3>{c[0], c[1], c[2]};
+  }
+  const std::vector<double> sensors = ops::realsOf(reads.at("from/positions"), "the sensors' positions"), targets = ops::realsOf(reads.at("to/positions"), "the target's positions");
+  if (sensors.size() % 3 != 0 || targets.size() % 3 != 0) throw std::invalid_argument(op + "positions are [n x 3]");
+  const auto S = static_cast<std::int64_t>(sensors.size() / 3), T = static_cast<std::int64_t>(targets.size() / 3);
+  ops::OperationArrays given;
+  given["interpolation/values"] = ops::OperationArray::of(sphericalSplineMatrix(sensors, targets, options), {T, S});
+  return given;
+}
+
 }  // namespace
 
 // lane route-inputs: the channels' and the montage's selections and labellings (L-S05)
 void bindSensorSelectionImplementations() {
   static std::once_flag once;
   std::call_once(once, [] {
-    const auto bind = [](const char* function, std::function<ops::OperationArrays(const ops::OperationArrays&, const ops::OperationParameters&)> call) {
+    const auto bind = [](const char* function, std::function<ops::OperationArrays(const ops::OperationArrays&, const ops::OperationParameters&)> call, const char* id = "L-S05") {
       auto callable = std::make_shared<ops::ArrayCallable>();
       callable->call = std::move(call);
-      ops::bindOperationCallable("L-S05", "C++", function, std::move(callable));
+      ops::bindOperationCallable(id, "C++", function, std::move(callable));
     };
     bind("goodChannelsOfOneType", goodChannelsOfOneType);
     bind("goodChannelsOfLabellings", goodChannelsOfLabellings);
     bind("montageSystems", montageSystems);
+    bind("sphericalSplineOperator", sphericalSplineOperator, "L-M23");
   });
 }
 

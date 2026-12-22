@@ -121,9 +121,6 @@ Json check_shells_ids(const Json& arguments);
  *  `regularization` (1e-5: added to the sensors' kernel diagonal), `centre` (three numbers in the points' frame; none: the centre of the sphere fitted to the
  *  sensors). Made: an operator (role "interpolation"), dense [to cells x from cells], from the sensors to the target: a field on the sensors, applied, is a continuous
  *  map on the target, and the operator composes with the rest of a chain. The same inputs and options make the same id. std::invalid_argument with the reason. */
-Made interpolate_sensors(const std::shared_ptr<io::classes::Manifold>& from, const std::shared_ptr<io::classes::Manifold>& to, const Json& arguments);
-Json interpolate_sensors_parameters(const Json& arguments);
-Json interpolate_sensors_ids(const Json& arguments);
 
 /** THICKNESS (L-ME18 composite, nxr::geometry::surface_measures::thickness): `white` and `pial`, surface manifolds of one topology, and `cap` (> 0, in the positions' unit: it has no
  *  default). Made: a scalar field (role "thickness") on the pial's vertices, the mean of the distance from each white vertex to the pial and from the pial vertex to the white,

@@ -374,6 +374,29 @@ Json run_operation(const Json& entry, std::map<std::string, std::shared_ptr<cl::
       const std::string text = entry_text.get<std::string>();
       const auto eq = text.find('='), brace = text.find('{');
       const std::string key = text.substr(0, std::min(eq, brace)), array = role + "/" + text.substr(eq + 1);
+      // lane route-inputs: A RECORD OF THE STATED PARAMETERS: "key=@parameter" (its stated value), "key{a,b,c|text}=@" (an object of stated parameters, `text` for
+      // one left unstated), "key='text'" (a text): how the object was made (its producer), not only arrays
+      if (eq != std::string::npos && eq + 1 < text.size() && (text[eq + 1] == '@' || text[eq + 1] == '\'')) {
+        const std::string rest = text.substr(eq + 1);
+        if (rest[0] == '\'') {
+          record[key] = rest.substr(1, rest.size() >= 2 && rest.back() == '\'' ? rest.size() - 2 : std::string::npos);
+        } else if (brace == std::string::npos || brace > eq) {
+          if (const Json v = stated.value(rest.substr(1), Json()); !v.is_null()) record[key] = v;
+        } else {
+          Json object = Json::object();
+          const std::string inner = text.substr(brace + 1, text.find('}') - brace - 1);
+          for (std::size_t from = 0; from <= inner.size();) {
+            const std::size_t comma = std::min(inner.find(',', from), inner.size());
+            const std::string part = inner.substr(from, comma - from), name = part.substr(0, part.find('|'));
+            const Json v = stated.value(name, Json());
+            if (!v.is_null()) object[name] = v;
+            else if (part.find('|') != std::string::npos) object[name] = part.substr(part.find('|') + 1);
+            from = comma + 1;
+          }
+          record[key] = object;
+        }
+        continue;
+      }
       const auto it = gives.find(array);
       if (it == gives.end()) continue;
       const std::vector<double> values = ops::realsOf(it->second, array);

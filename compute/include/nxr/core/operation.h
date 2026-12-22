@@ -112,6 +112,8 @@ struct OperationParameter {
  *    unit             a made field's unit, with the substitutions of `name`; empty when a substitution in it is empty (no unit stated, none made up)
  *    dtype            a made field's or operator's number type: "@parameter" (a text parameter's value); empty: float64 (int32 for a labelling)
  *    record           a made object's record of how it was made, from arrays the implementation gives: "key=array" (the array's values, one number or a list)
+ *                     (lane route-inputs) or from the stated parameters: "key=@parameter", "key{a,b|text}=@" (an object of them, `text` for one unstated),
+ *                     "key='text'" (a text)
  *                     or "key{a,b,c[3]}=array" (an object of the named entries in order, c three numbers); a made surface's "sphere" is its round sphere.
  *                     An array not given leaves its key out.
  *    homology         a made manifold: the array the implementation gives with its Betti numbers, kept as its homology
