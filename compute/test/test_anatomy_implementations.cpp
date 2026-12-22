@@ -9,6 +9,7 @@
 
 #include "nxr/anatomy/operation_implementations.h"
 #include "nxr/core/operation.h"
+#include "nxr/spectral_geometry/operation_implementations.h"
 
 namespace ops = nxr::operators;
 
@@ -62,6 +63,7 @@ void give(ops::OperationArrays& reads, const std::string& role, const std::vecto
 
 int main() {
   nxr::geometry::bindAnatomyImplementations();
+  nxr::spectral::bindSpectralGeometryImplementations();
   // the first and last point of two fibers of three points: block order (first ends, then last ends)
   {
     ops::OperationArrays reads;
@@ -143,6 +145,33 @@ int main() {
     CHECK(out<std::int32_t>(r.at("component/values")) == std::vector<std::int32_t>({0, 0, 0, 1, 1}));
     CHECK(out<std::int32_t>(r.at("largest/values")) == std::vector<std::int32_t>({1, 1, 1, 0, 0}));
     CHECK(out<double>(r.at("answer/component_sizes")) == std::vector<double>({3, 2}));
+  }
+  // the fibers' lengths: (0,0,0) (3,4,0) (3,4,12) is 5 + 12 = 17; (0,0,0) (1,0,0) (1,1,0) is 2
+  {
+    ops::OperationArrays reads;
+    reads["fibers/values"] = ops::OperationArray::of(std::vector<double>{0, 0, 0, 3, 4, 0, 3, 4, 12, 0, 0, 0, 1, 0, 0, 1, 1, 0}, {6, 3});
+    const auto r = run("L-ME11", "fiberLengths", reads, {{"points_per_fiber", 3.0}});
+    const auto lengths = out<double>(r.at("lengths/values"));
+    CHECK(lengths.size() == 2 && std::abs(lengths[0] - 17) < 1e-12 && std::abs(lengths[1] - 2) < 1e-12);
+  }
+  // the modes of a path of three vertices and two edges, unit weights: B^T B is the path's Laplacian, eigenvalues 0 (the constant, out), 1 and 3: two exact modes, mu = 1 and sqrt 3,
+  // no cycle; each mode's mixed form has unit norm under the stars (the vertex rows psi / sqrt 2 and the edge rows B psi / (mu sqrt 2))
+  {
+    ops::OperationArrays reads;
+    reads["graph/edges"] = ops::OperationArray::of(std::vector<std::int32_t>{0, 1, 1, 2}, {2, 2});
+    reads["area/values"] = ops::OperationArray::of(std::vector<double>{1, 1, 1}, {3});
+    reads["conductance/values"] = ops::OperationArray::of(std::vector<double>{1, 1}, {2});
+    const auto r = run("L-M01", "graphHodgeDirac", reads, {{"null_tolerance", 1e-9}, {"graph_cells", std::vector<double>{3, 2, 0, 0}}});
+    const auto mu = out<double>(r.at("line/positions"));
+    CHECK(mu.size() == 2 && std::abs(mu[0] - 1) < 1e-9 && std::abs(mu[1] - std::sqrt(3.0)) < 1e-9);
+    CHECK(out<std::int32_t>(r.at("kinds/values")) == std::vector<std::int32_t>({0, 0}));
+    const auto forms = out<double>(r.at("eigenvectors/values"));
+    CHECK(r.at("eigenvectors/values").shape == std::vector<std::int64_t>({5, 2}));
+    for (std::size_t k = 0; k < 2; ++k) {
+      double norm = 0;
+      for (std::size_t row = 0; row < 5; ++row) norm += forms[row * 2 + k] * forms[row * 2 + k];
+      CHECK(std::abs(norm - 1) < 1e-9);
+    }
   }
   if (failures == 0) std::printf("PASS test_anatomy_implementations\n");
   else std::printf("FAIL test_anatomy_implementations (%d)\n", failures);

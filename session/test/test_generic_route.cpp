@@ -519,6 +519,11 @@ void connectome() {
   };
   const auto ends = made(session.run("fiber_ends", {{"fibers", fibers->id()}, {"points_per_fiber", 2}}), "ends");
   if (ends.empty()) return;
+  const auto lengths = made(session.run("fiber_lengths", {{"fibers", fibers->id()}, {"points_per_fiber", 2}}), "lengths");
+  if (!lengths.empty()) {
+    const auto l = values_of<double>(session.object(lengths));
+    CHECK(l.size() == 2 && std::abs(l[0] - std::sqrt(0.9 * 0.9 + 0.02 * 0.02)) < 1e-12 && std::abs(l[1] - std::sqrt(0.98 * 0.98 + 0.02 * 0.02 + 0.5 * 0.5)) < 1e-12);
+  }
   const auto nearest = session.run("nearest_vertex", {{"points", ends}, {"positions", surface->id()}});
   const auto vertex = made(nearest, "vertex"), distance = made(nearest, "distance");
   const auto gate = session.run("end_gate", {{"distance", distance}, {"max_end_distance_mm", 100}});

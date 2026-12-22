@@ -856,6 +856,7 @@ std::vector<OperationDeclaration> kLibrary = {
     {"C++", "hodgeDiracEigensolve", "compute/include/nxr/spectral_geometry/eigen.h"},
     {"C++", "geometry_hodgeDiracEigensolve", "bindings/python/src/operators.cpp"},
     {"C++", "geometry.hodge_dirac_eigensolve", "pipelines/src/eigen_steps.cpp"},
+    {"C++", "graphHodgeDirac", "compute/include/nxr/spectral_geometry/tile_network.h"},
     {"C++", "eigenmodes", "pipelines/definitions/eigensolve.yaml"},
     {"C++", "largestEigensolve", "compute/include/nxr/spectral_geometry/eigen.h"},
     {"C++", "slicedEigensolve", "compute/include/nxr/spectral_geometry/eigen.h"},
@@ -1568,6 +1569,7 @@ std::vector<OperationDeclaration> kLibrary = {
     {"C++", "geometry.tile_pairs", "pipelines/src/connectome_flow_steps.cpp"},
     {"C++", "tile_network", "pipelines/definitions/flow/tile_network.yaml"},
     {"C++", "geometry.fiber_lengths", "pipelines/src/connectome_flow_steps.cpp"},
+    {"C++", "fiberLengths", "compute/include/nxr/spectral_geometry/tile_network.h"},
     {"C++", "strongestDestination", "compute/include/nxr/anatomy/connectome.h"},
     {"C++", "pruneBelow", "compute/include/nxr/anatomy/connectome.h"},
     {"C++", "geometry.prune_below", "pipelines/src/connectome_steps.cpp"},
@@ -3188,6 +3190,31 @@ const std::vector<std::pair<std::string, OperationSignature>>& signatureTable() 
       s.answer = {"component_sizes=component_sizes"};
       s.faces = {{"largest_component", "", {{"connection_weights", "weights"}}}};
       t.push_back({"L-ME11", s});
+    }
+    // wire-geometry: the lengths of fibers (L-ME11) and the Hodge-Dirac modes of a graph (L-M01 on a graph)
+    {
+      OperationObject of_fibers = givesManifold("of_fibers", "points", {"positions"}, {"fibers_cells0 / points_per_fiber"}, "");
+      of_fibers.name = "fibers of {fibers}";
+      OperationObject lengths = givesField("lengths", "of_fibers", "0", "scalar");
+      lengths.name = "lengths of {fibers}";
+      lengths.unit = "{fibers.unit}";
+      OperationSignature s{"fiberLengths", {{"points_per_fiber", "whole", "", "the points of each fiber, 2 or more"}}, {reads("fibers", "field", {"values"})}, {of_fibers, lengths}};
+      s.faces = {{"fiber_lengths", "", {}}};
+      t.push_back({"L-ME11", s});
+    }
+    {
+      OperationObject eigenvectors = givesOperator("eigenvectors", "dense", "line", "0", "graph", "0+1");
+      eigenvectors.name = "hodgeDirac__{graph}_eigenvectors";
+      OperationSignature s{"graphHodgeDirac",
+                           {{"null_tolerance", "number", "", "an eigenvalue at most this fraction of the largest is a constant (one a connected component), left out"}},
+                           {reads("graph", "manifold", {"edges"}), reads("area", "field", {"values"}, "graph", "0"), reads("conductance", "field", {"values"}, "graph", "1")},
+                           {givesManifold("line", "points", {"positions"}, {}, "=eigenvalue:hodgeDirac__{graph}"), givesField("eigenvalues", "line", "0", "scalar"),
+                            givesField("kinds", "line", "0", "labelling", {"exact", "harmonic"}), eigenvectors}};
+      s.gives[0].name = "hodgeDirac__{graph}";
+      s.gives[1].name = "hodgeDirac__{graph}_eigenvalues";
+      s.gives[2].name = "hodgeDirac__{graph}_kinds";
+      s.faces = {{"graph_hodge_dirac_eigensolve", "", {}}};
+      t.push_back({"L-M01", s});
     }
     return t;
   }();
